@@ -1,0 +1,4 @@
+libretexts,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/libretexts/v2_128_2048/Rambley-Tokenizer-v1-16k/part-00-00000.npy
+libretexts,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/libretexts/v2_128_2048/Rambley-Tokenizer-v1-16k/part-01-00000.npy
+libretexts,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/libretexts/v2_128_2048/Rambley-Tokenizer-v1-16k/part-02-00000.npy
+libretexts,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/libretexts/v2_128_2048/Rambley-Tokenizer-v1-16k/part-03-00000.npy

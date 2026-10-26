@@ -1,0 +1,702 @@
+"""Portable Hugging Face Rambley v2 backbone and causal language model.
+
+Only PyTorch and Transformers are required by exported checkpoints. The backbone
+owns token embeddings, decoder layers, and final normalization; the causal LM
+adds the vocabulary projection and optional, independently usable MTP modules.
+"""
+
+import json
+import math
+from typing import ClassVar
+
+import torch
+import torch.nn.functional as F
+from torch import nn
+from transformers import AutoModel, AutoModelForCausalLM, PreTrainedModel
+from transformers.cache_utils import Cache, DynamicCache
+from transformers.generation import GenerationMixin
+from transformers.modeling_outputs import (
+    BaseModelOutputWithPast,
+    CausalLMOutputWithPast,
+)
+
+from .config_rambley_v2 import RambleyV2Config
+
+
+def compute_rotary_parameters(base, dim, hope_length=None, scaling=None, device=None):
+    """Return inverse frequencies and Q/K magnitude scaling with a fixed HoPE mask.
+
+    HoPE's mask is selected on the original grid (https://arxiv.org/abs/2410.21216),
+    then composed with PI or YaRN (https://arxiv.org/abs/2309.00071). This preserves
+    position-independent bands even when interpolation crosses the cutoff.
+    """
+    original = 1.0 / (base ** (torch.arange(0, dim, 2, device=device).float() / dim))
+    inv_freq, attention_factor = original, 1.0
+    if scaling is not None:
+        factor = scaling["factor"]
+        if scaling["rope_type"] == "linear":
+            inv_freq = original / factor
+            attention_factor = scaling.get("attention_factor", 1.0)
+        elif scaling["rope_type"] == "yarn" and factor != 1:
+            old_length = scaling["original_max_position_embeddings"]
+
+            def correction_dim(rotations):
+                return dim * math.log(old_length / (rotations * 2 * math.pi)) / (2 * math.log(base))
+
+            low = max(math.floor(correction_dim(scaling["beta_fast"])), 0)
+            high = min(math.ceil(correction_dim(scaling["beta_slow"])), dim // 2 - 1)
+            ramp = (
+                (torch.arange(dim // 2, device=device).float() - low) / max(high - low, 1e-3)
+            ).clamp(0, 1)
+            inv_freq = original / factor * ramp + original * (1 - ramp)
+            attention_factor = scaling.get("attention_factor", 1 + 0.1 * math.log(factor))
+        elif scaling["rope_type"] != "yarn":
+            raise ValueError("Standalone rotary embeddings support only PI or YaRN scaling")
+    if hope_length is not None:
+        inv_freq = torch.where(original >= 2 * math.pi / hope_length, inv_freq, 0.0)
+    return inv_freq, attention_factor
+
+
+class RambleyV2RMSNorm(nn.Module):
+    """Native RMSNorm rounding order, including full precision affine multiplication."""
+
+    def __init__(self, size, eps):
+        super().__init__()
+        self.weight = nn.Parameter(torch.ones(size))
+        self.eps = eps
+
+    def forward(self, x):
+        """Normalize in float32 and return the input dtype."""
+        with torch.autocast(x.device.type, enabled=False):
+            work = x.float()
+            work = work * torch.rsqrt(work.square().mean(-1, keepdim=True) + self.eps)
+            return (work * self.weight.float()).to(x.dtype)
+
+
+class RambleyV2AttentionResidual(nn.Module):
+    """Attend over depth using learned queries and RMS-normalized keys."""
+
+    def __init__(self, size, eps):
+        super().__init__()
+        self.query = nn.Parameter(torch.zeros(size))
+        self.key_scale = nn.Parameter(torch.ones(size))
+        self.eps = eps
+
+    def forward(self, values):
+        """Reduce the depth axis in full precision."""
+        work = values.to(torch.float64 if values.dtype == torch.float64 else torch.float32)
+        query = self.key_scale.to(work.dtype) * self.query.to(work.dtype)
+        logits = (work * query).sum(-1) * torch.rsqrt(work.square().mean(-1) + self.eps)
+        return (logits.softmax(0).unsqueeze(-1) * work).sum(0).to(values.dtype)
+
+
+class RambleyV2RotaryEmbedding(nn.Module):
+    """Lazy, float32 RoPE/HoPE tables shared by layers with identical frequencies.
+
+    Tables grow geometrically for ordinary contiguous positions. Explicit position
+    IDs use the same cached frequencies without allocating a table up to an
+    arbitrarily large position. Buffers are disposable and excluded from weights.
+    """
+
+    def __init__(self, cfg, max_position_embeddings):
+        super().__init__()
+        self.cfg = cfg
+        self.max_position_embeddings = max_position_embeddings
+        self.attention_factor = 1.0
+        for name in ("inv_freq", "cos_cached", "sin_cached"):
+            self.register_buffer(name, torch.empty(0, dtype=torch.float32), persistent=False)
+
+    def _apply(self, fn, recurse=True):
+        # A model.half()/bfloat16() must never round the frequency grid. Drop
+        # tables on device/dtype changes and rebuild directly on the next device.
+        for name in ("inv_freq", "cos_cached", "sin_cached"):
+            setattr(self, name, torch.empty(0, device=self.inv_freq.device))
+        return super()._apply(fn, recurse=recurse)
+
+    @torch.no_grad()
+    def forward(self, position_ids, sequence_length=None):
+        """Return full-precision cosine/sine rotations for the supplied positions."""
+        device = position_ids.device
+        if self.inv_freq.is_meta or self.inv_freq.device != device or not self.inv_freq.numel():
+            self.inv_freq, self.attention_factor = compute_rotary_parameters(
+                self.cfg["rope_theta"],
+                self.cfg["head_dim"],
+                self.cfg.get("hope_length"),
+                self.cfg.get("rope_scaling"),
+                device=device,
+            )
+            self.cos_cached = torch.empty(0, device=device)
+            self.sin_cached = torch.empty(0, device=device)
+        device_type = device.type if device.type != "mps" else "cpu"
+        with torch.autocast(device_type, enabled=False):
+            if sequence_length is None:
+                phases = position_ids.float().unsqueeze(-1) * self.inv_freq
+                phases = torch.cat((phases, phases), -1)
+                return phases.cos() * self.attention_factor, phases.sin() * self.attention_factor
+            if sequence_length > self.cos_cached.shape[0]:
+                capacity = max(
+                    sequence_length,
+                    2 * self.cos_cached.shape[0],
+                    min(self.max_position_embeddings, 256),
+                )
+                phases = torch.arange(capacity, device=device).float().unsqueeze(-1) * self.inv_freq
+                phases = torch.cat((phases, phases), -1)
+                self.cos_cached = phases.cos() * self.attention_factor
+                self.sin_cached = phases.sin() * self.attention_factor
+            shape = (*position_ids.shape, -1)
+            positions = position_ids.reshape(-1)
+            return (
+                self.cos_cached.index_select(0, positions).view(shape),
+                self.sin_cached.index_select(0, positions).view(shape),
+            )
+
+
+def _apply_rotary_pos_emb(q, k, position_embeddings):
+    cos, sin = (value.unsqueeze(2) for value in position_embeddings)
+    device_type = q.device.type if q.device.type != "mps" else "cpu"
+    with torch.autocast(device_type, enabled=False):
+        rotated = []
+        for value in (q, k):
+            first, second = value.chunk(2, dim=-1)
+            rotated.append(
+                (value.float() * cos + torch.cat((-second, first), -1).float() * sin).to(
+                    value.dtype
+                )
+            )
+    return rotated
+
+
+def _prepare_attention_mask(length, key_length, past_length, window, attention_mask, device):
+    # SDPA's causal flag aligns non-square matrices at the upper left, so only
+    # use it for prefill. A one-token decode can attend to all existing keys.
+    if attention_mask is None and window == -1:
+        if past_length == 0:
+            return None, length > 1
+        if length == 1:
+            return None, False
+    query_pos = torch.arange(past_length, past_length + length, device=device)
+    key_pos = torch.arange(key_length, device=device)
+    mask = key_pos[None, :] <= query_pos[:, None]
+    if window != -1:
+        mask &= key_pos[None, :] >= query_pos[:, None] - window
+    mask = mask[None, None]
+    if attention_mask is not None:
+        if attention_mask.ndim != 2 or attention_mask.shape[-1] < key_length:
+            raise ValueError(
+                "attention_mask must cover the complete cached sequence (batch, sequence)"
+            )
+        mask = mask & attention_mask[:, None, None, :key_length].bool()
+    return mask, False
+
+
+class RambleyV2Attention(nn.Module):
+    """Grouped-query attention with Q/K normalization, output gating, and sinks."""
+
+    def __init__(self, config, cfg, layer_idx):
+        super().__init__()
+        self.cfg = cfg
+        self.layer_idx = layer_idx
+        self.config = config
+        q_size = cfg["n_heads"] * cfg["head_dim"]
+        kv_size = cfg["n_kv_heads"] * cfg["head_dim"]
+        self.q_proj = nn.Linear(config.hidden_size, q_size, bias=False)
+        self.k_proj = nn.Linear(config.hidden_size, kv_size, bias=False)
+        self.v_proj = nn.Linear(config.hidden_size, kv_size, bias=False)
+        self.o_proj = nn.Linear(q_size, config.hidden_size, bias=False)
+        norm_dim = cfg["head_dim"] if cfg["use_head_qk_norm"] else None
+        self.q_norm = RambleyV2RMSNorm(norm_dim or q_size, cfg["eps"]) if cfg["qk_norm"] else None
+        self.k_norm = RambleyV2RMSNorm(norm_dim or kv_size, cfg["eps"]) if cfg["qk_norm"] else None
+        gate_size = cfg["n_heads"] if cfg["gate"] == "headwise" else q_size
+        self.gate_proj = (
+            nn.Linear(config.hidden_size, gate_size, bias=False) if cfg["gate"] else None
+        )
+        self.register_parameter(
+            "sink_bias",
+            nn.Parameter(torch.zeros(cfg["n_heads"])) if cfg.get("use_attention_sink") else None,
+        )
+
+    def forward(
+        self, x, position_embeddings, attention_mask, is_causal, cache, output_attentions=False
+    ):
+        """Apply attention and append compact, unreplicated K/V tensors to the cache."""
+        cfg = self.cfg
+        batch, length, _ = x.shape
+        q, k, v = self.q_proj(x), self.k_proj(x), self.v_proj(x)
+        if cfg.get("clip_qkv") is not None:
+            q, k, v = (value.clamp(-cfg["clip_qkv"], cfg["clip_qkv"]) for value in (q, k, v))
+        if self.q_norm is not None and not cfg["use_head_qk_norm"]:
+            assert self.k_norm is not None
+            q, k = self.q_norm(q), self.k_norm(k)
+        q = q.view(batch, length, cfg["n_heads"], cfg["head_dim"])
+        k = k.view(batch, length, cfg["n_kv_heads"], cfg["head_dim"])
+        v = v.view_as(k)
+        if self.q_norm is not None and cfg["use_head_qk_norm"]:
+            assert self.k_norm is not None
+            q, k = self.q_norm(q), self.k_norm(k)
+        if position_embeddings is not None:
+            q, k = _apply_rotary_pos_emb(q, k, position_embeddings)
+        q, k, v = q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
+        if cache is not None:
+            k, v = cache.update(k, v, self.layer_idx)
+        repeats = cfg["n_heads"] // cfg["n_kv_heads"]
+        weights = None
+        if (
+            self.sink_bias is None
+            and not output_attentions
+            and self.config._attn_implementation != "eager"
+        ):
+            # CUDA SDPA can consume grouped K/V directly. Other devices retain
+            # the portable explicit expansion used by the original implementation.
+            enable_gqa = repeats > 1 and q.device.type == "cuda"
+            if repeats > 1 and not enable_gqa:
+                k, v = k.repeat_interleave(repeats, 1), v.repeat_interleave(repeats, 1)
+            output = F.scaled_dot_product_attention(
+                q,
+                k,
+                v,
+                attn_mask=attention_mask,
+                is_causal=is_causal,
+                scale=cfg["softmax_scale"],
+                enable_gqa=enable_gqa,
+            )
+        else:
+            compute_dtype = torch.float64 if q.dtype == torch.float64 else torch.float32
+            device_type = x.device.type if x.device.type != "mps" else "cpu"
+            with torch.autocast(device_type, enabled=False):
+                scale = cfg["softmax_scale"]
+                scale = cfg["head_dim"] ** -0.5 if scale is None else scale
+                # Broadcasting over the GQA group avoids repeating the K/V history.
+                grouped_q = q.to(compute_dtype).reshape(
+                    batch, cfg["n_kv_heads"], repeats, length, -1
+                )
+                logits = (grouped_q @ k.to(compute_dtype).unsqueeze(2).transpose(-1, -2)) * scale
+                logits = logits.reshape(batch, cfg["n_heads"], length, k.shape[-2])
+                if is_causal:
+                    attention_mask = torch.ones(
+                        length, k.shape[-2], device=x.device, dtype=torch.bool
+                    ).tril()
+                if attention_mask is not None:
+                    logits = logits.masked_fill(~attention_mask, float("-inf"))
+                if self.sink_bias is not None:
+                    sink = self.sink_bias.to(compute_dtype).view(1, -1, 1, 1)
+                    sink = sink.expand(*logits.shape[:-1], 1)
+                    weights = torch.cat((logits, sink), -1).softmax(-1)[..., :-1]
+                else:
+                    # SDPA returns zero for queries whose keys are all masked.
+                    weights = logits.softmax(-1).nan_to_num(0.0)
+                grouped_weights = weights.reshape(batch, cfg["n_kv_heads"], repeats, length, -1)
+                output = (
+                    (grouped_weights @ v.to(compute_dtype).unsqueeze(2))
+                    .reshape(batch, cfg["n_heads"], length, cfg["head_dim"])
+                    .to(q.dtype)
+                )
+        output = output.transpose(1, 2).contiguous()
+        if self.gate_proj is not None:
+            gate = self.gate_proj(x)
+            if cfg["gate_full_precision"]:
+                gate = gate.float()
+            gate = gate.sigmoid().to(output.dtype)
+            output = (
+                output * gate.unsqueeze(-1)
+                if cfg["gate"] == "headwise"
+                else output.reshape(batch, length, -1) * gate
+            )
+        return self.o_proj(output.reshape(batch, length, -1)), (
+            weights if output_attentions else None
+        )
+
+
+class RambleyV2MLP(nn.Module):
+    """SwiGLU feed-forward branch with optional activation limits."""
+
+    def __init__(self, config, cfg):
+        super().__init__()
+        self.gate_proj = nn.Linear(config.hidden_size, cfg["hidden_size"], bias=False)
+        self.down_proj = nn.Linear(cfg["hidden_size"], config.hidden_size, bias=False)
+        self.up_proj = nn.Linear(config.hidden_size, cfg["hidden_size"], bias=False)
+        self.limit = cfg["swiglu_limit"]
+
+    def forward(self, x):
+        """Apply SwiGLU, optionally clamping its two branches."""
+        gate, linear = self.gate_proj(x), self.up_proj(x)
+        if self.limit is not None:
+            gate = gate.clamp(max=self.limit)
+            linear = linear.clamp(-self.limit, self.limit)
+        return self.down_proj(F.silu(gate) * linear)
+
+
+class RambleyV2DecoderLayer(nn.Module):
+    """Pre-norm decoder layer with optional depth attention before each branch."""
+
+    def __init__(self, config, cfg, layer_idx, *, use_attention_residual=True):
+        super().__init__()
+        self.cfg = cfg
+        self.self_attn = RambleyV2Attention(config, cfg, layer_idx)
+        self.mlp = RambleyV2MLP(config, cfg)
+        self.input_layernorm = RambleyV2RMSNorm(config.hidden_size, cfg["eps"])
+        self.post_attention_layernorm = RambleyV2RMSNorm(config.hidden_size, cfg["eps"])
+        if use_attention_residual and config.attention_residual_eps is not None:
+            self.attention_residual = RambleyV2AttentionResidual(
+                config.hidden_size, config.attention_residual_eps
+            )
+            self.feed_forward_residual = RambleyV2AttentionResidual(
+                config.hidden_size, config.attention_residual_eps
+            )
+
+    def forward(
+        self,
+        x,
+        sources,
+        position_embeddings,
+        attention_mask,
+        is_causal,
+        cache,
+        output_attentions=False,
+    ):
+        """Apply attention and MLP branches and update the depth residual sources."""
+        if sources is not None:
+            x = self.attention_residual(sources)
+        branch, weights = self.self_attn(
+            self.input_layernorm(x),
+            position_embeddings,
+            attention_mask,
+            is_causal,
+            cache,
+            output_attentions,
+        )
+        x, sources = self._add_residual(x, sources, branch, 0)
+        if sources is not None:
+            x = self.feed_forward_residual(sources)
+        branch = self.mlp(self.post_attention_layernorm(x))
+        x, sources = self._add_residual(x, sources, branch, 1)
+        return x, sources, weights
+
+    def _add_residual(self, x, sources, branch, offset):
+        if sources is None:
+            return torch.add(x, branch, alpha=self.cfg["alphas"][offset]), None
+        branch = branch * self.cfg["alphas"][offset]
+        if self.cfg["starts_block"][offset]:
+            sources = torch.cat((sources, branch.unsqueeze(0)), 0)
+        else:
+            sources = torch.cat((sources[:-1], (sources[-1] + branch).unsqueeze(0)), 0)
+        return x, sources
+
+
+class RambleyV2MTPModule(nn.Module):
+    """Auxiliary next-token prediction block, independent of ordinary generation."""
+
+    def __init__(self, config, cfg, layer_idx):
+        super().__init__()
+        self.hidden_norm = RambleyV2RMSNorm(config.hidden_size, cfg["norm_eps"])
+        self.embedding_norm = RambleyV2RMSNorm(config.hidden_size, cfg["norm_eps"])
+        self.proj = nn.Linear(2 * config.hidden_size, config.hidden_size, bias=False)
+        self.block = RambleyV2DecoderLayer(
+            config, cfg["block"], layer_idx, use_attention_residual=False
+        )
+        self.rotary_emb = (
+            RambleyV2RotaryEmbedding(cfg["block"], config.max_position_embeddings)
+            if cfg["block"]["rope_theta"] is not None
+            else None
+        )
+
+    def forward(
+        self, hidden_states, next_embeddings, position_ids, attention_mask=None, cache=None
+    ):
+        """Fuse hidden states and next-token embeddings and apply the auxiliary block."""
+        inputs = torch.cat(
+            (self.hidden_norm(hidden_states), self.embedding_norm(next_embeddings)), -1
+        )
+        past_length = (
+            cache.get_seq_length(self.block.self_attn.layer_idx) if cache is not None else 0
+        )
+        mask, is_causal = _prepare_attention_mask(
+            inputs.shape[1],
+            past_length + inputs.shape[1],
+            past_length,
+            self.block.cfg["window"],
+            attention_mask,
+            inputs.device,
+        )
+        rotations = self.rotary_emb(position_ids) if self.rotary_emb is not None else None
+        hidden, _, _ = self.block(
+            self.proj(inputs.to(self.proj.weight.dtype)),
+            None,
+            rotations,
+            mask,
+            is_causal,
+            cache,
+        )
+        return hidden
+
+
+class RambleyV2PreTrainedModel(PreTrainedModel):
+    """Shared configuration, initialization, and HF loading behavior."""
+
+    config_class = RambleyV2Config
+    base_model_prefix = "model"
+    _supports_sdpa = True
+    _no_split_modules: ClassVar[list[str]] = ["RambleyV2DecoderLayer", "RambleyV2MTPModule"]
+
+    def _init_weights(self, module):
+        if isinstance(module, (nn.Linear, nn.Embedding)):
+            nn.init.normal_(module.weight, mean=0.0, std=self.config.initializer_range)
+        elif isinstance(module, RambleyV2RMSNorm):
+            nn.init.ones_(module.weight)
+        elif isinstance(module, RambleyV2AttentionResidual):
+            nn.init.zeros_(module.query)
+            nn.init.ones_(module.key_scale)
+        elif isinstance(module, RambleyV2Attention) and module.sink_bias is not None:
+            nn.init.zeros_(module.sink_bias)
+
+
+class RambleyV2Model(RambleyV2PreTrainedModel):
+    """Rambley v2 decoder backbone returning normalized hidden states and KV cache."""
+
+    def __init__(self, config):
+        super().__init__(config)
+        self.embed_tokens = nn.Embedding(config.vocab_size, config.hidden_size)
+        self.layers = nn.ModuleList(
+            RambleyV2DecoderLayer(config, cfg, i) for i, cfg in enumerate(config.block_configs)
+        )
+        self.final_attention_residual = (
+            RambleyV2AttentionResidual(config.hidden_size, config.attention_residual_eps)
+            if config.attention_residual_eps is not None
+            else None
+        )
+        self.norm = RambleyV2RMSNorm(config.hidden_size, config.rms_norm_eps)
+        self.rotary_emb = nn.ModuleDict()
+        self._rotary_keys = []
+        signatures: dict[str, str] = {}
+        for cfg in config.block_configs:
+            key = None
+            if cfg["rope_theta"] is not None:
+                signature = json.dumps(
+                    [
+                        cfg["rope_theta"],
+                        cfg["head_dim"],
+                        cfg.get("hope_length"),
+                        cfg.get("rope_scaling"),
+                    ],
+                    sort_keys=True,
+                )
+                if signature not in signatures:
+                    key = str(len(signatures))
+                    signatures[signature] = key
+                    self.rotary_emb[key] = RambleyV2RotaryEmbedding(
+                        cfg, config.max_position_embeddings
+                    )
+                key = signatures[signature]
+            self._rotary_keys.append(key)
+        self.post_init()
+
+    def get_input_embeddings(self):
+        """Return the token embeddings."""
+        return self.embed_tokens
+
+    def set_input_embeddings(self, value):
+        """Replace the token embeddings."""
+        self.embed_tokens = value
+
+    def forward(
+        self,
+        input_ids=None,
+        attention_mask=None,
+        position_ids=None,
+        past_key_values=None,
+        inputs_embeds=None,
+        use_cache=None,
+        output_attentions=None,
+        output_hidden_states=None,
+        return_dict=None,
+        **kwargs,
+    ):
+        """Return hidden states, optional intermediate states/attention, and the cache.
+
+        ``attention_mask`` covers the complete KV history when decoding. Position
+        IDs may differ from physical cache positions, for example with left padding.
+        The default cache keeps full K/V history, including for sliding layers.
+        """
+        if (input_ids is None) == (inputs_embeds is None):
+            raise ValueError("Provide exactly one of input_ids and inputs_embeds")
+        x = self.embed_tokens(input_ids) if inputs_embeds is None else inputs_embeds
+        if input_ids is not None and self.config.embed_scale is not None:
+            x = x * self.config.embed_scale
+        use_cache = self.config.use_cache if use_cache is None else use_cache
+        output_attentions = (
+            self.config.output_attentions if output_attentions is None else output_attentions
+        )
+        output_hidden_states = (
+            self.config.output_hidden_states
+            if output_hidden_states is None
+            else output_hidden_states
+        )
+        return_dict = self.config.return_dict if return_dict is None else return_dict
+        cache = past_key_values
+        if cache is not None and not isinstance(cache, Cache):
+            raise ValueError("past_key_values must be a Transformers Cache")
+        if use_cache and cache is None:
+            cache = DynamicCache()
+        past_length = cache.get_seq_length() if cache is not None else 0
+        sequence_length = past_length + x.shape[1]
+        implicit_positions = position_ids is None
+        if position_ids is None:
+            if attention_mask is not None:
+                if attention_mask.ndim != 2:
+                    raise ValueError("attention_mask must have shape (batch, sequence)")
+                position_ids = (attention_mask.long().cumsum(-1) - 1).clamp(min=0)[:, -x.shape[1] :]
+            else:
+                position_ids = torch.arange(past_length, sequence_length, device=x.device)[None]
+        position_ids = position_ids.to(device=x.device, dtype=torch.long)
+        # Compute each frequency variant and window mask once per forward, then
+        # reuse across decoder layers. Explicit IDs avoid a device-to-host max().
+        rotations = {
+            key: rotary(position_ids, sequence_length if implicit_positions else None)
+            for key, rotary in self.rotary_emb.items()
+        }
+        masks = {
+            cfg["window"]: _prepare_attention_mask(
+                x.shape[1],
+                sequence_length,
+                past_length,
+                cfg["window"],
+                attention_mask,
+                x.device,
+            )
+            for cfg in {cfg["window"]: cfg for cfg in self.config.block_configs}.values()
+        }
+        sources = x.unsqueeze(0) if self.final_attention_residual is not None else None
+        all_hidden_states: tuple[torch.Tensor, ...] | None = () if output_hidden_states else None
+        all_attentions: tuple[torch.Tensor, ...] | None = () if output_attentions else None
+        for layer, key in zip(self.layers, self._rotary_keys):
+            if all_hidden_states is not None:
+                all_hidden_states += (x,)
+            mask, is_causal = masks[layer.cfg["window"]]
+            x, sources, weights = layer(
+                x,
+                sources,
+                rotations.get(key),
+                mask,
+                is_causal,
+                cache,
+                output_attentions,
+            )
+            if all_attentions is not None:
+                all_attentions += (weights,)
+        if sources is not None:
+            assert self.final_attention_residual is not None
+            x = self.final_attention_residual(sources)
+        x = self.norm(x)
+        if all_hidden_states is not None:
+            all_hidden_states += (x,)
+        result = BaseModelOutputWithPast(
+            last_hidden_state=x,
+            past_key_values=cache if use_cache else None,
+            hidden_states=all_hidden_states,
+            attentions=all_attentions,
+        )
+        return result if return_dict else result.to_tuple()
+
+
+class RambleyV2ForCausalLM(RambleyV2PreTrainedModel, GenerationMixin):
+    """Rambley v2 backbone with a causal LM head and optional auxiliary MTP blocks."""
+
+    _tied_weights_keys: ClassVar[dict[str, str]] = {"lm_head.weight": "model.embed_tokens.weight"}
+
+    def __init__(self, config):
+        super().__init__(config)
+        self.model = RambleyV2Model(config)
+        self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
+        self.mtp_modules = nn.ModuleDict(
+            {
+                str(i): RambleyV2MTPModule(config, cfg, config.num_hidden_layers + i)
+                for i, cfg in enumerate(config.mtp_configs)
+            }
+        )
+        self.post_init()
+
+    def get_input_embeddings(self):
+        """Return token embeddings for resizing and weight tying."""
+        return self.model.embed_tokens
+
+    def set_input_embeddings(self, value):
+        """Replace token embeddings."""
+        self.model.embed_tokens = value
+
+    def get_output_embeddings(self):
+        """Return the vocabulary projection."""
+        return self.lm_head
+
+    def set_output_embeddings(self, value):
+        """Replace the vocabulary projection."""
+        self.lm_head = value
+
+    def prepare_inputs_for_generation(self, input_ids, **kwargs):
+        """Let the backbone derive ordinary positions so generation reuses RoPE tables."""
+        explicit_positions = kwargs.get("position_ids") is not None
+        inputs = super().prepare_inputs_for_generation(input_ids, **kwargs)
+        if not explicit_positions:
+            inputs.pop("position_ids", None)
+        return inputs
+
+    def forward(
+        self,
+        input_ids=None,
+        attention_mask=None,
+        position_ids=None,
+        past_key_values=None,
+        inputs_embeds=None,
+        labels=None,
+        use_cache=None,
+        output_attentions=None,
+        output_hidden_states=None,
+        return_dict=None,
+        logits_to_keep=0,
+        **kwargs,
+    ):
+        """Return causal logits, shifted LM loss, optional states, and KV cache.
+
+        ``logits_to_keep`` selects returned positions and avoids projecting the
+        full sequence during generation. When labels are supplied the loss always
+        uses the complete sequence, independently of the returned logit selection.
+        MTP blocks are retained as parameters but are not invoked by this forward.
+        """
+        return_dict = self.config.return_dict if return_dict is None else return_dict
+        outputs = self.model(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            past_key_values=past_key_values,
+            inputs_embeds=inputs_embeds,
+            use_cache=use_cache,
+            output_attentions=output_attentions,
+            output_hidden_states=output_hidden_states,
+            return_dict=True,
+            **kwargs,
+        )
+        indices = (
+            slice(-logits_to_keep, None) if isinstance(logits_to_keep, int) else logits_to_keep
+        )
+        hidden_states = outputs.last_hidden_state
+        loss = None
+        if labels is not None:
+            full_logits = self.lm_head(hidden_states)
+            loss = self.loss_function(
+                full_logits, labels, vocab_size=self.config.vocab_size, **kwargs
+            )
+            logits = full_logits[:, indices, :]
+        else:
+            logits = self.lm_head(hidden_states[:, indices, :])
+        result = CausalLMOutputWithPast(
+            loss=loss,
+            logits=logits,
+            past_key_values=outputs.past_key_values,
+            hidden_states=outputs.hidden_states,
+            attentions=outputs.attentions,
+        )
+        return result if return_dict else result.to_tuple()
+
+
+AutoModel.register(RambleyV2Config, RambleyV2Model, exist_ok=True)
+AutoModelForCausalLM.register(RambleyV2Config, RambleyV2ForCausalLM, exist_ok=True)
+RambleyV2Model.register_for_auto_class("AutoModel")
+RambleyV2ForCausalLM.register_for_auto_class("AutoModelForCausalLM")

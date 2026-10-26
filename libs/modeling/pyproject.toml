@@ -1,0 +1,61 @@
+[project]
+name = "modeling"
+version = "0.1.0"
+description = "Modeling primitives for lobotomy: nn, distributed, generation, and shared infrastructure."
+authors = []
+dependencies = [
+    "torch>=2.6.0",
+    "numpy",
+    "cached-path>=1.7.2",
+    "dataclass-extensions>=0.3.0",
+    "filelock>=3.4,<4.0",
+    "rich",
+    "requests",
+    "packaging",
+    "pyyaml",
+    "bettermap",
+    "safetensors",
+    "huggingface_hub",
+    "tqdm",
+    "transformers>=5.4.0",
+]
+requires-python = ">=3.12"
+dynamic = ["una"]  # needed for hatch-una metadata hook to work
+
+[project.optional-dependencies]
+# ``lobotomy.modeling.testing`` ships in the wheel and imports pytest at module scope,
+# so the testing extra is required to import it. GPU kernels in ``lobotomy.modeling.kernels``
+# import triton/fla at module scope and need the fla extra.
+testing = ["pytest"]
+fa4 = ["flash-attn-4>=4.0.0b4 ; sys_platform == 'linux'"]
+# 0.5.2 is the latest PyPI release; pin newer AttnRes kernels and their internal API.
+fla = [
+    "triton",
+    "flash-linear-attention @ git+https://github.com/fla-org/flash-linear-attention.git@6c8909f99aa8251d2a567c813dde34961222a2da",
+]
+hf = ["huggingface_hub>=1.30.0", "datasets>=3.0", "tokenizers>=0.19"]
+torchao = ["torchao==0.15.0"]
+transformers = ["transformers>=5.4.0"]
+
+[build-system]
+requires = ["hatchling", "hatch-una"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+
+[tool.uv.sources]
+
+[tool.hatch.build.hooks.una-build]
+[tool.hatch.metadata.hooks.una-meta]
+
+[tool.hatch.build.targets.wheel]
+packages = ["lobotomy"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"lobotomy/modeling/nn/_csrc/share_storage.cpp" = "lobotomy/modeling/nn/_csrc/share_storage.cpp"
+"lobotomy/modeling/kernels/LICENSE.attention_residual" = "lobotomy/modeling/kernels/LICENSE.attention_residual"
+
+[tool.hatch.build.targets.sdist]
+exclude = ["lobotomy/**/pyproject.toml", "pyproject.toml", "tests", "tests/**"]

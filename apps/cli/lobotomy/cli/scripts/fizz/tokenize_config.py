@@ -1,0 +1,57 @@
+"""Typed configuration for the streaming tokenizer CLI."""
+
+from dataclasses import dataclass, field
+from typing import Literal
+
+from lobotomy.modeling.config import Config
+from lobotomy.cli.scripts.fizz.cli import CliArgs, assignments, merge
+
+
+@dataclass
+class TokenizeConfig(Config):
+    """Streaming, tokenization, shard publication, and resume settings."""
+
+    dataset: str = ""
+    dataset_config: str | None = None
+    split: str = "train"
+    text_fields: list[str] = field(default_factory=lambda: ["text"])
+    join_fields_with: str = "\n"
+    trust_remote_code: bool = False
+    tokenizer: str = "allenai/dolma2-tokenizer"
+    eos_token_id: int | None = None
+    pad_token_id: int | None = None
+    dtype: Literal["uint8", "uint16", "uint32", "uint64"] | None = None
+    dest: str = ""
+    label: str | None = None
+    version: str = "v0.1"
+    prefix: str | None = None
+    shard_tokens: int = 200_000_000
+    max_doc_tokens: int = 32_768
+    min_doc_tokens: int = 4
+    max_examples: int | None = None
+    encode_batch_size: int = 512
+    encode_batch_bytes: int = 4 * 1024 * 1024
+    parquet_batch_size: int = 256
+    shuffle_buffer: int = 10_000
+    seed: int = 34521
+    num_workers: int = 1
+    upload_batch_shards: int = 8
+    row_sharding: bool = False
+    store_sample: bool = True
+    manifest: str | None = None
+    # Resolved only during execution, never a user override.
+    shard_mode: str | None = field(default=None, init=False)
+
+
+def parse_config(args: CliArgs) -> TokenizeConfig:
+    """Decode tokenizer assignments without accessing datasets or destinations."""
+    values = assignments(args.overrides)
+    for key in values:
+        if not key.startswith("tokenize.") or key == "tokenize.shard_mode":
+            raise ValueError(f"Unknown configuration field: {key}")
+    config = merge(TokenizeConfig(), {k[9:]: v for k, v in values.items()})
+    if not config.dataset or not config.dest:
+        raise ValueError("Set --tokenize.dataset=NAME and --tokenize.dest=PATH")
+    if not config.text_fields or any(not name for name in config.text_fields):
+        raise ValueError("tokenize.text_fields must contain at least one field name")
+    return config

@@ -1,0 +1,44 @@
+[project]
+name = "lobotomy"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "una>=0.7.0",
+    "cli",
+    "data",
+    "modeling",
+    "train",
+    "pytest",
+    "pytest-xdist",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+cli = { workspace = true }
+data = { workspace = true }
+modeling = { workspace = true }
+train = { workspace = true }
+
+[tool.uv.workspace]
+members = ["apps/*", "libs/*"]
+
+[tool.una]
+namespace = "lobotomy"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["libs/modeling/tests", "libs/data/tests", "libs/train/tests", "apps/cli/tests"]
+python_classes = ["Test*", "*Test"]
+log_format = "%(asctime)s - %(levelname)s - %(name)s - %(message)s"
+log_level = "DEBUG"
+log_cli = false
+log_cli_level = "DEBUG"
+markers = ["gpu"]
+addopts = "-p no:cacheprovider"

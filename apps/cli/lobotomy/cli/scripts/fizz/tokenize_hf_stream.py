@@ -1,0 +1,1369 @@
+"""
+Stream a HuggingFace dataset, tokenize it, and write OLMo-core numpy shards to a destination root.
+
+The output format is the one described in ``docs/source/guides/data_loading.rst`` and consumed by
+:class:`lobotomy.data.numpy_dataset.NumpyFSLataset` and :mod:`lobotomy.data.composable`:
+
+- each shard is a 1D array of token IDs written **raw, with no ``.npy`` header**;
+- one EOS token is appended after every document, which is how document boundaries are encoded;
+- a sibling ``.csv.gz`` holds ``start,end`` token offsets for every document (required for
+  document-aware sources when the data lives on a remote filesystem);
+- a sibling ``.json`` marker (counts plus a run fingerprint) is uploaded last, so a shard never
+  appears complete before its token array and index are fully in place.
+
+Example usage::
+
+    export HF_TOKEN=hf_...   # needs write access to the destination bucket
+
+    uv run src/scripts/fizz/tokenize_hf_stream.py \\
+        --tokenize.dataset=mlfoundations/dclm-baseline-1.0-parquet --tokenize.split=train '--tokenize.text_fields=[text]' \\
+        --tokenize.tokenizer=allenai/dolma2-tokenizer \\
+        --tokenize.dest=hf://buckets/allura-forge/tokenized_pretraining_datasets/train \\
+        --tokenize.label=dclm-baseline-1.0 --tokenize.version=v0.3 \\
+        --tokenize.num_workers=24 --tokenize.min_doc_tokens=128 --tokenize.shard_tokens=50000000
+
+``--tokenize.dest`` may also be a local directory or any other scheme :mod:`lobotomy.modeling.io` supports. Shards
+are named ``part-<rank>-<index>.npy`` under ``preprocessed/<label>/<version>/<tokenizer-dir>/``,
+which is the layout the ``DataMix`` manifests use.
+
+Resuming: every marker records how many source rows its shard accounts for plus the run
+fingerprint, so a rerun of the same command checks the fingerprint still matches, skips the rows
+already consumed, and continues numbering shards where the last run stopped. This relies on the
+streamed order being reproducible, which is why ``--tokenize.seed`` and ``--tokenize.shuffle_buffer`` are part of
+the fingerprint. For HF buckets, workers stage shards locally and one parent uploader batches
+their files, retries rate limits with visible progress, and publishes each marker after its data.
+
+Requires the ``hf`` extra: ``pip install -e '.[hf]'``.
+"""
+
+from __future__ import annotations
+
+import concurrent.futures as cf
+import faulthandler
+import gzip
+import json
+import logging
+import multiprocessing as mp
+import os
+import queue
+import re
+import shutil
+import sys
+import tempfile
+import threading
+from array import array
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager, nullcontext
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from lobotomy.modeling import _hf_bucket
+from lobotomy.modeling.tokenizer import TokenizerConfig
+from lobotomy.modeling.io import is_url, join_path, upload
+from lobotomy.cli.scripts.fizz.cli import DottedParser, config_help
+from lobotomy.cli.scripts.fizz.tokenize_config import TokenizeConfig, parse_config
+
+log = logging.getLogger(__name__)
+
+
+MARKER_NAME_RE = re.compile(r"^part-(\d+)-(\d+)\.json$")
+PART_ANY_RE = re.compile(r"^part-(\d+)-(\d+)\.(?:npy|csv\.gz|json)$")
+
+
+###########################
+## tokenizer adaptation  ##
+###########################
+
+
+class TokenizerAdapter:
+    """
+    Wraps a ``tokenizers`` tokenizer with the pieces this script needs.
+
+    :param identifier: A HuggingFace tokenizer identifier, or a local directory containing a
+        ``tokenizer.json``.
+    """
+
+    def __init__(self, identifier: str):
+        from tokenizers import Tokenizer
+
+        try:
+            self._tok = Tokenizer.from_pretrained(identifier)
+        except Exception:
+            local_json = Path(identifier) / "tokenizer.json"
+            if not local_json.is_file():
+                raise
+            self._tok = Tokenizer.from_file(str(local_json))
+
+    @property
+    def vocab_size(self) -> int:
+        """The vocabulary size, including added special tokens."""
+        return int(self._tok.get_vocab_size())
+
+    def encode_batch(
+        self, texts: list[str], max_bytes: int = TokenizeConfig.encode_batch_bytes
+    ) -> Iterator[list[int]]:
+        """Yield token IDs in order using size-limited native tokenizer batches.
+
+        :param texts: Documents to encode without special tokens.
+        :param max_bytes: Maximum combined Python string storage per native call. A single
+            document exceeding this budget raises an error rather than silently dropping data.
+
+        :returns: One token ID list per document.
+        """
+        start = 0
+        while start < len(texts):
+            end, size = start, 0
+            while end < len(texts):
+                doc_size = sys.getsizeof(texts[end])
+                if doc_size > max_bytes:
+                    raise ValueError(
+                        f"document requires {doc_size:,} bytes of text storage, exceeding "
+                        f"--tokenize.encode_batch_bytes={max_bytes:,}; increase that limit deliberately "
+                        "to process this document (no document has been silently skipped)"
+                    )
+                if size + doc_size > max_bytes:
+                    break
+                size += doc_size
+                end += 1
+            encodings = self._tok.encode_batch(texts[start:end], add_special_tokens=False)
+            for encoding in encodings:
+                yield encoding.ids
+            del encoding, encodings
+            start = end
+
+    def decode(self, token_ids: Sequence[int]) -> str:
+        """Decode token IDs back to text, keeping special tokens."""
+        return self._tok.decode([int(t) for t in token_ids], skip_special_tokens=False)
+
+    def token_to_id(self, text: str) -> int | None:
+        """
+        Look up a single token by its exact string form, such as an added special token.
+
+        :param text: The token string to look up.
+
+        :returns: The token ID, or ``None`` if the tokenizer has no such token.
+        """
+        token_id = self._tok.token_to_id(text)
+        return None if token_id is None else int(token_id)
+
+    def guess_eos_token_id(self) -> int | None:
+        """
+        Pick the document-separator token ID from the tokenizer's special tokens.
+
+        :returns: The ID of the most EOS-like special token, or ``None`` if there are none.
+        """
+        candidates: list[tuple[int, int]] = []
+        for token_id, added in self._tok.get_added_tokens_decoder().items():
+            if not added.special:
+                continue
+            text = str(added.content).lower()
+            score = 0
+            for pattern, points in (("endoftext", 3), ("eos", 3), ("eot", 2), ("separator", 1)):
+                if pattern in text:
+                    score = max(score, points)
+            if score:
+                candidates.append((score, int(token_id)))
+        if not candidates:
+            return None
+        candidates.sort(key=lambda c: (-c[0], c[1]))
+        return candidates[0][1]
+
+
+def build_tokenizer_config(
+    adapter: TokenizerAdapter,
+    identifier: str,
+    *,
+    eos_token_id: int | None,
+    pad_token_id: int | None,
+) -> TokenizerConfig:
+    """
+    Resolve the :class:`~lobotomy.modeling.tokenizer.TokenizerConfig` used for the write and the read.
+
+    The EOS ID comes from, in order: an explicit ``--tokenize.eos_token_id``, the ``eos_token`` string or
+    ``eos_token_id`` in the tokenizer's ``tokenizer_config.json``/``config.json``, or a guess from
+    the tokenizer's own special tokens.
+
+    :param adapter: The loaded tokenizer.
+    :param identifier: The tokenizer identifier to record in the config.
+    :param eos_token_id: Explicit EOS ID from ``--tokenize.eos_token_id``, which wins.
+    :param pad_token_id: Explicit pad ID from ``--tokenize.pad_token_id``, which wins.
+
+    :returns: The tokenizer config.
+
+    :raises RuntimeError: If no EOS token ID can be determined.
+    """
+
+    def _read_hf_config() -> dict | None:
+        local_dir = Path(identifier)
+        for fname in ("tokenizer_config.json", "config.json"):
+            if local_dir.is_dir():
+                local_file = local_dir / fname
+                if local_file.is_file():
+                    try:
+                        data = json.loads(local_file.read_text())
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("could not read '%s' (%s)", local_file, e)
+                        continue
+                    if isinstance(data, dict):
+                        return data
+            else:
+                try:
+                    from cached_path import cached_path
+
+                    with cached_path(f"hf://{identifier}/{fname}").open() as f:
+                        data = json.load(f)
+                    if isinstance(data, dict):
+                        return data
+                except FileNotFoundError:
+                    continue
+                except Exception as e:  # noqa: BLE001
+                    log.warning(
+                        "could not fetch '%s' for tokenizer '%s' (%s)", fname, identifier, e
+                    )
+        return None
+
+    hf_config = _read_hf_config()
+
+    resolved_eos = eos_token_id
+    if resolved_eos is None and hf_config is not None:
+        eos_token = hf_config.get("eos_token")
+        if isinstance(eos_token, str) and eos_token:
+            resolved_eos = adapter.token_to_id(eos_token)
+    if resolved_eos is None and hf_config is not None:
+        candidate = hf_config.get("eos_token_id")
+        if isinstance(candidate, int):
+            resolved_eos = candidate
+    if resolved_eos is None:
+        resolved_eos = adapter.guess_eos_token_id()
+        if resolved_eos is not None:
+            log.warning(
+                "guessed EOS token ID %d for '%s' from its special tokens; pass --tokenize.eos_token_id if "
+                "that is not the document separator you want",
+                resolved_eos,
+                identifier,
+            )
+    if resolved_eos is None:
+        raise RuntimeError(
+            f"Could not determine the EOS token ID for '{identifier}'. "
+            "Pass it explicitly with --tokenize.eos_token_id."
+        )
+
+    resolved_pad = pad_token_id
+    if resolved_pad is None and hf_config is not None:
+        candidate = hf_config.get("pad_token_id")
+        if isinstance(candidate, int):
+            resolved_pad = candidate
+    if resolved_pad is None and hf_config is not None:
+        pad_token = hf_config.get("pad_token")
+        if isinstance(pad_token, str) and pad_token:
+            resolved_pad = adapter.token_to_id(pad_token)
+    if resolved_pad is None:
+        resolved_pad = int(resolved_eos)
+
+    bos_token_id = None
+    if hf_config is not None and isinstance(hf_config.get("bos_token_id"), int):
+        bos_token_id = int(hf_config["bos_token_id"])
+    if bos_token_id is None and hf_config is not None:
+        bos_token = hf_config.get("bos_token")
+        if isinstance(bos_token, str) and bos_token:
+            bos_token_id = adapter.token_to_id(bos_token)
+
+    return TokenizerConfig(
+        vocab_size=adapter.vocab_size,
+        eos_token_id=int(resolved_eos),
+        pad_token_id=int(resolved_pad),
+        bos_token_id=bos_token_id,
+        identifier=identifier,
+    )
+
+
+def resolve_dtype(tokenizer: TokenizerConfig, override: str | None) -> Any:
+    """
+    Pick the token array dtype: the narrowest unsigned int that holds the tokenizer's vocab.
+
+    :param tokenizer: The resolved tokenizer config.
+    :param override: An explicit dtype name from ``--tokenize.dtype``, which must be wide enough.
+
+    :returns: The numpy dtype to write with.
+
+    :raises RuntimeError: If the vocab does not fit the chosen dtype.
+    """
+    from lobotomy.data.types import NumpyDatasetDType
+
+    if override is not None:
+        dtype = NumpyDatasetDType(override).as_np_dtype()
+    else:
+        dtype = None
+        for candidate in (
+            NumpyDatasetDType.uint16,
+            NumpyDatasetDType.uint32,
+            NumpyDatasetDType.uint64,
+        ):
+            if (tokenizer.vocab_size - 1) <= np.iinfo(candidate.as_np_dtype()).max:
+                dtype = candidate.as_np_dtype()
+                break
+        if dtype is None:
+            raise RuntimeError(f"vocab size {tokenizer.vocab_size:,} is too big for any dtype")
+
+    max_id = int(np.iinfo(dtype).max)
+    if tokenizer.vocab_size - 1 > max_id:
+        raise RuntimeError(
+            f"dtype {np.dtype(dtype)} cannot hold vocab_size={tokenizer.vocab_size:,} "
+            f"(max ID {max_id:,}). Use a wider --tokenize.dtype."
+        )
+    if int(tokenizer.eos_token_id) > max_id:
+        raise RuntimeError(
+            f"EOS token ID {int(tokenizer.eos_token_id):,} does not fit dtype {np.dtype(dtype)} "
+            f"(max {max_id:,}). Pass a smaller --tokenize.eos_token_id or a wider --tokenize.dtype."
+        )
+    return dtype
+
+
+###########################
+## dataset streaming     ##
+###########################
+
+
+def load_streaming_dataset(opts: TokenizeConfig):
+    """
+    Load ``--tokenize.dataset`` as a streamed iterable dataset, without downloading it.
+
+    :param opts: Parsed command line options.
+
+    :returns: An ``IterableDataset`` ready to iterate.
+    """
+    from datasets import load_dataset_builder
+    from datasets.packaged_modules.parquet.parquet import ParquetConfig
+
+    kwargs: dict = {}
+    if opts.dataset_config is not None:
+        kwargs["name"] = opts.dataset_config
+    if opts.trust_remote_code:
+        kwargs["trust_remote_code"] = True
+    builder = load_dataset_builder(opts.dataset, **kwargs)
+    if isinstance(builder.config, ParquetConfig):
+        # select_columns() projects after reading; configure the reader itself so unrelated
+        # columns are never decoded. Avoid the default batch of an entire Parquet row group.
+        builder.config.columns = list(dict.fromkeys(opts.text_fields))
+        builder.config.batch_size = opts.parquet_batch_size
+        log.info(
+            "Parquet reader: columns=%s, batch_size=%d",
+            builder.config.columns,
+            builder.config.batch_size,
+        )
+    ds = builder.as_streaming_dataset(split=opts.split)
+    # Project before filtering, shuffling, or skipping: these operations can rebuild Arrow
+    # tables from Python rows, inferring signed int64 for unrelated uint64 metadata.
+    # Tokenization only needs text, so keep metadata out of those conversions entirely.
+    return ds.select_columns(list(dict.fromkeys(opts.text_fields))).with_format(None)
+
+
+def shard_dataset(ds, index: int, num_shards: int, mode: str):
+    """
+    Restrict a streamed dataset to the ``index``-th of ``num_shards`` disjoint slices.
+
+    ``file`` mode hands each worker a subset of the source files; ``row`` mode has every worker
+    read the whole stream and keep every Nth row. File mode is preferred (each row is read once);
+    row mode is the fallback when the source has fewer files than workers.
+
+    :param ds: The streamed ``IterableDataset``.
+    :param index: This worker's index.
+    :param num_shards: The total number of workers.
+    :param mode: ``"file"`` or ``"row"``.
+
+    :returns: The sharded dataset, or ``ds`` unchanged when ``num_shards`` is 1.
+    """
+    if num_shards <= 1:
+        return ds
+    if mode == "row":
+        return ds.filter(lambda example, idx: idx % num_shards == index, with_indices=True)
+    try:
+        return ds.shard(num_shards=num_shards, index=index)
+    except TypeError:
+        return ds.shard(idx=index, count=num_shards)  # older ``datasets`` argument names
+
+
+def choose_shard_mode(opts: TokenizeConfig, num_workers: int) -> str:
+    """
+    Decide once, for the whole run, how the stream gets split across workers.
+
+    ``datasets`` splits a streamed dataset by source file, which fails when there are fewer files
+    than workers, so the parent probes whether every rank can get a file slice and only then uses
+    file sharding.
+
+    :param opts: Parsed command line options.
+    :param num_workers: Number of worker processes.
+
+    :returns: ``"file"`` or ``"row"``.
+    """
+    if num_workers <= 1 or opts.row_sharding:
+        return "file" if num_workers <= 1 else "row"
+    probe = load_streaming_dataset(opts)
+    try:
+        for rank in range(num_workers):
+            shard_dataset(probe, rank, num_workers, "file")
+    except Exception as e:  # noqa: BLE001 - optional metadata/sharding probe; log and fall back
+        log.warning(
+            "this stream cannot be split into %d file slices (%s: %s), so every worker will read "
+            "the whole stream and keep every %dth row instead",
+            num_workers,
+            type(e).__name__,
+            e,
+            num_workers,
+        )
+        return "row"
+    return "file"
+
+
+def _row_text(row: dict, fields: Sequence[str], separator: str) -> str | None:
+    """
+    Pull the joined text out of one row.
+
+    :param row: The dataset row (streamed rows are dicts).
+    :param fields: Field names to read.
+    :param separator: Text placed between joined fields.
+
+    :returns: The stripped text, or ``None`` if no requested field held anything.
+    """
+    parts = [row[name] for name in fields if isinstance(row.get(name), str) and row[name].strip()]
+    if not parts:
+        return None
+    return separator.join(parts).strip()
+
+
+###########################
+## shard writing         ##
+###########################
+
+
+class ShardBuilder:
+    """
+    Accumulates documents (each already ending in its EOS token) until ``shard_tokens`` is reached.
+
+    :param shard_tokens: Flush threshold in tokens.
+    :param dtype: The numpy dtype of the token array.
+    """
+
+    def __init__(self, shard_tokens: int, dtype: Any):
+        self.shard_tokens = shard_tokens
+        self.dtype = np.dtype(dtype)
+        self.chunks: list[np.ndarray] = []
+        self.offsets = array("q")
+        self._chunk_size = min(shard_tokens, 1_048_576)
+        self._used = 0
+        self.num_tokens = 0
+
+    @property
+    def num_docs(self) -> int:
+        """Number of documents currently buffered."""
+        return len(self.offsets) // 2
+
+    def add(self, ids: Sequence[int]) -> None:
+        """Append one document (already including its trailing EOS) and record its range."""
+        self.offsets.extend((self.num_tokens, self.num_tokens + len(ids)))
+        position = 0
+        while position < len(ids):
+            if not self.chunks or self._used == self._chunk_size:
+                self.chunks.append(np.empty(self._chunk_size, dtype=self.dtype))
+                self._used = 0
+            count = min(len(ids) - position, self._chunk_size - self._used)
+            self.chunks[-1][self._used : self._used + count] = ids[position : position + count]
+            self._used += count
+            position += count
+        self.num_tokens += len(ids)
+
+    def full(self) -> bool:
+        """Whether the flush threshold has been reached."""
+        return self.num_tokens >= self.shard_tokens
+
+    def take(self) -> tuple[list[np.ndarray], np.ndarray]:
+        """
+        Return the buffered chunks and offsets, and reset the builder.
+
+        :returns: A ``(chunks, offsets)`` pair: contiguous token blocks (in order, together
+            forming the shard) and an ``(num_docs, 2)`` int64 array of start and exclusive-end
+            positions.
+        """
+        chunks, self.chunks = self.chunks, []
+        if chunks:
+            chunks[-1] = chunks[-1][: self._used]
+        offsets = np.frombuffer(self.offsets, dtype=np.int64).reshape(-1, 2)
+        self.offsets = array("q")
+        self._used = 0
+        self.num_tokens = 0
+        return chunks, offsets
+
+
+def _publish(local: Path, dest: str) -> None:
+    """Write one staged file to ``dest``, a local path or remote URL."""
+    if is_url(dest):
+        upload(local, dest, save_overwrite=True, quiet=True)
+        return
+    dest_path = Path(dest)
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    # Stream large shards to disk and expose the destination only after the copy completes.
+    fd, tmp = tempfile.mkstemp(dir=dest_path.parent, prefix=f".{dest_path.name}.", suffix=".part")
+    os.close(fd)
+    try:
+        shutil.copyfile(local, tmp)
+        os.replace(tmp, dest_path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def _read_json(path_or_url: str) -> dict:
+    """Read a small JSON file from a local path or a remote URL."""
+    if is_url(path_or_url):
+        from lobotomy.modeling.io import download
+
+        return json.loads(download(path_or_url).read_text())
+    return json.loads(Path(path_or_url).read_text())
+
+
+def flush_shard(
+    chunks: list[np.ndarray],
+    offsets: np.ndarray,
+    *,
+    dest: str,
+    prefix: str,
+    rank: int,
+    part_index: int,
+    rows_consumed: int,
+    run_identity: dict,
+    sample: tuple[list[int], str] | None = None,
+    staging_dir: str | None = None,
+) -> dict[str, Any]:
+    """
+    Write and publish one shard: raw token array, document index, then the completion marker.
+
+    The marker is what makes a shard count as complete for a later run, so it goes up last.
+
+    The tokens are written chunk by chunk (bounded-size token blocks), so a flush never holds a
+    second copy of the whole shard in memory.
+
+    :param chunks: Contiguous token blocks, with EOS already included between documents.
+    :param offsets: An ``(num_docs, 2)`` int64 array of start and exclusive-end positions.
+    :param dest: Destination root, a local directory or remote URL.
+    :param prefix: Shard directory, relative to ``dest``.
+    :param rank: Worker index, which names this worker's shards.
+    :param part_index: This worker's shard number.
+    :param rows_consumed: How many source rows this shard accounts for, which is where a resumed
+        run should skip to.
+    :param run_identity: The run fingerprint to record in the marker.
+    :param sample: Optional ``(ids, text)`` of the first document, recorded in the marker.
+    :param staging_dir: Shared staging root for deferred HF bucket uploads. When omitted, files
+        are published directly and the temporary files are removed on return.
+
+    :returns: The marker payload as a dict.
+    """
+    if offsets.shape[0] == 0:
+        raise RuntimeError("refusing to write an empty shard")
+    num_tokens = int(sum(chunk.size for chunk in chunks))
+
+    stem = f"part-{rank:02d}-{part_index:05d}"
+    temp_context: Any
+    if staging_dir is None:
+        temp_context = tempfile.TemporaryDirectory(prefix=f"tokenize-hf-{rank}-")
+    else:
+        temp_context = nullcontext(Path(staging_dir) / f"rank-{rank:02d}")
+
+    with temp_context as td:
+        td_path = Path(td)
+        td_path.mkdir(parents=True, exist_ok=True)
+
+        npy_tmp = td_path / f"{stem}.npy"
+        with open(npy_tmp, "wb") as f:
+            f.writelines(chunk.tobytes() for chunk in chunks)
+
+        meta_tmp = td_path / f"{stem}.csv.gz"
+        with gzip.open(meta_tmp, "wt", compresslevel=1) as f:
+            for start, end in offsets:
+                f.write(f"{start},{end}\n")
+
+        payload = dict(run_identity)
+        payload.update(
+            {
+                "rank": rank,
+                "part_index": part_index,
+                "num_tokens": num_tokens,
+                "num_docs": int(offsets.shape[0]),
+                "rows_consumed": rows_consumed,
+            }
+        )
+        if sample is not None:
+            sample_ids, sample_text = sample
+            payload["sample_ids"] = sample_ids
+            payload["sample_text"] = sample_text
+        marker_tmp = td_path / f"{stem}.json"
+        marker_tmp.write_text(json.dumps(payload, indent=2) + "\n")
+
+        if staging_dir is None:
+            _publish(npy_tmp, str(join_path(dest, f"{prefix}/{stem}.npy")))
+            _publish(meta_tmp, str(join_path(dest, f"{prefix}/{stem}.csv.gz")))
+            _publish(marker_tmp, str(join_path(dest, f"{prefix}/{stem}.json")))
+        else:
+            # Keep this private field out of the marker JSON. The parent uploader removes the
+            # local files only after both the data and the completion marker are remote.
+            payload["_staged_files"] = [
+                (str(npy_tmp), f"{prefix}/{stem}.npy", False),
+                (str(meta_tmp), f"{prefix}/{stem}.csv.gz", False),
+                (str(marker_tmp), f"{prefix}/{stem}.json", True),
+            ]
+
+    return payload
+
+
+def _is_hf_bucket(dest: str) -> bool:
+    """Return whether ``dest`` points into a Hugging Face bucket."""
+    return dest.startswith("hf://buckets/")
+
+
+def _put_upload_message(upload_queue: Any, upload_failed: Any, message: dict) -> bool:
+    """Put a worker message into the bounded uploader queue unless it has failed."""
+    while True:
+        if upload_failed is not None and upload_failed.is_set():
+            return False
+        try:
+            upload_queue.put(message, timeout=1)
+            return True
+        except queue.Full:
+            continue
+
+
+class HfBucketBatchUploader:
+    """
+    Upload staged HF bucket shards from one parent thread.
+
+    Workers only write local files and enqueue them. Data files and completion markers are sent in
+    separate batches so a marker cannot make a partially uploaded shard look complete.
+
+    :param upload_queue: A multiprocessing manager queue containing staged shard messages.
+    :param upload_failed: A multiprocessing manager event shared with the workers.
+    :param dest: The HF bucket destination root.
+    :param num_workers: Number of workers that will send completion messages.
+    :param batch_shards: Number of shards to include in one upload batch.
+    """
+
+    def __init__(
+        self,
+        upload_queue: Any,
+        upload_failed: Any,
+        dest: str,
+        num_workers: int,
+        batch_shards: int,
+    ):
+        self.upload_queue = upload_queue
+        self.upload_failed = upload_failed
+        _hf_bucket.parse_bucket_url(dest)
+        self.dest = dest
+        self.num_workers = num_workers
+        self.batch_shards = batch_shards
+        self._error: BaseException | None = None
+        self._thread = threading.Thread(
+            target=self._run,
+            name="hf-bucket-uploader",
+            daemon=True,
+        )
+
+    def start(self) -> None:
+        """Start consuming staged shards."""
+        self._thread.start()
+
+    def join(self) -> None:
+        """Wait for all queued shards to upload and raise an uploader failure."""
+        self._thread.join()
+        if self._error is not None:
+            raise RuntimeError("HF bucket uploader failed") from self._error
+
+    def _run(self) -> None:
+        pending: list[dict] = []
+        finished_workers = 0
+        try:
+            while finished_workers < self.num_workers:
+                if self.upload_failed.is_set():
+                    return
+                try:
+                    message = self.upload_queue.get(timeout=1)
+                except queue.Empty:
+                    continue
+                if message["kind"] == "done":
+                    finished_workers += 1
+                    continue
+                if message["kind"] != "shard":
+                    raise RuntimeError(f"unknown uploader message: {message['kind']!r}")
+                pending.append(message)
+                if len(pending) >= self.batch_shards:
+                    self._upload_batch(pending)
+                    pending.clear()
+            if pending:
+                self._upload_batch(pending)
+        except BaseException as e:
+            self._error = e
+            self.upload_failed.set()
+            log.exception("HF bucket uploader stopped")
+
+    def _upload_batch(self, messages: list[dict]) -> None:
+        data_files: list[tuple[Path, str]] = []
+        marker_files: list[tuple[Path, str]] = []
+        for message in messages:
+            for local_path, relative_path, is_marker in message["files"]:
+                (marker_files if is_marker else data_files).append(
+                    (Path(local_path), relative_path)
+                )
+
+        log.info(
+            "uploading batch of %d shard(s): %d data file(s)",
+            len(messages),
+            len(data_files),
+        )
+        _hf_bucket.upload_files(self.dest, data_files)
+        log.info("uploading completion markers for %d shard(s)", len(messages))
+        _hf_bucket.upload_files(self.dest, marker_files)
+
+        for message in messages:
+            for local_path, _, _ in message["files"]:
+                try:
+                    Path(local_path).unlink(missing_ok=True)
+                except OSError as e:
+                    log.warning("could not remove staged file '%s': %s", local_path, e)
+        log.info("uploaded batch of %d shard(s)", len(messages))
+
+
+def _list_shard_dir(dest: str, prefix: str) -> list[str]:
+    """List every file in ``dest/prefix``, tolerating a directory that does not exist yet."""
+    base = str(join_path(dest, prefix))
+    try:
+        if is_url(base):
+            from lobotomy.modeling.io import list_directory
+
+            return [os.path.basename(str(entry)) for entry in list_directory(base, recurse=False)]
+        root = Path(base)
+        return [path.name for path in root.iterdir() if path.is_file()] if root.is_dir() else []
+    except FileNotFoundError:
+        return []
+
+
+def build_run_identity(
+    opts: TokenizeConfig, tokenizer: TokenizerConfig, dtype: Any, num_workers: int
+) -> dict:
+    """
+    Build the fingerprint stored in every shard marker for this run.
+
+    Only the settings that would make already-written shards incompatible are included, so
+    cosmetic changes (like the manifest path) do not look like a mismatch.
+
+    :param opts: Parsed command line options.
+    :param tokenizer: The resolved tokenizer config.
+    :param dtype: The dtype tokens are written with.
+    :param num_workers: Number of worker processes.
+
+    :returns: A JSON-serializable dict.
+    """
+    return {
+        "dataset": opts.dataset,
+        "dataset_config": opts.dataset_config,
+        "split": opts.split,
+        "text_fields": list(opts.text_fields),
+        "join_fields_with": opts.join_fields_with,
+        "tokenizer": opts.tokenizer,
+        "vocab_size": tokenizer.vocab_size,
+        "eos_token_id": tokenizer.eos_token_id,
+        "dtype": np.dtype(dtype).name,
+        "shard_tokens": opts.shard_tokens,
+        "min_doc_tokens": opts.min_doc_tokens,
+        "max_doc_tokens": opts.max_doc_tokens,
+        "seed": opts.seed,
+        "shuffle_buffer": opts.shuffle_buffer,
+        "num_workers": num_workers,
+        "shard_mode": opts.shard_mode,
+    }
+
+
+def load_resume_state(
+    dest: str,
+    prefix: str,
+    rank: int,
+    run_identity: dict,
+    shard_names: Sequence[str] | None = None,
+) -> tuple[int, int]:
+    """
+    Recover where worker ``rank`` stopped, so a rerun continues instead of duplicating.
+
+    Reads this rank's highest-numbered marker, checks its fingerprint matches this run, and skips
+    ahead to the row count that shard recorded. The stream order is reproducible because the
+    shuffle buffer is seeded, so skipping lands on the same row.
+
+    :param dest: Destination root.
+    :param prefix: Shard directory relative to ``dest``.
+    :param rank: This worker's index.
+    :param run_identity: This run's fingerprint, checked against the stored one.
+    :param shard_names: A listing collected by the parent, avoiding one remote listing per worker.
+
+    :returns: A tuple of the next shard index and the number of source rows to skip.
+
+    :raises RuntimeError: If the existing shards were written with incompatible settings.
+    """
+    highest_index, highest_marker = -1, None
+    names = shard_names if shard_names is not None else _list_shard_dir(dest, prefix)
+    for name in names:
+        match = MARKER_NAME_RE.match(name)
+        if match and int(match.group(1)) == rank and int(match.group(2)) > highest_index:
+            highest_index = int(match.group(2))
+            highest_marker = str(join_path(join_path(dest, prefix), name))
+    if highest_marker is None:
+        return 0, 0
+
+    marker = _read_json(highest_marker)
+    # Every key must appear and agree; an older marker missing a key is not a match.
+    differences = {
+        key: (marker.get(key, "<absent>"), value)
+        for key, value in run_identity.items()
+        if marker.get(key, "<absent>") != value
+    }
+    if differences:
+        detail = ", ".join(
+            f"{key}: existing {old!r} vs this run {new!r}"
+            for key, (old, new) in sorted(differences.items())
+        )
+        raise RuntimeError(
+            f"'{highest_marker}' was written with different settings, so continuing would mix "
+            f"incompatible data ({detail}). Write to a different --tokenize.version=or --tokenize.prefix."
+        )
+    rows_consumed = int(marker.get("rows_consumed", 0))
+    log.info(
+        "[rank %d] resuming after part %d at %s source rows",
+        rank,
+        highest_index,
+        f"{rows_consumed:,}",
+    )
+    return highest_index + 1, rows_consumed
+
+
+###########################
+## worker                ##
+###########################
+
+
+def configure_logging() -> None:
+    """Set up log output. Called in the parent and again in every (spawned) worker process."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(name)s [%(levelname)s]: %(message)s",
+        force=True,
+    )
+    for noisy in ("httpx", "httpcore", "huggingface_hub", "filelock", "urllib3", "datasets"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def run_worker(
+    rank: int,
+    num_workers: int,
+    opts: TokenizeConfig,
+    upload_queue: Any = None,
+    upload_failed: Any = None,
+    staging_dir: str | None = None,
+    shard_names: Sequence[str] | None = None,
+) -> tuple[dict[str, int], list[dict[str, Any]]]:
+    """
+    Consume one slice of the stream and write its shards. Intended to run in a worker process.
+
+    :param rank: This worker's index, which selects its stream slice and names its shards.
+    :param num_workers: Total number of workers.
+    :param opts: Parsed command line options.
+    :param upload_queue: Optional queue for deferred HF bucket uploads.
+    :param upload_failed: Optional event set when the parent uploader fails.
+    :param staging_dir: Optional shared directory for deferred shard files.
+    :param shard_names: Existing shard names collected once by the parent.
+
+    :returns: The worker's counters and the marker payload of each shard it wrote.
+    """
+    faulthandler.enable()  # Print Python stacks for native crashes such as SIGSEGV/SIGBUS.
+    configure_logging()  # spawned workers do not inherit the parent's logging config
+    # Keep default fatal-signal handlers: exceptions raised by a signal handler can be
+    # swallowed during generator cleanup, leaving a supposedly terminated worker alive.
+    log.info("[rank %d] worker up (pid %d)", rank, os.getpid())
+    adapter = TokenizerAdapter(opts.tokenizer)
+    tokenizer = build_tokenizer_config(
+        adapter, opts.tokenizer, eos_token_id=opts.eos_token_id, pad_token_id=opts.pad_token_id
+    )
+    dtype = resolve_dtype(tokenizer, opts.dtype)
+    eos_id = int(tokenizer.eos_token_id)
+    run_identity = build_run_identity(opts, tokenizer, dtype, num_workers)
+
+    counters = {
+        "docs_written": 0,
+        "tokens_written": 0,
+        "shards_written": 0,
+        "skipped_short": 0,
+        "skipped_long": 0,
+        "skipped_empty": 0,
+        "rows_seen": 0,
+    }
+    stats: list[dict[str, Any]] = []
+
+    part_index, rows_to_skip = load_resume_state(
+        opts.dest, opts.prefix, rank, run_identity, shard_names=shard_names
+    )
+    log.info(
+        "[rank %d] starting at part %d, vocab_size=%d, eos=%d, dtype=%s",
+        rank,
+        part_index,
+        tokenizer.vocab_size,
+        eos_id,
+        np.dtype(dtype).name,
+    )
+
+    log.info("[rank %d] loading the dataset", rank)
+    ds = shard_dataset(load_streaming_dataset(opts), rank, num_workers, opts.shard_mode)
+    if opts.shuffle_buffer > 0:
+        # Seeded, so a rerun produces the same order and skipping lands where the last run stopped.
+        ds = ds.shuffle(buffer_size=opts.shuffle_buffer, seed=opts.seed + rank)
+    if rows_to_skip > 0:
+        ds = ds.skip(rows_to_skip)
+    log.info("[rank %d] dataset ready, streaming rows", rank)
+
+    builder = ShardBuilder(opts.shard_tokens, dtype)
+    pending: list[str] = []
+    rows_consumed = rows_to_skip
+    log.info(
+        "[rank %d] starting iteration (shuffle_buffer=%d, encode_batch_size=%d, "
+        "shard_tokens=%d, min_doc=%d, max_doc=%d)",
+        rank,
+        opts.shuffle_buffer,
+        opts.encode_batch_size,
+        opts.shard_tokens,
+        opts.min_doc_tokens,
+        opts.max_doc_tokens,
+    )
+
+    def check_uploader() -> None:
+        """Stop tokenization promptly if the parent uploader has failed."""
+        if upload_failed is not None and upload_failed.is_set():
+            raise RuntimeError("parent HF bucket uploader stopped")
+
+    def flush() -> None:
+        nonlocal part_index
+        check_uploader()
+        if builder.num_docs == 0:
+            return
+        chunks, offsets = builder.take()
+        sample = None
+        if opts.store_sample:
+            remaining = int(offsets[0, 1])
+            sample_ids = []
+            for chunk in chunks:
+                count = min(remaining, chunk.size)
+                sample_ids.extend(chunk[:count].tolist())
+                remaining -= count
+                if remaining == 0:
+                    break
+            sample = (sample_ids, adapter.decode(sample_ids)[:400])
+        payload = flush_shard(
+            chunks,
+            offsets,
+            dest=str(opts.dest),
+            prefix=opts.prefix,
+            rank=rank,
+            part_index=part_index,
+            rows_consumed=rows_consumed,
+            run_identity=run_identity,
+            sample=sample,
+            staging_dir=staging_dir,
+        )
+        staged_files = payload.pop("_staged_files", None)
+        if staged_files is not None:
+            if upload_queue is None or upload_failed is None:
+                raise RuntimeError("staged shard has no parent uploader")
+            if not _put_upload_message(
+                upload_queue,
+                upload_failed,
+                {
+                    "kind": "shard",
+                    "rank": rank,
+                    "part_index": part_index,
+                    "files": staged_files,
+                },
+            ):
+                raise RuntimeError("parent HF bucket uploader stopped")
+        stats.append(payload)
+        counters["shards_written"] += 1
+        num_tokens = int(payload["num_tokens"])
+        counters["tokens_written"] += num_tokens
+        log.info(
+            "[rank %d] %s part %d: %s tokens, %s documents",
+            rank,
+            "staged" if staged_files is not None else "wrote",
+            part_index,
+            f"{num_tokens:,}",
+            f"{offsets.shape[0]:,}",
+        )
+        part_index += 1
+
+    def encode_pending() -> None:
+        """Encode the buffered rows, stopping as soon as ``--tokenize.max_examples`` is reached."""
+        nonlocal pending
+        for ids in adapter.encode_batch(pending, opts.encode_batch_bytes):
+            if len(ids) < opts.min_doc_tokens:
+                counters["skipped_short"] += 1
+            elif len(ids) > opts.max_doc_tokens:
+                counters["skipped_long"] += 1
+            else:
+                builder.add([*ids, eos_id])
+                counters["docs_written"] += 1
+                if builder.full():
+                    flush()
+                if done():
+                    pending.clear()
+                    return
+        pending.clear()
+
+    def done() -> bool:
+        return opts.max_examples is not None and counters["docs_written"] >= opts.max_examples
+
+    first_row = True
+    for row in ds:
+        if upload_failed is not None and counters["rows_seen"] % 1000 == 0:
+            check_uploader()
+        if first_row:
+            log.info("[rank %d] first row received, entering main loop", rank)
+            first_row = False
+        counters["rows_seen"] += 1
+        rows_consumed += 1
+        text = _row_text(row, opts.text_fields, opts.join_fields_with)
+        if text is None:
+            counters["skipped_empty"] += 1
+            continue
+        pending.append(text)
+        if len(pending) >= opts.encode_batch_size:
+            encode_pending()
+            if done():
+                break
+        if counters["rows_seen"] % 5000 == 0:
+            log.info(
+                "[rank %d] progress: %d rows, %d docs written, %d shards",
+                rank,
+                counters["rows_seen"],
+                counters["docs_written"],
+                counters["shards_written"],
+            )
+    if pending and not done():
+        encode_pending()
+
+    # End of the slice: whatever is left is the final shard, covering every row read.
+    flush()
+    if (
+        upload_queue is not None
+        and upload_failed is not None
+        and not _put_upload_message(
+            upload_queue,
+            upload_failed,
+            {"kind": "done", "rank": rank},
+        )
+    ):
+        raise RuntimeError("parent HF bucket uploader stopped")
+    return counters, stats
+
+
+###########################
+## cli                   ##
+###########################
+
+
+def get_parser() -> DottedParser:
+    """Describe the tokenizer's dotted configuration fields."""
+    parser = DottedParser(
+        __doc__ or "Tokenize a streaming dataset", epilog=config_help(TokenizeConfig(), "tokenize")
+    )
+    return parser
+
+
+def finalize_opts(opts: TokenizeConfig) -> TokenizeConfig:
+    """
+    Fill in derived options and validate the ones the user gave.
+
+    :param opts: The typed configuration, modified in place.
+
+    :returns: ``opts``.
+    """
+    if opts.label is None:
+        opts.label = (
+            re.sub(r"[^A-Za-z0-9._-]+", "-", os.path.basename(opts.dataset.rstrip("/"))).strip("-")
+            or "dataset"
+        )
+
+    if opts.prefix is None:
+        tokenizer_dir = opts.tokenizer.rstrip("/").rsplit("/", 1)[-1]
+        opts.prefix = f"preprocessed/{opts.label}/{opts.version}/{tokenizer_dir}"
+    opts.prefix = opts.prefix.strip("/")
+    if opts.prefix.count("/") < 1:
+        raise SystemExit("--tokenize.prefix should be at least two path segments deep, for safety")
+
+    if opts.num_workers < 1:
+        raise SystemExit("--tokenize.num_workers=must be at least 1")
+    if opts.upload_batch_shards < 1:
+        raise SystemExit("--tokenize.upload_batch_shards must be at least 1")
+    if opts.shard_tokens < 1000:
+        raise SystemExit("--tokenize.shard_tokens=is implausibly small")
+    if opts.max_doc_tokens >= opts.shard_tokens:
+        raise SystemExit("--tokenize.max_doc_tokens must be smaller than --tokenize.shard_tokens")
+    if opts.min_doc_tokens < 1:
+        raise SystemExit("--tokenize.min_doc_tokens=must be at least 1")
+    if opts.parquet_batch_size < 1:
+        raise SystemExit("--tokenize.parquet_batch_size must be at least 1")
+    if opts.encode_batch_bytes < 1:
+        raise SystemExit("--tokenize.encode_batch_bytes must be at least 1")
+    if opts.encode_batch_size < 1:
+        raise SystemExit("--tokenize.encode_batch_size must be at least 1")
+    if opts.max_examples is not None and opts.max_examples < 1:
+        raise SystemExit("--tokenize.max_examples must be at least 1")
+
+    opts.dest = str(opts.dest).rstrip("/")
+    if opts.manifest is None:
+        opts.manifest = f"{opts.label}-mix-manifest.txt"
+    return opts
+
+
+def complete_shards(dest: str, prefix: str) -> list[tuple[int, int]]:
+    """
+    Enumerate the shards at ``dest/prefix`` that are backed by a completion marker.
+
+    :param dest: Destination root.
+    :param prefix: Shard directory relative to ``dest``.
+
+    :returns: Sorted ``(rank, part_index)`` pairs for shards whose marker and token array are both
+        present.
+    """
+    names = set(_list_shard_dir(dest, prefix))
+    marked = set()
+    for name in names:
+        match = MARKER_NAME_RE.match(name)
+        if match:
+            marked.add((int(match.group(1)), int(match.group(2))))
+    return sorted(pair for pair in marked if f"part-{pair[0]:02d}-{pair[1]:05d}.npy" in names)
+
+
+def _container_diagnostics(root: Path = Path("/sys/fs/cgroup")) -> dict[str, str]:
+    """Read best-effort container resource counters without requiring host privileges."""
+    result = {}
+    # Standard namespaced cgroup mounts, including the older v1 controller layout.
+    for name in (
+        "memory.current",
+        "memory.max",
+        "memory.peak",
+        "memory.events",
+        "pids.current",
+        "pids.max",
+        "pids.events",
+        "memory/memory.usage_in_bytes",
+        "memory/memory.limit_in_bytes",
+        "memory/memory.max_usage_in_bytes",
+        "memory/memory.failcnt",
+        "memory/memory.oom_control",
+        "pids/pids.current",
+        "pids/pids.max",
+    ):
+        try:
+            result[name] = (root / name).read_text().strip().replace("\n", "; ")
+        except OSError:
+            continue
+    try:
+        usage = shutil.disk_usage("/dev/shm")
+        result["/dev/shm bytes"] = f"total={usage.total} used={usage.used} free={usage.free}"
+    except OSError:
+        pass
+    return result
+
+
+def _worker_failure_message(error: BaseException, before: dict[str, str]) -> str:
+    """Report accessible resource evidence, preserving the pre-run counter baseline."""
+    after = _container_diagnostics()
+    lines = [
+        f"a worker process died without reporting an error ({error}).",
+        "",
+        "Container diagnostics (memory values are bytes):",
+    ]
+    for name in sorted(before.keys() | after.keys()):
+        lines.append(
+            f"  {name}: before={before.get(name, 'unavailable')} | "
+            f"after={after.get(name, 'unavailable')}"
+        )
+    if not before and not after:
+        lines.append("  Resource counters are unavailable in this container.")
+    lines.extend(
+        [
+            "",
+            "An increase in memory.events oom_kill records an OOM kill in the visible cgroup;",
+            "it does not identify the killed process. An unchanged counter does not rule out",
+            "other causes or OOM events outside the visible cgroup. Look above for native crash stacks.",
+            "SIGTERM may also be pool cleanup after another worker died, not the original failure.",
+            "",
+            "To isolate resource pressure, try --tokenize.num_workers=1 --tokenize.shuffle_buffer 0 with a NEW",
+            "--tokenize.prefix. Worker count and shuffle settings are part of the resume identity;",
+            "do not change them when resuming existing shards. Rerun unchanged options to resume.",
+        ]
+    )
+    return "\n".join(lines)
+
+
+@contextmanager
+def _worker_pool(num_workers: int) -> Iterator[cf.ProcessPoolExecutor]:
+    """Stop remaining workers on failure instead of waiting for their streams to finish."""
+    pool = cf.ProcessPoolExecutor(max_workers=num_workers, mp_context=mp.get_context("spawn"))
+    try:
+        yield pool
+    except BaseException:
+        # Python 3.14 exposes kill_workers(); older versions require access to the processes.
+        # Kill before shutdown: cancelling futures alone cannot stop running stream readers.
+        if hasattr(pool, "kill_workers"):
+            pool.kill_workers()
+        else:
+            processes = list((pool._processes or {}).values())
+            for process in processes:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass  # The executor may already have reaped a failed worker.
+            pool.shutdown(wait=True, cancel_futures=True)
+        raise
+    else:
+        pool.shutdown(wait=True)
+
+
+def run_workers(
+    opts: TokenizeConfig,
+    *,
+    shard_names: Sequence[str],
+    upload_queue: Any = None,
+    upload_failed: Any = None,
+    staging_dir: str | None = None,
+) -> tuple[dict[str, int], list[dict[str, Any]]]:
+    """Run all tokenizer workers and aggregate their counters."""
+    resources_before = _container_diagnostics()
+    log.info("container resources before workers: %s", resources_before)
+    with _worker_pool(opts.num_workers) as pool:
+        futures = [
+            pool.submit(
+                run_worker,
+                rank,
+                opts.num_workers,
+                opts,
+                upload_queue,
+                upload_failed,
+                staging_dir,
+                shard_names,
+            )
+            for rank in range(opts.num_workers)
+        ]
+        totals: dict[str, int] = {}
+        all_stats: list[dict[str, Any]] = []
+        for future in cf.as_completed(futures):
+            try:
+                counters, stats = future.result()
+            except cf.process.BrokenProcessPool as e:
+                if upload_failed is not None:
+                    upload_failed.set()
+                raise SystemExit(_worker_failure_message(e, resources_before)) from e
+            except BaseException:
+                if upload_failed is not None:
+                    upload_failed.set()
+                raise
+            all_stats.extend(stats)
+            for name, value in counters.items():
+                totals[name] = totals.get(name, 0) + value
+    return totals, all_stats
+
+
+def main() -> None:
+    """Tokenize a streamed HF dataset into OLMo-core shards at ``--tokenize.dest``."""
+    args = get_parser().parse_args()
+    opts = finalize_opts(parse_config(args))
+    if args.dry_run:
+        import rich
+
+        rich.print(opts)
+        return
+    configure_logging()
+
+    # The tokenizer is loaded only inside the workers: the parent must not hold a Rust ``tokenizers``
+    # object while the pool forks its children (see below).
+    opts.shard_mode = choose_shard_mode(opts, opts.num_workers)
+    log.info(
+        "tokenizer=%s -> %s/%s: %d worker(s) (%s sharding), %d tokens per shard",
+        opts.tokenizer,
+        opts.dest,
+        opts.prefix,
+        opts.num_workers,
+        opts.shard_mode,
+        opts.shard_tokens,
+    )
+
+    # One listing is enough for all workers' resume checks. It also prevents a large worker pool
+    # from issuing the same HF metadata request concurrently before tokenization even starts.
+    shard_names = _list_shard_dir(str(opts.dest), opts.prefix)
+
+    # Spawn (not the fork default): the workers load the tokenizer and stream data themselves, and
+    # forking a parent that has already touched ``datasets``/HF hub state risks hung or dying
+    # children. A worker that dies without reporting leaves every future broken at once.
+    if _is_hf_bucket(str(opts.dest)):
+        with (
+            tempfile.TemporaryDirectory(prefix="tokenize-hf-stage-") as staging_dir,
+            mp.Manager() as manager,
+        ):
+            upload_queue = manager.Queue(maxsize=max(1, opts.upload_batch_shards * 2))
+            upload_failed = manager.Event()
+            uploader = HfBucketBatchUploader(
+                upload_queue,
+                upload_failed,
+                str(opts.dest),
+                opts.num_workers,
+                opts.upload_batch_shards,
+            )
+            uploader.start()
+            try:
+                totals, all_stats = run_workers(
+                    opts,
+                    shard_names=shard_names,
+                    upload_queue=upload_queue,
+                    upload_failed=upload_failed,
+                    staging_dir=staging_dir,
+                )
+                uploader.join()
+            except BaseException as worker_error:
+                upload_failed.set()
+                try:
+                    uploader.join()
+                except BaseException as uploader_error:
+                    raise uploader_error from worker_error
+                raise
+    else:
+        totals, all_stats = run_workers(opts, shard_names=shard_names)
+
+    # The manifest is built from the destination rather than from this run's writes, so a resumed
+    # run still describes every shard in the prefix instead of only its own additions.
+    manifest_path = Path(opts.manifest)
+    shards = complete_shards(str(opts.dest), opts.prefix)
+    lines = [
+        f"{opts.label},{opts.prefix}/part-{rank:02d}-{index:05d}.npy" for rank, index in shards
+    ]
+    if lines:
+        manifest_path.write_text("\n".join(lines) + "\n")
+        _publish(manifest_path, str(join_path(opts.dest, f"{opts.label}-mix-manifest.txt")))
+    else:
+        log.warning("no completed shards found at '%s'", join_path(opts.dest, opts.prefix))
+
+    print(
+        f"\nwrote {totals.get('shards_written', 0)} shard(s) "
+        f"({totals.get('tokens_written', 0):,} tokens, {totals.get('docs_written', 0):,} documents)\n"
+        f"-> '{join_path(opts.dest, opts.prefix)}'\n"
+        f"skipped: {totals.get('skipped_empty', 0):,} empty, "
+        f"{totals.get('skipped_short', 0):,} short, {totals.get('skipped_long', 0):,} long\n"
+        f"manifest: {manifest_path}"
+    )
+    if not all_stats:
+        raise SystemExit("nothing was written; check the filters and the dataset fields")
+
+
+if __name__ == "__main__":
+    main()

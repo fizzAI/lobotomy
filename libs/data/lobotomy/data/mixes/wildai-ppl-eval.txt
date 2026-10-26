@@ -1,0 +1,2 @@
+# First WildAI training shard; Fizz PPL evaluation caps this at 10,000 documents.
+wildai-human-train-sample,preprocessed/wildai-human/v1/{TOKENIZER}/part-00-00000.npy

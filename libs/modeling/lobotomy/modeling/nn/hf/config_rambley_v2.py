@@ -1,0 +1,119 @@
+"""Configuration for the standalone Hugging Face Rambley v2 models."""
+
+from copy import deepcopy
+
+from transformers import AutoConfig, PretrainedConfig
+
+
+class RambleyV2Config(PretrainedConfig):
+    """Dense pre-norm transformer with per-layer overrides, depth attention, and MTP.
+
+    The usual transformer fields define the default block. ``block_configs`` may
+    supply a complete configuration for every layer, including heterogeneous
+    attention heads, positional encodings, gates, sinks, and sliding windows.
+    ``mtp_configs`` describe auxiliary blocks retained in causal LM checkpoints.
+    """
+
+    model_type = "rambley_v2"
+
+    def __init__(
+        self,
+        vocab_size=16384,
+        hidden_size=192,
+        num_hidden_layers=8,
+        num_attention_heads=6,
+        num_key_value_heads=2,
+        head_dim=None,
+        intermediate_size=1280,
+        rope_theta=10000.0,
+        rope_scaling=None,
+        hope_training_sequence_length=None,
+        block_configs=None,
+        attention_residual_eps=None,
+        mtp_configs=None,
+        embed_scale=None,
+        max_position_embeddings=2048,
+        rms_norm_eps=1e-6,
+        initializer_range=0.02,
+        use_cache=True,
+        **kwargs,
+    ):
+        if (
+            min(
+                vocab_size, hidden_size, num_hidden_layers, num_attention_heads, num_key_value_heads
+            )
+            <= 0
+        ):
+            raise ValueError("Model dimensions and attention head counts must be positive")
+        self.vocab_size = vocab_size
+        self.hidden_size = hidden_size
+        self.num_hidden_layers = num_hidden_layers
+        self.num_attention_heads = num_attention_heads
+        self.num_key_value_heads = num_key_value_heads
+        self.head_dim = head_dim if head_dim is not None else hidden_size // num_attention_heads
+        self.intermediate_size = intermediate_size
+        self.rope_theta = rope_theta
+        self.rope_scaling = deepcopy(rope_scaling)
+        self.hope_training_sequence_length = hope_training_sequence_length
+        self.attention_residual_eps = attention_residual_eps
+        self.mtp_configs = deepcopy(mtp_configs) if mtp_configs is not None else []
+        self.embed_scale = embed_scale
+        self.max_position_embeddings = max_position_embeddings
+        self.rms_norm_eps = rms_norm_eps
+        self.initializer_range = initializer_range
+        self.use_cache = use_cache
+        default_block = {
+            "n_heads": num_attention_heads,
+            "n_kv_heads": num_key_value_heads,
+            "head_dim": self.head_dim,
+            "hidden_size": intermediate_size,
+            "eps": rms_norm_eps,
+            "qk_norm": True,
+            "use_head_qk_norm": False,
+            "swiglu_limit": None,
+            "use_attention_sink": False,
+            "clip_qkv": None,
+            "gate": None,
+            "gate_full_precision": False,
+            "rope_theta": rope_theta,
+            "rope_scaling": rope_scaling,
+            "hope_length": hope_training_sequence_length,
+            "window": -1,
+            "softmax_scale": None,
+            "starts_block": [False, False],
+            "alphas": [1.0, 1.0],
+        }
+        self.block_configs = deepcopy(
+            block_configs
+            if block_configs is not None
+            else [deepcopy(default_block) for _ in range(num_hidden_layers)]
+        )
+        if len(self.block_configs) != num_hidden_layers:
+            raise ValueError("block_configs must contain one configuration per layer")
+        for cfg in [*self.block_configs, *(mtp["block"] for mtp in self.mtp_configs)]:
+            if cfg["n_heads"] <= 0 or cfg["n_kv_heads"] <= 0:
+                raise ValueError("Attention head counts must be positive")
+            if cfg["n_heads"] % cfg["n_kv_heads"]:
+                raise ValueError("n_heads must be divisible by n_kv_heads")
+            if cfg["head_dim"] <= 0 or (cfg["rope_theta"] is not None and cfg["head_dim"] % 2):
+                raise ValueError("Rotary attention requires a positive, even head_dim")
+            if cfg.get("hope_length") is not None and cfg["hope_length"] <= 0:
+                raise ValueError("hope_length must be positive")
+            if cfg["window"] < -1:
+                raise ValueError("window must be -1 (full attention) or non-negative")
+            if cfg.get("reordered_norm", False):
+                raise ValueError("rambley_v2 requires default pre-norm blocks")
+        # Transformers validates serialized rope_parameters during its initializer,
+        # so all dimensions used by that validation must already be available.
+        super().__init__(**kwargs)
+        # Both auto classes load from the same portable modeling file. Keep these
+        # entries even when only the causal LM is saved with save_pretrained().
+        self.auto_map = {
+            "AutoConfig": "config_rambley_v2.RambleyV2Config",
+            "AutoModel": "modeling_rambley_v2.RambleyV2Model",
+            "AutoModelForCausalLM": "modeling_rambley_v2.RambleyV2ForCausalLM",
+        }
+
+
+AutoConfig.register(RambleyV2Config.model_type, RambleyV2Config, exist_ok=True)
+RambleyV2Config.register_for_auto_class("AutoConfig")

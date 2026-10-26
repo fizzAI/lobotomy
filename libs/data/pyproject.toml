@@ -1,0 +1,37 @@
+[project]
+name = "data"
+version = "0.1.0"
+description = "Datasets, data loaders, and mix configuration for lobotomy."
+authors = []
+dependencies = [
+    "modeling",
+    "numpy",
+    "torch>=2.6.0",
+    "bettermap",
+    "rich",
+    "importlib_resources",
+]
+requires-python = ">=3.12"
+dynamic = ["una"]  # needed for hatch-una metadata hook to work
+
+[build-system]
+requires = ["hatchling", "hatch-una"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+
+[tool.uv.sources]
+modeling = { workspace = true }
+
+[tool.hatch.build.hooks.una-build]
+[tool.hatch.metadata.hooks.una-meta]
+
+[tool.hatch.build.targets.wheel]
+packages = ["lobotomy"]
+artifacts = ["lobotomy/data/mixes/*.txt", "lobotomy/data/mixes/**/*.txt", "lobotomy/data/source_mixtures/*.yaml"]
+
+
+[tool.hatch.build.targets.sdist]
+exclude = ["lobotomy/**/pyproject.toml", "pyproject.toml", "tests", "tests/**"]

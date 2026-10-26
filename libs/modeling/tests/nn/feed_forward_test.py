@@ -1,0 +1,185 @@
+from typing import Any, Dict
+
+import pytest
+import torch
+from torch.distributed.tensor import Shard, init_device_mesh
+
+from lobotomy.modeling.distributed.checkpoint import (
+    load_model_and_optim_state,
+    save_model_and_optim_state,
+)
+from lobotomy.modeling.distributed.utils import get_rank, get_world_size
+from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.modeling.nn.feed_forward import (
+    ActivationFunction,
+    FeedForward,
+    FeedForwardConfig,
+    FeedForwardType,
+)
+from lobotomy.modeling.testing import BACKENDS, run_distributed_test
+from lobotomy.modeling.utils import get_default_device, record_flops, seed_all
+
+
+def _run_tensor_parallel_feed_forward(
+    checkpoint_dir: str, inputs_path: str, outputs_path: str, ff_kwargs: Dict[str, Any]
+):
+    device = get_default_device()
+    mesh = init_device_mesh(device.type, (get_world_size(),), mesh_dim_names=("tp",))
+
+    ff = FeedForward(init_device=device.type, **ff_kwargs)
+
+    ff.apply_tp(mesh["tp"], output_layout=Shard(1), use_local_output=False)
+    load_model_and_optim_state(checkpoint_dir, ff)
+
+    # Input x is replicated across ranks, output y is sharded on the sequence dimension.
+    x = torch.load(inputs_path, map_location=device)
+    y_local = ff(x).to_local()
+
+    # Backward to exercise graph in TP mode.
+    y_local.sum().backward()
+
+    # Check the local shard of the output is the same as the corresponding shard of the reference output
+    y_ref = torch.load(outputs_path, map_location=device)
+    rank, world_size = get_rank(), get_world_size()
+    chunk = x.size(1) // world_size
+    y_ref_local = y_ref[:, rank * chunk : (rank + 1) * chunk, :]
+    if ff_kwargs.get("swiglu_limit") is not None:
+        # Large inputs exercise saturation; sharded FP32 reductions then have
+        # larger absolute rounding differences than the unclamped test.
+        torch.testing.assert_close(y_ref_local, y_local, atol=1e-4, rtol=1e-5)
+    else:
+        torch.testing.assert_close(y_ref_local, y_local)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("swiglu_limit", [None, 10.0])
+def test_tensor_parallel_feed_forward(backend: str, swiglu_limit: float | None, tmp_path):
+    device = torch.device("cuda") if "nccl" in backend else torch.device("cpu")
+
+    seed_all(0)
+    d_model = 128
+    hidden = 4 * d_model
+    ff_kwargs: Dict[str, Any] = {
+        "d_model": d_model,
+        "hidden_size": hidden,
+        "swiglu_limit": swiglu_limit,
+    }
+    ff = FeedForward(init_device=device.type, **ff_kwargs)
+
+    bs, seq_len = 2, 64
+    x = torch.randn(bs, seq_len, d_model, device=device)
+    if swiglu_limit is not None:
+        x.mul_(20)
+    y = ff(x)
+
+    outputs_path = tmp_path / "ff_y.pt"
+    torch.save(y, outputs_path)
+    inputs_path = tmp_path / "ff_x.pt"
+    torch.save(x, inputs_path)
+    checkpoint_dir = tmp_path / "checkpoint"
+    save_model_and_optim_state(checkpoint_dir, ff)
+
+    run_distributed_test(
+        _run_tensor_parallel_feed_forward,
+        backend=backend,
+        start_method="spawn",
+        func_args=(checkpoint_dir, inputs_path, outputs_path, ff_kwargs),
+    )
+
+
+def test_feed_forward_num_flops_per_token():
+    seed_all(0)
+
+    d_model = 128
+    hidden_size = 4 * d_model
+    seq_len = 32
+    batch_size = 1
+
+    ff = FeedForward(d_model=d_model, hidden_size=hidden_size, init_device="cpu")
+
+    x = torch.randn(batch_size, seq_len, d_model, requires_grad=True)
+
+    actual_flops = record_flops(ff, x, with_backward=True)
+    actual_flops_per_token = actual_flops // seq_len
+
+    estimated_flops_per_token = ff.num_flops_per_token(seq_len)
+
+    tolerance = 0.02
+    relative_error = (
+        abs(estimated_flops_per_token - actual_flops_per_token) / actual_flops_per_token
+    )
+    assert relative_error < tolerance, (
+        f"Estimated FLOPs ({estimated_flops_per_token}) differs too much from actual ({actual_flops_per_token}), "
+        f"{relative_error=:.2%}, {tolerance=:.2%}"
+    )
+
+
+@pytest.mark.parametrize("activation", [ActivationFunction.silu, ActivationFunction.gelu_tanh])
+def test_feed_forward_activations(activation: ActivationFunction):
+    seed_all(0)
+    d_model = 128
+    hidden_size = 4 * d_model
+    batch_size = 2
+    seq_len = 32
+
+    ff = FeedForward(
+        d_model=d_model, hidden_size=hidden_size, init_device="cpu", activation=activation
+    )
+
+    x = torch.randn(batch_size, seq_len, d_model)
+    y = ff(x)
+
+    assert y.shape == (batch_size, seq_len, d_model)
+    assert not torch.isnan(y).any()
+    assert not torch.isinf(y).any()
+
+    y.sum().backward()
+    assert ff.w1.weight.grad is not None
+
+
+@pytest.mark.parametrize("name", list(FeedForwardType))
+@pytest.mark.parametrize("limit", [None, 10.0])
+def test_swiglu_clamping(name: FeedForwardType, limit: float | None):
+    config = FeedForwardConfig(
+        hidden_size=4,
+        name=name,
+        bias=False if name == FeedForwardType.default else None,
+        swiglu_limit=limit,
+    )
+    ff = config.build(4)
+    with torch.no_grad():
+        for projection in (ff.w1, ff.w2, ff.w3):
+            projection.weight.copy_(torch.eye(4))
+        if name == FeedForwardType.normalized:
+            ff.sw1.fill_(0.5)
+
+    x = torch.tensor([[-20.0, -2.0, 2.0, 20.0]], requires_grad=True)
+    y = ff(x)
+    # Negative gates retain SiLU's tail; positive gates and both signs of the
+    # linear branch saturate at the configured limit.
+    expected = torch.nn.functional.silu(x.detach()) * x.detach()
+    if limit is not None:
+        expected[0, 0] = torch.nn.functional.silu(torch.tensor(-20.0)) * -limit
+        expected[0, 3] = torch.nn.functional.silu(torch.tensor(limit)) * limit
+    torch.testing.assert_close(y, expected)
+    y.sum().backward()
+    assert x.grad is not None
+    assert x.grad[0, 0] != 0
+    if limit is not None:
+        assert x.grad[0, 3] == 0
+        torch.testing.assert_close(ff.w3.weight.grad[0], torch.zeros(4))
+    else:
+        assert x.grad[0, 3] > 0
+
+
+@pytest.mark.parametrize("limit", [0.0, -1.0, float("inf"), float("nan")])
+def test_invalid_swiglu_limit(limit: float):
+    with pytest.raises(OLMoConfigurationError, match="finite and positive"):
+        FeedForwardConfig(hidden_size=4, swiglu_limit=limit).build(4)
+
+
+def test_swiglu_clamping_requires_silu():
+    with pytest.raises(OLMoConfigurationError, match="only supports 'silu'"):
+        FeedForwardConfig(
+            hidden_size=4, activation=ActivationFunction.gelu_tanh, swiglu_limit=10.0
+        ).build(4)
