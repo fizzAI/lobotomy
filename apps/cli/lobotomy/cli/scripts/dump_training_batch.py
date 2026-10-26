@@ -24,7 +24,7 @@ from lobotomy.data import (
 )
 from lobotomy.data.mixes import DataMix
 from lobotomy.modeling.tokenizer import TokenizerConfig
-from lobotomy.modeling.io import normalize_path
+from lobotomy.io import normalize_path
 
 log = logging.getLogger(__name__)
 

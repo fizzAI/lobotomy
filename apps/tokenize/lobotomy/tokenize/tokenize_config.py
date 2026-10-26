@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from lobotomy.modeling.config import Config
-from lobotomy.cli.scripts.fizz.cli import CliArgs, assignments, merge
+from lobotomy.tokenize.cli import CliArgs, assignments, merge
 
 
 @dataclass
@@ -18,6 +18,7 @@ class TokenizeConfig(Config):
     join_fields_with: str = "\n"
     trust_remote_code: bool = False
     tokenizer: str = "allenai/dolma2-tokenizer"
+    tokenizer_backend: Literal["tokenizers", "tiktoken"] = "tokenizers"
     eos_token_id: int | None = None
     pad_token_id: int | None = None
     dtype: Literal["uint8", "uint16", "uint32", "uint64"] | None = None

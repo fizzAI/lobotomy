@@ -32,12 +32,13 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import Dataset
 
-from lobotomy.modeling.exceptions import OLMoConfigurationError, OLMoEnvironmentError
+from lobotomy.utils.exceptions import OLMoEnvironmentError
+from lobotomy.modeling.exceptions import OLMoConfigurationError
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.config import Config, StrEnum
 from lobotomy.modeling.distributed.utils import barrier, get_fs_local_rank
-from lobotomy.modeling.io import (
+from lobotomy.io import (
     _get_s3_client,
     deterministic_glob_directory,
     get_file_size,

@@ -8,7 +8,7 @@ python -m lobotomy.cli.scripts.fizz.fizz_training.pretrain --trainer.save_folder
 ```
 
 With the package installed, `python -m lobotomy.cli.scripts.fizz.fizz_training.pretrain` also works.
-The retained tools are this pretrainer and `scripts.fizz.tokenize_hf_stream`.
+The retained tools are this pretrainer and `lobotomy.tokenize.tokenize_hf_stream`.
 
 ## Configuration
 
@@ -731,7 +731,7 @@ the unpadded tokenizer vocabulary are expanded for padded model vocabulary entri
 ## Streaming tokenizer
 
 ```bash
-python -m lobotomy.cli.scripts.fizz.tokenize_hf_stream \
+python -m lobotomy.tokenize.tokenize_hf_stream \
   --tokenize.dataset=mlfoundations/dclm-baseline-1.0-parquet \
   --tokenize.tokenizer=allenai/dolma2-tokenizer \
   --tokenize.dest=./tokenized \
@@ -749,7 +749,7 @@ use a new output prefix for a different tokenization configuration.
 ## Validation
 
 ```bash
-python -m pytest apps/cli/tests/scripts/fizz_pretrain_test.py apps/cli/tests/scripts/fizz_fsdp_test.py apps/cli/tests/scripts/tokenize_hf_stream_test.py -q
+python -m pytest apps/cli/tests/scripts/fizz_pretrain_test.py apps/cli/tests/scripts/fizz_fsdp_test.py apps/tokenize/tests/tokenize_hf_stream_test.py -q
 ```
 
 The suite includes the captured configuration for the before command, native override validation,

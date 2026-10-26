@@ -15,14 +15,14 @@ Example usage::
 
     export HF_TOKEN=hf_...   # needs write access to the destination bucket
 
-    uv run src/scripts/fizz/tokenize_hf_stream.py \\
+    uv run lobotomy-fizz-tokenize \\
         --tokenize.dataset=mlfoundations/dclm-baseline-1.0-parquet --tokenize.split=train '--tokenize.text_fields=[text]' \\
         --tokenize.tokenizer=allenai/dolma2-tokenizer \\
         --tokenize.dest=hf://buckets/allura-forge/tokenized_pretraining_datasets/train \\
         --tokenize.label=dclm-baseline-1.0 --tokenize.version=v0.3 \\
         --tokenize.num_workers=24 --tokenize.min_doc_tokens=128 --tokenize.shard_tokens=50000000
 
-``--tokenize.dest`` may also be a local directory or any other scheme :mod:`lobotomy.modeling.io` supports. Shards
+``--tokenize.dest`` may also be a local directory or any other scheme :mod:`lobotomy.io` supports. Shards
 are named ``part-<rank>-<index>.npy`` under ``preprocessed/<label>/<version>/<tokenizer-dir>/``,
 which is the layout the ``DataMix`` manifests use.
 
@@ -33,7 +33,14 @@ streamed order being reproducible, which is why ``--tokenize.seed`` and ``--toke
 the fingerprint. For HF buckets, workers stage shards locally and one parent uploader batches
 their files, retries rate limits with visible progress, and publishes each marker after its data.
 
-Requires the ``hf`` extra: ``pip install -e '.[hf]'``.
+For Rambley, select ``--tokenize.tokenizer_backend=tiktoken`` together with
+``--tokenize.tokenizer=glossia/Rambley-Tokenizer-v1-16k``. Local exports must contain
+``tokenizer.json``, ``tokenizer_config.json``, and ``tiktoken/tokenizer.model``.
+The backend recognizes special tokens already present in text and appends the usual
+EOS document separator. Use a new output prefix when switching backends. Tiktoken
+uses one encoding thread per worker; scale with ``--tokenize.num_workers``.
+
+Install with ``uv sync --package tokenize`` from the workspace root.
 """
 
 from __future__ import annotations
@@ -58,12 +65,10 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-
-from lobotomy.modeling import _hf_bucket
+from lobotomy.io import _hf_bucket, is_url, join_path, upload
 from lobotomy.modeling.tokenizer import TokenizerConfig
-from lobotomy.modeling.io import is_url, join_path, upload
-from lobotomy.cli.scripts.fizz.cli import DottedParser, config_help
-from lobotomy.cli.scripts.fizz.tokenize_config import TokenizeConfig, parse_config
+from lobotomy.tokenize.cli import DottedParser, config_help
+from lobotomy.tokenize.tokenize_config import TokenizeConfig, parse_config
 
 log = logging.getLogger(__name__)
 
@@ -127,11 +132,12 @@ class TokenizerAdapter:
                     break
                 size += doc_size
                 end += 1
-            encodings = self._tok.encode_batch(texts[start:end], add_special_tokens=False)
-            for encoding in encodings:
-                yield encoding.ids
-            del encoding, encodings
+            yield from self._encode_batch(texts[start:end])
             start = end
+
+    def _encode_batch(self, texts: list[str]) -> Iterator[list[int]]:
+        for encoding in self._tok.encode_batch(texts, add_special_tokens=False):
+            yield encoding.ids
 
     def decode(self, token_ids: Sequence[int]) -> str:
         """Decode token IDs back to text, keeping special tokens."""
@@ -155,12 +161,15 @@ class TokenizerAdapter:
         :returns: The ID of the most EOS-like special token, or ``None`` if there are none.
         """
         candidates: list[tuple[int, int]] = []
-        for token_id, added in self._tok.get_added_tokens_decoder().items():
-            if not added.special:
-                continue
-            text = str(added.content).lower()
+        for text, token_id in self._special_token_items():
+            text = text.lower()
             score = 0
-            for pattern, points in (("endoftext", 3), ("eos", 3), ("eot", 2), ("separator", 1)):
+            for pattern, points in (
+                ("endoftext", 3),
+                ("eos", 3),
+                ("eot", 2),
+                ("separator", 1),
+            ):
                 if pattern in text:
                     score = max(score, points)
             if score:
@@ -169,6 +178,93 @@ class TokenizerAdapter:
             return None
         candidates.sort(key=lambda c: (-c[0], c[1]))
         return candidates[0][1]
+
+    def _special_token_items(self) -> Iterator[tuple[str, int]]:
+        for token_id, added in self._tok.get_added_tokens_decoder().items():
+            if added.special:
+                yield str(added.content), int(token_id)
+
+
+class TiktokenAdapter(TokenizerAdapter):
+    """Load Rambley-style tiktoken exports with metadata from tokenizer.json."""
+
+    def __init__(self, identifier: str):
+        import hashlib
+
+        import tiktoken
+        from cached_path import cached_path
+        from tiktoken.load import load_tiktoken_bpe
+
+        def resolve(filename: str) -> Path:
+            if Path(identifier).is_dir():
+                return Path(identifier) / filename
+            return Path(cached_path(f"hf://{identifier}/{filename}"))
+
+        metadata_path = resolve("tokenizer.json")
+        ranks_path = resolve("tiktoken/tokenizer.model")
+        metadata_bytes = metadata_path.read_bytes()
+        metadata = json.loads(metadata_bytes)
+        pre = metadata.get("pre_tokenizer") or {}
+        stages = pre.get("pretokenizers", [])
+        added = metadata.get("added_tokens", [])
+        model = metadata.get("model", {})
+        if (
+            metadata.get("normalizer") is not None
+            or pre.get("type") != "Sequence"
+            or len(stages) != 2
+            or stages[0].get("type") != "Split"
+            or stages[0].get("behavior") != "Isolated"
+            or stages[0].get("invert", False)
+            or not isinstance(stages[0].get("pattern", {}).get("Regex"), str)
+            or stages[1].get("type") != "ByteLevel"
+            or stages[1].get("add_prefix_space", True)
+            or stages[1].get("use_regex", True)
+            or model.get("type") != "BPE"
+            or model.get("dropout")
+            or model.get("unk_token")
+            or model.get("continuing_subword_prefix")
+            or model.get("end_of_word_suffix")
+            or any(
+                not token.get("special")
+                or any(
+                    token.get(flag, False)
+                    for flag in ("single_word", "lstrip", "rstrip", "normalized")
+                )
+                for token in added
+            )
+        ):
+            raise ValueError("tiktoken backend requires a Rambley-style tokenizer export")
+        self._special_tokens = {token["content"]: token["id"] for token in added}
+        ranks = load_tiktoken_bpe(str(ranks_path))
+        self._tok = tiktoken.Encoding(
+            name=identifier,
+            pat_str=stages[0]["pattern"]["Regex"],
+            mergeable_ranks=ranks,
+            special_tokens=self._special_tokens,
+            explicit_n_vocab=len(ranks) + len(self._special_tokens),
+        )
+        self.fingerprint = hashlib.sha256(
+            metadata_bytes + b"\0" + ranks_path.read_bytes()
+        ).hexdigest()
+
+    @property
+    def vocab_size(self) -> int:
+        return self._tok.n_vocab
+
+    def _encode_batch(self, texts: list[str]) -> Iterator[list[int]]:
+        yield from self._tok.encode_batch(texts, allowed_special="all", num_threads=1)
+
+    def decode(self, token_ids: Sequence[int]) -> str:
+        return self._tok.decode([int(t) for t in token_ids])
+
+    def token_to_id(self, text: str) -> int | None:
+        try:
+            return self._tok.encode_single_token(text)
+        except KeyError:
+            return None
+
+    def _special_token_items(self) -> Iterator[tuple[str, int]]:
+        yield from self._special_tokens.items()
 
 
 def build_tokenizer_config(
@@ -220,7 +316,10 @@ def build_tokenizer_config(
                     continue
                 except Exception as e:  # noqa: BLE001
                     log.warning(
-                        "could not fetch '%s' for tokenizer '%s' (%s)", fname, identifier, e
+                        "could not fetch '%s' for tokenizer '%s' (%s)",
+                        fname,
+                        identifier,
+                        e,
                     )
         return None
 
@@ -516,7 +615,7 @@ def _publish(local: Path, dest: str) -> None:
 def _read_json(path_or_url: str) -> dict:
     """Read a small JSON file from a local path or a remote URL."""
     if is_url(path_or_url):
-        from lobotomy.modeling.io import download
+        from lobotomy.io import download
 
         return json.loads(download(path_or_url).read_text())
     return json.loads(Path(path_or_url).read_text())
@@ -736,7 +835,7 @@ def _list_shard_dir(dest: str, prefix: str) -> list[str]:
     base = str(join_path(dest, prefix))
     try:
         if is_url(base):
-            from lobotomy.modeling.io import list_directory
+            from lobotomy.io import list_directory
 
             return [os.path.basename(str(entry)) for entry in list_directory(base, recurse=False)]
         root = Path(base)
@@ -768,6 +867,7 @@ def build_run_identity(
         "text_fields": list(opts.text_fields),
         "join_fields_with": opts.join_fields_with,
         "tokenizer": opts.tokenizer,
+        "tokenizer_backend": opts.tokenizer_backend,
         "vocab_size": tokenizer.vocab_size,
         "eos_token_id": tokenizer.eos_token_id,
         "dtype": np.dtype(dtype).name,
@@ -816,6 +916,7 @@ def load_resume_state(
         return 0, 0
 
     marker = _read_json(highest_marker)
+    marker.setdefault("tokenizer_backend", "tokenizers")
     # Every key must appear and agree; an older marker missing a key is not a match.
     differences = {
         key: (marker.get(key, "<absent>"), value)
@@ -853,7 +954,14 @@ def configure_logging() -> None:
         format="%(asctime)s %(name)s [%(levelname)s]: %(message)s",
         force=True,
     )
-    for noisy in ("httpx", "httpcore", "huggingface_hub", "filelock", "urllib3", "datasets"):
+    for noisy in (
+        "httpx",
+        "httpcore",
+        "huggingface_hub",
+        "filelock",
+        "urllib3",
+        "datasets",
+    ):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
@@ -884,13 +992,19 @@ def run_worker(
     # Keep default fatal-signal handlers: exceptions raised by a signal handler can be
     # swallowed during generator cleanup, leaving a supposedly terminated worker alive.
     log.info("[rank %d] worker up (pid %d)", rank, os.getpid())
-    adapter = TokenizerAdapter(opts.tokenizer)
+    adapter_class = TiktokenAdapter if opts.tokenizer_backend == "tiktoken" else TokenizerAdapter
+    adapter = adapter_class(opts.tokenizer)
     tokenizer = build_tokenizer_config(
-        adapter, opts.tokenizer, eos_token_id=opts.eos_token_id, pad_token_id=opts.pad_token_id
+        adapter,
+        opts.tokenizer,
+        eos_token_id=opts.eos_token_id,
+        pad_token_id=opts.pad_token_id,
     )
     dtype = resolve_dtype(tokenizer, opts.dtype)
     eos_id = int(tokenizer.eos_token_id)
     run_identity = build_run_identity(opts, tokenizer, dtype, num_workers)
+    if isinstance(adapter, TiktokenAdapter):
+        run_identity["tokenizer_fingerprint"] = adapter.fingerprint
 
     counters = {
         "docs_written": 0,
@@ -1074,7 +1188,8 @@ def run_worker(
 def get_parser() -> DottedParser:
     """Describe the tokenizer's dotted configuration fields."""
     parser = DottedParser(
-        __doc__ or "Tokenize a streaming dataset", epilog=config_help(TokenizeConfig(), "tokenize")
+        __doc__ or "Tokenize a streaming dataset",
+        epilog=config_help(TokenizeConfig(), "tokenize"),
     )
     return parser
 

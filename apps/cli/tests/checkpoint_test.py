@@ -6,7 +6,7 @@ import torch
 import torch.distributed as dist
 
 from lobotomy.modeling.distributed.utils import barrier, get_rank
-from lobotomy.modeling.io import dir_is_empty, file_exists, is_url, normalize_path
+from lobotomy.io import dir_is_empty, file_exists, is_url, normalize_path
 from lobotomy.modeling.testing import run_distributed_test
 from lobotomy.cli.checkpoint import Checkpointer
 from lobotomy.train.train_module import BasicTrainModule

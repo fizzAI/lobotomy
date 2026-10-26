@@ -3,6 +3,7 @@ import gc
 import logging
 import math
 import os
+import pickle
 import socket
 import sys
 import time
@@ -25,8 +26,10 @@ from rich.text import Text
 from rich.traceback import Traceback
 from torch.utils.flop_counter import FlopCounterMode
 
+from lobotomy.utils.exceptions import OLMoEnvironmentError, OLMoError
+
 from .config import StrEnum
-from .exceptions import OLMoCLIError, OLMoEnvironmentError, OLMoError, OLMoThreadError
+from .exceptions import OLMoCLIError, OLMoThreadError
 
 OLMO_NUM_THREADS_ENV_VAR = "OLMO_NUM_THREADS"
 LOG_FILTER_TYPE_ENV_VAR = "LOG_FILTER_TYPE"
@@ -195,6 +198,26 @@ def gc_cuda():
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+
+
+def serialize_to_tensor(x: Any) -> torch.Tensor:
+    """
+    Serialize an object to a byte tensor using pickle.
+
+    :param x: The pickeable object to serialize.
+    """
+    serialized_bytes = pickle.dumps(x)
+    return torch.frombuffer(bytearray(serialized_bytes), dtype=torch.uint8)
+
+
+def deserialize_from_tensor(data: torch.Tensor) -> Any:
+    """
+    Deserialize an object from a byte tensor using pickle.
+
+    :param data: The byte tensor to deserialize.
+    """
+    assert data.dtype == torch.uint8
+    return pickle.loads(bytearray([int(x.item()) for x in data.flatten()]))
 
 
 def has_flash_attn() -> bool:
@@ -483,7 +506,7 @@ def prepare_cli_environment(log_filter_type: Optional[LogFilterType] = None):
     - :func:`install_excepthook()`
     - :func:`filter_warnings()`
     - :func:`set_env_variables()`
-    - :func:`~lobotomy.modeling.io.add_cached_path_clients()`
+    - :func:`~lobotomy.io.add_cached_path_clients()`
 
     .. tip::
         If you're looking to setup the environment specifically for distributed training,
@@ -496,7 +519,7 @@ def prepare_cli_environment(log_filter_type: Optional[LogFilterType] = None):
         .. note::
             All ranks will always emit messages at the ``WARNING`` level or higher.
     """
-    from .io import add_cached_path_clients
+    from lobotomy.io import add_cached_path_clients
 
     if log_filter_type is None:
         log_filter_type = LogFilterType(os.environ.get(LOG_FILTER_TYPE_ENV_VAR, "rank0_only"))

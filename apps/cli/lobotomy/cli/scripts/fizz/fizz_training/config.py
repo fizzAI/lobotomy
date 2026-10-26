@@ -12,7 +12,7 @@ from lobotomy.data import (
     NumpyPaddedFSLDatasetConfig,
     TokenizerConfig,
 )
-from lobotomy.modeling.io import is_url
+from lobotomy.io import is_url
 from lobotomy.modeling.nn.engram import EngramConfig
 from lobotomy.modeling.nn.rope import YaRNRoPEScalingConfig
 from lobotomy.modeling.nn.transformer import AttentionResidualConfig, MTPConfig

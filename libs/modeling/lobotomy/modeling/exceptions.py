@@ -1,19 +1,4 @@
-class OLMoError(Exception):
-    """
-    Base exception for OLMo custom error types.
-    """
-
-
-class OLMoInvalidRangeRequestError(OLMoError):
-    pass
-
-
-class OLMoNetworkError(OLMoError):
-    pass
-
-
-class OLMoEnvironmentError(OLMoError):
-    pass
+from lobotomy.utils.exceptions import OLMoError
 
 
 class OLMoUserError(OLMoError):
@@ -33,8 +18,4 @@ class OLMoCLIError(OLMoError):
 
 
 class OLMoThreadError(OLMoError):
-    pass
-
-
-class OLMoUploadError(OLMoError):
     pass

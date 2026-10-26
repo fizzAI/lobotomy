@@ -6,7 +6,7 @@ import typing
 from dataclasses import dataclass
 from typing import ClassVar, Iterable, List, Optional, Tuple, Type
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.config import Config
 from lobotomy.modeling.exceptions import OLMoConfigurationError
 

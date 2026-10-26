@@ -11,11 +11,11 @@ from rich.progress import Progress
 from rich.table import Table
 from rich.text import Text
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.config import Config
 from lobotomy.data.types import NumpyUIntTypes
 from lobotomy.modeling.exceptions import OLMoConfigurationError
-from lobotomy.modeling.io import deterministic_glob_directory, file_exists, get_file_size
+from lobotomy.io import deterministic_glob_directory, file_exists, get_file_size
 
 __all__ = [
     "SourceMixtureConfig",

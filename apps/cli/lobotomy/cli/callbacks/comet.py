@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, cast
 
 from lobotomy.modeling.config import StrEnum
 from lobotomy.modeling.distributed.utils import get_rank
-from lobotomy.modeling.exceptions import OLMoEnvironmentError
+from lobotomy.utils.exceptions import OLMoEnvironmentError
 from lobotomy.modeling.utils import set_env_var
 
 from .callback import Callback

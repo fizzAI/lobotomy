@@ -46,7 +46,7 @@ from lobotomy.data.composable import (
 )
 from lobotomy.modeling.exceptions import OLMoConfigurationError
 from lobotomy.modeling.generate import GenerationConfig, TransformerGenerationModule
-from lobotomy.modeling.io import download, file_exists, join_path
+from lobotomy.io import download, file_exists, join_path
 from lobotomy.modeling.nn.attention import AttentionBackendName
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
 from lobotomy.modeling.nn.transformer import Transformer, TransformerConfig

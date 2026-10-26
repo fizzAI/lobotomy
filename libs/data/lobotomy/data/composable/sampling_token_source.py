@@ -9,7 +9,7 @@ from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.exceptions import OLMoConfigurationError
 
 from ..utils import get_rng

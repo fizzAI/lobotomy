@@ -2,7 +2,7 @@ import functools as ft
 import hashlib
 from typing import Optional
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.exceptions import OLMoConfigurationError
 
 from .instance_source import Instance, InstanceSource

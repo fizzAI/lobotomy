@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Dict, Optional
 
 from torch.distributed.checkpoint.stateful import Stateful
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.config import Config
 
 if TYPE_CHECKING:

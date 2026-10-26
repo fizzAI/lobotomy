@@ -14,7 +14,8 @@ import torch.distributed as dist
 from torch.distributed.device_mesh import DeviceMesh
 from torch.distributed.tensor import DTensor, distribute_tensor
 
-from ..exceptions import OLMoEnvironmentError
+from lobotomy.utils.exceptions import OLMoEnvironmentError
+
 from ..utils import log_or_print, move_to_device, set_env_var
 
 OLMO_SHARED_FS_ENV_VAR = "OLMO_SHARED_FS"

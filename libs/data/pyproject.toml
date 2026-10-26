@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Datasets, data loaders, and mix configuration for lobotomy."
 authors = []
 dependencies = [
+    "io",
+    "utils",
     "modeling",
     "numpy",
     "torch>=2.6.0",
@@ -23,6 +25,8 @@ allow-direct-references = true
 
 
 [tool.uv.sources]
+io = { workspace = true }
+utils = { workspace = true }
 modeling = { workspace = true }
 
 [tool.hatch.build.hooks.una-build]

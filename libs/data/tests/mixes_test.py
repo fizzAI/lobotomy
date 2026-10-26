@@ -1,7 +1,7 @@
 import pytest
 
 from lobotomy.data import DataMix, TokenizerName
-from lobotomy.modeling.io import file_exists
+from lobotomy.io import file_exists
 
 
 def test_olmoe_mix():

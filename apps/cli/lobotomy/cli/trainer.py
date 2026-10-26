@@ -29,7 +29,7 @@ from typing import (
 import torch
 import torch.distributed as dist
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.data import DataLoaderBase
 from lobotomy.modeling.distributed.utils import (
     all_reduce_value,
@@ -44,7 +44,7 @@ from lobotomy.modeling.distributed.utils import (
     is_distributed,
 )
 from lobotomy.modeling.exceptions import OLMoConfigurationError
-from lobotomy.modeling.io import (
+from lobotomy.io import (
     copy_dir,
     copy_file,
     dir_is_empty,

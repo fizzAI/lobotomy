@@ -7,7 +7,7 @@ import pytest
 import torch
 import torch.nn as nn
 
-from lobotomy.modeling.io import clear_directory
+from lobotomy.io import clear_directory
 
 
 @pytest.fixture

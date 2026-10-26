@@ -18,7 +18,7 @@ from typing import (
 import numpy as np
 from typing_extensions import NotRequired
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.config import Config
 
 from lobotomy.modeling.tokenizer import TokenizerConfig

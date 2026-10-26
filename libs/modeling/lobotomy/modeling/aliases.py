@@ -1,5 +1,3 @@
-from os import PathLike
-from pathlib import Path
-from typing import Union
+from lobotomy.io.aliases import PathOrStr
 
-PathOrStr = Union[Path, PathLike, str]
+__all__ = ["PathOrStr"]

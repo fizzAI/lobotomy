@@ -7,7 +7,7 @@ from typing import Any
 
 import torch
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.data import (
     DataLoaderBase,
     NumpyDataLoaderConfig,

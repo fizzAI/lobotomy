@@ -5,9 +5,10 @@ from typing import Callable, List, Literal, Optional, Sequence, Type, TypeVar, U
 import numpy as np
 import torch
 
-import lobotomy.modeling.io as io
-from lobotomy.modeling.aliases import PathOrStr
-from lobotomy.modeling.exceptions import OLMoConfigurationError, OLMoEnvironmentError
+import lobotomy.io as io
+from lobotomy.io.aliases import PathOrStr
+from lobotomy.utils.exceptions import OLMoEnvironmentError
+from lobotomy.modeling.exceptions import OLMoConfigurationError
 
 from ..types import NumpyUIntTypes
 from ..utils import get_rng

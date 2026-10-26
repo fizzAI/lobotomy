@@ -81,7 +81,7 @@ def read_range(url: str, start: int, length: int) -> bytes:
     from huggingface_hub.constants import HF_HUB_DOWNLOAD_TIMEOUT
     from huggingface_hub.utils import build_hf_headers, get_session
 
-    from .exceptions import OLMoInvalidRangeRequestError
+    from lobotomy.io.exceptions import OLMoInvalidRangeRequestError
 
     if start < 0 or length < 0:
         raise ValueError("Byte offsets and lengths must be nonnegative")

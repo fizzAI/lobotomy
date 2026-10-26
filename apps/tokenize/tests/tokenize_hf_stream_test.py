@@ -1,10 +1,8 @@
 """Tests for publishing locally staged token shards."""
 
-import importlib.util
 
 import pytest
-
-from lobotomy.cli.scripts.fizz import tokenize_hf_stream as tokenize
+from lobotomy.tokenize import tokenize_hf_stream as tokenize
 
 
 def test_local_publish_streams_without_reading_entire_shard(tmp_path, monkeypatch):
@@ -90,7 +88,10 @@ def test_worker_pool_sigterm_stops_other_workers():
     import signal
     import time
 
-    with pytest.raises(tokenize.cf.process.BrokenProcessPool), tokenize._worker_pool(2) as pool:
+    with (
+        pytest.raises(tokenize.cf.process.BrokenProcessPool),
+        tokenize._worker_pool(2) as pool,
+    ):
         pid = pool.submit(os.getpid).result(timeout=10)
         blocked = pool.submit(time.sleep, 30)
         os.kill(pid, signal.SIGTERM)
@@ -98,7 +99,8 @@ def test_worker_pool_sigterm_stops_other_workers():
 
 
 @pytest.mark.parametrize(
-    "name,value", [("memory.events", "oom 3\noom_kill 1\n"), ("memory/memory.failcnt", "5\n")]
+    "name,value",
+    [("memory.events", "oom 3\noom_kill 1\n"), ("memory/memory.failcnt", "5\n")],
 )
 def test_container_diagnostics_reads_available_counters(tmp_path, name, value):
     """Read v1 and v2 counters while tolerating absent controller files."""
@@ -288,7 +290,7 @@ def test_stream_reader_projects_columns_and_preserves_rows(tmp_path, monkeypatch
 def test_dotted_tokenizer_config_and_serialization():
     import pickle
 
-    from lobotomy.cli.scripts.fizz.tokenize_config import TokenizeConfig
+    from lobotomy.tokenize.tokenize_config import TokenizeConfig
 
     args = tokenize.get_parser().parse_args(
         [
@@ -312,7 +314,12 @@ def test_tokenizer_dry_run_does_not_access_data(monkeypatch):
     monkeypatch.setattr(
         sys,
         "argv",
-        ["tokenize", "--tokenize.dataset=test", "--tokenize.dest=/tmp/test", "--dry-run"],
+        [
+            "tokenize",
+            "--tokenize.dataset=test",
+            "--tokenize.dest=/tmp/test",
+            "--dry-run",
+        ],
     )
     monkeypatch.setattr(
         tokenize, "load_streaming_dataset", lambda *a: pytest.fail("dataset access")
@@ -323,7 +330,8 @@ def test_tokenizer_dry_run_does_not_access_data(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "arg", ["--tokenize.typo=1", "--tokenize.num_workers=nope", "--tokenize.shard_mode=row"]
+    "arg",
+    ["--tokenize.typo=1", "--tokenize.num_workers=nope", "--tokenize.shard_mode=row"],
 )
 def test_tokenizer_invalid_fields(arg):
     from lobotomy.modeling.exceptions import OLMoConfigurationError
@@ -334,3 +342,143 @@ def test_tokenizer_invalid_fields(arg):
                 ["--tokenize.dataset=test", "--tokenize.dest=/tmp/test", arg]
             )
         )
+
+
+@pytest.fixture
+def tiktoken_export(tmp_path):
+    import base64
+    import json
+
+    from tokenizers import (
+        AddedToken,
+        Regex,
+        Tokenizer,
+        decoders,
+        models,
+        pre_tokenizers,
+    )
+
+    alphabet = {}
+    visible = list(range(33, 127)) + list(range(161, 173)) + list(range(174, 256))
+    extra = 256
+    for value in range(256):
+        if value in visible:
+            alphabet[value] = chr(value)
+        else:
+            alphabet[value] = chr(extra)
+            extra += 1
+    native = Tokenizer(
+        models.BPE({**{alphabet[i]: i for i in range(256)}, "ab": 256}, [("a", "b")])
+    )
+    native.pre_tokenizer = pre_tokenizers.Sequence(
+        [
+            pre_tokenizers.Split(Regex(r"\p{L}+|\p{N}|[^\p{L}\p{N}]+"), behavior="isolated"),
+            pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False),
+        ]
+    )
+    native.decoder = decoders.ByteLevel()
+    native.add_special_tokens(
+        [
+            AddedToken(token, special=True, normalized=False)
+            for token in ("<|bos|>", "<|eos|>", "<|pad|>")
+        ]
+    )
+    native.save(str(tmp_path / "tokenizer.json"))
+    (tmp_path / "tokenizer_config.json").write_text(
+        json.dumps({"bos_token": "<|bos|>", "eos_token": "<|eos|>", "pad_token": "<|pad|>"})
+    )
+    (tmp_path / "tiktoken").mkdir()
+    (tmp_path / "tiktoken/tokenizer.model").write_text(
+        "".join(f"{base64.b64encode(bytes([i])).decode()} {i}\n" for i in range(256))
+        + f"{base64.b64encode(b'ab').decode()} 256\n"
+    )
+    return tmp_path, native
+
+
+def test_tiktoken_parity_and_batch_limits(tiktoken_export):
+    path, native = tiktoken_export
+    adapter = tokenize.TiktokenAdapter(str(path))
+    texts = [
+        "",
+        "Hello 123! ababab",
+        "中文 café e\u0301 👩🏽‍💻",
+        "\t \r\n",
+        "<|bos|>hi<|eos|><|pad|>",
+    ]
+    expected = [item.ids for item in native.encode_batch(texts, add_special_tokens=False)]
+    assert list(adapter.encode_batch(texts, 200)) == expected
+    assert [adapter.decode(ids) for ids in expected] == texts
+    assert list(adapter.encode_batch([])) == []
+    with pytest.raises(ValueError, match="encode_batch_bytes"):
+        list(adapter.encode_batch(["x" * 1000], 200))
+    config = tokenize.build_tokenizer_config(
+        adapter, str(path), eos_token_id=None, pad_token_id=None
+    )
+    assert config.eos_token_id == adapter.guess_eos_token_id() == 258
+    assert config.pad_token_id == 259
+    assert config.vocab_size == 260
+
+
+def test_tiktoken_rejects_normalization(tiktoken_export):
+    import json
+
+    path, _ = tiktoken_export
+    metadata_path = path / "tokenizer.json"
+    metadata = json.loads(metadata_path.read_text())
+    metadata["normalizer"] = {"type": "Lowercase"}
+    metadata_path.write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match="Rambley-style"):
+        tokenize.TiktokenAdapter(str(path))
+
+
+def test_tiktoken_worker_shards_and_resume(tiktoken_export, monkeypatch):
+    import json
+
+    import numpy as np
+
+    path, native = tiktoken_export
+    texts = ["Hello 123", "中文 café", "<|bos|>text<|eos|>"]
+    opts = tokenize.finalize_opts(
+        tokenize.parse_config(
+            tokenize.get_parser().parse_args(
+                [
+                    "--tokenize.dataset=fake",
+                    f"--tokenize.dest={path / 'out'}",
+                    f"--tokenize.tokenizer={path}",
+                    "--tokenize.tokenizer_backend=tiktoken",
+                    "--tokenize.prefix=test/data",
+                    "--tokenize.shard_tokens=1000",
+                    "--tokenize.max_doc_tokens=900",
+                    "--tokenize.shuffle_buffer=0",
+                ]
+            )
+        )
+    )
+    opts.shard_mode = "file"
+    from datasets import IterableDataset
+
+    monkeypatch.setattr(
+        tokenize,
+        "load_streaming_dataset",
+        lambda opts: IterableDataset.from_generator(lambda: ({"text": t} for t in texts)),
+    )
+    tokenize.run_worker(0, 1, opts)
+    stem = path / "out/test/data/part-00-00000"
+    expected = [
+        token
+        for text in texts
+        for token in native.encode(text, add_special_tokens=False).ids + [258]
+    ]
+    assert np.fromfile(str(stem) + ".npy", dtype="uint16").tolist() == expected
+    marker = json.loads(stem.with_suffix(".json").read_text())
+    assert marker["tokenizer_backend"] == "tiktoken"
+    counters, _ = tokenize.run_worker(0, 1, opts)
+    assert counters["shards_written"] == 0
+    opts.tokenizer_backend = "tokenizers"
+    with pytest.raises(RuntimeError, match="tokenizer_backend"):
+        tokenize.run_worker(0, 1, opts)
+    opts.tokenizer_backend = "tiktoken"
+    metadata = path / "tokenizer.json"
+    metadata.write_text(metadata.read_text() + "\n")
+    with pytest.raises(RuntimeError, match="tokenizer_fingerprint"):
+        tokenize.run_worker(0, 1, opts)

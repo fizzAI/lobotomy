@@ -21,11 +21,11 @@ import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 from transformers import AutoConfig, AutoTokenizer
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.config import DType
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state
-from lobotomy.modeling.io import download, file_exists, join_path
+from lobotomy.io import download, file_exists, join_path
 from lobotomy.modeling.nn.attention import AttentionBackendName, AttentionConfig, AttentionType
 from lobotomy.modeling.nn.conversion.state_mapping import StateType, TemplatePlaceholder
 from lobotomy.modeling.nn.moe.moe import MoEType

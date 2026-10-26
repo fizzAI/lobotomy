@@ -2,11 +2,11 @@ import logging
 from dataclasses import dataclass
 from typing import Optional
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.config import Config
 from lobotomy.data import NumpyDataLoaderConfig, NumpyDatasetConfig
 from lobotomy.modeling.distributed.checkpoint import get_checkpoint_metadata, load_state_dict
-from lobotomy.modeling.io import join_path, normalize_path
+from lobotomy.io import join_path, normalize_path
 from lobotomy.modeling.nn.transformer import TransformerConfig
 from .config import TrainerConfig
 from lobotomy.train.train_module import TransformerTrainModuleConfig

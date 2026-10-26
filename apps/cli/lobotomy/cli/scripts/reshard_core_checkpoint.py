@@ -16,7 +16,7 @@ import torch.multiprocessing as mp
 from cached_path import cached_path
 from torch.distributed import init_device_mesh
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.distributed.checkpoint import (
     get_checkpoint_metadata,
     load_model_and_optim_state,
@@ -29,7 +29,7 @@ from lobotomy.modeling.distributed.utils import (
     get_rank,
     get_world_size,
 )
-from lobotomy.modeling.io import file_exists, join_path
+from lobotomy.io import file_exists, join_path
 from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.train.optim import OptimConfig
 from lobotomy.modeling.utils import prepare_cli_environment

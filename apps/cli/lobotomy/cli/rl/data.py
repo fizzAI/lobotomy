@@ -7,7 +7,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any
 
 from lobotomy.data import DataLoaderBase
-from lobotomy.modeling.io import PathOrStr
+from lobotomy.io import PathOrStr
 
 
 class RLPromptDataLoader(DataLoaderBase):

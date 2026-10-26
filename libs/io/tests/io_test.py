@@ -2,29 +2,23 @@ from glob import glob
 
 import pytest
 
-from lobotomy.modeling.io import (
+import lobotomy.io as io
+from lobotomy.io import (
     _s3_retry_condition,
     copy_dir,
     copy_file,
-    deserialize_from_tensor,
     file_exists,
+    get_bytes_range,
     get_file_size,
     glob_directory,
     list_directory,
     remove_file,
-    serialize_to_tensor,
     upload,
 )
-
-
-def test_serde_from_tensor():
-    data = {"a": (1, 2)}
-    assert deserialize_from_tensor(serialize_to_tensor(data)) == data
+from lobotomy.io import fs_cache
 
 
 def test_get_file_size_cache_can_be_bypassed(tmp_path, monkeypatch):
-    from lobotomy.modeling import fs_cache, io
-
     monkeypatch.setenv(fs_cache.CACHE_DIR_ENV_VAR, str(tmp_path / "cache"))
     calls: list[str] = []
     monkeypatch.setattr(io, "_http_file_size", lambda url: calls.append(url) or len(calls) * 10)
@@ -36,6 +30,15 @@ def test_get_file_size_cache_can_be_bypassed(tmp_path, monkeypatch):
 
     assert get_file_size(url, use_cache=False) == 20
     assert len(calls) == 2
+
+
+def test_local_byte_ranges(tmp_path):
+    path = tmp_path / "data.bin"
+    path.write_bytes(b"0123456789")
+    assert get_file_size(path) == 10
+    assert get_bytes_range(path, 2, 4) == b"2345"
+    assert get_bytes_range(path, 10, 0) == b""
+    assert get_bytes_range(path, 7, 3) == b"789"
 
 
 def test_s3_retry_condition_includes_ssl_errors():
@@ -202,18 +205,22 @@ def test_hf_functionality(tmp_path, hf_checkpoint_dir):
     _run_remote_functionality(tmp_path, hf_checkpoint_dir)
 
 
-def test_glob_directory():
+def test_glob_directory(tmp_path, monkeypatch):
+    (tmp_path / "scripts" / "huggingface").mkdir(parents=True)
+    (tmp_path / "README.md").touch()
+    (tmp_path / "scripts" / "main.py").touch()
+    (tmp_path / "scripts" / "huggingface" / "convert.py").touch()
+    monkeypatch.chdir(tmp_path)
+
     assert set(glob("*.md")) == set(glob_directory("*.md"))
-    assert set(glob("src/scripts/huggingface/**/*.py", recursive=True)) == set(
-        glob_directory("src/scripts/huggingface/**/*.py")
+    assert set(glob("scripts/huggingface/**/*.py", recursive=True)) == set(
+        glob_directory("scripts/huggingface/**/*.py")
     )
 
 
 @pytest.mark.parametrize("existing", [False, True])
 def test_hf_download_failure_preserves_destination(tmp_path, monkeypatch, existing):
     """A failed transfer must leave no partial destination or staging file."""
-    from lobotomy.modeling import io
-
     destination = tmp_path / "shard.npy"
     if existing:
         destination.write_bytes(b"original")
@@ -241,8 +248,6 @@ def test_hf_download_failure_preserves_destination(tmp_path, monkeypatch, existi
 
 def test_hf_download_publishes_completed_file(tmp_path, monkeypatch):
     """The final path must remain unchanged until the transfer finishes."""
-    from lobotomy.modeling import io
-
     destination = tmp_path / "shard.npy"
     destination.write_bytes(b"original")
 

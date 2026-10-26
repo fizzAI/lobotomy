@@ -26,10 +26,10 @@ import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 from cached_path import cached_path
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
-from lobotomy.modeling.io import copy_file, file_exists, join_path
+from lobotomy.io import copy_file, file_exists, join_path
 from lobotomy.modeling.nn.attention import AttentionBackendName, AttentionConfig, AttentionType
 from lobotomy.modeling.nn.conversion.state_mapping import StateType, TemplatePlaceholder
 from lobotomy.modeling.nn.hf.checkpoint import load_hf_model

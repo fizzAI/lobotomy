@@ -72,14 +72,14 @@ def _download_file_unlocked(url: str, dst: str) -> None:
     Stream ``url`` to ``dst`` (skipping if it already exists), writing through a ``.part`` temp
     file so an interrupted download is not mistaken for a complete one.
 
-    Supports HTTP(S) streaming and other schemes through :func:`lobotomy.modeling.io.download`.
+    Supports HTTP(S) streaming and other schemes through :func:`lobotomy.io.download`.
     """
     if os.path.exists(dst):
         return
     os.makedirs(os.path.dirname(dst), exist_ok=True)
 
     if not url.startswith(("http://", "https://")):
-        from lobotomy.modeling.io import copy_file, download
+        from lobotomy.io import copy_file, download
 
         if url.startswith("hf://"):
             download(url, local_path=f"{dst}.part")
@@ -123,7 +123,7 @@ def _predownload_files(
     if bucket_pairs:
         from pathlib import Path
 
-        from lobotomy.modeling._hf_bucket import download_files
+        from lobotomy.io._hf_bucket import download_files
 
         download_files(
             [(remote, Path(local)) for remote, local in bucket_pairs], batch_size=batch_size

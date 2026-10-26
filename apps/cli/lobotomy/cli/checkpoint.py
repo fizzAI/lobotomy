@@ -13,7 +13,7 @@ import torch
 import torch.distributed as dist
 from torch.distributed.checkpoint.metadata import Metadata
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.config import Config
 from lobotomy.modeling.distributed.checkpoint import (
     async_save_state_dict,
@@ -29,7 +29,7 @@ from lobotomy.modeling.distributed.utils import (
     is_distributed,
 )
 from lobotomy.modeling.exceptions import OLMoConfigurationError
-from lobotomy.modeling.io import (
+from lobotomy.io import (
     clear_directory,
     dir_is_empty,
     download,

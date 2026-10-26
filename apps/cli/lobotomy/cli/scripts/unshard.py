@@ -12,7 +12,7 @@ from pathlib import Path
 import click
 
 from lobotomy.modeling.distributed.checkpoint import UnshardStrategy, unshard_checkpoint
-from lobotomy.modeling.io import file_exists, normalize_path
+from lobotomy.io import file_exists, normalize_path
 from lobotomy.modeling.utils import prepare_cli_environment
 
 log = logging.getLogger(__name__)

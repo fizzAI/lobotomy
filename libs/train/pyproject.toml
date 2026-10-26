@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Optimizers, schedulers, and train modules for lobotomy."
 authors = []
 dependencies = [
+    "io",
+    "utils",
     "modeling",
     "data",
     "numpy",
@@ -12,6 +14,10 @@ dependencies = [
 ]
 requires-python = ">=3.12"
 dynamic = ["una"]  # needed for hatch-una metadata hook to work
+
+[project.optional-dependencies]
+# Test fixtures in ``libs/train/tests`` use ``lobotomy.io`` storage helpers.
+testing = ["io"]
 
 [build-system]
 requires = ["hatchling", "hatch-una"]
@@ -22,6 +28,8 @@ allow-direct-references = true
 
 
 [tool.uv.sources]
+io = { workspace = true }
+utils = { workspace = true }
 modeling = { workspace = true }
 data = { workspace = true }
 

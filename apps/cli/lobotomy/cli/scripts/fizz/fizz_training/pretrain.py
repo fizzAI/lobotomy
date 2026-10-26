@@ -6,7 +6,7 @@ import rich
 import torch
 
 from lobotomy.data.patch_data_loader import PatchDataLoader
-from lobotomy.modeling.io import is_url
+from lobotomy.io import is_url
 from lobotomy.cli import prepare_training_environment, teardown_training_environment
 from lobotomy.cli.callbacks import ConfigSaverCallback
 from lobotomy.cli.common import DurationUnit

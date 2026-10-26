@@ -13,7 +13,7 @@ from torch.distributed import DeviceMesh, ProcessGroup
 from torch.distributed.checkpoint.metadata import Metadata
 from tqdm import tqdm
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.config import DType
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.modeling.batch import attention_mask_to_cache_leftpad
@@ -31,7 +31,7 @@ from lobotomy.modeling.float8 import Float8Config
 from lobotomy.modeling.generate.generation_module import GenerationConfig, GenerationModule
 from lobotomy.modeling.generate.sampling import select_next_token
 from lobotomy.modeling.generate.utils import selective_log_softmax
-from lobotomy.modeling.io import is_url, join_path, normalize_path
+from lobotomy.io import is_url, join_path, normalize_path
 from lobotomy.modeling.nn.attention import Attention, AttentionBackendName
 from lobotomy.modeling.nn.transformer import Transformer, TransformerConfig
 from lobotomy.modeling.nn.transformer.parallel import parallelize_model

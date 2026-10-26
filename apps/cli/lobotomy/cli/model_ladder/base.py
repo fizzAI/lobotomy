@@ -13,9 +13,9 @@ from cached_path import cached_path
 
 import lobotomy.modeling.distributed.utils as dist_utils
 import lobotomy.cli.eval.task_groups as task_groups
-import lobotomy.modeling.io as io
+import lobotomy.io as io
 import lobotomy.cli.callbacks as callbacks
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.config import Config
 from lobotomy.data import DataMix, NumpyPaddedFSLDatasetConfig, TokenizerConfig
 from lobotomy.data.composable import (

@@ -1,7 +1,6 @@
 import io
 import logging
 import os
-import pickle
 import re
 import shutil
 import ssl
@@ -10,7 +9,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import wraps
 from pathlib import Path
-from typing import Any, Callable, Generator, List, Optional, Tuple, Type, Union
+from typing import Callable, Generator, List, Optional, Tuple, Type, Union
 
 try:
     from functools import cache
@@ -18,21 +17,40 @@ except ImportError:
     from functools import lru_cache as cache
 
 import requests
-import torch
 from cached_path import cached_path
 from cached_path.schemes import S3Client, SchemeClient, add_scheme_client
 from requests.adapters import HTTPAdapter
 from rich.progress import track
+from lobotomy.utils.exceptions import OLMoEnvironmentError
 
 from . import _hf_bucket
 from .aliases import PathOrStr
-from .exceptions import (
-    OLMoEnvironmentError,
-    OLMoInvalidRangeRequestError,
-    OLMoNetworkError,
-    OLMoUploadError,
-)
+from lobotomy.io.exceptions import OLMoInvalidRangeRequestError, OLMoNetworkError, OLMoUploadError
 from .fs_cache import maybe_cache
+
+__all__ = [
+    "PathOrStr",
+    "add_cached_path_clients",
+    "clear_directory",
+    "copy_dir",
+    "copy_file",
+    "deterministic_glob_directory",
+    "dir_is_empty",
+    "download",
+    "file_exists",
+    "get_bytes_range",
+    "get_file_size",
+    "get_parent",
+    "glob_directory",
+    "init_client",
+    "is_url",
+    "join_path",
+    "list_directory",
+    "normalize_path",
+    "remove_file",
+    "resource_path",
+    "upload",
+]
 
 log = logging.getLogger(__name__)
 
@@ -129,7 +147,7 @@ def get_file_size(path: PathOrStr, use_cache: bool = True) -> int:
 
     .. warning::
         Uses caching if the argument is URL if the filesystem cache is enabled
-        (see :func:`lobotomy.modeling.fs_cache.maybe_cache`).
+        (see :func:`lobotomy.io.fs_cache.maybe_cache`).
 
     :param path: Path/URL to the file.
     :param use_cache: Whether a URL result may be served from the filesystem cache. Pass ``False``
@@ -286,9 +304,7 @@ def copy_dir(
     target = normalize_path(target)
 
     if num_threads is None:
-        from .utils import get_default_thread_count
-
-        num_threads = get_default_thread_count()
+        num_threads = _get_default_thread_count()
 
     with ThreadPoolExecutor(max_workers=num_threads) as executor:
         if not quiet:
@@ -551,7 +567,7 @@ def deterministic_glob_directory(pattern: str) -> List[str]:
 
     .. warning::
         Uses caching if the argument is URL if the filesystem cache is enabled
-        (see :func:`lobotomy.modeling.fs_cache.maybe_cache`).
+        (see :func:`lobotomy.io.fs_cache.maybe_cache`).
     """
     return sorted(glob_directory(pattern))
 
@@ -573,34 +589,25 @@ def init_client(remote_path: str):
         _get_hf_file_system()
 
 
-###################################
-## Serialization/deserialization ##
-###################################
-
-
-def serialize_to_tensor(x: Any) -> torch.Tensor:
-    """
-    Serialize an object to a byte tensor using pickle.
-
-    :param x: The pickeable object to serialize.
-    """
-    serialized_bytes = pickle.dumps(x)
-    return torch.frombuffer(bytearray(serialized_bytes), dtype=torch.uint8)
-
-
-def deserialize_from_tensor(data: torch.Tensor) -> Any:
-    """
-    Deserialize an object from a byte tensor using pickle.
-
-    :param data: The byte tensor to deserialize.
-    """
-    assert data.dtype == torch.uint8
-    return pickle.loads(bytearray([int(x.item()) for x in data.flatten()]))
-
-
 ######################
 ## Internal helpers ##
 ######################
+
+
+def _get_default_thread_count() -> int:
+    """
+    Get the default maximum number of threads allowed.
+    """
+    env_val = os.environ.get("OLMO_NUM_THREADS")
+    if env_val is not None:
+        try:
+            return int(env_val)
+        except ValueError:
+            raise OLMoEnvironmentError(
+                f"Invalid value for OLMO_NUM_THREADS environment variable ('{env_val}')"
+            )
+    else:
+        return max(1, (os.cpu_count() or 1) * 5)
 
 
 def _wait_before_retry(attempt: int):

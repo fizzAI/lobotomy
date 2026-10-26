@@ -1,0 +1,36 @@
+[project]
+name = "io"
+version = "0.1.0"
+description = "Local and remote file operations, storage backends, and filesystem caching for lobotomy."
+authors = []
+dependencies = [
+    "utils",
+    "cached-path>=1.7.2",
+    "dataclass-extensions>=0.3.0",
+    "filelock>=3.4,<4.0",
+    "requests",
+    "rich",
+    "huggingface_hub",
+]
+requires-python = ">=3.12"
+dynamic = ["una"]  # needed for hatch-una metadata hook to work
+
+[build-system]
+requires = ["hatchling", "hatch-una"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+
+[tool.uv.sources]
+utils = { workspace = true }
+
+[tool.hatch.build.hooks.una-build]
+[tool.hatch.metadata.hooks.una-meta]
+
+[tool.hatch.build.targets.wheel]
+packages = ["lobotomy"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["lobotomy/**/pyproject.toml", "pyproject.toml", "tests", "tests/**"]

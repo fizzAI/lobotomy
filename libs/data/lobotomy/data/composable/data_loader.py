@@ -12,7 +12,7 @@ import torch
 import torch.distributed as dist
 
 import lobotomy.modeling.distributed.utils as dist_utils
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.config import Config, StrEnum
 from lobotomy.modeling.distributed.parallel import get_dp_process_group
 from lobotomy.modeling.exceptions import OLMoConfigurationError

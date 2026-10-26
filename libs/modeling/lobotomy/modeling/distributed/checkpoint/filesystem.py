@@ -36,10 +36,10 @@ from torch.distributed.checkpoint.planner import (
 )
 from torch.futures import Future
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.distributed.utils import do_n_at_a_time, get_num_nodes
 from lobotomy.modeling.exceptions import OLMoCheckpointError
-from lobotomy.modeling.io import (
+from lobotomy.io import (
     file_exists,
     get_bytes_range,
     init_client,

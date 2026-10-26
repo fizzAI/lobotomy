@@ -3,7 +3,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from ..types import NumpyDatasetDType

@@ -4,13 +4,13 @@ version = "0.1.0"
 description = "Modeling primitives for lobotomy: nn, distributed, generation, and shared infrastructure."
 authors = []
 dependencies = [
+    "io",
+    "utils",
     "torch>=2.6.0",
     "numpy",
     "cached-path>=1.7.2",
     "dataclass-extensions>=0.3.0",
-    "filelock>=3.4,<4.0",
     "rich",
-    "requests",
     "packaging",
     "pyyaml",
     "bettermap",
@@ -46,6 +46,8 @@ allow-direct-references = true
 
 
 [tool.uv.sources]
+io = { workspace = true }
+utils = { workspace = true }
 
 [tool.hatch.build.hooks.una-build]
 [tool.hatch.metadata.hooks.una-meta]

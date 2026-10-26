@@ -7,8 +7,8 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
-from lobotomy.modeling import _hf_bucket as bucket
-from lobotomy.modeling import io
+from lobotomy.io import _hf_bucket as bucket
+import lobotomy.io as io
 
 URL = "hf://buckets/test/data/train/shard.npy"
 
@@ -138,32 +138,10 @@ def test_range_read_uses_exact_authenticated_request(api, monkeypatch):
     assert kwargs["headers"]["Range"] == "bytes=10-12"
     assert kwargs["headers"]["authorization"] == "Bearer test-token"
     session.get.return_value = httpx.Response(200, content=b"whole file", request=request)
-    from lobotomy.modeling.exceptions import OLMoInvalidRangeRequestError
+    from lobotomy.io.exceptions import OLMoInvalidRangeRequestError
 
     with pytest.raises(OLMoInvalidRangeRequestError):
         io.get_bytes_range(URL, 10, 3)
-
-
-def test_bucket_checkpoint_config_uses_shared_downloader(api, tmp_path):
-    import json
-
-    pytest.importorskip("transformers")
-    from lobotomy.modeling.nn.hf.convert_checkpoint import load_config
-
-    config = {"model": {"d_model": 16}}
-    content = json.dumps(config).encode()
-    info = SimpleNamespace(path="run/config.json", size=len(content), xet_hash="config")
-    api.get_bucket_paths_info.return_value = [info]
-
-    def transfer(bucket_id, files, **kwargs):
-        Path(files[0][1]).write_bytes(content)
-
-    from unittest.mock import patch
-
-    api.download_bucket_files.side_effect = transfer
-    with patch("huggingface_hub.constants.HF_HUB_CACHE", str(tmp_path)):
-        assert load_config("hf://buckets/test/data/run") == config
-    api.download_bucket_files.assert_called_once()
 
 
 def test_listing_synthesizes_parent_directories(api):

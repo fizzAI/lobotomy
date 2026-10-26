@@ -40,9 +40,9 @@ from rich.progress import track
 from torch.distributed.checkpoint.default_planner import DefaultSavePlanner
 from torch.distributed.checkpoint.metadata import Metadata, TensorStorageMetadata
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.config import StrEnum
-from lobotomy.modeling.io import clear_directory, dir_is_empty, is_url, normalize_path
+from lobotomy.io import clear_directory, dir_is_empty, is_url, normalize_path
 from lobotomy.modeling.utils import gc_cuda, get_element_size, wait_for
 
 from ..utils import barrier, get_fs_local_rank, is_distributed

@@ -15,7 +15,7 @@ from lobotomy.modeling.distributed.checkpoint import (
     load_state_dict,
     save_state_dict,
 )
-from lobotomy.modeling.io import join_path
+from lobotomy.io import join_path
 from lobotomy.modeling.utils import prepare_cli_environment
 
 log = logging.getLogger(__name__)

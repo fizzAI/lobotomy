@@ -3,7 +3,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 import torch
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.data import DataCollator, TextDataLoaderBase
 
 

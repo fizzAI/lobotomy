@@ -29,11 +29,11 @@ from rich.prompt import Prompt
 from rich.text import Text
 from transformers import AutoTokenizer
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.config import DType
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.modeling.generate import GenerationConfig, TransformerGenerationModule
-from lobotomy.modeling.io import join_path, normalize_path
+from lobotomy.io import join_path, normalize_path
 from lobotomy.modeling.nn.attention import AttentionBackendName
 from lobotomy.modeling.utils import get_default_device, log_or_print, prepare_cli_environment
 

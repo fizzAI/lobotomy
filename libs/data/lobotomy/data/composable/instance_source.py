@@ -6,8 +6,8 @@ from typing import TYPE_CHECKING, Generator, List, Optional, Sequence, Tuple, Ty
 
 from typing_extensions import NotRequired
 
-import lobotomy.modeling.io as io
-from lobotomy.modeling.aliases import PathOrStr
+import lobotomy.io as io
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.config import Config
 from lobotomy.modeling.exceptions import OLMoConfigurationError
 

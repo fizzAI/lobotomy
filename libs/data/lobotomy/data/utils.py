@@ -27,8 +27,8 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from lobotomy.modeling.aliases import PathOrStr
-from lobotomy.modeling.io import (
+from lobotomy.io.aliases import PathOrStr
+from lobotomy.io import (
     add_cached_path_clients,
     get_bytes_range,
     get_file_size,

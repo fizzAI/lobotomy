@@ -15,7 +15,7 @@ from lobotomy.modeling.distributed.utils import (
     is_distributed,
 )
 from lobotomy.modeling.exceptions import OLMoConfigurationError
-from lobotomy.modeling.io import clear_directory, is_url, join_path, remove_file
+from lobotomy.io import clear_directory, is_url, join_path, remove_file
 from lobotomy.modeling.utils import wait_for
 
 from ..checkpoint import Checkpointer

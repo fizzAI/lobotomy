@@ -1209,7 +1209,7 @@ def test_shared_download_dir_keeps_work_dirs_separate():
 
 
 def test_predownload_groups_hf_files_and_preserves_other_schemes(monkeypatch, tmp_path):
-    from lobotomy.modeling import _hf_bucket
+    from lobotomy.io import _hf_bucket
     from lobotomy.cli.scripts.fizz.fizz_training import data
 
     calls = []

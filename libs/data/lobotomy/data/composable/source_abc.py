@@ -3,8 +3,8 @@ from pathlib import Path
 from typing import ClassVar, Iterable, Optional
 
 import lobotomy.modeling.distributed.utils as dist_utils
-import lobotomy.modeling.io as io
-from lobotomy.modeling.aliases import PathOrStr
+import lobotomy.io as io
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.exceptions import OLMoConfigurationError
 
 

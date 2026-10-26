@@ -16,7 +16,7 @@ import click
 import torch
 
 from lobotomy.modeling.config import DType
-from lobotomy.modeling.io import file_exists, normalize_path
+from lobotomy.io import file_exists, normalize_path
 from lobotomy.modeling.nn.hf import convert_checkpoint_to_hf, load_config
 from lobotomy.modeling.utils import prepare_cli_environment
 

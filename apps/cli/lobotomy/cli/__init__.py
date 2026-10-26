@@ -49,7 +49,7 @@ import torch.distributed as dist
 import torch.multiprocessing as mp
 
 from lobotomy.modeling.distributed.utils import init_distributed, is_distributed
-from lobotomy.modeling.io import add_cached_path_clients
+from lobotomy.io import add_cached_path_clients
 from lobotomy.modeling.utils import LogFilterType, get_default_device, prepare_cli_environment, seed_all
 from .checkpoint import Checkpointer, CheckpointerConfig
 from .common import (

@@ -28,12 +28,12 @@ import torch.distributed as dist
 import torch.utils.data
 from torch.distributed import DeviceMesh
 
-from lobotomy.modeling.aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.config import Config, Registrable
 from lobotomy.modeling.distributed.parallel import get_dp_process_group
 from lobotomy.modeling.distributed.utils import barrier, get_fs_local_rank, get_rank, get_world_size
 from lobotomy.modeling.exceptions import OLMoConfigurationError
-from lobotomy.modeling.io import is_url, normalize_path
+from lobotomy.io import is_url, normalize_path
 from lobotomy.modeling.utils import get_default_device, roundrobin, threaded_generator
 from .collator import DataCollator
 from .numpy_dataset import NumpyDatasetBase, NumpyFSLDatasetBase, NumpyVSLDataset

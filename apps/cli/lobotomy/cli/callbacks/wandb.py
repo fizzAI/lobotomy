@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from lobotomy.modeling.distributed.utils import get_rank
-from lobotomy.modeling.exceptions import OLMoEnvironmentError
+from lobotomy.utils.exceptions import OLMoEnvironmentError
 
 from .callback import Callback
 
