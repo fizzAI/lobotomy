@@ -1,0 +1,4 @@
+public_domain_review,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/public_domain_review/v2_128_2048/Rambley-Tokenizer-v1-16k/part-00-00000.npy
+public_domain_review,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/public_domain_review/v2_128_2048/Rambley-Tokenizer-v1-16k/part-01-00000.npy
+public_domain_review,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/public_domain_review/v2_128_2048/Rambley-Tokenizer-v1-16k/part-02-00000.npy
+public_domain_review,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/public_domain_review/v2_128_2048/Rambley-Tokenizer-v1-16k/part-03-00000.npy

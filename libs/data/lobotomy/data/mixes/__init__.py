@@ -38,6 +38,9 @@ class DataMix(DataMixBase):
     rambley_16k_pretrain_v1 = "rambley_16k/pretrain_v1"
     rambley_16k_pretrain_v1_1 = "rambley_16k/pretrain_v11"
 
+    rambley_16k_decay_v1 = "rambley_16k/decay_v1"
+    rambley_16k_synth_decay_v1 = "rambley_16k/synth_decay_v1"
+
     dclm_edu_1b = "rambley_16k/ablation_dclm-edu_1B"
 
     # PPL evaluation samples from training data
@@ -49,6 +52,8 @@ class DataMix(DataMixBase):
         return (
             self is DataMix.rambley_16k_pretrain_v1 or
             self is DataMix.rambley_16k_pretrain_v1_1 or
+            self is DataMix.rambley_16k_decay_v1 or
+            self is DataMix.rambley_16k_synth_decay_v1 or
             self is DataMix.dclm_edu_1b or
             self is DataMix.wildai_ppl_eval
         )
