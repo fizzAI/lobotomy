@@ -48,6 +48,13 @@ MODEL_SHAPES: dict[str, dict[str, Any]] = {
         "n_kv_heads": 2,
         "hidden_size_multiplier": 1.5,  # resolves to FFN width 768
     },
+    "10m-v3": {
+        "d_model": 128,
+        "n_layers": 15,
+        "n_heads": 12,
+        "n_kv_heads": 4,
+        "hidden_size_multiplier": 2.5,
+    },
     "150m-mha": {
         "d_model": 512,
         "n_layers": 20,
