@@ -381,3 +381,79 @@ def test_tool_rows_stream_and_write_without_masks(adapter, tmp_path, monkeypatch
     assert first.count("<|im_end|>") == len(rows[0]["messages"])
     assert "Madrid is warmer." in first
     assert not list(shard.parent.glob("*mask*"))
+
+
+def test_invalid_rows_and_interrupted_batch_resume(adapter, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from datasets import IterableDataset
+
+    def row(text):
+        return {"messages": [{"role": "assistant", "content": text}]}
+
+    rows = [row("A"), row(None), row("B"), row("C"), row(None), row("D")]
+    monkeypatch.setattr(
+        stream,
+        "load_streaming_dataset",
+        lambda opts: IterableDataset.from_generator(lambda: iter(rows)),
+    )
+    cfg = TokenizeConfig(
+        dataset="fixture",
+        tokenizer=str(tmp_path),
+        dest=str(tmp_path / "interrupted"),
+        prefix="chat",
+        shuffle_buffer=0,
+        min_doc_tokens=1,
+        shard_tokens=3,
+        encode_batch_size=4,
+        templating=TemplatingConfig(format="chat"),
+    )
+    publish = stream.flush_shard
+
+    def interrupt_second_shard(*args, **kwargs):
+        if kwargs["part_index"] == 1:
+            raise OSError("upload interrupted")
+        return publish(*args, **kwargs)
+
+    monkeypatch.setattr(stream, "flush_shard", interrupt_second_shard)
+    with pytest.raises(OSError, match="upload interrupted"):
+        stream.run_worker(0, 1, cfg)
+    marker = json.loads((tmp_path / "interrupted/chat/part-00-00000.json").read_text())
+    assert marker["rows_consumed"] == 1
+    monkeypatch.setattr(stream, "flush_shard", publish)
+    counters, _ = stream.run_worker(0, 1, cfg)
+    assert counters["skipped_invalid"] == 2
+    assert counters["docs_written"] == 3
+    baseline = replace(cfg, dest=str(tmp_path / "baseline"))
+    baseline_counters, _ = stream.run_worker(0, 1, baseline)
+    assert baseline_counters["skipped_invalid"] == 2
+    actual = sorted((tmp_path / "interrupted/chat").glob("*.npy"))
+    expected = sorted((tmp_path / "baseline/chat").glob("*.npy"))
+    assert len(actual) == len(expected) == 4
+    assert [p.read_bytes() for p in actual] == [p.read_bytes() for p in expected]
+    assert [json.loads(p.with_suffix(".json").read_text())["rows_consumed"] for p in actual] == [
+        1,
+        3,
+        4,
+        6,
+    ]
+    assert stream.run_worker(0, 1, cfg)[0]["docs_written"] == 0
+
+
+def test_missing_token_is_still_fatal_in_worker(adapter, tmp_path, monkeypatch):
+    from lobotomy.tokenize.templating import MissingTemplateTokenError
+
+    lookup = adapter.token_to_id
+    adapter.token_to_id = lambda token: None if token == "<|im_tool_response|>" else lookup(token)
+    monkeypatch.setattr(stream, "TokenizerAdapter", lambda identifier: adapter)
+    monkeypatch.setattr(stream, "load_streaming_dataset", lambda opts: [tool_conversation()])
+    cfg = TokenizeConfig(
+        dataset="fixture",
+        tokenizer=str(tmp_path),
+        dest=str(tmp_path / "out"),
+        prefix="chat",
+        shuffle_buffer=0,
+        templating=TemplatingConfig(format="chat"),
+    )
+    with pytest.raises(MissingTemplateTokenError, match="im_tool_response"):
+        stream.run_worker(0, 1, cfg)

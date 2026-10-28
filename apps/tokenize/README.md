@@ -30,7 +30,7 @@ every assistant message with text must have exactly one leading `<think>...</thi
 `<|think_end|>`. Parsing removes CR/LF newlines before the opening tag, at both
 ends of the reasoning, and immediately after the closing tag. Internal line breaks,
 spaces, indentation, and trailing answer whitespace are preserved. Missing, repeated, or
-unclosed tags raise a contextual error. User and system text is never parsed for
+unclosed tags cause the conversation to be skipped with a contextual warning. User and system text is never parsed for
 reasoning tags. A call-only assistant message with null content needs no reasoning block.
 Control tokens are resolved from the tokenizer, validated, and
 inserted directly as IDs; ordinary spans use the selected tokenizer backend.
@@ -119,6 +119,25 @@ text values (`true`, `false`, and `null` for booleans/null); the tool schema sup
 the types. Tool responses retain their original payloads, which may contain JSON.
 
 The tokenizer must include `<|im_tool_response|>` and the tool/argument tokens.
-Missing tokens cause a clear error when a tool row needs them. Plain chat remains
+Missing tokens cause a fatal configuration error when a tool row needs them. Plain chat remains
 usable without the tool tokens. Unsupported executable expressions, positional
-calls, or malformed tool schemas fail rather than silently losing tool data.
+calls, malformed tool schemas, and invalid message contents cause the entire
+conversation to be skipped. Warnings include the worker and source-row position;
+the first ten failures and every thousandth failure are logged per worker. The
+final summary includes a `skipped_invalid` count. Upload and tokenizer configuration
+errors remain fatal.
+
+
+## Resuming after interruption
+
+Rerun with the same destination, prefix/version, worker count, tokenizer contents,
+and formatting settings. Each worker resumes after its highest uploaded JSON
+completion marker; token and CSV files are published before that marker. Unfinished
+uploads and uncommitted buffered rows are retried. Completed shards are reused.
+
+The worker now records the exact processed row at each shard boundary, including
+when a shard ends partway through an encoding batch. Older versions could record
+the end of the input batch instead; resuming from those old markers may skip the
+remaining rows in that batch. The new code cannot reconstruct that missing position
+from an old marker. Tokenizer/template fingerprint mismatches still reject resume;
+use a new output version when changing the serialization or tokenizer.

@@ -69,7 +69,7 @@ import numpy as np
 from lobotomy.io import _hf_bucket, is_url, join_path, upload
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.tokenize.cli import DottedParser, config_help
-from lobotomy.tokenize.templating import ChatTemplate
+from lobotomy.tokenize.templating import ChatTemplate, MissingTemplateTokenError
 from lobotomy.tokenize.tokenize_config import TokenizeConfig, parse_config
 
 log = logging.getLogger(__name__)
@@ -1035,6 +1035,7 @@ def run_worker(
         "skipped_short": 0,
         "skipped_long": 0,
         "skipped_empty": 0,
+        "skipped_invalid": 0,
         "rows_seen": 0,
     }
     stats: list[dict[str, Any]] = []
@@ -1062,7 +1063,9 @@ def run_worker(
 
     builder = ShardBuilder(opts.shard_tokens, dtype)
     pending: list = []
+    pending_rows: list[int] = []
     rows_consumed = rows_to_skip
+    rows_processed = rows_to_skip
     log.info(
         "[rank %d] starting iteration (shuffle_buffer=%d, encode_batch_size=%d, "
         "shard_tokens=%d, min_doc=%d, max_doc=%d)",
@@ -1103,7 +1106,7 @@ def run_worker(
             prefix=opts.prefix,
             rank=rank,
             part_index=part_index,
-            rows_consumed=rows_consumed,
+            rows_consumed=rows_processed,
             run_identity=run_identity,
             sample=sample,
             staging_dir=staging_dir,
@@ -1139,13 +1142,14 @@ def run_worker(
 
     def encode_pending() -> None:
         """Encode the buffered rows, stopping as soon as ``--tokenize.max_examples`` is reached."""
-        nonlocal pending
+        nonlocal rows_processed
         batches = (
             template.encode_batch(pending, opts.encode_batch_bytes)
             if template is not None
             else adapter.encode_batch(pending, opts.encode_batch_bytes)
         )
-        for ids in batches:
+        for source_row, ids in zip(pending_rows, batches, strict=True):
+            rows_processed = source_row
             if len(ids) < opts.min_doc_tokens:
                 counters["skipped_short"] += 1
             elif len(ids) > opts.max_doc_tokens:
@@ -1157,8 +1161,10 @@ def run_worker(
                     flush()
                 if done():
                     pending.clear()
+                    pending_rows.clear()
                     return
         pending.clear()
+        pending_rows.clear()
 
     def done() -> bool:
         return opts.max_examples is not None and counters["docs_written"] >= opts.max_examples
@@ -1178,14 +1184,24 @@ def run_worker(
                 if template is not None
                 else _row_text(row, opts.text_fields, opts.join_fields_with)
             )
+        except MissingTemplateTokenError:
+            raise
         except (TypeError, ValueError) as exc:
-            raise ValueError(
-                f"Invalid conversation at worker {rank} row {rows_consumed}: {exc}"
-            ) from exc
+            counters["skipped_invalid"] += 1
+            if counters["skipped_invalid"] <= 10 or counters["skipped_invalid"] % 1000 == 0:
+                log.warning(
+                    "[rank %d] skipping invalid conversation at source row %d (%d invalid so far): %s",
+                    rank,
+                    rows_consumed,
+                    counters["skipped_invalid"],
+                    exc,
+                )
+            continue
         if text is None:
             counters["skipped_empty"] += 1
             continue
         pending.append(text)
+        pending_rows.append(rows_consumed)
         if len(pending) >= opts.encode_batch_size:
             encode_pending()
             if done():
@@ -1201,7 +1217,8 @@ def run_worker(
     if pending and not done():
         encode_pending()
 
-    # End of the slice: whatever is left is the final shard, covering every row read.
+    if not done():
+        rows_processed = rows_consumed
     flush()
     if (
         upload_queue is not None
@@ -1509,7 +1526,8 @@ def main() -> None:
         f"({totals.get('tokens_written', 0):,} tokens, {totals.get('docs_written', 0):,} documents)\n"
         f"-> '{join_path(opts.dest, opts.prefix)}'\n"
         f"skipped: {totals.get('skipped_empty', 0):,} empty, "
-        f"{totals.get('skipped_short', 0):,} short, {totals.get('skipped_long', 0):,} long\n"
+        f"{totals.get('skipped_short', 0):,} short, {totals.get('skipped_long', 0):,} long, "
+        f"{totals.get('skipped_invalid', 0):,} invalid\n"
         f"manifest: {manifest_path}"
     )
     if not all_stats:

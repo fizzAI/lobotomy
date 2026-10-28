@@ -240,7 +240,7 @@ def test_worker_compact_storage_preserves_shards_and_samples(tmp_path, monkeypat
         assert marker["sample_ids"] == docs[0]
         with gzip.open(str(stem) + ".csv.gz", "rt") as f:
             assert f.read() == ("0,601\n601,1202\n" if index == 0 else "0,501\n")
-    assert stats[0]["rows_consumed"] == 3
+    assert stats[0]["rows_consumed"] == 2
     assert stats[1]["rows_consumed"] == 5
 
 

@@ -19,6 +19,10 @@ class TemplatingConfig(Config):
     parse_reasoning_tags: bool = False
 
 
+class MissingTemplateTokenError(ValueError):
+    pass
+
+
 class ChatTemplate:
     role_tokens: ClassVar[dict[str, str]] = {
         "system": "<|im_system|>",
@@ -66,7 +70,7 @@ class ChatTemplate:
 
     def _token(self, name: str) -> int:
         if name not in self.token_ids:
-            raise ValueError(
+            raise MissingTemplateTokenError(
                 f"Tool messages require {name!r}; update the tokenizer before tokenizing"
             )
         return self.token_ids[name]
