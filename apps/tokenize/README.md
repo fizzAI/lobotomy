@@ -19,19 +19,20 @@ pilot. Streaming reads bounded Parquet batches, which can fetch more rows than t
 requested output count. `--dry-run` prints configuration without fetching data.
 
 Messages must be a nonempty list of objects with string `role` and `content` fields.
-Supported roles are `system`, `user`, and `assistant`. Their prefixes are
-`<|im_system|>`, `<|im_human|>`, and `<|im_model|>`. Every message ends in
+Supported roles are `system`, `user`, `assistant`, and `environment`/`tool`. Their prefixes are
+`<|im_system|>`, `<|im_human|>`, `<|im_model|>`, and `<|im_tool_response|>`. Every message ends in
 `<|im_end|>`. No BOS, EOS, default system prompt, or trailing assistant prompt is
-inserted. Content whitespace is preserved except for reasoning-tag boundary newlines. Tool-message schemas are not supported.
+inserted. Content whitespace is preserved except for reasoning-tag boundary newlines.
 
 `parse_reasoning_tags` defaults to False, leaving content unchanged. When True,
-every assistant message must have exactly one leading `<think>...</think>` block
+every assistant message with text must have exactly one leading `<think>...</think>` block
 (optional whitespace may precede it). Those delimiters become `<|think|>` and
 `<|think_end|>`. Parsing removes CR/LF newlines before the opening tag, at both
 ends of the reasoning, and immediately after the closing tag. Internal line breaks,
 spaces, indentation, and trailing answer whitespace are preserved. Missing, repeated, or
 unclosed tags raise a contextual error. User and system text is never parsed for
-reasoning tags. Control tokens are resolved from the tokenizer, validated, and
+reasoning tags. A call-only assistant message with null content needs no reasoning block.
+Control tokens are resolved from the tokenizer, validated, and
 inserted directly as IDs; ordinary spans use the selected tokenizer backend.
 
 One row becomes one document. Length limits include chat control tokens; oversized
@@ -62,3 +63,62 @@ stop ID explicitly to the tokenizer's `<|im_end|>` ID.
 A bounded check of three dataset-viewer rows with the remote Rambley 16k tokenizer
 produced 15,340, 1,941, and 22,815 tokens. All fit the default 32,768-token limit;
 this is not an estimate of the full dataset's length distribution.
+
+
+## Dolci Instruct and tool use
+
+Both `allenai/Dolci-Instruct-SFT` and `allenai/Dolci-Instruct-SFT-Tool-Use` use the
+same chat mode. Leave reasoning parsing disabled for these datasets:
+
+```sh
+uv run lobotomy-fizz-tokenize \
+  --tokenize.dataset=allenai/Dolci-Instruct-SFT \
+  --tokenize.split=train \
+  --tokenize.templating.format=chat \
+  --tokenize.templating.parse_reasoning_tags=False \
+  --tokenize.dest=hf://buckets/glossia/pretokenized-datasets/train \
+  --tokenize.label=dolci-instruct-sft \
+  --tokenize.min_doc_tokens=128 \
+  --tokenize.max_doc_tokens=32768 \
+  --tokenize.shard_tokens=25000000 \
+  --tokenize.num_workers=4 \
+  --tokenize.shuffle_buffer=0 \
+  --tokenize.version=v1-tiktoken-tools_128_32768 \
+  --tokenize.tokenizer=glossia/Rambley-Tokenizer-v1-16k \
+  --tokenize.tokenizer_backend=tiktoken
+```
+
+For the tool-only dataset, change the dataset to
+`allenai/Dolci-Instruct-SFT-Tool-Use` and the label to `dolci-instruct-sft-tool-use`.
+The full Instruct mixture already includes those tool examples.
+
+Tool fields are handled automatically inside each message:
+
+- `functions`: JSON-encoded tool definitions on system messages. Definitions are
+  rendered with tool-name and argument tokens. Parameter types and examples occur
+  only in definitions. Descriptions, nested schemas, required lists, defaults,
+  enums, and other constraints are retained in token-delimited metadata.
+- `function_calls`: Python-style named-argument calls on assistant messages,
+  including null `content`. Calls are parsed without executing code. Multiple
+  calls retain their order. The system prompt's XML protocol references are
+  adapted to match the token protocol.
+- `environment`/`tool`: responses are prefixed with `<|im_tool_response|>`.
+  Content, including grouped results, is preserved exactly; result IDs or names
+  absent from the source are not invented.
+
+For example, `weather.forecast(city="Paris")` becomes:
+
+```text
+<|im_model|><|tool_call|><|tool_name|>weather.forecast<|tool_name_end|><|tool_arguments|><|tool_argument|><|tool_argument_name|>city<|tool_argument_name_end|><|tool_argument_value|>Paris<|tool_argument_value_end|><|tool_argument_end|><|tool_call_end|><|im_end|>
+```
+
+Calls have no type/example tokens and no JSON punctuation added around their
+arguments. Nested objects contain nested argument blocks; arrays use argument
+names `0`, `1`, etc. Empty containers have empty value spans. Scalars use their
+text values (`true`, `false`, and `null` for booleans/null); the tool schema supplies
+the types. Tool responses retain their original payloads, which may contain JSON.
+
+The tokenizer must include `<|im_tool_response|>` and the tool/argument tokens.
+Missing tokens cause a clear error when a tool row needs them. Plain chat remains
+usable without the tool tokens. Unsupported executable expressions, positional
+calls, or malformed tool schemas fail rather than silently losing tool data.

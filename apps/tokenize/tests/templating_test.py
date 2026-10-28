@@ -19,6 +19,7 @@ def adapter(tmp_path):
         "<|im_end|>",
         "<|think|>",
         "<|think_end|>",
+        *ChatTemplate.tool_tokens,
     ]
     vocab = {text: i for i, text in enumerate(sorted(pre_tokenizers.ByteLevel.alphabet()))}
     tok = Tokenizer(models.BPE(vocab, []))
@@ -140,7 +141,7 @@ def test_worker_roundtrip_boundaries_and_resume(adapter, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(
     "messages",
-    [[], [{"role": "tool", "content": "result"}], [{"role": "user", "content": None}]],
+    [[], [{"role": "unknown", "content": "result"}], [{"role": "user", "content": None}]],
 )
 def test_invalid_messages(adapter, messages):
     template = ChatTemplate(adapter, TemplatingConfig(format="chat"))
@@ -198,3 +199,185 @@ def test_chat_length_limit_counts_control_tokens(adapter, tmp_path, monkeypatch)
     assert counters["docs_written"] == 1
     shard = next((tmp_path / "out/chat").glob("*.npy"))
     assert adapter.decode(np.memmap(shard, mode="r", dtype=np.uint16)) == "<|im_model|><|im_end|>"
+
+
+def tool_conversation():
+    return {
+        "messages": [
+            {
+                "role": "system",
+                "content": "Function signatures are within <functions></functions> XML tags. Output calls within <function_calls></function_calls> XML tags.",
+                "functions": json.dumps(
+                    [
+                        {
+                            "type": "function",
+                            "function": {
+                                "name": "weather.forecast",
+                                "description": "Forecast weather.",
+                                "parameters": {
+                                    "type": "object",
+                                    "required": ["city"],
+                                    "additionalProperties": False,
+                                    "properties": {
+                                        "city": {
+                                            "type": "string",
+                                            "description": "City name.",
+                                            "examples": ["Paris"],
+                                            "default": "London",
+                                        },
+                                        "days": {"type": "integer", "minimum": 1, "default": 3},
+                                    },
+                                },
+                            },
+                        }
+                    ]
+                ),
+            },
+            {"role": "user", "content": "Compare Paris and Madrid."},
+            {
+                "role": "assistant",
+                "content": None,
+                "function_calls": 'weather.forecast(city="Paris", days=5)\nweather.forecast(city="Madrid", days=5)',
+            },
+            {"role": "environment", "content": '{"temperature": 20}\n{"temperature": 25}'},
+            {"role": "assistant", "content": "Madrid is warmer."},
+        ]
+    }
+
+
+def test_tool_serialization(adapter):
+    template = ChatTemplate(adapter, TemplatingConfig(format="chat"))
+    parts = template.prepare(tool_conversation())
+    ids = next(template.encode_batch([parts], 100000))
+    output = adapter.decode(ids)
+    system, rest = output.split("<|im_end|>", 1)
+    assert "XML tags" not in system
+    assert "<functions>" not in system
+    assert "<|tool_argument_type|>string<|tool_argument_type_end|>" in system
+    assert "<|tool_argument_type|>integer<|tool_argument_type_end|>" in system
+    for text in [
+        "required",
+        "additionalProperties",
+        "false",
+        "minimum",
+        "default",
+        "London",
+        "Forecast weather.",
+    ]:
+        assert text in system
+    assert "<|tool_argument_example|>" in system
+    assert "<|tool_argument_type|>" not in rest
+    assert "<|tool_argument_example|>" not in rest
+    expected_call = (
+        "<|tool_call|><|tool_name|>weather.forecast<|tool_name_end|><|tool_arguments|>"
+        "<|tool_argument|><|tool_argument_name|>city<|tool_argument_name_end|>"
+        "<|tool_argument_value|>Paris<|tool_argument_value_end|><|tool_argument_end|>"
+        "<|tool_argument|><|tool_argument_name|>days<|tool_argument_name_end|>"
+        "<|tool_argument_value|>5<|tool_argument_value_end|><|tool_argument_end|><|tool_call_end|>"
+    )
+    assert expected_call + expected_call.replace("Paris", "Madrid") in rest
+    assert '<|im_tool_response|>{"temperature": 20}\n{"temperature": 25}<|im_end|>' in rest
+    assert output.endswith("<|im_model|>Madrid is warmer.<|im_end|>")
+    assert "<|eos|>" not in output and "<|bos|>" not in output
+
+
+def test_nested_call_values_and_scalar_types(adapter):
+    from lobotomy.tokenize.templating import parse_function_calls
+
+    call = "api.run(options={'enabled': true, 'items': [None, -2, 1.5, 'café']}, empty={}, flags=[], label='false')"
+    assert parse_function_calls(call) == [
+        (
+            "api.run",
+            {
+                "options": {"enabled": True, "items": [None, -2, 1.5, "café"]},
+                "empty": {},
+                "flags": [],
+                "label": "false",
+            },
+        )
+    ]
+    template = ChatTemplate(adapter, TemplatingConfig(format="chat"))
+    parts = template.prepare(
+        {"messages": [{"role": "assistant", "content": "Calling now.", "function_calls": call}]}
+    )
+    output = adapter.decode(next(template.encode_batch([parts], 100000)))
+    assert output.startswith("<|im_model|>Calling now.<|tool_call|>")
+    assert "<|tool_argument_type|>" not in output
+    assert "{'" not in output and "[None" not in output
+    assert (
+        "<|tool_argument_name|>items<|tool_argument_name_end|><|tool_argument_value|><|tool_argument|><|tool_argument_name|>0<|tool_argument_name_end|><|tool_argument_value|>null"
+        in output
+    )
+    assert "café<|tool_argument_value_end|>" in output
+    assert (
+        "<|tool_argument_name|>empty<|tool_argument_name_end|><|tool_argument_value|><|tool_argument_value_end|>"
+        in output
+    )
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "x = 1",
+        "run(1)",
+        "run(**kwargs)",
+        "run(x=1, x=2)",
+        "run(x=side_effect())",
+        "run(x=[i for i in range(3)])",
+        "run(x={1: 2})",
+        "run(x={1, 2})",
+        'run(x=float("inf"))',
+        "factory().run()",
+        "run(",
+    ],
+)
+def test_rejects_unsupported_call_expressions(call):
+    from lobotomy.tokenize.templating import parse_function_calls
+
+    with pytest.raises((ValueError, TypeError)):
+        parse_function_calls(call)
+
+
+def test_missing_tool_response_token_does_not_break_plain_chat(adapter):
+    lookup = adapter.token_to_id
+    adapter.token_to_id = lambda token: None if token == "<|im_tool_response|>" else lookup(token)
+    template = ChatTemplate(adapter, TemplatingConfig(format="chat"))
+    template.prepare(conversation())
+    with pytest.raises(ValueError, match="im_tool_response"):
+        template.prepare(tool_conversation())
+
+
+def test_tool_rows_stream_and_write_without_masks(adapter, tmp_path, monkeypatch):
+    import gzip
+
+    import datasets
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from datasets.packaged_modules.parquet.parquet import Parquet
+
+    rows = [tool_conversation(), conversation()]
+    path = tmp_path / "tools.parquet"
+    pq.write_table(pa.Table.from_pylist(rows), path)
+    builder = Parquet(cache_dir=str(tmp_path / "cache"), data_files={"train": [str(path)]})
+    monkeypatch.setattr(datasets, "load_dataset_builder", lambda *args, **kwargs: builder)
+    cfg = TokenizeConfig(
+        dataset="fixture",
+        tokenizer=str(tmp_path),
+        dest=str(tmp_path / "out"),
+        prefix="chat",
+        shuffle_buffer=0,
+        min_doc_tokens=1,
+        templating=TemplatingConfig(format="chat"),
+    )
+    counters, _ = stream.run_worker(0, 1, cfg)
+    assert counters["docs_written"] == 2
+    shard = next((tmp_path / "out/chat").glob("*.npy"))
+    ids = np.memmap(shard, mode="r", dtype=np.uint16)
+    with gzip.open(shard.with_suffix(".csv.gz"), "rt") as f:
+        offsets = [tuple(map(int, line.split(","))) for line in f]
+    assert len(offsets) == 2
+    first = adapter.decode(ids[slice(*offsets[0])])
+    assert "<|im_tool_response|>" in first
+    assert first.count("<|im_end|>") == len(rows[0]["messages"])
+    assert "Madrid is warmer." in first
+    assert not list(shard.parent.glob("*mask*"))

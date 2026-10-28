@@ -1024,7 +1024,7 @@ def run_worker(
     run_identity["tokenizer_fingerprint"] = adapter.fingerprint
     template = ChatTemplate(adapter, opts.templating) if opts.templating.format == "chat" else None
     if template is not None:
-        run_identity["template_version"] = 2
+        run_identity["template_version"] = 3
         run_identity["template_token_ids"] = template.token_ids
         run_identity["document_boundaries"] = "metadata"
 
