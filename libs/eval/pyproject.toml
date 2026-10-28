@@ -8,13 +8,13 @@ authors = [{ name = "Allen Institute for Artificial Intelligence", email = "olmo
 dependencies = [
     "torch",
     "torchmetrics",
-    "datasets>=3.6.0,<4",
+    "datasets>=5.1.0",
     "cached-path",
     "requests",
     "packaging",
     "importlib_resources",
-    "tokenizers>=0.19.1,<0.23",
-    "pyarrow>=19.0,<20",
+    "tokenizers>=0.23.3",
+    "pyarrow>=26.0.0",
 ]
 requires-python = ">=3.12"
 dynamic = ["una"]

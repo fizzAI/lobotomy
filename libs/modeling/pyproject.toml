@@ -19,7 +19,7 @@ dependencies = [
     "safetensors",
     "huggingface_hub",
     "tqdm",
-    "transformers>=5.4.0",
+    "transformers>=5.21.0",
 ]
 requires-python = ">=3.12"
 dynamic = ["una"]  # needed for hatch-una metadata hook to work
@@ -29,15 +29,15 @@ dynamic = ["una"]  # needed for hatch-una metadata hook to work
 # so the testing extra is required to import it. GPU kernels in ``lobotomy.modeling.kernels``
 # import triton/fla at module scope and need the fla extra.
 testing = ["pytest"]
-fa4 = ["flash-attn-4>=4.0.0b4 ; sys_platform == 'linux'"]
+fa4 = ["flash-attn-4>=4.0.0b37 ; sys_platform == 'linux'"]
 # 0.5.2 is the latest PyPI release; pin newer AttnRes kernels and their internal API.
 fla = [
     "triton",
     "flash-linear-attention @ git+https://github.com/fla-org/flash-linear-attention.git@6c8909f99aa8251d2a567c813dde34961222a2da",
 ]
-hf = ["huggingface_hub>=1.30.0", "datasets>=3.0", "tokenizers>=0.19"]
+hf = ["huggingface_hub>=1.30.0", "datasets>=5.1.0", "tokenizers>=0.23.3"]
 torchao = ["torchao==0.15.0"]
-transformers = ["transformers>=5.4.0"]
+transformers = ["transformers>=5.21.0"]
 
 [build-system]
 requires = ["hatchling", "hatch-una"]

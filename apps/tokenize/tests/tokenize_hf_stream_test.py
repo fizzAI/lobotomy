@@ -279,7 +279,7 @@ def test_stream_reader_projects_columns_and_preserves_rows(tmp_path, monkeypatch
     assert list(ds) == [{"text": row["text"]} for row in rows]
     if file_format == "parquet":
         # Inspect actual generated Arrow tables, not just the requested configuration.
-        tables = list(builder._generate_tables([[str(path)]]))
+        tables = list(builder._generate_tables([str(path)], row_groups_list=[None]))
         assert max(len(table) for _, table in tables) <= 3
         assert all(table.column_names == ["text"] for _, table in tables)
         # Reader batching must not change seeded shuffle order or resume skipping.

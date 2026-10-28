@@ -12,8 +12,8 @@ dependencies = [
     "cached-path>=1.7.2",
     "rich",
     "huggingface_hub>=1.30.0",
-    "datasets>=3.0",
-    "tokenizers>=0.19",
+    "datasets>=5.1.0",
+    "tokenizers>=0.23.3",
     "tiktoken>=0.12",
 ]
 requires-python = ">=3.12"
