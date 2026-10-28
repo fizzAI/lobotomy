@@ -141,3 +141,16 @@ the end of the input batch instead; resuming from those old markers may skip the
 remaining rows in that batch. The new code cannot reconstruct that missing position
 from an old marker. Tokenizer/template fingerprint mismatches still reject resume;
 use a new output version when changing the serialization or tokenizer.
+
+If an updated checkout still raises `Invalid conversation ...` from a copied
+`site-packages/lobotomy/tokenize/tokenize_hf_stream.py`, refresh the installed
+package from the workspace root before restarting the command:
+
+```sh
+uv sync --package tokenize --inexact --reinstall-package tokenize
+```
+
+The package's uv cache keys include its Python sources, so future source changes
+invalidate cached local builds. A running worker keeps its already-loaded code;
+restart the tokenization command after reinstalling. This changes installed code,
+not the uploaded shards or their resume markers.
