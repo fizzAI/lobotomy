@@ -13,6 +13,7 @@ dev = [
     "tokenize",
     "config",
     "data",
+    "eval",
     "io",
     "modeling",
     "runtime",
@@ -30,6 +31,7 @@ cli = { workspace = true }
 tokenize = { workspace = true }
 config = { workspace = true }
 data = { workspace = true }
+eval = { workspace = true }
 io = { workspace = true }
 modeling = { workspace = true }
 runtime = { workspace = true }
@@ -51,6 +53,7 @@ testpaths = [
     "libs/modeling/tests",
     "libs/runtime/tests",
     "libs/data/tests",
+    "libs/eval/tests",
     "libs/train/tests",
     "apps/cli/tests",
     "apps/tokenize/tests",
@@ -60,5 +63,5 @@ log_format = "%(asctime)s - %(levelname)s - %(name)s - %(message)s"
 log_level = "DEBUG"
 log_cli = false
 log_cli_level = "DEBUG"
-markers = ["gpu"]
+markers = ["gpu", "slow: full evaluation metric integration tests"]
 addopts = "-p no:cacheprovider"

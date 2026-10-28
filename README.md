@@ -73,6 +73,7 @@ for a complete example. Both commands are also available as Python modules:
 | [`libs/runtime`](libs/runtime) | `lobotomy.runtime` | Devices, tensors, distributed helpers, RNG state, logging, and environment setup |
 | [`libs/modeling`](libs/modeling) | `lobotomy.modeling` | Model layers, attention backends, generation, distributed primitives, and tokenizers |
 | [`libs/data`](libs/data) | `lobotomy.data` | Datasets, data loaders, packing, and data mixtures |
+| [`libs/eval`](libs/eval) | `lobotomy.eval` | In-loop evaluation tasks, metrics, tokenizers, and bundled datasets |
 | [`libs/train`](libs/train) | `lobotomy.train` | Training modules, optimizers, and learning-rate schedules |
 | [`apps/tokenize`](apps/tokenize) | `lobotomy.tokenize` | Streaming Hugging Face dataset tokenization and shard publication |
 | [`apps/cli`](apps/cli) | `lobotomy.cli` | Trainer, callbacks, evaluation, RL, checkpoint tools, and training scripts |
@@ -82,6 +83,10 @@ primitives on top of `config`. `modeling` depends on all four. `data` depends on
 `modeling`; `train` depends on both; `cli` brings everything together.
 
 ## Import path changes
+
+In-loop evaluation now lives in `libs/eval`. Replace `olmo_eval` imports with
+`lobotomy.eval`; the CLI `eval` extra uses this workspace package. The imported
+source, bundled data, and provenance are documented in [the eval guide](libs/eval/README.md).
 
 `lobotomy.config` and `lobotomy.runtime` were extracted out of `lobotomy.modeling`.
 The old import paths were removed rather than re-exported, so existing code has to
@@ -126,6 +131,7 @@ uv run pytest libs/config/tests
 uv run pytest libs/runtime/tests
 uv run pytest libs/modeling/tests
 uv run pytest libs/data/tests
+uv run pytest libs/eval/tests -m "not slow"
 uv run pytest libs/train/tests
 uv run pytest apps/cli/tests
 ```

@@ -91,9 +91,9 @@ def test_rolling_bpb_excludes_incomplete_answers():
     torch.testing.assert_close(metric.compute()["bpb_v2"], torch.tensor(expected))
 
 
-def test_rolling_short_answers_match_olmo_eval_bpb():
-    olmo_eval = pytest.importorskip("olmo_eval")
-    from olmo_eval.tasks import OEEvalTask
+def test_rolling_short_answers_match_eval_bpb():
+    eval_lib = pytest.importorskip("lobotomy.eval")
+    from lobotomy.eval.tasks import OEEvalTask
 
     original = sample(0, 7)
     original["query"] = original["ctx"] + original["continuation"][:-1]
@@ -108,7 +108,7 @@ def test_rolling_short_answers_match_olmo_eval_bpb():
     batch = raw.collate_fn([original])
     torch.manual_seed(0)
     logits = torch.randn(1, 64, 32)
-    reference = olmo_eval.ICLMetric(metric_type="bpb")
+    reference = eval_lib.ICLMetric(metric_type="bpb")
     reference.update(batch, logits)
     rolling = RollingBPBDataset(raw, 64)
     rolling_batch = rolling.collate_fn([rolling[0]])
@@ -138,7 +138,7 @@ def test_rolling_replaces_the_521_token_failure():
 @pytest.mark.parametrize("lazy", [False, True])
 def test_downstream_callback_scores_all_answer_tokens(tmp_path, monkeypatch, lazy):
     """Run explicit final-token targets through the real callback and train module."""
-    olmo_eval = pytest.importorskip("olmo_eval")
+    eval_lib = pytest.importorskip("lobotomy.eval")
     from lobotomy.cli.eval.resource_cache import EvaluationResourceCache
     from lobotomy.modeling.nn.attention import AttentionBackendName
     from lobotomy.modeling.nn.transformer import TransformerConfig
@@ -153,7 +153,7 @@ def test_downstream_callback_scores_all_answer_tokens(tmp_path, monkeypatch, laz
     raw = raw_dataset(originals)
     raw.metric_type = "bpb"
     raw.model_ctx_len = 8
-    monkeypatch.setattr(olmo_eval, "build_task", lambda *args, **kwargs: raw)
+    monkeypatch.setattr(eval_lib, "build_task", lambda *args, **kwargs: raw)
     monkeypatch.setattr("lobotomy.cli.callbacks.evaluator_callback._all_tasks", lambda: {"long"})
     monkeypatch.setattr(
         "lobotomy.cli.callbacks.evaluator_callback.get_default_device",

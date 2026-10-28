@@ -31,7 +31,7 @@ dynamic = ["una"]  # needed for hatch-una metadata hook to work
 
 [project.optional-dependencies]
 comet = ["comet_ml"]
-eval = ["ai2-olmo-eval==0.9.0"]
+eval = ["eval"]
 hf = ["huggingface_hub>=1.30.0", "datasets>=3.0", "tokenizers>=0.19"]
 wandb = ["wandb"]
 
@@ -53,6 +53,7 @@ config = { workspace = true }
 runtime = { workspace = true }
 modeling = { workspace = true }
 data = { workspace = true }
+eval = { workspace = true }
 train = { workspace = true }
 tokenize = { workspace = true }
 

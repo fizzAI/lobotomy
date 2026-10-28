@@ -1,0 +1,37 @@
+[project]
+name = "eval"
+version = "0.1.0"
+description = "In-loop evaluation tasks and metrics for lobotomy."
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Allen Institute for Artificial Intelligence", email = "olmo@allenai.org" }]
+dependencies = [
+    "torch",
+    "torchmetrics",
+    "datasets>=3.6.0,<4",
+    "cached-path",
+    "requests",
+    "packaging",
+    "importlib_resources",
+    "tokenizers>=0.19.1,<0.23",
+    "pyarrow>=19.0,<20",
+]
+requires-python = ">=3.12"
+dynamic = ["una"]
+
+[build-system]
+requires = ["hatchling", "hatch-una"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.hooks.una-build]
+[tool.hatch.metadata.hooks.una-meta]
+
+[tool.hatch.build.targets.wheel]
+packages = ["lobotomy"]
+artifacts = ["lobotomy/eval/py.typed", "lobotomy/eval/tokenizers/*.json", "lobotomy/eval/hf_datasets/**", "lobotomy/eval/oe_eval_tasks/**"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["lobotomy/**/pyproject.toml", "pyproject.toml", "tests", "tests/**"]

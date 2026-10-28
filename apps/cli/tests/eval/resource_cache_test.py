@@ -66,12 +66,12 @@ def mock_tasks(monkeypatch):
         counts["task"] += 1
         return Task()
 
-    module = ModuleType("olmo_eval")
+    module = ModuleType("lobotomy.eval")
     module.HFTokenizer = Tokenizer
     module.ICLMetric = Metric
     module.ICLMultiChoiceTaskDataset = Task
     module.build_task = build_task
-    monkeypatch.setitem(sys.modules, "olmo_eval", module)
+    monkeypatch.setitem(sys.modules, "lobotomy.eval", module)
     monkeypatch.setattr("lobotomy.cli.callbacks.evaluator_callback._all_tasks", lambda: {"task"})
     return counts
 

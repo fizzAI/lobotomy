@@ -12,7 +12,7 @@ from lobotomy.data import NumpyDatasetConfig, NumpyPaddedFSLDataset, TokenizerCo
 from lobotomy.config.exceptions import OLMoConfigurationError
 
 if TYPE_CHECKING:
-    from olmo_eval import HFTokenizer
+    from lobotomy.eval import HFTokenizer
 
 log = logging.getLogger(__name__)
 
@@ -54,7 +54,7 @@ class EvaluationResourceCache:
 
     def tokenizer(self, config: TokenizerConfig) -> "HFTokenizer":
         """Load an HF tokenizer once for each identifier and special-token configuration."""
-        from olmo_eval import HFTokenizer
+        from lobotomy.eval import HFTokenizer
 
         key = self._key(config.as_config_dict())
         if key not in self._tokenizers:

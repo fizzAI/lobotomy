@@ -15,6 +15,7 @@ members = [
     "cli",
     "config",
     "data",
+    "eval",
     "io",
     "lobotomy",
     "modeling",
@@ -22,26 +23,6 @@ members = [
     "tokenize",
     "train",
     "utils",
-]
-
-[[package]]
-name = "ai2-olmo-eval"
-version = "0.9.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "cached-path" },
-    { name = "datasets" },
-    { name = "importlib-resources" },
-    { name = "packaging" },
-    { name = "pyarrow" },
-    { name = "requests" },
-    { name = "tokenizers" },
-    { name = "torch" },
-    { name = "torchmetrics" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/29/d4/019f23e572ffe26afb1607e2e2a82d3f1606d9154136381738489d157d4c/ai2_olmo_eval-0.9.0.tar.gz", hash = "sha256:a36d1210b921aabfbcefc3ecb704a7ac25adf25ae91f1c86343eff2bc142c6cb", size = 85274373, upload-time = "2026-02-04T00:05:00.905Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/16/67/b7307cb86a5d46d34d39461c1232544c7ae4e575a12fd55cde866355399f/ai2_olmo_eval-0.9.0-py3-none-any.whl", hash = "sha256:61b08ab60ca5b4d175f78c8da95c362c1d745b1502b87de01f437fac768e1cbe", size = 85644377, upload-time = "2026-02-04T00:04:56.076Z" },
 ]
 
 [[package]]
@@ -587,7 +568,7 @@ comet = [
     { name = "comet-ml" },
 ]
 eval = [
-    { name = "ai2-olmo-eval" },
+    { name = "eval" },
 ]
 hf = [
     { name = "datasets" },
@@ -600,13 +581,13 @@ wandb = [
 
 [package.metadata]
 requires-dist = [
-    { name = "ai2-olmo-eval", marker = "extra == 'eval'", specifier = "==0.9.0" },
     { name = "cached-path", specifier = ">=1.7.2" },
     { name = "click" },
     { name = "comet-ml", marker = "extra == 'comet'" },
     { name = "config", editable = "libs/config" },
     { name = "data", editable = "libs/data" },
     { name = "datasets", marker = "extra == 'hf'", specifier = ">=3.0" },
+    { name = "eval", marker = "extra == 'eval'", editable = "libs/eval" },
     { name = "huggingface-hub" },
     { name = "huggingface-hub", marker = "extra == 'hf'", specifier = ">=1.30.0" },
     { name = "io", editable = "libs/io" },
@@ -1025,6 +1006,35 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/2c/77/850bef8d72ffb9219f0b1aac23fbc1bf7d038ee6ea666f331fa273031aa2/einops-0.8.2.tar.gz", hash = "sha256:609da665570e5e265e27283aab09e7f279ade90c4f01bcfca111f3d3e13f2827", size = 56261, upload-time = "2026-01-26T04:13:17.638Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/2a/09/f8d8f8f31e4483c10a906437b4ce31bdf3d6d417b73fe33f1a8b59e34228/einops-0.8.2-py3-none-any.whl", hash = "sha256:54058201ac7087911181bfec4af6091bb59380360f069276601256a76af08193", size = 65638, upload-time = "2026-01-26T04:13:18.546Z" },
+]
+
+[[package]]
+name = "eval"
+version = "0.1.0"
+source = { editable = "libs/eval" }
+dependencies = [
+    { name = "cached-path" },
+    { name = "datasets" },
+    { name = "importlib-resources" },
+    { name = "packaging" },
+    { name = "pyarrow" },
+    { name = "requests" },
+    { name = "tokenizers" },
+    { name = "torch" },
+    { name = "torchmetrics" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cached-path" },
+    { name = "datasets", specifier = ">=3.6.0,<4" },
+    { name = "importlib-resources" },
+    { name = "packaging" },
+    { name = "pyarrow", specifier = ">=19.0,<20" },
+    { name = "requests" },
+    { name = "tokenizers", specifier = ">=0.19.1,<0.23" },
+    { name = "torch" },
+    { name = "torchmetrics" },
 ]
 
 [[package]]
@@ -1505,6 +1515,7 @@ dev = [
     { name = "cli" },
     { name = "config" },
     { name = "data" },
+    { name = "eval" },
     { name = "io" },
     { name = "modeling" },
     { name = "pytest" },
@@ -1523,6 +1534,7 @@ dev = [
     { name = "cli", editable = "apps/cli" },
     { name = "config", editable = "libs/config" },
     { name = "data", editable = "libs/data" },
+    { name = "eval", editable = "libs/eval" },
     { name = "io", editable = "libs/io" },
     { name = "modeling", editable = "libs/modeling" },
     { name = "pytest" },

@@ -32,7 +32,7 @@ class RollingBPBDataset(Dataset):
         self.pad_token_id = dataset.tokenizer.pad_token_id
         self.samples: list[dict[str, Any]] = []
         for sample in dataset.samples:
-            # olmo_eval's BPB metric scores continuation 0 only.
+            # lobotomy.eval's BPB metric scores continuation 0 only.
             if sample["cont_id"] != 0:
                 continue
             context = sample["ctx"]
