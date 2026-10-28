@@ -8,7 +8,7 @@ import torch
 import lobotomy.io as io
 from lobotomy.io.aliases import PathOrStr
 from lobotomy.utils.exceptions import OLMoEnvironmentError
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 
 from ..types import NumpyUIntTypes
 from ..utils import get_rng

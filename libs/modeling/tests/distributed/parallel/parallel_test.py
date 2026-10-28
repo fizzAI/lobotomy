@@ -21,8 +21,8 @@ from lobotomy.modeling.distributed.parallel.data_parallel import (
 from lobotomy.modeling.distributed.parallel.expert_parallel import ExpertParallelConfig
 from lobotomy.modeling.distributed.parallel.pipeline_parallel import PipelineParallelConfig
 from lobotomy.modeling.distributed.parallel.tensor_parallel import TensorParallelConfig
-from lobotomy.modeling.distributed.utils import get_world_size
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.runtime.distributed import get_world_size
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.testing import run_distributed_test
 from lobotomy.modeling.testing.utils import requires_multi_gpu
 

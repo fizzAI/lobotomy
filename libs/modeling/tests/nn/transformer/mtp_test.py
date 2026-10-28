@@ -5,7 +5,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
 from lobotomy.modeling.nn.transformer import (
     MTPConfig,
@@ -13,7 +13,7 @@ from lobotomy.modeling.nn.transformer import (
     TransformerConfig,
 )
 from lobotomy.modeling.testing import requires_multi_gpu, run_distributed_test
-from lobotomy.modeling.utils import get_default_device
+from lobotomy.runtime.device import get_default_device
 
 
 def make_config(depth=1, **kwargs):

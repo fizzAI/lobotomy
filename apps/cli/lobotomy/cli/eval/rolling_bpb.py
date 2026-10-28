@@ -9,7 +9,7 @@ import torch.nn.functional as F
 from torch import nn
 from torch.utils.data import Dataset
 
-from lobotomy.modeling.distributed.utils import all_gather_object
+from lobotomy.runtime.distributed import all_gather_object
 
 log = logging.getLogger(__name__)
 

@@ -8,11 +8,11 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
-import lobotomy.modeling.distributed.utils as dist_utils
+import lobotomy.runtime.distributed as dist_utils
 import lobotomy.io as io
 from lobotomy.io.aliases import PathOrStr
-from lobotomy.modeling.exceptions import OLMoConfigurationError
-from lobotomy.modeling.utils import log_once
+from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.runtime.logging import log_once
 
 from ..mixes import DataMix, DataMixBase
 from lobotomy.modeling.tokenizer import TokenizerConfig
@@ -49,6 +49,8 @@ class NumpyDocumentSourceConfigBase(DocumentSourceConfig):
     If not ``None``, documents longer than this will either be fragmented or truncated depending
     on the `long_doc_strategy``.
     """
+    use_array_if_local: Optional[bool] = None
+    """Set False to read document boundaries from the CSV metadata, including locally."""
     long_doc_strategy: LongDocStrategy = LongDocStrategy.truncate
     """
     How to handle long documents when ``max_document_length`` is set.
@@ -218,6 +220,7 @@ class NumpyDocumentSourceConfig(NumpyDocumentSourceConfigBase):
             label=label,
             max_document_length=self.max_document_length,
             long_doc_strategy=self.long_doc_strategy,
+            use_array_if_local=self.use_array_if_local,
         )
 
         if self.source_group_size > 0:
@@ -337,6 +340,7 @@ class NumpyDocumentSource(DocumentSource):
         label: Optional[str] = None,
         max_document_length: Optional[int] = None,
         long_doc_strategy: LongDocStrategy = LongDocStrategy.truncate,
+        use_array_if_local: Optional[bool] = None,
         _source_sizes: Optional[Sequence[int]] = None,
         _label_mask_sizes: Optional[Sequence[int]] = None,
     ):
@@ -360,6 +364,7 @@ class NumpyDocumentSource(DocumentSource):
         self._tokenizer = tokenizer
         self._max_document_length = max_document_length
         self._long_doc_strategy = long_doc_strategy
+        self.use_array_if_local = use_array_if_local
 
         source_sizes: Sequence[int]
         if _source_sizes is not None:
@@ -455,6 +460,9 @@ class NumpyDocumentSource(DocumentSource):
             ).encode()
         )
 
+        if self.use_array_if_local is not None:
+            sha256_hash.update(f"{self.use_array_if_local=},".encode())
+
         if self.max_document_length is not None:
             sha256_hash.update(f"{self.max_document_length=},{self.long_doc_strategy=},".encode())
 
@@ -500,6 +508,9 @@ class NumpyDocumentSource(DocumentSource):
                 tokenizer=self.tokenizer,
                 label_mask_paths=label_mask_paths,
                 label=self.label,
+                max_document_length=self.max_document_length,
+                long_doc_strategy=self.long_doc_strategy,
+                use_array_if_local=self.use_array_if_local,
                 _source_sizes=source_sizes,
                 _label_mask_sizes=label_mask_sizes,
             )
@@ -564,6 +575,7 @@ class NumpyDocumentSource(DocumentSource):
                     source_path,
                     eos_token_id=self.eos_token_id,
                     bos_token_id=self.bos_token_id,
+                    use_array_if_local=self.use_array_if_local,
                     dtype=self.dtype,
                 )
             else:
@@ -572,6 +584,7 @@ class NumpyDocumentSource(DocumentSource):
                     self.max_document_length,
                     eos_token_id=self.eos_token_id,
                     bos_token_id=self.bos_token_id,
+                    use_array_if_local=self.use_array_if_local,
                     dtype=self.dtype,
                     long_doc_strategy=self.long_doc_strategy,
                 )

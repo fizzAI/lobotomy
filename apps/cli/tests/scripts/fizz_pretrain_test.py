@@ -8,8 +8,8 @@ import pytest
 import torch
 import torch.distributed as dist
 
-from lobotomy.modeling.config import DType
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.runtime.dtypes import DType
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention import AttentionBackendName
 from lobotomy.modeling.nn.rope import YaRNRoPEScalingConfig
 from lobotomy.modeling.nn.transformer import (

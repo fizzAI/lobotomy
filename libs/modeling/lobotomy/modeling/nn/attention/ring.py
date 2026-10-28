@@ -6,8 +6,8 @@ import torch
 import torch.nn.functional as F
 from torch.distributed import DeviceMesh
 
-from lobotomy.modeling.config import Config, StrEnum
-from lobotomy.modeling.distributed.utils import get_rank, get_world_size
+from lobotomy.config import Config, StrEnum
+from lobotomy.runtime.distributed import get_rank, get_world_size
 from lobotomy.modeling.utils import ensure_multiple_of
 
 

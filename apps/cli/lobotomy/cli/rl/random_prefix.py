@@ -16,8 +16,8 @@ from lobotomy.data import (
 )
 from lobotomy.data.data_loader import DataLoaderConfig
 from lobotomy.data.mixes import DataMixBase
-from lobotomy.modeling.distributed.utils import get_world_size
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.runtime.distributed import get_world_size
+from lobotomy.config.exceptions import OLMoConfigurationError
 
 
 def _validate_lengths(sequence_length: int, min_prompt_length: int, max_prompt_length: int):

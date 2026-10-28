@@ -8,7 +8,7 @@ from typing import Optional, Sequence
 import numpy as np
 
 from lobotomy.io.aliases import PathOrStr
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from ..types import NumpyUIntTypes

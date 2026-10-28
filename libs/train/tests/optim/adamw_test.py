@@ -7,14 +7,14 @@ import torch
 import torch.nn as nn
 from prejac import SkipStepAdamW
 
-from lobotomy.modeling.config import DType
+from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,
 )
 from lobotomy.train.optim import AdamWConfig, OptimGroupOverride, SkipStepAdamWConfig
 from lobotomy.modeling.testing import DEVICES
-from lobotomy.modeling.utils import cuda_sync_debug_mode
+from lobotomy.runtime.device import cuda_sync_debug_mode
 
 
 class MyModel(nn.Module):

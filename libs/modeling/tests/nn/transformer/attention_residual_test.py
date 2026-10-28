@@ -3,8 +3,8 @@ from copy import deepcopy
 import pytest
 import torch
 
-from lobotomy.modeling.config import DType
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.runtime.dtypes import DType
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention import AttentionConfig
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
 from lobotomy.modeling.nn.layer_norm import LayerNormConfig, LayerNormType

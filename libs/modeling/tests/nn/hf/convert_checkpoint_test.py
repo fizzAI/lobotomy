@@ -2,7 +2,7 @@ from pathlib import Path
 
 import torch
 
-from lobotomy.modeling.config import DType
+from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.modeling.nn.attention import AttentionBackendName
 from lobotomy.modeling.nn.hf.convert_checkpoint import convert_checkpoint_to_hf

@@ -3,7 +3,7 @@ from typing import Any, Dict, Tuple
 import torch
 
 from ..data.utils import get_labels
-from ..modeling.config import StrEnum
+from lobotomy.config import StrEnum
 from ..modeling.metrics import ReduceType
 
 __all__ = [

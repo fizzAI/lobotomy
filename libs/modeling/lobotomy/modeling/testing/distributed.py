@@ -10,7 +10,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 import torch.distributed as dist
 import torch.multiprocessing as mp
 
-from lobotomy.modeling.distributed.utils import (
+from lobotomy.runtime.distributed import (
     OLMO_LOCAL_RANK_ENV_VAR,
     OLMO_LOCAL_WORLD_SIZE_ENV_VAR,
     OLMO_NUM_NODES_ENV_VAR,

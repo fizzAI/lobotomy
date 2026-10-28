@@ -7,7 +7,7 @@ from lobotomy.modeling.generate.sampling import (
     top_k_filtering,
     top_p_filtering,
 )
-from lobotomy.modeling.utils import seed_all
+from lobotomy.runtime.random import seed_all
 
 
 def test_greedy_selection():

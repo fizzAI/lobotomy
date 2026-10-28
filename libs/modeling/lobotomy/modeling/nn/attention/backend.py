@@ -11,7 +11,7 @@ import torch.nn.functional as F
 from packaging.version import Version
 from torch.distributed import DeviceMesh
 
-from lobotomy.modeling.config import StrEnum
+from lobotomy.config import StrEnum
 from lobotomy.modeling.distributed.parallel.context_parallel import (
     all_to_all_cp2hp,
     all_to_all_single_cp2hp,

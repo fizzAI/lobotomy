@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from typing import Dict, List, Optional
 
-from lobotomy.modeling.utils import format_float, format_timedelta
+from lobotomy.runtime.logging import format_float, format_timedelta
 
 from .callback import Callback
 

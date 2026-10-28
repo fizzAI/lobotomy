@@ -9,7 +9,7 @@ from torch.distributed import DeviceMesh
 from torch.distributed.tensor import Placement, Shard, distribute_module
 from torch.distributed.tensor.parallel import SequenceParallel as _SequenceParallel
 
-from lobotomy.modeling.config import Config
+from lobotomy.config import Config
 
 log = logging.getLogger(__name__)
 

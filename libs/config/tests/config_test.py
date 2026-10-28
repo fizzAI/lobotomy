@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import List, Optional, Set, Tuple
 
-from lobotomy.modeling.config import Config
+from lobotomy.config import Config
 
 
 def test_simple_config_as_dict():

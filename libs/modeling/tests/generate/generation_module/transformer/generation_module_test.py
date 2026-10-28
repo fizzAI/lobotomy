@@ -5,10 +5,10 @@ import pytest
 import torch
 import torch.distributed as dist
 
-from lobotomy.modeling.config import DType
+from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
 from lobotomy.modeling.distributed.parallel.data_parallel import DataParallelType
-from lobotomy.modeling.distributed.utils import get_world_size
+from lobotomy.runtime.distributed import get_world_size
 from lobotomy.modeling.generate.generation_module import TransformerGenerationModule
 from lobotomy.modeling.generate.generation_module.config import GenerationConfig
 from lobotomy.modeling.generate.generation_module.transformer.config import (
@@ -25,7 +25,7 @@ from lobotomy.modeling.testing.utils import (
 from lobotomy.train.train_module.transformer.config import (
     TransformerDataParallelConfig,
 )
-from lobotomy.modeling.utils import seed_all
+from lobotomy.runtime.random import seed_all
 
 BF16_RTOL = 1e-5
 BF16_ATOL = 5e-3

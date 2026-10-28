@@ -4,7 +4,7 @@ from typing import Dict, Optional
 
 import torch
 
-from lobotomy.modeling.utils import move_to_device
+from lobotomy.runtime.tensor import move_to_device
 
 
 class BufferCache(MutableMapping[str, torch.Tensor]):

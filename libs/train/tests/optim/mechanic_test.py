@@ -5,7 +5,7 @@ import torch
 from prejac import MechanicAdamW as PrejacMechanicAdamW
 from prejac import MechanicMuon as PrejacMechanicMuon
 
-from lobotomy.modeling.config import DType
+from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,

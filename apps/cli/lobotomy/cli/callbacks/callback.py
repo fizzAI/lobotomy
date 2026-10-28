@@ -1,11 +1,11 @@
 from abc import abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, Dict, Optional
+from typing import Any, ClassVar, Dict, Optional, TYPE_CHECKING
 
 from torch.distributed.checkpoint.stateful import Stateful
 
 from lobotomy.io.aliases import PathOrStr
-from lobotomy.modeling.config import Config
+from lobotomy.config import Config
 
 if TYPE_CHECKING:
     from ..trainer import Trainer

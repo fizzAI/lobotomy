@@ -9,8 +9,8 @@ from typing import Any, ClassVar, Dict, Optional
 import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 
-from lobotomy.modeling.config import DType
-from lobotomy.modeling.distributed.utils import barrier, get_rank
+from lobotomy.runtime.dtypes import DType
+from lobotomy.runtime.distributed import barrier, get_rank
 
 from .callback import Callback
 from .checkpointer import CheckpointerCallback

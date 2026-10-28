@@ -4,11 +4,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from itertools import cycle, islice
-from typing import TYPE_CHECKING, Dict, List, Optional, cast
+from typing import Dict, List, Optional, TYPE_CHECKING, cast
 
-from lobotomy.modeling.config import UNSET, Config, DType, StrEnum
+from lobotomy.config import Config, StrEnum, UNSET
+from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.doc_utils import beta_feature
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention.base import SequenceMixerConfig
 from lobotomy.modeling.utils import ensure_multiple_of
 

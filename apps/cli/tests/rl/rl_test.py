@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.generate import GenerationConfig
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
 from lobotomy.modeling.nn.transformer import TransformerConfig
@@ -13,12 +13,12 @@ from lobotomy.train.optim import AdamWConfig
 from lobotomy.cli import Duration
 from lobotomy.cli.callbacks import Callback
 from lobotomy.cli.rl import (
-    RewardBatch,
-    RewardSpec,
     RLAlgorithm,
     RLPromptDataLoader,
-    RLTrainerConfig,
     RLTrainModuleConfig,
+    RLTrainerConfig,
+    RewardBatch,
+    RewardSpec,
 )
 from lobotomy.cli.rl.loss import group_advantages, overlong_penalty, policy_loss
 from lobotomy.cli.rl.rewards import evaluate_rewards

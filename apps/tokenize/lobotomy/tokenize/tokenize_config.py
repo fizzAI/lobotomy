@@ -3,14 +3,16 @@
 from dataclasses import dataclass, field
 from typing import Literal
 
-from lobotomy.modeling.config import Config
+from lobotomy.config import Config
 from lobotomy.tokenize.cli import CliArgs, assignments, merge
+from lobotomy.tokenize.templating import TemplatingConfig
 
 
 @dataclass
 class TokenizeConfig(Config):
     """Streaming, tokenization, shard publication, and resume settings."""
 
+    templating: TemplatingConfig = field(default_factory=TemplatingConfig)
     dataset: str = ""
     dataset_config: str | None = None
     split: str = "train"
@@ -55,4 +57,8 @@ def parse_config(args: CliArgs) -> TokenizeConfig:
         raise ValueError("Set --tokenize.dataset=NAME and --tokenize.dest=PATH")
     if not config.text_fields or any(not name for name in config.text_fields):
         raise ValueError("tokenize.text_fields must contain at least one field name")
+    if not config.templating.messages_field:
+        raise ValueError("tokenize.templating.messages_field must not be empty")
+    if config.templating.parse_reasoning_tags and config.templating.format != "chat":
+        raise ValueError("parse_reasoning_tags requires tokenize.templating.format=chat")
     return config

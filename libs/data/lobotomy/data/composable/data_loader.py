@@ -11,12 +11,14 @@ import numpy as np
 import torch
 import torch.distributed as dist
 
-import lobotomy.modeling.distributed.utils as dist_utils
+import lobotomy.runtime.distributed as dist_utils
 from lobotomy.io.aliases import PathOrStr
-from lobotomy.modeling.config import Config, StrEnum
+from lobotomy.config import Config, StrEnum
 from lobotomy.modeling.distributed.parallel import get_dp_process_group
-from lobotomy.modeling.exceptions import OLMoConfigurationError
-from lobotomy.modeling.utils import get_default_device, roundrobin, threaded_generator
+from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.modeling.utils import roundrobin
+from lobotomy.runtime.concurrency import threaded_generator
+from lobotomy.runtime.device import get_default_device
 
 from ..collator import DataCollator
 from ..data_loader import DataLoaderConfig, TextDataLoaderBase

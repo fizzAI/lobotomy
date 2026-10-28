@@ -1,4 +1,4 @@
-from .config import StrEnum
+from lobotomy.config import StrEnum
 
 
 class ReduceType(StrEnum):

@@ -5,8 +5,8 @@ from typing import Any, ClassVar, Dict, Optional
 
 import torch
 
-from lobotomy.modeling.config import DType
-from lobotomy.modeling.distributed.utils import get_world_size
+from lobotomy.runtime.dtypes import DType
+from lobotomy.runtime.distributed import get_world_size
 
 from ..common import ReduceType
 from lobotomy.train.train_module import TransformerTrainModule

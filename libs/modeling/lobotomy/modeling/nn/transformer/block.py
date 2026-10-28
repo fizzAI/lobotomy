@@ -1,6 +1,6 @@
 import math
 from abc import abstractmethod
-from typing import TYPE_CHECKING, Dict, Optional, Tuple, Union, cast
+from typing import Dict, Optional, TYPE_CHECKING, Tuple, Union, cast
 
 import torch
 import torch.nn as nn
@@ -10,7 +10,7 @@ from torch.distributed.tensor import Placement, Shard
 from torch.distributed.tensor.parallel import PrepareModuleInput, parallelize_module
 
 from lobotomy.modeling.distributed.parallel.tensor_parallel import SequenceParallel
-from lobotomy.modeling.distributed.utils import get_local_tensor
+from lobotomy.runtime.distributed import get_local_tensor
 from lobotomy.modeling.doc_utils import beta_feature
 from lobotomy.modeling.ops import attach_auxiliary_loss
 

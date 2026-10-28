@@ -9,7 +9,7 @@ import pytest
 import torch
 from transformers import AutoConfig, AutoModelForCausalLM
 
-from lobotomy.modeling.config import DType
+from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
 from lobotomy.modeling.nn.attention import (

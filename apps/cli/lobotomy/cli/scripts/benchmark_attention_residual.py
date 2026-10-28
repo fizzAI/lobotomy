@@ -26,7 +26,7 @@ from typing import Callable
 
 import torch
 
-from lobotomy.modeling.config import DType
+from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.nn.attention import AttentionBackendName
 from lobotomy.modeling.nn.attention_residual import AttentionResidual, AttentionResidualConfig
 from lobotomy.modeling.nn.layer_norm import RMSNorm

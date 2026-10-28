@@ -11,7 +11,7 @@ from lobotomy.modeling.distributed.parallel.context_parallel import (
     all_to_all_single_hp2cp,
 )
 from lobotomy.modeling.testing import BACKENDS, run_distributed_test
-from lobotomy.modeling.utils import get_default_device
+from lobotomy.runtime.device import get_default_device
 
 
 def _test_cp2hp_scatter(input_ndim: int = 4):

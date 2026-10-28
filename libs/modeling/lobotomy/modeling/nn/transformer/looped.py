@@ -6,7 +6,7 @@ from typing import List, Optional
 import torch
 from torch.distributed import DeviceMesh
 
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention.ring import (
     RingContextParallelStyle,
     UlyssesContextParallelStyle,

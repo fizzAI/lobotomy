@@ -5,8 +5,9 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from ..config import DType, StrEnum
-from ..exceptions import OLMoConfigurationError
+from lobotomy.config import StrEnum
+from lobotomy.runtime.dtypes import DType
+from lobotomy.config.exceptions import OLMoConfigurationError
 from .config import ModuleConfig
 from .functional import l2_normalize
 

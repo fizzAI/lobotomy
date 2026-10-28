@@ -22,7 +22,7 @@ from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,
 )
-from lobotomy.modeling.distributed.utils import (
+from lobotomy.runtime.distributed import (
     OLMO_LOCAL_RANK_ENV_VAR,
     OLMO_LOCAL_WORLD_SIZE_ENV_VAR,
     OLMO_NUM_NODES_ENV_VAR,
@@ -32,7 +32,7 @@ from lobotomy.modeling.distributed.utils import (
 from lobotomy.io import file_exists, join_path
 from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.train.optim import OptimConfig
-from lobotomy.modeling.utils import prepare_cli_environment
+from lobotomy.runtime.environment import prepare_cli_environment
 
 log = logging.getLogger(__name__)
 

@@ -27,8 +27,6 @@ from .schedule_free import (
     ScheduleFreePlusAdamWConfig,
 )
 from .scheduler import (
-    WSD,
-    WSDS,
     ConstantScheduler,
     ConstantWithWarmup,
     CosWithWarmup,
@@ -42,6 +40,8 @@ from .scheduler import (
     Scheduler,
     SchedulerUnits,
     SequentialScheduler,
+    WSD,
+    WSDS,
 )
 from .skip_step_optimizer import SkipStepOptimizer
 

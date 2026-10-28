@@ -6,8 +6,8 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from lobotomy.modeling.config import DType
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.runtime.dtypes import DType
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.engram import (
     Engram,
     EngramConfig,

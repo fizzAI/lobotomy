@@ -2,7 +2,7 @@ from typing import Type, Union
 
 import numpy as np
 
-from lobotomy.modeling.config import StrEnum
+from lobotomy.config import StrEnum
 
 NumpyUIntTypes = Union[Type[np.uint8], Type[np.uint16], Type[np.uint32], Type[np.uint64]]
 

@@ -8,10 +8,10 @@ from typing import List, Optional, Set
 
 import torch.nn as nn
 
-from lobotomy.modeling.utils import has_compute_capability
+from lobotomy.runtime.device import has_compute_capability
 
-from ..config import Config
-from ..exceptions import OLMoConfigurationError
+from lobotomy.config import Config
+from lobotomy.config.exceptions import OLMoConfigurationError
 from .ao import AOFloat8LinearConfig, AOFloat8LinearRecipe, AOMXLinearConfig
 
 __all__ = ["Float8Config", "AOFloat8LinearConfig", "AOFloat8LinearRecipe", "AOMXLinearConfig"]

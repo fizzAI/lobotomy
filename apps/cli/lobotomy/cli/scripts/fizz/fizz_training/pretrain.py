@@ -10,7 +10,8 @@ from lobotomy.io import is_url
 from lobotomy.cli import prepare_training_environment, teardown_training_environment
 from lobotomy.cli.callbacks import ConfigSaverCallback
 from lobotomy.cli.common import DurationUnit
-from lobotomy.modeling.utils import prepare_cli_environment, seed_all
+from lobotomy.runtime.environment import prepare_cli_environment
+from lobotomy.runtime.random import seed_all
 
 from .cli import get_parser
 from .config import build_config, prepare_data, resolve_patch_schedule

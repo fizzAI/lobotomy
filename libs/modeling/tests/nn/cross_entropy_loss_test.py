@@ -5,10 +5,10 @@ import torch
 from torch.distributed import init_device_mesh
 from torch.distributed.tensor import Shard, distribute_tensor
 
-from lobotomy.modeling.distributed.utils import get_local_tensor, get_world_size
+from lobotomy.runtime.distributed import get_local_tensor, get_world_size
 from lobotomy.modeling.nn.cross_entropy_loss import CrossEntropyLoss
 from lobotomy.modeling.testing import requires_multi_gpu, run_distributed_test
-from lobotomy.modeling.utils import get_default_device
+from lobotomy.runtime.device import get_default_device
 
 
 def compute_loss(

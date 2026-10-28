@@ -6,7 +6,7 @@ import torch
 from prejac import Muon, WeightDecayMode
 from torch.distributed.device_mesh import DeviceMesh
 
-from lobotomy.modeling.config import StrEnum
+from lobotomy.config import StrEnum
 from lobotomy.modeling.distributed.parallel import (
     MeshDimName,
     get_dp_model_mesh,

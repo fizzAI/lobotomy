@@ -5,8 +5,8 @@ from copy import deepcopy
 import pytest
 import torch
 
-from lobotomy.modeling.config import DType
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.runtime.dtypes import DType
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention_residual import AttentionResidual, AttentionResidualConfig
 from lobotomy.modeling.nn.transformer import (
     TransformerActivationCheckpointingMode,

@@ -10,8 +10,8 @@ import torch
 import torch.nn.functional as F
 from torch.distributed.checkpoint.metadata import Metadata
 
-from lobotomy.modeling.config import StrEnum
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config import StrEnum
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.transformer import Transformer
 
 from .loss import RLAlgorithm

@@ -6,6 +6,8 @@ authors = []
 dependencies = [
     "io",
     "utils",
+    "config",
+    "runtime",
     "modeling",
     "data",
     "train",
@@ -47,6 +49,8 @@ allow-direct-references = true
 [tool.uv.sources]
 io = { workspace = true }
 utils = { workspace = true }
+config = { workspace = true }
+runtime = { workspace = true }
 modeling = { workspace = true }
 data = { workspace = true }
 train = { workspace = true }

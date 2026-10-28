@@ -258,7 +258,7 @@ def test_linear_projector():
 
 
 def test_config_round_trip():
-    from lobotomy.modeling.config import Config
+    from lobotomy.config import Config
 
     cfg = _small_cfg()
     assert isinstance(cfg, Config)

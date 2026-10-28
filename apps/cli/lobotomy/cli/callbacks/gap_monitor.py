@@ -12,8 +12,8 @@ from safetensors.torch import save_file
 from torch.distributed.tensor import DTensor
 
 from lobotomy.modeling.distributed.checkpoint import save_state_dict
-from lobotomy.modeling.distributed.utils import get_full_tensor, get_local_tensor, get_rank
-from lobotomy.modeling.utils import gc_cuda
+from lobotomy.runtime.distributed import get_full_tensor, get_local_tensor, get_rank
+from lobotomy.runtime.device import gc_cuda
 
 from ..common import MetricMergeStrategy, ReduceType
 from lobotomy.train.train_module import TransformerTrainModule

@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from typing import Literal
 
-from lobotomy.modeling.config import Config
+from lobotomy.config import Config
 
 from .defaults import DEFAULT_DATA_MIX, DEFAULT_MODEL_SHAPE, DEFAULT_PREDOWNLOAD_WORKERS
 

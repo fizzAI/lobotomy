@@ -48,9 +48,12 @@ import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
 
-from lobotomy.modeling.distributed.utils import init_distributed, is_distributed
+from lobotomy.runtime.distributed import init_distributed, is_distributed
 from lobotomy.io import add_cached_path_clients
-from lobotomy.modeling.utils import LogFilterType, get_default_device, prepare_cli_environment, seed_all
+from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.environment import prepare_cli_environment
+from lobotomy.runtime.logging import LogFilterType
+from lobotomy.runtime.random import seed_all
 from .checkpoint import Checkpointer, CheckpointerConfig
 from .common import (
     Duration,
@@ -97,9 +100,9 @@ def prepare_training_environment(
     .. tip::
         Internally this calls:
 
-        - :func:`~lobotomy.modeling.distributed.utils.init_distributed()`, which also calls :func:`torch.cuda.set_device()`
+        - :func:`~lobotomy.runtime.distributed.init_distributed()`, which also calls :func:`torch.cuda.set_device()`
           for backends that support CUDA, otherwise :func:`torch.set_default_device()`.
-        - :func:`~lobotomy.modeling.utils.prepare_cli_environment()`
+        - :func:`~lobotomy.runtime.environment.prepare_cli_environment()`
 
         So there's no need to call those separately.
 

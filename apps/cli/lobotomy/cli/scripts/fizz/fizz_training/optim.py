@@ -1,6 +1,6 @@
 """Optim configuration for Fizz pretraining."""
 
-from lobotomy.modeling.config import DType
+from lobotomy.runtime.dtypes import DType
 from lobotomy.train.optim import (
     CosWithWarmup,
     KLSOAPConfig,

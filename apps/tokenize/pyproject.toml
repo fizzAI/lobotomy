@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Streaming Hugging Face dataset tokenization and shard publication."
 authors = []
 dependencies = [
+    "config",
     "modeling",
     "data",
     "io",
@@ -30,6 +31,7 @@ allow-direct-references = true
 
 
 [tool.uv.sources]
+config = { workspace = true }
 modeling = { workspace = true }
 data = { workspace = true }
 io = { workspace = true }

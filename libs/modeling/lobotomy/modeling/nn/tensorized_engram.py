@@ -13,8 +13,9 @@ from typing import Optional
 import torch
 import torch.nn as nn
 
-from lobotomy.modeling.config import Config, DType
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config import Config
+from lobotomy.runtime.dtypes import DType
+from lobotomy.config.exceptions import OLMoConfigurationError
 
 from .engram import EngramMemory
 

@@ -4,8 +4,8 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from lobotomy.modeling.config import DType
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.runtime.dtypes import DType
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention import AttentionBackendName, AttentionConfig
 from lobotomy.modeling.nn.engram import EngramConfig, EngramType
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig

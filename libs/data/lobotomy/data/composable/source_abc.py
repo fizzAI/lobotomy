@@ -2,10 +2,10 @@ from abc import ABCMeta, abstractmethod
 from pathlib import Path
 from typing import ClassVar, Iterable, Optional
 
-import lobotomy.modeling.distributed.utils as dist_utils
+import lobotomy.runtime.distributed as dist_utils
 import lobotomy.io as io
 from lobotomy.io.aliases import PathOrStr
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 
 
 class SourceABC(metaclass=ABCMeta):

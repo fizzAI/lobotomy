@@ -22,7 +22,7 @@ import click
 import torch
 from transformers import AutoConfig, AutoModelForCausalLM
 
-from lobotomy.modeling.utils import prepare_cli_environment
+from lobotomy.runtime.environment import prepare_cli_environment
 
 log = logging.getLogger(__name__)
 

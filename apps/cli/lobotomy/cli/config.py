@@ -10,11 +10,11 @@ import torch.distributed as dist
 
 from lobotomy.cli.eval.task_groups import TASK_GROUPS
 
-from lobotomy.modeling.config import Config
+from lobotomy.config import Config
 from lobotomy.data import DataLoaderBase, TokenizerConfig
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.io import is_url
-from lobotomy.modeling.utils import get_default_device
+from lobotomy.runtime.device import get_default_device
 from .callbacks import Callback, CallbackConfig
 from .checkpoint import CheckpointerConfig
 from .common import Duration, LoadStrategy, StepSkipRange

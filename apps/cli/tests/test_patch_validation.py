@@ -12,7 +12,7 @@ import pytest
 from lobotomy.cli.callbacks.patch_training import PatchTrainingCallback
 from lobotomy.cli.trainer import Trainer
 from lobotomy.data.patch_data_loader import PatchDataLoader
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.train.train_module.transformer.patch import PatchTrainingConfig
 from lobotomy.train.train_module.transformer.train_module import TransformerTrainModule
 

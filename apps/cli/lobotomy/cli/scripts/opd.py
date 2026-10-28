@@ -37,14 +37,14 @@ from pathlib import Path
 
 import torch
 
-from lobotomy.modeling.config import DType
+from lobotomy.runtime.dtypes import DType
 from lobotomy.data import TokenizerConfig
 from lobotomy.data.composable import (
     ComposableDataLoaderConfig,
     ConcatAndChunkInstanceSource,
     InMemoryTokenSource,
 )
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.generate import GenerationConfig, TransformerGenerationModule
 from lobotomy.io import download, file_exists, join_path
 from lobotomy.modeling.nn.attention import AttentionBackendName
@@ -61,10 +61,10 @@ from lobotomy.cli.checkpoint import Checkpointer
 from lobotomy.cli.rl import (
     OPDLoss,
     OPDTrainModuleConfig,
+    RLTrainerConfig,
     RandomPrefixDataLoader,
     RandomPrefixDataLoaderConfig,
     RewardTokenizer,
-    RLTrainerConfig,
     RolloutLoggerCallback,
 )
 from lobotomy.cli.scripts.fizz.cli import assignments, merge

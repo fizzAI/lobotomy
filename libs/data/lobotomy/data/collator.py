@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional, Sequence, Union
 import torch
 import torch.nn.functional as F
 
-from lobotomy.modeling.config import StrEnum
+from lobotomy.config import StrEnum
 
 __all__ = ["DataCollator"]
 

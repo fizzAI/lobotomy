@@ -4,13 +4,13 @@ from contextlib import nullcontext
 from functools import cached_property
 from itertools import chain
 from typing import (
-    TYPE_CHECKING,
     Any,
     Dict,
     List,
     Literal,
     Optional,
     Set,
+    TYPE_CHECKING,
     Tuple,
     Union,
     cast,
@@ -29,15 +29,16 @@ from torch.distributed.tensor.parallel import (
 
 from lobotomy.modeling.batch import get_cumulative_document_lengths
 from lobotomy.modeling.distributed.parallel import get_pp_mesh
-from lobotomy.modeling.distributed.utils import hide_from_torch, unhide_from_torch
+from lobotomy.runtime.distributed import hide_from_torch, unhide_from_torch
 from lobotomy.modeling.doc_utils import beta_feature
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.modeling.nn.attention.ring import (
     RingContextParallelStyle,
     UlyssesContextParallelStyle,
 )
-from lobotomy.modeling.utils import get_default_device, mark_dynamic, move_to_device
+from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.tensor import mark_dynamic, move_to_device
 
 from ..attention import (
     Attention,

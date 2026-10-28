@@ -6,10 +6,10 @@ import logging
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any, TYPE_CHECKING
 
 from lobotomy.data import NumpyDatasetConfig, NumpyPaddedFSLDataset, TokenizerConfig
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 
 if TYPE_CHECKING:
     from olmo_eval import HFTokenizer

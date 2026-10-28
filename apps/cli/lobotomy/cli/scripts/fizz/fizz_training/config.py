@@ -4,7 +4,7 @@ import os
 from copy import deepcopy
 from dataclasses import dataclass, field, fields
 
-from lobotomy.modeling.config import Config
+from lobotomy.config import Config
 from lobotomy.data import (
     NumpyDataLoaderBase,
     NumpyFSLDatasetConfig,

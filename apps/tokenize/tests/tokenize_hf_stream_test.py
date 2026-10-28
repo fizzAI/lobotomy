@@ -186,6 +186,7 @@ def test_worker_compact_storage_preserves_shards_and_samples(tmp_path, monkeypat
     import numpy as np
 
     class Adapter:
+        fingerprint = "fixture"
         vocab_size = 100
 
         def __init__(self, identifier):
@@ -266,6 +267,7 @@ def test_stream_reader_projects_columns_and_preserves_rows(tmp_path, monkeypatch
     builder = builder_type(cache_dir=str(tmp_path / "cache"), data_files={"train": [str(path)]})
     monkeypatch.setattr(datasets, "load_dataset_builder", lambda *args, **kwargs: builder)
     opts = SimpleNamespace(
+        templating=tokenize.TokenizeConfig().templating,
         dataset="local",
         dataset_config=None,
         trust_remote_code=False,
@@ -334,7 +336,7 @@ def test_tokenizer_dry_run_does_not_access_data(monkeypatch):
     ["--tokenize.typo=1", "--tokenize.num_workers=nope", "--tokenize.shard_mode=row"],
 )
 def test_tokenizer_invalid_fields(arg):
-    from lobotomy.modeling.exceptions import OLMoConfigurationError
+    from lobotomy.config.exceptions import OLMoConfigurationError
 
     with pytest.raises((ValueError, OLMoConfigurationError)):
         tokenize.parse_config(

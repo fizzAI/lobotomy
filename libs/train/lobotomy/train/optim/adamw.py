@@ -4,7 +4,7 @@ from typing import Optional, Tuple, Type
 import torch
 from prejac import SkipStepAdamW, WeightDecayMode, adamw_step
 
-from lobotomy.modeling.config import DType
+from lobotomy.runtime.dtypes import DType
 from .config import OptimConfig
 
 __all__ = ["AdamWConfig", "SkipStepAdamW", "SkipStepAdamWConfig", "adamw_step"]

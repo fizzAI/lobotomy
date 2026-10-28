@@ -9,7 +9,7 @@ from prejac import (
     schedule_free_adamw_step,
 )
 
-from lobotomy.modeling.config import DType
+from lobotomy.runtime.dtypes import DType
 from .config import OptimConfig
 
 __all__ = [

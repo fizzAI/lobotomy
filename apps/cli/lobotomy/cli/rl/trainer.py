@@ -7,8 +7,8 @@ from typing import Any, cast
 import torch
 
 from lobotomy.data import DataLoaderBase
-from lobotomy.modeling.distributed.utils import get_world_size
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.runtime.distributed import get_world_size
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.cli import Duration, DurationUnit, Trainer, TrainerConfig
 from lobotomy.cli.callbacks import ConsoleLoggerCallback
 from lobotomy.train.train_module import TrainModule

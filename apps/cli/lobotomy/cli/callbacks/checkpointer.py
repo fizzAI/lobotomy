@@ -6,17 +6,17 @@ from typing import ClassVar, List, Optional, Tuple
 
 import torch.distributed as dist
 
-from lobotomy.modeling.config import StrEnum
-from lobotomy.modeling.distributed.utils import (
+from lobotomy.config import StrEnum
+from lobotomy.runtime.distributed import (
     backend_supports_cpu,
     broadcast_object,
     get_fs_local_rank,
     get_rank,
     is_distributed,
 )
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.io import clear_directory, is_url, join_path, remove_file
-from lobotomy.modeling.utils import wait_for
+from lobotomy.runtime.concurrency import wait_for
 
 from ..checkpoint import Checkpointer
 from .callback import Callback

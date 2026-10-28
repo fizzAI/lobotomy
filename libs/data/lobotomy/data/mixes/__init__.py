@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Generator, List, Tuple
 
-from lobotomy.modeling.config import StrEnum
+from lobotomy.config import StrEnum
 
 from lobotomy.modeling.tokenizer import TokenizerName
 

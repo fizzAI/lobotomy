@@ -5,7 +5,7 @@ The output format is the one described in ``docs/source/guides/data_loading.rst`
 :class:`lobotomy.data.numpy_dataset.NumpyFSLataset` and :mod:`lobotomy.data.composable`:
 
 - each shard is a 1D array of token IDs written **raw, with no ``.npy`` header**;
-- one EOS token is appended after every document, which is how document boundaries are encoded;
+- text mode appends EOS; chat mode ends messages with im_end and uses CSV conversation offsets;
 - a sibling ``.csv.gz`` holds ``start,end`` token offsets for every document (required for
   document-aware sources when the data lives on a remote filesystem);
 - a sibling ``.json`` marker (counts plus a run fingerprint) is uploaded last, so a shard never
@@ -48,6 +48,7 @@ from __future__ import annotations
 import concurrent.futures as cf
 import faulthandler
 import gzip
+import hashlib
 import json
 import logging
 import multiprocessing as mp
@@ -68,6 +69,7 @@ import numpy as np
 from lobotomy.io import _hf_bucket, is_url, join_path, upload
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.tokenize.cli import DottedParser, config_help
+from lobotomy.tokenize.templating import ChatTemplate
 from lobotomy.tokenize.tokenize_config import TokenizeConfig, parse_config
 
 log = logging.getLogger(__name__)
@@ -100,6 +102,10 @@ class TokenizerAdapter:
             if not local_json.is_file():
                 raise
             self._tok = Tokenizer.from_file(str(local_json))
+
+    @property
+    def fingerprint(self) -> str:
+        return hashlib.sha256(self._tok.to_str().encode()).hexdigest()
 
     @property
     def vocab_size(self) -> int:
@@ -243,9 +249,13 @@ class TiktokenAdapter(TokenizerAdapter):
             special_tokens=self._special_tokens,
             explicit_n_vocab=len(ranks) + len(self._special_tokens),
         )
-        self.fingerprint = hashlib.sha256(
+        self._fingerprint = hashlib.sha256(
             metadata_bytes + b"\0" + ranks_path.read_bytes()
         ).hexdigest()
+
+    @property
+    def fingerprint(self) -> str:
+        return self._fingerprint
 
     @property
     def vocab_size(self) -> int:
@@ -436,6 +446,11 @@ def load_streaming_dataset(opts: TokenizeConfig):
     from datasets import load_dataset_builder
     from datasets.packaged_modules.parquet.parquet import ParquetConfig
 
+    columns = (
+        [opts.templating.messages_field]
+        if opts.templating.format == "chat"
+        else list(dict.fromkeys(opts.text_fields))
+    )
     kwargs: dict = {}
     if opts.dataset_config is not None:
         kwargs["name"] = opts.dataset_config
@@ -445,7 +460,7 @@ def load_streaming_dataset(opts: TokenizeConfig):
     if isinstance(builder.config, ParquetConfig):
         # select_columns() projects after reading; configure the reader itself so unrelated
         # columns are never decoded. Avoid the default batch of an entire Parquet row group.
-        builder.config.columns = list(dict.fromkeys(opts.text_fields))
+        builder.config.columns = columns
         builder.config.batch_size = opts.parquet_batch_size
         log.info(
             "Parquet reader: columns=%s, batch_size=%d",
@@ -456,7 +471,7 @@ def load_streaming_dataset(opts: TokenizeConfig):
     # Project before filtering, shuffling, or skipping: these operations can rebuild Arrow
     # tables from Python rows, inferring signed int64 for unrelated uint64 metadata.
     # Tokenization only needs text, so keep metadata out of those conversions entirely.
-    return ds.select_columns(list(dict.fromkeys(opts.text_fields))).with_format(None)
+    return ds.select_columns(columns).with_format(None)
 
 
 def shard_dataset(ds, index: int, num_shards: int, mode: str):
@@ -539,7 +554,7 @@ def _row_text(row: dict, fields: Sequence[str], separator: str) -> str | None:
 
 class ShardBuilder:
     """
-    Accumulates documents (each already ending in its EOS token) until ``shard_tokens`` is reached.
+    Accumulates fully encoded documents until ``shard_tokens`` is reached.
 
     :param shard_tokens: Flush threshold in tokens.
     :param dtype: The numpy dtype of the token array.
@@ -560,7 +575,7 @@ class ShardBuilder:
         return len(self.offsets) // 2
 
     def add(self, ids: Sequence[int]) -> None:
-        """Append one document (already including its trailing EOS) and record its range."""
+        """Append one fully encoded document and record its range."""
         self.offsets.extend((self.num_tokens, self.num_tokens + len(ids)))
         position = 0
         while position < len(ids):
@@ -642,7 +657,7 @@ def flush_shard(
     The tokens are written chunk by chunk (bounded-size token blocks), so a flush never holds a
     second copy of the whole shard in memory.
 
-    :param chunks: Contiguous token blocks, with EOS already included between documents.
+    :param chunks: Contiguous token blocks containing fully encoded documents.
     :param offsets: An ``(num_docs, 2)`` int64 array of start and exclusive-end positions.
     :param dest: Destination root, a local directory or remote URL.
     :param prefix: Shard directory, relative to ``dest``.
@@ -865,11 +880,14 @@ def build_run_identity(
         "dataset_config": opts.dataset_config,
         "split": opts.split,
         "text_fields": list(opts.text_fields),
+        "templating": opts.templating.as_config_dict(),
         "join_fields_with": opts.join_fields_with,
         "tokenizer": opts.tokenizer,
         "tokenizer_backend": opts.tokenizer_backend,
         "vocab_size": tokenizer.vocab_size,
         "eos_token_id": tokenizer.eos_token_id,
+        "pad_token_id": tokenizer.pad_token_id,
+        "bos_token_id": tokenizer.bos_token_id,
         "dtype": np.dtype(dtype).name,
         "shard_tokens": opts.shard_tokens,
         "min_doc_tokens": opts.min_doc_tokens,
@@ -1003,8 +1021,12 @@ def run_worker(
     dtype = resolve_dtype(tokenizer, opts.dtype)
     eos_id = int(tokenizer.eos_token_id)
     run_identity = build_run_identity(opts, tokenizer, dtype, num_workers)
-    if isinstance(adapter, TiktokenAdapter):
-        run_identity["tokenizer_fingerprint"] = adapter.fingerprint
+    run_identity["tokenizer_fingerprint"] = adapter.fingerprint
+    template = ChatTemplate(adapter, opts.templating) if opts.templating.format == "chat" else None
+    if template is not None:
+        run_identity["template_version"] = 2
+        run_identity["template_token_ids"] = template.token_ids
+        run_identity["document_boundaries"] = "metadata"
 
     counters = {
         "docs_written": 0,
@@ -1039,7 +1061,7 @@ def run_worker(
     log.info("[rank %d] dataset ready, streaming rows", rank)
 
     builder = ShardBuilder(opts.shard_tokens, dtype)
-    pending: list[str] = []
+    pending: list = []
     rows_consumed = rows_to_skip
     log.info(
         "[rank %d] starting iteration (shuffle_buffer=%d, encode_batch_size=%d, "
@@ -1118,13 +1140,18 @@ def run_worker(
     def encode_pending() -> None:
         """Encode the buffered rows, stopping as soon as ``--tokenize.max_examples`` is reached."""
         nonlocal pending
-        for ids in adapter.encode_batch(pending, opts.encode_batch_bytes):
+        batches = (
+            template.encode_batch(pending, opts.encode_batch_bytes)
+            if template is not None
+            else adapter.encode_batch(pending, opts.encode_batch_bytes)
+        )
+        for ids in batches:
             if len(ids) < opts.min_doc_tokens:
                 counters["skipped_short"] += 1
             elif len(ids) > opts.max_doc_tokens:
                 counters["skipped_long"] += 1
             else:
-                builder.add([*ids, eos_id])
+                builder.add(ids if template is not None else [*ids, eos_id])
                 counters["docs_written"] += 1
                 if builder.full():
                     flush()
@@ -1145,7 +1172,16 @@ def run_worker(
             first_row = False
         counters["rows_seen"] += 1
         rows_consumed += 1
-        text = _row_text(row, opts.text_fields, opts.join_fields_with)
+        try:
+            text = (
+                template.prepare(row)
+                if template is not None
+                else _row_text(row, opts.text_fields, opts.join_fields_with)
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Invalid conversation at worker {rank} row {rows_consumed}: {exc}"
+            ) from exc
         if text is None:
             counters["skipped_empty"] += 1
             continue

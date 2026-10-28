@@ -2,9 +2,9 @@ from dataclasses import dataclass
 
 import torch
 
-from lobotomy.modeling.config import Config
+from lobotomy.config import Config
 from lobotomy.modeling.distributed.nn import all_to_all, all_to_all_single
-from lobotomy.modeling.distributed.utils import get_world_size
+from lobotomy.runtime.distributed import get_world_size
 
 
 @dataclass

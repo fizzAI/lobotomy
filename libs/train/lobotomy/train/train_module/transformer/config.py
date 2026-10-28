@@ -1,14 +1,15 @@
 import copy
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Union, cast
+from typing import Any, Dict, List, Optional, TYPE_CHECKING, Tuple, Union, cast
 
 import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 from torch.distributed import DeviceMesh
 from torch.distributed.pipelining import PipelineStage
 
-from lobotomy.modeling.config import Config, DType
+from lobotomy.config import Config
+from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.distributed.parallel import (
     ContextParallelConfig,
     DataParallelConfig,
@@ -17,7 +18,7 @@ from lobotomy.modeling.distributed.parallel import (
     TensorParallelConfig,
 )
 from lobotomy.modeling.doc_utils import beta_feature
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.modeling.nn.attention.ring import (
     RingAttentionLoadBalancerType,

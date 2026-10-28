@@ -16,10 +16,11 @@ from torch.distributed.tensor.parallel import (
 from torch.distributed.tensor.placement_types import Placement
 from torch.utils.checkpoint import checkpoint
 
-from lobotomy.modeling.config import DType, StrEnum
-from lobotomy.modeling.distributed.utils import get_local_tensor
+from lobotomy.config import StrEnum
+from lobotomy.runtime.dtypes import DType
+from lobotomy.runtime.distributed import get_local_tensor
 from lobotomy.modeling.doc_utils import beta_feature
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 
 from .config import ModuleConfig
 from .functional import (

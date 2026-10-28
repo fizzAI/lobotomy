@@ -1,11 +1,11 @@
-from typing import TYPE_CHECKING, Optional, Union, cast
+from typing import Optional, TYPE_CHECKING, Union, cast
 
 import torch
 import torch.nn as nn
 from torch.distributed.tensor import DTensor
 
-from lobotomy.modeling.config import StrEnum
-from lobotomy.modeling.distributed.utils import distribute_like, get_local_tensor
+from lobotomy.config import StrEnum
+from lobotomy.runtime.distributed import distribute_like, get_local_tensor
 
 if TYPE_CHECKING:
     from ..attention import SequenceMixer

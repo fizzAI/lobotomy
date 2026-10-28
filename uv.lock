@@ -13,10 +13,12 @@ resolution-markers = [
 [manifest]
 members = [
     "cli",
+    "config",
     "data",
     "io",
     "lobotomy",
     "modeling",
+    "runtime",
     "tokenize",
     "train",
     "utils",
@@ -559,6 +561,7 @@ source = { editable = "apps/cli" }
 dependencies = [
     { name = "cached-path" },
     { name = "click" },
+    { name = "config" },
     { name = "data" },
     { name = "huggingface-hub" },
     { name = "io" },
@@ -568,6 +571,7 @@ dependencies = [
     { name = "prejac" },
     { name = "requests" },
     { name = "rich" },
+    { name = "runtime" },
     { name = "safetensors" },
     { name = "tokenize" },
     { name = "torch" },
@@ -600,6 +604,7 @@ requires-dist = [
     { name = "cached-path", specifier = ">=1.7.2" },
     { name = "click" },
     { name = "comet-ml", marker = "extra == 'comet'" },
+    { name = "config", editable = "libs/config" },
     { name = "data", editable = "libs/data" },
     { name = "datasets", marker = "extra == 'hf'", specifier = ">=3.0" },
     { name = "huggingface-hub" },
@@ -611,6 +616,7 @@ requires-dist = [
     { name = "prejac", git = "https://code.allura.moe/fizz/prejac.git?rev=0abaead908680ba34e28dc3262ab71b225dda949" },
     { name = "requests" },
     { name = "rich" },
+    { name = "runtime", editable = "libs/runtime" },
     { name = "safetensors" },
     { name = "tokenize", editable = "apps/tokenize" },
     { name = "tokenizers", marker = "extra == 'hf'", specifier = ">=0.19" },
@@ -666,6 +672,29 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/38/3a/a53747cf69593514d57658e42b8a7846a754ce2d4a00cfe098dbb95f7409/comet_ml-3.58.8.tar.gz", hash = "sha256:e7616947dda47ecc8533a27ed44f10fcb47ec787834916534a7341228be874d9", size = 641633, upload-time = "2026-10-08T15:49:02.098Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/14/44/77bea5d9bb85bac9b954a4c0ce908432eb05600a9abb7de23e7316b77f4f/comet_ml-3.58.8-py3-none-any.whl", hash = "sha256:12708fea61f35502a3b74be4cb09738e0f057720ed141b262ade8ab89f7fed7f", size = 859889, upload-time = "2026-10-08T15:49:00.49Z" },
+]
+
+[[package]]
+name = "config"
+version = "0.1.0"
+source = { editable = "libs/config" }
+dependencies = [
+    { name = "cached-path" },
+    { name = "dataclass-extensions" },
+    { name = "io" },
+    { name = "pyyaml" },
+    { name = "typing-extensions" },
+    { name = "utils" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cached-path", specifier = ">=1.7.2" },
+    { name = "dataclass-extensions", specifier = ">=0.3.0" },
+    { name = "io", editable = "libs/io" },
+    { name = "pyyaml" },
+    { name = "typing-extensions" },
+    { name = "utils", editable = "libs/utils" },
 ]
 
 [[package]]
@@ -842,11 +871,13 @@ version = "0.1.0"
 source = { editable = "libs/data" }
 dependencies = [
     { name = "bettermap" },
+    { name = "config" },
     { name = "importlib-resources" },
     { name = "io" },
     { name = "modeling" },
     { name = "numpy" },
     { name = "rich" },
+    { name = "runtime" },
     { name = "torch" },
     { name = "utils" },
 ]
@@ -854,11 +885,13 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "bettermap" },
+    { name = "config", editable = "libs/config" },
     { name = "importlib-resources" },
     { name = "io", editable = "libs/io" },
     { name = "modeling", editable = "libs/modeling" },
     { name = "numpy" },
     { name = "rich" },
+    { name = "runtime", editable = "libs/runtime" },
     { name = "torch", specifier = ">=2.6.0" },
     { name = "utils", editable = "libs/utils" },
 ]
@@ -1470,11 +1503,13 @@ source = { virtual = "." }
 [package.dev-dependencies]
 dev = [
     { name = "cli" },
+    { name = "config" },
     { name = "data" },
     { name = "io" },
     { name = "modeling" },
     { name = "pytest" },
     { name = "pytest-xdist" },
+    { name = "runtime" },
     { name = "tokenize" },
     { name = "train" },
     { name = "una" },
@@ -1486,11 +1521,13 @@ dev = [
 [package.metadata.requires-dev]
 dev = [
     { name = "cli", editable = "apps/cli" },
+    { name = "config", editable = "libs/config" },
     { name = "data", editable = "libs/data" },
     { name = "io", editable = "libs/io" },
     { name = "modeling", editable = "libs/modeling" },
     { name = "pytest" },
     { name = "pytest-xdist" },
+    { name = "runtime", editable = "libs/runtime" },
     { name = "tokenize", editable = "apps/tokenize" },
     { name = "train", editable = "libs/train" },
     { name = "una", specifier = ">=0.7.0" },
@@ -1650,6 +1687,7 @@ source = { editable = "libs/modeling" }
 dependencies = [
     { name = "bettermap" },
     { name = "cached-path" },
+    { name = "config" },
     { name = "dataclass-extensions" },
     { name = "huggingface-hub" },
     { name = "io" },
@@ -1657,6 +1695,7 @@ dependencies = [
     { name = "packaging" },
     { name = "pyyaml" },
     { name = "rich" },
+    { name = "runtime" },
     { name = "safetensors" },
     { name = "torch" },
     { name = "tqdm" },
@@ -1691,6 +1730,7 @@ transformers = [
 requires-dist = [
     { name = "bettermap" },
     { name = "cached-path", specifier = ">=1.7.2" },
+    { name = "config", editable = "libs/config" },
     { name = "dataclass-extensions", specifier = ">=0.3.0" },
     { name = "datasets", marker = "extra == 'hf'", specifier = ">=3.0" },
     { name = "flash-attn-4", marker = "sys_platform == 'linux' and extra == 'fa4'", specifier = ">=4.0.0b4" },
@@ -1703,6 +1743,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'testing'" },
     { name = "pyyaml" },
     { name = "rich" },
+    { name = "runtime", editable = "libs/runtime" },
     { name = "safetensors" },
     { name = "tokenizers", marker = "extra == 'hf'", specifier = ">=0.19" },
     { name = "torch", specifier = ">=2.6.0" },
@@ -3130,6 +3171,31 @@ wheels = [
 ]
 
 [[package]]
+name = "runtime"
+version = "0.1.0"
+source = { editable = "libs/runtime" }
+dependencies = [
+    { name = "config" },
+    { name = "io" },
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "rich" },
+    { name = "torch" },
+    { name = "utils" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "config", editable = "libs/config" },
+    { name = "io", editable = "libs/io" },
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "rich" },
+    { name = "torch", specifier = ">=2.6.0" },
+    { name = "utils", editable = "libs/utils" },
+]
+
+[[package]]
 name = "s3transfer"
 version = "0.19.3"
 source = { registry = "https://pypi.org/simple" }
@@ -3385,6 +3451,7 @@ version = "0.1.0"
 source = { editable = "apps/tokenize" }
 dependencies = [
     { name = "cached-path" },
+    { name = "config" },
     { name = "data" },
     { name = "datasets" },
     { name = "huggingface-hub" },
@@ -3399,6 +3466,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "cached-path", specifier = ">=1.7.2" },
+    { name = "config", editable = "libs/config" },
     { name = "data", editable = "libs/data" },
     { name = "datasets", specifier = ">=3.0" },
     { name = "huggingface-hub", specifier = ">=1.30.0" },
@@ -3542,11 +3610,13 @@ name = "train"
 version = "0.1.0"
 source = { editable = "libs/train" }
 dependencies = [
+    { name = "config" },
     { name = "data" },
     { name = "io" },
     { name = "modeling" },
     { name = "numpy" },
     { name = "prejac" },
+    { name = "runtime" },
     { name = "torch" },
     { name = "utils" },
 ]
@@ -3558,12 +3628,14 @@ testing = [
 
 [package.metadata]
 requires-dist = [
+    { name = "config", editable = "libs/config" },
     { name = "data", editable = "libs/data" },
     { name = "io", editable = "libs/io" },
     { name = "io", marker = "extra == 'testing'", editable = "libs/io" },
     { name = "modeling", editable = "libs/modeling" },
     { name = "numpy" },
     { name = "prejac", git = "https://code.allura.moe/fizz/prejac.git?rev=0abaead908680ba34e28dc3262ab71b225dda949" },
+    { name = "runtime", editable = "libs/runtime" },
     { name = "torch", specifier = ">=2.6.0" },
     { name = "utils", editable = "libs/utils" },
 ]

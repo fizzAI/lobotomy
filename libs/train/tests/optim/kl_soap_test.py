@@ -4,12 +4,12 @@ import pytest
 import torch
 from prejac import KLSOAP, SkipStepKLSOAP
 
-from lobotomy.modeling.config import DType
+from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,
 )
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.train.optim import (
     KLSOAPConfig,

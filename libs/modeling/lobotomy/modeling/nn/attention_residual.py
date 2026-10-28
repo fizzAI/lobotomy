@@ -6,8 +6,8 @@ from typing import Literal
 import torch
 from torch import nn
 
-from lobotomy.modeling.config import Config
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config import Config
+from lobotomy.config.exceptions import OLMoConfigurationError
 
 from ._attention_residual_fla import (
     attention_residual_fla,

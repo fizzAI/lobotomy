@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from lobotomy.data.composable import *
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 
 
 def test_sliced_token_source(tmp_path: Path):

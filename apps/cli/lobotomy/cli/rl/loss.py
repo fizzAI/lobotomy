@@ -2,7 +2,7 @@
 
 import torch
 
-from lobotomy.modeling.config import StrEnum
+from lobotomy.config import StrEnum
 
 
 class RLAlgorithm(StrEnum):

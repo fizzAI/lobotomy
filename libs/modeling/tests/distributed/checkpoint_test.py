@@ -23,7 +23,7 @@ from lobotomy.modeling.distributed.checkpoint import (
     unshard_checkpoint,
 )
 from lobotomy.modeling.testing import BACKENDS, requires_multi_gpu, run_distributed_test
-from lobotomy.modeling.utils import get_default_device
+from lobotomy.runtime.device import get_default_device
 
 
 def run_save_and_load_torch_fsdp_model(dir, model_factory, model_data_factory, use_orig_params):

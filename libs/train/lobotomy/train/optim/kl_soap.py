@@ -12,8 +12,8 @@ from prejac.optimizers.kl_soap import _run_kl_soap_optimizer_step
 from prejac.runtime.distributed import is_dtensor
 from prejac.runtime.step import with_closure
 
-from lobotomy.modeling.config import DType
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.runtime.dtypes import DType
+from lobotomy.config.exceptions import OLMoConfigurationError
 from .config import OptimConfig
 from .muon import MuonConfig
 

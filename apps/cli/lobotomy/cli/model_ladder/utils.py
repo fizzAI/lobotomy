@@ -1,4 +1,4 @@
-from lobotomy.modeling.utils import format_int
+from lobotomy.runtime.logging import format_int
 
 
 def format_count(count: int) -> str:

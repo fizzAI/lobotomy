@@ -12,7 +12,7 @@ from lobotomy.data.composable import (
     InMemoryTokenSource,
 )
 from lobotomy.data.types import NumpyDatasetDType
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.cli.rl import RandomPrefixDataLoader, RandomPrefixDataLoaderConfig
 
 

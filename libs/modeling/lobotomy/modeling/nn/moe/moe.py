@@ -1,7 +1,7 @@
 import logging
 from abc import abstractmethod
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Dict, Optional, Tuple, Union
+from typing import Dict, Optional, TYPE_CHECKING, Tuple, Union
 
 import torch
 import torch.nn as nn
@@ -13,13 +13,14 @@ from torch.distributed.tensor.parallel import (
     parallelize_module,
 )
 
-from lobotomy.modeling.config import DType, StrEnum
+from lobotomy.config import StrEnum
+from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.distributed.parallel import (
     flatten_mesh,
     get_pp_stage_mesh,
     get_world_mesh,
 )
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.ops import attach_auxiliary_loss
 
 from ..buffer_cache import BufferCache

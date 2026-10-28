@@ -4,8 +4,8 @@ import torch
 import torch.distributed as dist
 from torch.distributed.tensor import DTensor, Replicate, Shard
 
-from lobotomy.modeling.config import StrEnum
-from lobotomy.modeling.distributed.utils import get_local_tensor
+from lobotomy.config import StrEnum
+from lobotomy.runtime.distributed import get_local_tensor
 
 
 class MoELoadBalancingLossGranularity(StrEnum):

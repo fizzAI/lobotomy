@@ -3,7 +3,7 @@ from copy import deepcopy
 import pytest
 import torch
 
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
 from lobotomy.modeling.nn.transformer import (
     DynamicSigmoidResidualGate,

@@ -4,7 +4,7 @@ import torch.distributed as dist
 
 from lobotomy.modeling.distributed.nn import all_to_all_single
 from lobotomy.modeling.testing import BACKENDS, run_distributed_test
-from lobotomy.modeling.utils import get_default_device
+from lobotomy.runtime.device import get_default_device
 
 
 def _all_to_all_equal_split():

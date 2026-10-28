@@ -26,9 +26,11 @@ from prejac import SkipStepOptimizer as PrejacSkipStepOptimizer
 
 from lobotomy.modeling.nn.transformer import Transformer
 
-from lobotomy.modeling.config import Config, DType, Registrable
-from lobotomy.modeling.exceptions import OLMoConfigurationError
-from lobotomy.modeling.utils import get_default_device, move_to_device
+from lobotomy.config import Config, Registrable
+from lobotomy.runtime.dtypes import DType
+from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.tensor import move_to_device
 
 __all__ = [
     "OptimConfig",

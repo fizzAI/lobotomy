@@ -16,7 +16,9 @@ from torch.distributed.tensor import DTensor, distribute_tensor
 
 from lobotomy.utils.exceptions import OLMoEnvironmentError
 
-from ..utils import log_or_print, move_to_device, set_env_var
+from lobotomy.runtime.environment import set_env_var
+from lobotomy.runtime.logging import log_or_print
+from lobotomy.runtime.tensor import move_to_device
 
 OLMO_SHARED_FS_ENV_VAR = "OLMO_SHARED_FS"
 OLMO_FS_LOCAL_RANK_ENV_VAR = "FS_LOCAL_RANK"

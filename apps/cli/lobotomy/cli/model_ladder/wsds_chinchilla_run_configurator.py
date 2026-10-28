@@ -4,14 +4,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from lobotomy.io.aliases import PathOrStr
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.train.optim import (
-    WSDS,
     OptimConfig,
     OptimGroupOverride,
     Scheduler,
     SchedulerUnits,
     SkipStepAdamWConfig,
+    WSDS,
 )
 from lobotomy.cli import Duration
 

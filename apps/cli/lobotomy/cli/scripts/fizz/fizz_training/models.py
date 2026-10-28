@@ -3,7 +3,7 @@
 from dataclasses import replace
 from typing import Any
 
-from lobotomy.modeling.config import DType
+from lobotomy.runtime.dtypes import DType
 from lobotomy.data import TokenizerConfig
 from lobotomy.modeling.nn.attention import (
     AttentionBackendName,

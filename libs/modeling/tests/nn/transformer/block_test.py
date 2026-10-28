@@ -8,7 +8,7 @@ from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,
 )
-from lobotomy.modeling.distributed.utils import get_rank, get_world_size
+from lobotomy.runtime.distributed import get_rank, get_world_size
 from lobotomy.modeling.nn.attention import AttentionConfig, AttentionType
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
 from lobotomy.modeling.nn.layer_norm import LayerNormConfig
@@ -18,7 +18,8 @@ from lobotomy.modeling.nn.transformer.block import (
     TransformerBlock,
 )
 from lobotomy.modeling.testing import BACKENDS, run_distributed_test
-from lobotomy.modeling.utils import get_default_device, seed_all
+from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.random import seed_all
 
 
 def _build_block(

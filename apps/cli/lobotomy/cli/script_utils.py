@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from lobotomy.io.aliases import PathOrStr
-from lobotomy.modeling.config import Config
+from lobotomy.config import Config
 from lobotomy.data import NumpyDataLoaderConfig, NumpyDatasetConfig
 from lobotomy.modeling.distributed.checkpoint import get_checkpoint_metadata, load_state_dict
 from lobotomy.io import join_path, normalize_path

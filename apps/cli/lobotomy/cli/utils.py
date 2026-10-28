@@ -13,15 +13,16 @@ import torch.nn.functional as F
 import torch.version
 from packaging.version import parse as parse_version
 
-from lobotomy.modeling.config import Config
-from lobotomy.modeling.distributed.utils import (
+from lobotomy.config import Config
+from lobotomy.runtime.distributed import (
     all_gather_object,
     get_local_tensor,
     get_reduce_divide_factor,
     get_world_size,
     is_distributed,
 )
-from lobotomy.modeling.utils import cuda_sync_debug_mode, move_to_device
+from lobotomy.runtime.device import cuda_sync_debug_mode
+from lobotomy.runtime.tensor import move_to_device
 from .common import ReduceType
 
 log = logging.getLogger(__name__)

@@ -7,15 +7,3 @@ class OLMoUserError(OLMoError):
 
 class OLMoCheckpointError(OLMoError):
     pass
-
-
-class OLMoConfigurationError(OLMoError):
-    pass
-
-
-class OLMoCLIError(OLMoError):
-    pass
-
-
-class OLMoThreadError(OLMoError):
-    pass

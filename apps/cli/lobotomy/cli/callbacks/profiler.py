@@ -10,7 +10,7 @@ from lobotomy.modeling.distributed.parallel import (
     get_tp_mesh,
     get_world_mesh,
 )
-from lobotomy.modeling.distributed.utils import get_rank
+from lobotomy.runtime.distributed import get_rank
 
 from .callback import Callback
 

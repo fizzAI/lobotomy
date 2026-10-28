@@ -15,7 +15,7 @@ from lobotomy.modeling.distributed.checkpoint.filesystem import (
 )
 from lobotomy.io import dir_is_empty
 from lobotomy.modeling.testing import BACKENDS, run_distributed_test
-from lobotomy.modeling.utils import get_default_device
+from lobotomy.runtime.device import get_default_device
 
 
 @pytest.mark.parametrize("pre_download", [False, True])

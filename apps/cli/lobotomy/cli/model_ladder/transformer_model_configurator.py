@@ -4,10 +4,11 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from lobotomy.modeling.config import DType, StrEnum
+from lobotomy.config import StrEnum
+from lobotomy.runtime.dtypes import DType
 from lobotomy.data import TokenizerConfig
 from lobotomy.modeling.distributed.parallel import DataParallelType
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention import AttentionBackendName
 from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.train.optim import OptimConfig, Scheduler
@@ -17,7 +18,7 @@ from lobotomy.train.train_module import (
     TransformerTrainModule,
     TransformerTrainModuleConfig,
 )
-from lobotomy.modeling.utils import warn_once
+from lobotomy.runtime.logging import warn_once
 
 from .base import DeviceMeshSpec, ModelConfigurator
 from .utils import format_count

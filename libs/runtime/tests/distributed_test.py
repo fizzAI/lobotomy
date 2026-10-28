@@ -3,8 +3,9 @@ from functools import partial
 import pytest
 import torch.distributed as dist
 
-import lobotomy.modeling.distributed.utils as dist_utils
-from lobotomy.modeling.testing import BACKENDS, run_distributed_test
+import lobotomy.runtime.distributed as dist_utils
+
+from .distributed_harness import BACKENDS, run_distributed_test
 
 
 def broadcast_object():

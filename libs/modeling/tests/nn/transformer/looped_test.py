@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.generate import GenerationConfig, TransformerGenerationModule
 from lobotomy.modeling.nn.attention import KVCacheManager
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
@@ -20,7 +20,7 @@ from lobotomy.modeling.nn.transformer import (
     TransformerType,
 )
 from lobotomy.modeling.testing import requires_multi_gpu, run_distributed_test
-from lobotomy.modeling.utils import get_default_device
+from lobotomy.runtime.device import get_default_device
 
 
 def make_config(

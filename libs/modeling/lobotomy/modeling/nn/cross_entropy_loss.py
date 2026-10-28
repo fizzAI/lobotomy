@@ -11,7 +11,7 @@ from torch.distributed.tensor.parallel import (
     parallelize_module,
 )
 
-from lobotomy.modeling.distributed.utils import get_local_tensor
+from lobotomy.runtime.distributed import get_local_tensor
 
 from .functional import cross_entropy_loss
 

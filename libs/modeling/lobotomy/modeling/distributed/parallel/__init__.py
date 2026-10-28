@@ -3,13 +3,13 @@ from typing import List, Optional, Tuple
 
 from torch.distributed import DeviceMesh, ProcessGroup, init_device_mesh
 
-from lobotomy.modeling.config import StrEnum
-from lobotomy.modeling.distributed.utils import get_world_size
-from lobotomy.modeling.exceptions import OLMoConfigurationError
-from lobotomy.modeling.utils import get_default_device
+from lobotomy.config import StrEnum
+from lobotomy.runtime.distributed import get_world_size
+from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.runtime.device import get_default_device
 
 from .context_parallel import ContextParallelConfig
-from .data_parallel import DataParallelConfig, DataParallelType, DPMeshDimName
+from .data_parallel import DPMeshDimName, DataParallelConfig, DataParallelType
 from .expert_parallel import ExpertParallelConfig
 from .pipeline_parallel import (
     PipelineParallelConfig,

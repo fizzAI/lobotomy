@@ -27,7 +27,8 @@ from lobotomy.modeling.nn.transformer.parallel import parallelize_model
 from lobotomy.train.train_module.transformer.config import (
     TransformerDataParallelConfig,
 )
-from lobotomy.modeling.utils import get_default_device, seed_all
+from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.random import seed_all
 
 
 def build_transformer_model() -> Transformer:

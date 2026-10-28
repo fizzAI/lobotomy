@@ -2,7 +2,7 @@ import logging
 import math
 import warnings
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, List, Optional, Tuple, Union
+from typing import List, Optional, TYPE_CHECKING, Tuple, Union
 
 import torch
 import torch.nn as nn
@@ -16,10 +16,11 @@ from torch.distributed.tensor import (
 )
 from torch.distributed.tensor.parallel import parallelize_module
 
-from lobotomy.modeling.config import Config, DType, StrEnum
+from lobotomy.config import Config, StrEnum
+from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.distributed.parallel.tensor_parallel import SequenceParallel
 from lobotomy.modeling.doc_utils import beta_feature
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention.base import SequenceMixer, SequenceMixerConfig
 from lobotomy.modeling.nn.attention.kv_cache import KVCacheManager
 from lobotomy.modeling.nn.attention.recurrent import GatedDeltaNet, GatedDeltaNetConfig

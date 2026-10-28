@@ -1,9 +1,9 @@
 import logging
 import os
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
-from lobotomy.modeling.distributed.utils import get_rank
+from lobotomy.runtime.distributed import get_rank
 from lobotomy.utils.exceptions import OLMoEnvironmentError
 
 from .callback import Callback

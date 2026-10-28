@@ -4,7 +4,7 @@ from typing import List, Optional, Tuple, Union
 import torch
 import torch.nn as nn
 
-from lobotomy.modeling.config import Config
+from lobotomy.config import Config
 from lobotomy.modeling.nn.lm_head import LMOutputWithLoss
 from lobotomy.modeling.nn.transformer.config import TransformerConfig
 from lobotomy.modeling.nn.vision.config import VisionEncoderConfig

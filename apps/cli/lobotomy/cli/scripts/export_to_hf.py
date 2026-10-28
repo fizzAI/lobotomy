@@ -15,10 +15,10 @@ from typing import Iterator
 import click
 import torch
 
-from lobotomy.modeling.config import DType
+from lobotomy.runtime.dtypes import DType
 from lobotomy.io import file_exists, normalize_path
 from lobotomy.modeling.nn.hf import convert_checkpoint_to_hf, load_config
-from lobotomy.modeling.utils import prepare_cli_environment
+from lobotomy.runtime.environment import prepare_cli_environment
 
 log = logging.getLogger(__name__)
 

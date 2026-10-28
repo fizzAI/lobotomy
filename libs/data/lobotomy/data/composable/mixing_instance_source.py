@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from typing import ClassVar, List, Optional, Tuple, Type
 
 from lobotomy.io.aliases import PathOrStr
-from lobotomy.modeling.config import Config
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config import Config
+from lobotomy.config.exceptions import OLMoConfigurationError
 
 from .instance_source import (
     ConcatenatedInstanceSource,
@@ -129,7 +129,7 @@ class MixingInstanceSource(InstanceSource):
         all of its immediate children defined in the ``source_specs``.
 
         If ``num_tokens`` or ``num_instances`` is specified, this class will try to match that size
-        but may raise an :class:`~lobotomy.modeling.exceptions.OLMoConfigurationError` if it's not possible
+        but may raise an :class:`~lobotomy.config.exceptions.OLMoConfigurationError` if it's not possible
         with the given ``max_repetition_factor`` values.
 
     :param source_specs: The sources and how to sample from them.

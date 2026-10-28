@@ -5,10 +5,8 @@ from unittest.mock import Mock
 import pytest
 import torch
 
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.train.optim import (
-    WSD,
-    WSDS,
     ConstantWithWarmup,
     CosWithWarmup,
     ExponentialScheduler,
@@ -17,6 +15,8 @@ from lobotomy.train.optim import (
     LinearWithWarmup,
     PowerLR,
     SequentialScheduler,
+    WSD,
+    WSDS,
 )
 from lobotomy.train.optim.scheduler import (
     ComposableScheduler,

@@ -4,7 +4,8 @@ from typing import Tuple
 import torch.nn as nn
 from typing_extensions import Self
 
-from lobotomy.modeling.config import DType, StrEnum
+from lobotomy.config import StrEnum
+from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.nn.config import ModuleConfig
 
 __all__ = [

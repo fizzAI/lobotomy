@@ -9,10 +9,10 @@ from typing import Generator, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-import lobotomy.modeling.distributed.utils as dist_utils
+import lobotomy.runtime.distributed as dist_utils
 import lobotomy.io as io
 from lobotomy.io.aliases import PathOrStr
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from ..types import LongDocStrategy, NumpyDatasetDType

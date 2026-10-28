@@ -11,9 +11,11 @@ dev = [
     "una>=0.7.0",
     "cli",
     "tokenize",
+    "config",
     "data",
     "io",
     "modeling",
+    "runtime",
     "train",
     "utils",
     "pytest",
@@ -26,9 +28,11 @@ package = false
 [tool.uv.sources]
 cli = { workspace = true }
 tokenize = { workspace = true }
+config = { workspace = true }
 data = { workspace = true }
 io = { workspace = true }
 modeling = { workspace = true }
+runtime = { workspace = true }
 train = { workspace = true }
 utils = { workspace = true }
 
@@ -43,7 +47,9 @@ requires-python = ">=3.12"
 testpaths = [
     "libs/utils/tests",
     "libs/io/tests",
+    "libs/config/tests",
     "libs/modeling/tests",
+    "libs/runtime/tests",
     "libs/data/tests",
     "libs/train/tests",
     "apps/cli/tests",

@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Set, Tuple
 
-from lobotomy.modeling.config import StrEnum
+from lobotomy.config import StrEnum
 
 
 class TemplatePlaceholder(StrEnum):

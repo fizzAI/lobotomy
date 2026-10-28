@@ -1,7 +1,7 @@
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, List, Optional
+from typing import List, Optional, TYPE_CHECKING
 
-from lobotomy.modeling.config import Config
+from lobotomy.config import Config
 
 if TYPE_CHECKING:
     pass

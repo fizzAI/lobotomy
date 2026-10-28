@@ -4,7 +4,7 @@ from unittest.mock import Mock
 import pytest
 import torch
 
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention import (
     Attention,
     AttentionBackendName,

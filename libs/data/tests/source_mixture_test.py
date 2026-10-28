@@ -12,7 +12,7 @@ from lobotomy.data.source_mixture import (
     SourceMixtureDatasetConfig,
     SourceMixtureList,
 )
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 
 from .utils import mk_mmaps
 

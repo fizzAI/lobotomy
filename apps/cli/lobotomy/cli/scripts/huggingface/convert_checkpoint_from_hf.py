@@ -39,7 +39,7 @@ from lobotomy.modeling.nn.moe.moe import MoEType
 from lobotomy.modeling.nn.rope import YaRNRoPEScalingConfig
 from lobotomy.modeling.nn.transformer.config import TransformerBlockConfig, TransformerConfig
 from lobotomy.modeling.nn.transformer.model import Transformer
-from lobotomy.modeling.utils import prepare_cli_environment
+from lobotomy.runtime.environment import prepare_cli_environment
 
 log = logging.getLogger(__name__)
 

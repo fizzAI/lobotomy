@@ -14,21 +14,21 @@ import torch.distributed as dist
 from torch.distributed.checkpoint.metadata import Metadata
 
 from lobotomy.io.aliases import PathOrStr
-from lobotomy.modeling.config import Config
+from lobotomy.config import Config
 from lobotomy.modeling.distributed.checkpoint import (
     async_save_state_dict,
     get_checkpoint_metadata,
     load_state_dict,
     save_state_dict,
 )
-from lobotomy.modeling.distributed.utils import (
+from lobotomy.runtime.distributed import (
     barrier,
     broadcast_object,
     get_fs_local_rank,
     get_rank,
     is_distributed,
 )
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.io import (
     clear_directory,
     dir_is_empty,
@@ -40,7 +40,7 @@ from lobotomy.io import (
     normalize_path,
     upload,
 )
-from lobotomy.modeling.utils import wait_for
+from lobotomy.runtime.concurrency import wait_for
 from lobotomy.modeling.version import VERSION
 from lobotomy.train.train_module import TrainModule
 

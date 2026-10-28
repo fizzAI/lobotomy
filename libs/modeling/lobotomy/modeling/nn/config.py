@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 import torch.nn as nn
 
-from ..config import Config
+from lobotomy.config import Config
 
 
 @dataclass

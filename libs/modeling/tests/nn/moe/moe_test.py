@@ -6,7 +6,7 @@ import torch
 import torch.distributed as dist
 from torch.distributed.tensor import Replicate, Shard, distribute_tensor
 
-from lobotomy.modeling.config import DType
+from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,
@@ -16,7 +16,7 @@ from lobotomy.modeling.distributed.parallel import (
     build_expert_parallel_mesh,
     get_ep_mesh,
 )
-from lobotomy.modeling.distributed.utils import get_local_tensor
+from lobotomy.runtime.distributed import get_local_tensor
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
 from lobotomy.modeling.nn.moe import (
     MoEConfig,
@@ -31,7 +31,9 @@ from lobotomy.modeling.testing import (
     requires_multi_gpu,
     run_distributed_test,
 )
-from lobotomy.modeling.utils import get_default_device, record_flops, seed_all
+from lobotomy.modeling.utils import record_flops
+from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.random import seed_all
 
 
 @requires_gpu

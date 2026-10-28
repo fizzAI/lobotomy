@@ -24,7 +24,7 @@ from lobotomy.modeling.distributed.parallel import (
     get_dp_process_group,
     get_pp_mesh,
 )
-from lobotomy.modeling.distributed.utils import (
+from lobotomy.runtime.distributed import (
     get_global_rank,
     get_local_tensor,
     get_rank,
@@ -32,18 +32,22 @@ from lobotomy.modeling.distributed.utils import (
     get_world_size,
 )
 from lobotomy.modeling.doc_utils import beta_feature
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.modeling.nn.lm_head import LMOutputWithLoss
 from lobotomy.modeling.nn.transformer import Transformer
 from lobotomy.train.optim import OptimConfig, ScheduleFreeOptimizer, SkipStepOptimizer
 from lobotomy.train.optim.scheduler import Scheduler
-from lobotomy.modeling.utils import (
+from lobotomy.runtime.device import (
     gc_cuda,
     get_default_device,
+)
+from lobotomy.runtime.logging import (
     log_once,
-    move_to_device,
     warn_once,
+)
+from lobotomy.runtime.tensor import (
+    move_to_device,
 )
 
 from ...common import MetricMergeStrategy, ReduceType

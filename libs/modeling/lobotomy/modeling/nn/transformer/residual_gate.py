@@ -7,8 +7,8 @@ from typing import Optional
 import torch
 from torch import nn
 
-from lobotomy.modeling.config import Registrable
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config import Registrable
+from lobotomy.config.exceptions import OLMoConfigurationError
 
 from ..config import ModuleConfig
 from .init import _apply_init

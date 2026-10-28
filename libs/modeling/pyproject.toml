@@ -6,6 +6,8 @@ authors = []
 dependencies = [
     "io",
     "utils",
+    "config",
+    "runtime",
     "torch>=2.6.0",
     "numpy",
     "cached-path>=1.7.2",
@@ -48,6 +50,8 @@ allow-direct-references = true
 [tool.uv.sources]
 io = { workspace = true }
 utils = { workspace = true }
+config = { workspace = true }
+runtime = { workspace = true }
 
 [tool.hatch.build.hooks.una-build]
 [tool.hatch.metadata.hooks.una-meta]

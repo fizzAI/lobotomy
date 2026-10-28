@@ -2,7 +2,7 @@
 
 import os
 
-from lobotomy.modeling.config import DType
+from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.distributed.parallel import DataParallelType
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.modeling.nn.attention import AttentionBackendName, AttentionConfig, AttentionType

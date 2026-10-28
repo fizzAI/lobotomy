@@ -3,7 +3,8 @@ import re
 
 import click
 
-from lobotomy.modeling.utils import flatten_dict, prepare_cli_environment
+from lobotomy.modeling.utils import flatten_dict
+from lobotomy.runtime.environment import prepare_cli_environment
 
 log = logging.getLogger(__name__)
 run_path_re = re.compile(r"^[^/]+/[^/]+/[^/]+$")

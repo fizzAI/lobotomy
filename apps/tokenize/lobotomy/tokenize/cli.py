@@ -4,7 +4,7 @@ import argparse
 from dataclasses import dataclass, fields, is_dataclass
 from typing import Any
 
-from lobotomy.modeling.config import Config
+from lobotomy.config import Config
 
 
 @dataclass

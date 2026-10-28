@@ -13,8 +13,8 @@ from torch.distributed.pipelining.schedules import (
     get_schedule_class,
 )
 
-from lobotomy.modeling.config import Config, StrEnum
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config import Config, StrEnum
+from lobotomy.config.exceptions import OLMoConfigurationError
 
 
 class PipelineSplitStyle(StrEnum):

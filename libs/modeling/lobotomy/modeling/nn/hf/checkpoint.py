@@ -10,8 +10,8 @@ from torch.distributed.tensor import DTensor, distribute_tensor
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from lobotomy.io.aliases import PathOrStr
-from lobotomy.modeling.config import DType
-from lobotomy.modeling.distributed.utils import barrier, get_fs_local_rank, get_full_tensor
+from lobotomy.runtime.dtypes import DType
+from lobotomy.runtime.distributed import barrier, get_fs_local_rank, get_full_tensor
 from lobotomy.modeling.doc_utils import beta_feature
 from lobotomy.io import clear_directory, copy_dir, file_exists, is_url
 from lobotomy.modeling.nn.hf.config import (

@@ -1,13 +1,13 @@
 from abc import abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Generic, Optional, TypeVar
+from typing import Generic, Optional, TYPE_CHECKING, TypeVar
 
 import torch
 import torch.nn as nn
 from torch.distributed import DeviceMesh
 from torch.distributed.tensor import Placement
 
-from lobotomy.modeling.config import Registrable
+from lobotomy.config import Registrable
 
 from ..buffer_cache import BufferCache
 from ..config import ModuleConfig

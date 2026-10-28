@@ -41,11 +41,14 @@ from torch.distributed.checkpoint.default_planner import DefaultSavePlanner
 from torch.distributed.checkpoint.metadata import Metadata, TensorStorageMetadata
 
 from lobotomy.io.aliases import PathOrStr
-from lobotomy.modeling.config import StrEnum
+from lobotomy.config import StrEnum
 from lobotomy.io import clear_directory, dir_is_empty, is_url, normalize_path
-from lobotomy.modeling.utils import gc_cuda, get_element_size, wait_for
+from lobotomy.runtime.concurrency import wait_for
+from lobotomy.runtime.device import gc_cuda
+from lobotomy.runtime.tensor import get_element_size
 
-from ..utils import barrier, get_fs_local_rank, is_distributed
+from lobotomy.runtime.distributed import barrier, get_fs_local_rank, is_distributed
+
 from .filesystem import RemoteFileSystemReader, RemoteFileSystemWriter
 
 __all__ = [

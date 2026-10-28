@@ -8,8 +8,8 @@ from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,
 )
-from lobotomy.modeling.distributed.utils import get_rank, get_world_size
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.runtime.distributed import get_rank, get_world_size
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.feed_forward import (
     ActivationFunction,
     FeedForward,
@@ -17,7 +17,9 @@ from lobotomy.modeling.nn.feed_forward import (
     FeedForwardType,
 )
 from lobotomy.modeling.testing import BACKENDS, run_distributed_test
-from lobotomy.modeling.utils import get_default_device, record_flops, seed_all
+from lobotomy.modeling.utils import record_flops
+from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.random import seed_all
 
 
 def _run_tensor_parallel_feed_forward(

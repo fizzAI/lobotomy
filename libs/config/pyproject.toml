@@ -1,0 +1,36 @@
+[project]
+name = "config"
+version = "0.1.0"
+description = "Configuration dataclasses, enums, registries, and config errors for lobotomy."
+authors = []
+dependencies = [
+    "io",
+    "utils",
+    "cached-path>=1.7.2",
+    "dataclass-extensions>=0.3.0",
+    "pyyaml",
+    "typing-extensions",
+]
+requires-python = ">=3.12"
+dynamic = ["una"]  # needed for hatch-una metadata hook to work
+
+[build-system]
+requires = ["hatchling", "hatch-una"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+
+[tool.uv.sources]
+io = { workspace = true }
+utils = { workspace = true }
+
+[tool.hatch.build.hooks.una-build]
+[tool.hatch.metadata.hooks.una-meta]
+
+[tool.hatch.build.targets.wheel]
+packages = ["lobotomy"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["lobotomy/**/pyproject.toml", "pyproject.toml", "tests", "tests/**"]

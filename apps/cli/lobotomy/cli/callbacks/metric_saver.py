@@ -6,7 +6,7 @@ from fnmatch import fnmatch
 from typing import Any, Dict, List, Optional
 
 from lobotomy.io.aliases import PathOrStr
-from lobotomy.modeling.distributed.utils import get_rank
+from lobotomy.runtime.distributed import get_rank
 
 from .callback import Callback
 

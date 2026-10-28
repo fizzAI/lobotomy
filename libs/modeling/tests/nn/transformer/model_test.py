@@ -9,7 +9,7 @@ import torch.distributed as dist
 import torch.nn as nn
 from torch.distributed.tensor import DTensor, Shard, init_device_mesh
 
-from lobotomy.modeling.config import DType
+from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,
@@ -19,8 +19,8 @@ from lobotomy.modeling.distributed.parallel import (
     DataParallelType,
     build_world_mesh,
 )
-from lobotomy.modeling.distributed.utils import get_full_tensor, get_world_size
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.runtime.distributed import get_full_tensor, get_world_size
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention import (
     AttentionBackendName,
     AttentionConfig,
@@ -60,7 +60,8 @@ from lobotomy.modeling.testing.utils import FLA_MARKS, has_fla, requires_fla, re
 from lobotomy.train.train_module.transformer.config import (
     TransformerPipelineParallelConfig,
 )
-from lobotomy.modeling.utils import get_default_device, seed_all
+from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.random import seed_all
 
 log = logging.getLogger(__name__)
 

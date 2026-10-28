@@ -67,14 +67,52 @@ for a complete example. Both commands are also available as Python modules:
 
 | Directory | Python namespace | Contents |
 | --- | --- | --- |
-| [`libs/modeling`](libs/modeling) | `lobotomy.modeling` | Model layers, attention backends, generation, distributed primitives, tokenizers, and shared utilities |
+| [`libs/utils`](libs/utils) | `lobotomy.utils` | Dependency-free shared primitives: base exceptions and environment errors |
+| [`libs/io`](libs/io) | `lobotomy.io` | Local and remote file operations, storage backends, and filesystem caching |
+| [`libs/config`](libs/config) | `lobotomy.config` | Configuration dataclasses, enums, registries, and configuration errors |
+| [`libs/runtime`](libs/runtime) | `lobotomy.runtime` | Devices, tensors, distributed helpers, RNG state, logging, and environment setup |
+| [`libs/modeling`](libs/modeling) | `lobotomy.modeling` | Model layers, attention backends, generation, distributed primitives, and tokenizers |
 | [`libs/data`](libs/data) | `lobotomy.data` | Datasets, data loaders, packing, and data mixtures |
 | [`libs/train`](libs/train) | `lobotomy.train` | Training modules, optimizers, and learning-rate schedules |
 | [`apps/tokenize`](apps/tokenize) | `lobotomy.tokenize` | Streaming Hugging Face dataset tokenization and shard publication |
 | [`apps/cli`](apps/cli) | `lobotomy.cli` | Trainer, callbacks, evaluation, RL, checkpoint tools, and training scripts |
 
-`modeling` is independent of the other workspace packages. `data` depends on
-`modeling`; `train` depends on both; `cli` brings all three together.
+`utils`, `io`, and `config` form the dependency base. `runtime` adds execution-time
+primitives on top of `config`. `modeling` depends on all four. `data` depends on
+`modeling`; `train` depends on both; `cli` brings everything together.
+
+## Import path changes
+
+`lobotomy.config` and `lobotomy.runtime` were extracted out of `lobotomy.modeling`.
+The old import paths were removed rather than re-exported, so existing code has to
+be updated. Mapping for the moved APIs:
+
+| Old | New |
+| --- | --- |
+| `lobotomy.modeling.config.Config` | `lobotomy.config.Config` |
+| `lobotomy.modeling.config.StrEnum` | `lobotomy.config.StrEnum` |
+| `lobotomy.modeling.config.Registrable` | `lobotomy.config.Registrable` |
+| `lobotomy.modeling.config.UNSET` | `lobotomy.config.UNSET` |
+| `lobotomy.modeling.config.DType` | `lobotomy.runtime.dtypes.DType` |
+| `lobotomy.modeling.exceptions.OLMoConfigurationError` | `lobotomy.config.exceptions.OLMoConfigurationError` |
+| `lobotomy.modeling.exceptions.OLMoCLIError` | `lobotomy.runtime.exceptions.OLMoCLIError` |
+| `lobotomy.modeling.exceptions.OLMoThreadError` | `lobotomy.runtime.exceptions.OLMoThreadError` |
+| `lobotomy.modeling.distributed.utils.*` | `lobotomy.runtime.distributed.*` |
+| `lobotomy.modeling.utils.apply_to_tensors`, `move_to_device`, `mark_dynamic`, `same_storage`, `serialize_to_tensor`, `deserialize_from_tensor`, `get_element_size`, `info_value_of_dtype`, `min_value_of_dtype` | `lobotomy.runtime.tensor.*` |
+| `lobotomy.modeling.utils.get_default_device`, `has_compute_capability`, `gc_cuda`, `cuda_sync_debug_mode`, `get_or_init_stream` | `lobotomy.runtime.device.*` |
+| `lobotomy.modeling.utils.get_default_thread_count`, `wait_for`, `threaded_generator` | `lobotomy.runtime.concurrency.*` |
+| `lobotomy.modeling.utils.set_env_var`, `set_env_variables`, `filter_warnings`, `prepare_cli_environment` | `lobotomy.runtime.environment.*` |
+| `lobotomy.modeling.utils.LogFilterType`, `setup_logging`, `log_extra_field`, `logging_configured`, `excepthook`, `install_excepthook`, `log_or_print`, `log_once`, `warn_once`, `format_float`, `format_int`, `format_timedelta` | `lobotomy.runtime.logging.*` |
+| `lobotomy.modeling.utils.seed_all`, `EnvRngStates` | `lobotomy.runtime.random.*` |
+
+The following stay in `lobotomy.modeling.utils` because they are modeling
+concerns: `generate_uuid`, `roundrobin`, `powers_of_2`, `capped_powers_of_2`,
+`flatten_dict`, `ensure_multiple_of`, `has_flash_attn`, and `record_flops`.
+
+This is an intentional compatibility break. Saved configuration that names the old
+class paths through `_CLASS_`, and pickled objects referencing moved symbols, are not
+guaranteed to load. Newly written configuration and state use the canonical new
+paths; no automatic fallback resolution is performed.
 
 ## Tests
 
@@ -82,6 +120,10 @@ Run each package's suite separately from the repository root. The suites share
 module names and should not be collected in a single pytest session.
 
 ```bash
+uv run pytest libs/utils/tests
+uv run pytest libs/io/tests
+uv run pytest libs/config/tests
+uv run pytest libs/runtime/tests
 uv run pytest libs/modeling/tests
 uv run pytest libs/data/tests
 uv run pytest libs/train/tests

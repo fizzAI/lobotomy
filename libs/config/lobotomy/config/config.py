@@ -25,18 +25,17 @@ from typing import (
     get_type_hints,
 )
 
-import torch
 import yaml
 from cached_path import cached_path
 from dataclass_extensions import Registrable, decode
 from typing_extensions import Self
 
-from .aliases import PathOrStr
+from lobotomy.io.aliases import PathOrStr
+
 from .exceptions import OLMoConfigurationError
 
 __all__ = [
     "Config",
-    "DType",
     "StrEnum",
     "UNSET",
     "Registrable",  # re-exported for convenience
@@ -434,36 +433,6 @@ def _clean_opt(arg: str) -> tuple[str, Any]:
     else:
         val = yaml.safe_load(val)
     return (name, val)
-
-
-class DType(StrEnum):
-    """
-    An enumeration of supported PyTorch data types.
-    """
-
-    float32 = "float32"
-    bfloat16 = "bfloat16"
-    float16 = "float16"
-    float8_e4m3fn = "float8_e4m3fn"  # note: other e4m3 variants are supported in torch
-    float8_e5m2 = "float8_e5m2"
-
-    @classmethod
-    def from_pt(cls, dtype: torch.dtype) -> "DType":
-        if dtype == torch.float32:
-            return DType.float32
-        elif dtype == torch.bfloat16:
-            return DType.bfloat16
-        elif dtype == torch.float16:
-            return DType.float16
-        elif dtype == torch.float8_e4m3fn:
-            return DType.float8_e4m3fn
-        elif dtype == torch.float8_e5m2:
-            return DType.float8_e5m2
-        else:
-            raise NotImplementedError(dtype)
-
-    def as_pt(self) -> torch.dtype:
-        return getattr(torch, self)
 
 
 class _Unset:

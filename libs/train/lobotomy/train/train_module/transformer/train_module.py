@@ -25,13 +25,13 @@ from lobotomy.modeling.distributed.parallel import (
     build_world_mesh,
     get_dp_process_group,
 )
-from lobotomy.modeling.distributed.utils import (
+from lobotomy.runtime.distributed import (
     get_local_tensor,
     get_reduce_divide_factor,
     get_world_size,
     is_distributed,
 )
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.modeling.nn.lm_head import LMOutputWithLoss
 from lobotomy.modeling.nn.transformer import LoopedTransformer, Transformer
@@ -39,12 +39,16 @@ from lobotomy.modeling.nn.transformer.config import TransformerActivationCheckpo
 from lobotomy.train.optim import OptimConfig, ScheduleFreeOptimizer, SkipStepOptimizer
 from lobotomy.train.optim.scheduler import Scheduler
 from lobotomy.train.optim.sfplus_diagnostics import SFPlusDiagnostics, prediction_metrics
-from lobotomy.modeling.utils import (
+from lobotomy.runtime.device import (
     gc_cuda,
     get_default_device,
+)
+from lobotomy.runtime.logging import (
     log_once,
-    move_to_device,
     warn_once,
+)
+from lobotomy.runtime.tensor import (
+    move_to_device,
 )
 
 from ...common import ReduceType

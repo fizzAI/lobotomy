@@ -6,8 +6,8 @@ from typing import ClassVar, Optional, Tuple
 import torch
 import torch.nn as nn
 
-from ..config import Config, StrEnum
-from ..exceptions import OLMoConfigurationError
+from lobotomy.config import Config, StrEnum
+from lobotomy.config.exceptions import OLMoConfigurationError
 from .buffer_cache import BufferCache
 from .config import ModuleConfig
 

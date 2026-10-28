@@ -10,8 +10,8 @@ from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,
 )
-from lobotomy.modeling.distributed.utils import get_rank, get_world_size
-from lobotomy.modeling.exceptions import OLMoConfigurationError
+from lobotomy.runtime.distributed import get_rank, get_world_size
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention import (
     Attention,
     AttentionBackendName,
@@ -44,7 +44,8 @@ from lobotomy.modeling.testing import (
     run_distributed_test,
 )
 from lobotomy.modeling.testing.utils import requires_compute_capability
-from lobotomy.modeling.utils import get_default_device, seed_all
+from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.random import seed_all
 
 BF16_RTOL = 1e-5
 BF16_ATOL = 5e-3

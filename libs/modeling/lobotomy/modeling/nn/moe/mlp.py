@@ -12,9 +12,9 @@ from torch.distributed.fsdp import fully_shard
 from torch.distributed.tensor import Placement, Shard, distribute_tensor
 
 from lobotomy.modeling.distributed.parallel import get_device_mesh_info
-from lobotomy.modeling.distributed.utils import get_local_tensor
-from lobotomy.modeling.exceptions import OLMoConfigurationError
-from lobotomy.modeling.utils import log_once
+from lobotomy.runtime.distributed import get_local_tensor
+from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.runtime.logging import log_once
 
 try:
     import grouped_gemm  # type: ignore

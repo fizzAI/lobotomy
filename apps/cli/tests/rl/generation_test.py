@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
-from lobotomy.modeling.config import DType
+from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.generate import GenerationConfig
 from lobotomy.modeling.nn.attention import (
     AttentionBackendName,

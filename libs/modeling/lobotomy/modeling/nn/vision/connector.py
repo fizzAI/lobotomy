@@ -5,7 +5,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from lobotomy.modeling.config import DType, StrEnum
+from lobotomy.config import StrEnum
+from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.nn.config import ModuleConfig
 from lobotomy.modeling.nn.vision.config import VisionEncoderConfig
 

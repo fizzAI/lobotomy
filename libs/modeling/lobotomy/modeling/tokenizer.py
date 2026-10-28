@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import List, Optional, Protocol
 
-from .config import Config, StrEnum
+from lobotomy.config import Config, StrEnum
 
 __all__ = [
     "TokenizerConfig",

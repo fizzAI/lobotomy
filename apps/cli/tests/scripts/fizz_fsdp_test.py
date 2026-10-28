@@ -11,7 +11,7 @@ from packaging.version import Version
 from torch.distributed.fsdp import FSDPModule
 
 from lobotomy.modeling.testing import requires_multi_gpu, run_distributed_test
-from lobotomy.modeling.utils import get_default_device
+from lobotomy.runtime.device import get_default_device
 from lobotomy.cli.scripts.fizz.fizz_training.cli import get_parser
 from lobotomy.cli.scripts.fizz.fizz_training.config import build_config
 from lobotomy.cli.scripts.fizz.fizz_training.reporting import RuntimeReportCallback

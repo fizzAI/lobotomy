@@ -3,7 +3,7 @@
 import math
 from dataclasses import dataclass
 
-from lobotomy.modeling.config import Config
+from lobotomy.config import Config
 
 
 @dataclass

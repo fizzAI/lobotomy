@@ -4,9 +4,9 @@ import torch
 import torch.distributed as dist
 
 from lobotomy.data import DataCollator, NumpyFSLDataLoader, NumpyPaddedFSLDataset
-from lobotomy.modeling.distributed.utils import get_fs_local_rank, get_rank, get_world_size
-from lobotomy.modeling.exceptions import OLMoConfigurationError
-from lobotomy.modeling.utils import get_default_device
+from lobotomy.runtime.distributed import get_fs_local_rank, get_rank, get_world_size
+from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.runtime.device import get_default_device
 from .evaluator import Evaluator
 from .metrics import MeanMetric
 
