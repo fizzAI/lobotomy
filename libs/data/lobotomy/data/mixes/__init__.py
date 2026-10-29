@@ -58,6 +58,7 @@ class DataMix(DataMixBase):
             self is DataMix.rambley_16k_decay_v1 or
             self is DataMix.rambley_16k_synth_decay_v1 or
             self is DataMix.rambley_16k_hq_pretrain_v1 or
+            self is DataMix.rambley_16k_instruct_no_tools_v1 or
             self is DataMix.dclm_edu_1b or
             self is DataMix.wildai_ppl_eval
         )
