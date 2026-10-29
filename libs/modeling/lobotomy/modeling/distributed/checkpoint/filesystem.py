@@ -70,6 +70,16 @@ class _StoragePrefix:
     prefix: str
 
 
+class _MetadataUnpickler(pickle.Unpickler):
+    def find_class(self, module: str, name: str):
+        if module == "olmo_core.distributed.checkpoint.filesystem":
+            if name == "_StorageInfo":
+                return _StorageInfo
+            if name == "_StoragePrefix":
+                return _StoragePrefix
+        return super().find_class(module, name)
+
+
 def _item_size(item: WriteItem) -> int:
     size = 1
     assert item.tensor_data is not None
@@ -457,7 +467,7 @@ class RemoteFileSystemReader(dist_cp.StorageReader):
                 with resource_path(self.path, ".metadata", local_cache=self._cache_dir).open(
                     "rb"
                 ) as metadata_file:
-                    metadata = pickle.load(metadata_file)
+                    metadata = _MetadataUnpickler(metadata_file).load()
             except FileNotFoundError as exc:
                 msg = f"'{self.path}' is not a distributed checkpoint folder."
                 suggested_dir = join_path(self.path, "model_and_optim")
