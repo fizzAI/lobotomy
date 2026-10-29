@@ -24,7 +24,8 @@ DATA_MIXES = {
     "rambley_16k_pretrain_v1": DataMix.rambley_16k_pretrain_v1,
     "rambley_16k_pretrain_v1.1": DataMix.rambley_16k_pretrain_v1_1,
     "rambley_16k_hq_pretrain_v1": DataMix.rambley_16k_hq_pretrain_v1,
-    "dclm_edu_1b": DataMix.dclm_edu_1b
+    "dclm_edu_1b": DataMix.dclm_edu_1b,
+    "rambley_16k_instruct_no_tools_v1": DataMix.rambley_16k_instruct_no_tools_v1
 }
 
 
