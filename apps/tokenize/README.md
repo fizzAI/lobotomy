@@ -142,15 +142,8 @@ remaining rows in that batch. The new code cannot reconstruct that missing posit
 from an old marker. Tokenizer/template fingerprint mismatches still reject resume;
 use a new output version when changing the serialization or tokenizer.
 
-If an updated checkout still raises `Invalid conversation ...` from a copied
-`site-packages/lobotomy/tokenize/tokenize_hf_stream.py`, refresh the installed
-package from the workspace root before restarting the command:
-
-```sh
-uv sync --package tokenize --inexact --reinstall-package tokenize
-```
-
-The package's uv cache keys include its Python sources, so future source changes
-invalidate cached local builds. A running worker keeps its already-loaded code;
-restart the tokenization command after reinstalling. This changes installed code,
-not the uploaded shards or their resume markers.
+If an updated checkout still imports older code from `site-packages`, follow the
+[one-time workspace packaging migration](../../README.md#upgrading-an-existing-environment).
+Earlier builds installed overlapping copies of internal packages. Reinstalling
+only the tokenization package does not remove every copy. Normal workspace installs
+now load source files directly; restart running workers after updating code.

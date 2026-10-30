@@ -96,8 +96,9 @@ uv run pytest libs/eval/tests/test_metric_integration.py
 uv build --package eval --wheel
 ```
 
-Build wheels directly from the workspace; the workspace's hatch-una backend does
-not support building wheels from source distributions.
+Packages use standard Hatchling builds. Wheels can be built directly from the
+workspace or from source distributions; internal packages are dependencies rather
+than bundled copies.
 
 ## Babilong
 

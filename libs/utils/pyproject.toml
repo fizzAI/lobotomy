@@ -5,23 +5,18 @@ description = "Dependency-free shared primitives for lobotomy: base exceptions a
 authors = []
 dependencies = []
 requires-python = ">=3.12"
-dynamic = ["una"]  # needed for hatch-una metadata hook to work
 
 [build-system]
-requires = ["hatchling", "hatch-una"]
+requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.metadata]
 allow-direct-references = true
 
-
 [tool.uv.sources]
-
-[tool.hatch.build.hooks.una-build]
-[tool.hatch.metadata.hooks.una-meta]
 
 [tool.hatch.build.targets.wheel]
 packages = ["lobotomy"]
 
 [tool.hatch.build.targets.sdist]
-exclude = ["lobotomy/**/pyproject.toml", "pyproject.toml", "tests", "tests/**"]
+exclude = ["tests", "tests/**"]

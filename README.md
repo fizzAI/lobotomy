@@ -29,6 +29,42 @@ Other extras include `eval` and `comet` on `cli`, and `fa4`, `fla`, and `torchao
 on `modeling`. Install the dependencies required by your chosen attention backend
 and training configuration; the base installation does not include every backend.
 
+### Upgrading an existing environment
+
+Older builds used `hatch-una` to bundle internal dependencies into multiple
+packages. This could mix an editable CLI with stale modeling/data code copied
+into `site-packages`. Packages now declare normal dependencies and ship only their
+own namespace directory; `uv sync` installs workspace members in editable mode.
+
+After updating the checkout, stop running training/tokenization processes and run
+this once from the repository root:
+
+```bash
+uv pip uninstall cli tokenize config data eval io modeling runtime train utils
+uv sync --locked --inexact
+```
+
+Uninstall the old workspace packages together before reinstalling so their
+shared file records cannot delete or shadow another package's files. The uninstall
+targets only workspace packages; `--inexact` retains extra installed packages, while
+sync still enforces locked dependency versions. Checkpoints and datasets are
+unaffected. Keep any optional extras you normally specify when syncing. Remove the earlier `PYTHONPATH` workaround and restart Python processes
+or notebook kernels; already-imported modules stay in memory until restarted.
+Future source updates require no manual path overrides.
+
+### Building packages
+
+```bash
+uv build --all-packages --wheel
+```
+
+Each wheel contains only its own `lobotomy.<package>` files and retains its
+internal dependencies in package metadata. For deployment outside the workspace,
+provide the required workspace wheels together, for example with
+`uv pip install dist/*.whl`. A single application wheel no longer bundles all
+internal library code. Source distributions can also be built and rebuilt outside
+the workspace with standard Hatchling.
+
 ## Training
 
 Inspect the available options and resolve a configuration before training:

@@ -22,7 +22,6 @@ dependencies = [
     "transformers>=5.21.0",
 ]
 requires-python = ">=3.12"
-dynamic = ["una"]  # needed for hatch-una metadata hook to work
 
 [project.optional-dependencies]
 # ``lobotomy.modeling.testing`` ships in the wheel and imports pytest at module scope,
@@ -40,21 +39,17 @@ torchao = ["torchao==0.15.0"]
 transformers = ["transformers>=5.21.0"]
 
 [build-system]
-requires = ["hatchling", "hatch-una"]
+requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.metadata]
 allow-direct-references = true
-
 
 [tool.uv.sources]
 io = { workspace = true }
 utils = { workspace = true }
 config = { workspace = true }
 runtime = { workspace = true }
-
-[tool.hatch.build.hooks.una-build]
-[tool.hatch.metadata.hooks.una-meta]
 
 [tool.hatch.build.targets.wheel]
 packages = ["lobotomy"]
@@ -64,4 +59,4 @@ packages = ["lobotomy"]
 "lobotomy/modeling/kernels/LICENSE.attention_residual" = "lobotomy/modeling/kernels/LICENSE.attention_residual"
 
 [tool.hatch.build.targets.sdist]
-exclude = ["lobotomy/**/pyproject.toml", "pyproject.toml", "tests", "tests/**"]
+exclude = ["tests", "tests/**"]

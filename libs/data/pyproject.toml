@@ -16,15 +16,13 @@ dependencies = [
     "importlib_resources",
 ]
 requires-python = ">=3.12"
-dynamic = ["una"]  # needed for hatch-una metadata hook to work
 
 [build-system]
-requires = ["hatchling", "hatch-una"]
+requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.metadata]
 allow-direct-references = true
-
 
 [tool.uv.sources]
 io = { workspace = true }
@@ -33,13 +31,9 @@ config = { workspace = true }
 runtime = { workspace = true }
 modeling = { workspace = true }
 
-[tool.hatch.build.hooks.una-build]
-[tool.hatch.metadata.hooks.una-meta]
-
 [tool.hatch.build.targets.wheel]
 packages = ["lobotomy"]
 artifacts = ["lobotomy/data/mixes/*.txt", "lobotomy/data/mixes/**/*.txt", "lobotomy/data/source_mixtures/*.yaml"]
 
-
 [tool.hatch.build.targets.sdist]
-exclude = ["lobotomy/**/pyproject.toml", "pyproject.toml", "tests", "tests/**"]
+exclude = ["tests", "tests/**"]
