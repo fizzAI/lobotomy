@@ -58,11 +58,15 @@ class EvaluationResourceCache:
 
         key = self._key(config.as_config_dict())
         if key not in self._tokenizers:
-            self._tokenizers[key] = HFTokenizer(
-                config.identifier,
-                pad_token_id=config.pad_token_id,
-                eos_token_id=config.eos_token_id,
-                bos_token_id=config.bos_token_id,
+            self._tokenizers[key] = (
+                config.build()
+                if config.backend == "bytes"
+                else HFTokenizer(
+                    config.identifier,
+                    pad_token_id=config.pad_token_id,
+                    eos_token_id=config.eos_token_id,
+                    bos_token_id=config.bos_token_id,
+                )
             )
         return self._tokenizers[key]
 

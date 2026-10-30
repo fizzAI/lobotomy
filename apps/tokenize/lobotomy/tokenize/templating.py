@@ -62,7 +62,10 @@ class ChatTemplate:
         self.token_ids: dict[str, int] = {}
         for token in tokens:
             token_id = adapter.token_to_id(token)
-            if token_id is None or list(adapter.encode_batch([token])) != [[token_id]]:
+            if token_id is None or (
+                not getattr(adapter, "structured_special_tokens", False)
+                and list(adapter.encode_batch([token])) != [[token_id]]
+            ):
                 raise ValueError(f"Chat template requires a single token for {token!r}")
             self.token_ids[token] = token_id
         if len(set(self.token_ids.values())) != len(self.token_ids):

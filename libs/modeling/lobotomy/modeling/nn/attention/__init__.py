@@ -24,6 +24,7 @@ from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention.base import SequenceMixer, SequenceMixerConfig
 from lobotomy.modeling.nn.attention.kv_cache import KVCacheManager
 from lobotomy.modeling.nn.attention.recurrent import GatedDeltaNet, GatedDeltaNetConfig
+from lobotomy.modeling.nn.attention.mamba2 import Mamba2, Mamba2Config
 
 from ..buffer_cache import BufferCache
 from ..config import ModuleConfig
@@ -62,6 +63,8 @@ if TYPE_CHECKING:
     from lobotomy.modeling.nn.transformer.init import InitMethod
 
 __all__ = [
+    "Mamba2",
+    "Mamba2Config",
     "SlidingWindowAttentionConfig",
     "GateGranularity",
     "GateConfig",

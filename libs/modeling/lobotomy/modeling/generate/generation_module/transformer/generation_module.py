@@ -441,7 +441,12 @@ class TransformerGenerationModule(GenerationModule):
             try:
                 # Avoid loading the entire experiment config b/c we don't care about validation outside
                 # of the transformer config and the tokenizer config
-                transformer_config = TransformerConfig.from_dict(config_dict["model"])
+                if "stages" in config_dict["model"]:
+                    from lobotomy.modeling.nn.hnet import HNetConfig
+
+                    transformer_config = HNetConfig.from_dict(config_dict["model"])
+                else:
+                    transformer_config = TransformerConfig.from_dict(config_dict["model"])
                 tokenizer_config = TokenizerConfig.from_dict(config_dict["dataset"]["tokenizer"])
             except KeyError as e:
                 raise OLMoConfigurationError(
@@ -458,6 +463,14 @@ class TransformerGenerationModule(GenerationModule):
             (transformer_config, work_dir, tokenizer_config)
         )
 
+        from lobotomy.modeling.nn.hnet import HNetConfig
+
+        if isinstance(transformer_config, HNetConfig):
+            from lobotomy.modeling.generate.generation_module.hnet import HNetGenerationModule
+
+            return HNetGenerationModule.from_checkpoint(
+                checkpoint_dir, generation_config=generation_config, dtype=dtype, **kwargs
+            )
         if transformer_config is None:
             raise OLMoConfigurationError(
                 "Transformer config is required. Either provide a transformer config or a "

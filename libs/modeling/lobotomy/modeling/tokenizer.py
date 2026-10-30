@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List, Optional, Protocol
 
 from lobotomy.config import Config, StrEnum
@@ -13,8 +13,7 @@ __all__ = [
 class TokenizerLike(Protocol):
     eos_token_id: int
 
-    def encode(self, text: str, add_special_tokens: bool = False) -> List[int]:
-        ...
+    def encode(self, text: str, add_special_tokens: bool = False) -> List[int]: ...
 
 
 class TokenizerName(StrEnum):
@@ -83,6 +82,38 @@ class TokenizerConfig(Config):
     """
     The identifier of the tokenizer. Could be a path or HuggingFace identifier.
     """
+
+    backend: str = "hf"
+    special_tokens: dict[str, int] = field(default_factory=dict)
+
+    @classmethod
+    def bytes(cls, special_tokens: dict[str, int] | None = None) -> "TokenizerConfig":
+        from .byte_tokenizer import ByteTokenizer
+
+        tokenizer = ByteTokenizer(special_tokens)
+        return cls(
+            vocab_size=tokenizer.vocab_size,
+            eos_token_id=256,
+            pad_token_id=257,
+            bos_token_id=None,
+            identifier="utf8-bytes-v1",
+            backend="bytes",
+            special_tokens=tokenizer.special_tokens,
+        )
+
+    def build(self):
+        if self.backend == "bytes":
+            from .byte_tokenizer import ByteTokenizer
+
+            tokenizer = ByteTokenizer(self.special_tokens)
+            if (self.vocab_size, self.eos_token_id, self.pad_token_id) != (
+                tokenizer.vocab_size,
+                256,
+                257,
+            ):
+                raise ValueError("Byte tokenizer metadata does not match its vocabulary")
+            return tokenizer
+        raise ValueError("Use the consumer's HF adapter for non-byte tokenizers")
 
     def padded_vocab_size(self, pad_multiple: int = 128) -> int:
         """

@@ -188,7 +188,17 @@ def parallelize_model(
     ac_config: Optional[TransformerActivationCheckpointingConfig] = None,
     pp_enabled: bool = False,
 ) -> M:
-    model_parts: List[Transformer] = [model] if isinstance(model, Transformer) else model
+    from lobotomy.modeling.nn.hnet import HNet
+
+    if isinstance(model, HNet) and (
+        tp_config
+        or cp_config
+        or ep_config
+        or pp_enabled
+        or (float8_config and float8_config.enabled)
+    ):
+        raise ValueError("H-Net supports single-device and data-parallel training without FP8")
+    model_parts = model if isinstance(model, list) else [model]
 
     pp_mesh: Optional[DeviceMesh] = None
     if pp_enabled:

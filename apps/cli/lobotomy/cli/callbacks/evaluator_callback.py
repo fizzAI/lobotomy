@@ -183,6 +183,8 @@ class EvaluatorCallback(Callback):
                         labels = batch.pop("labels", None)
                         if labels is None:
                             labels = get_labels(batch)
+                        if isinstance(evaluator, LMEvaluator) and evaluator.byte_level:
+                            batch["scored_labels"] = labels
                         output = train_module.eval_batch(batch, labels=labels, num_loops=num_loops)
                         assert isinstance(output, LMOutputWithLoss)
                         logits, _, ce_loss, _ = output
@@ -326,6 +328,7 @@ class LMEvaluatorCallbackConfig(CallbackConfig):
             dp_process_group=trainer.dp_process_group,
             deterministic=self.deterministic,
             prepared=self.resource_cache is not None,
+            byte_level=self.eval_dataset.tokenizer.backend == "bytes",
         )
         return EvaluatorCallback(
             evaluators=[evaluator],
@@ -572,6 +575,8 @@ class DownstreamEvaluatorCallbackConfig(CallbackConfig):
         tokenizer = (
             self.resource_cache.tokenizer(self.tokenizer)
             if self.resource_cache is not None
+            else self.tokenizer.build()
+            if self.tokenizer.backend == "bytes"
             else HFTokenizer(
                 self.tokenizer.identifier,
                 pad_token_id=self.tokenizer.pad_token_id,

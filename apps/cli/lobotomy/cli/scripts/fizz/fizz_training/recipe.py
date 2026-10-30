@@ -12,6 +12,8 @@ from .defaults import DEFAULT_DATA_MIX, DEFAULT_MODEL_SHAPE, DEFAULT_PREDOWNLOAD
 class DataRecipe(Config):
     """Named training mix and remote source locations."""
 
+    paths: list[str] | None = None
+    eval_paths: list[str] | None = None
     mix: str = DEFAULT_DATA_MIX
     root: str = "https://olmo-data.org"
     eval_root: str | None = None
@@ -87,6 +89,9 @@ class PatchRecipe(Config):
 class Recipe(Config):
     """Presets and coordinated settings, separate from native field overrides."""
 
+    architecture: Literal["transformer", "hnet"] = "transformer"
+    tokenizer: Literal["auto", "bytes"] = "auto"
+    hnet_stages: int = 2
     model_shape: str = DEFAULT_MODEL_SHAPE
     attention: Literal["default_swa", "default_noswa", "128swa"] = "default_swa"
     positional_encoding: Literal["hope", "rope"] = "hope"

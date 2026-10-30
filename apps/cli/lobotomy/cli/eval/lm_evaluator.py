@@ -1,3 +1,5 @@
+import math
+
 from typing import Any, Dict, Iterable, Optional, Sequence, Set
 
 import torch
@@ -34,9 +36,17 @@ class LMEvaluator(Evaluator):
         labels: Sequence[str],
         device: Optional[torch.device] = None,
         deterministic: bool = True,
+        byte_level: bool = False,
     ):
         super().__init__(name=name, batches=batches, device=device, deterministic=deterministic)
         self.metrics = {label: MeanMetric(device=device) for label in labels}
+        self.byte_level = byte_level
+        self.byte_metrics = (
+            {label: MeanMetric(device=device) for label in labels} if byte_level else {}
+        )
+        self.structural_metrics = (
+            {label: MeanMetric(device=device) for label in labels} if byte_level else {}
+        )
 
     @classmethod
     def from_numpy_dataset(
@@ -53,6 +63,7 @@ class LMEvaluator(Evaluator):
         num_workers: int = 0,
         prefetch_factor: Optional[int] = None,
         deterministic: bool = True,
+        byte_level: bool = False,
         prepared: bool = False,
     ) -> "LMEvaluator":
         """
@@ -94,6 +105,7 @@ class LMEvaluator(Evaluator):
             labels=list(labels),
             device=device,
             deterministic=deterministic,
+            byte_level=byte_level,
         )
 
     def update_metrics(
@@ -107,6 +119,14 @@ class LMEvaluator(Evaluator):
 
         for idx, (metadata, tokens_loss) in enumerate(zip(batch["metadata"], ce_loss)):
             metric = self.metrics[metadata["label"]]
+            if self.byte_level:
+                targets = batch["scored_labels"][idx]
+                self.byte_metrics[metadata["label"]].update(
+                    tokens_loss[(targets >= 0) & (targets < 256)]
+                )
+                self.structural_metrics[metadata["label"]].update(tokens_loss[targets >= 256])
+                metric.update(tokens_loss[targets != -100])
+                continue
             if "label_mask" in batch:
                 tokens_loss = tokens_loss.masked_select(batch["label_mask"][idx])
             metric.update(tokens_loss)
@@ -124,8 +144,15 @@ class LMEvaluator(Evaluator):
             ce_loss = metric.compute()  # could be nan but that's okay.
             out[f"{label}/CE loss"] = ce_loss
             out[f"{label}/PPL"] = torch.exp(ce_loss)
+        for label, metric in self.byte_metrics.items():
+            out[f"{label}/BPB"] = metric.compute() / math.log(2)
+            out[f"{label}/structural CE loss"] = self.structural_metrics[label].compute()
         return out
 
     def reset_metrics(self) -> None:
-        for metric in self.metrics.values():
+        for metric in [
+            *self.metrics.values(),
+            *self.byte_metrics.values(),
+            *self.structural_metrics.values(),
+        ]:
             metric.reset()

@@ -277,6 +277,17 @@ class TiktokenAdapter(TokenizerAdapter):
         yield from self._special_tokens.items()
 
 
+from lobotomy.modeling.byte_tokenizer import ByteTokenizer
+
+
+class ByteTokenizerAdapter(ByteTokenizer):
+    def encode_batch(self, texts, max_bytes=TokenizeConfig.encode_batch_bytes):
+        return TokenizerAdapter.encode_batch(self, texts, max_bytes)
+
+    def _encode_batch(self, texts):
+        return ByteTokenizer.encode_batch(self, texts)
+
+
 def build_tokenizer_config(
     adapter: TokenizerAdapter,
     identifier: str,
@@ -300,6 +311,13 @@ def build_tokenizer_config(
 
     :raises RuntimeError: If no EOS token ID can be determined.
     """
+
+    from lobotomy.modeling.byte_tokenizer import ByteTokenizer
+
+    if isinstance(adapter, ByteTokenizer):
+        if eos_token_id not in (None, 256) or pad_token_id not in (None, 257):
+            raise ValueError("Byte EOS and padding IDs are fixed at 256 and 257")
+        return TokenizerConfig.bytes(adapter.special_tokens)
 
     def _read_hf_config() -> dict | None:
         local_dir = Path(identifier)
@@ -884,6 +902,7 @@ def build_run_identity(
         "join_fields_with": opts.join_fields_with,
         "tokenizer": opts.tokenizer,
         "tokenizer_backend": opts.tokenizer_backend,
+        "special_tokens": tokenizer.special_tokens,
         "vocab_size": tokenizer.vocab_size,
         "eos_token_id": tokenizer.eos_token_id,
         "pad_token_id": tokenizer.pad_token_id,
@@ -935,6 +954,7 @@ def load_resume_state(
 
     marker = _read_json(highest_marker)
     marker.setdefault("tokenizer_backend", "tokenizers")
+    marker.setdefault("special_tokens", {})
     # Every key must appear and agree; an older marker missing a key is not a match.
     differences = {
         key: (marker.get(key, "<absent>"), value)
@@ -1010,8 +1030,15 @@ def run_worker(
     # Keep default fatal-signal handlers: exceptions raised by a signal handler can be
     # swallowed during generator cleanup, leaving a supposedly terminated worker alive.
     log.info("[rank %d] worker up (pid %d)", rank, os.getpid())
-    adapter_class = TiktokenAdapter if opts.tokenizer_backend == "tiktoken" else TokenizerAdapter
-    adapter = adapter_class(opts.tokenizer)
+    if opts.tokenizer_backend == "bytes":
+        from lobotomy.modeling.byte_tokenizer import ByteTokenizer
+
+        adapter = ByteTokenizerAdapter(opts.special_tokens)
+    else:
+        adapter_class = (
+            TiktokenAdapter if opts.tokenizer_backend == "tiktoken" else TokenizerAdapter
+        )
+        adapter = adapter_class(opts.tokenizer)
     tokenizer = build_tokenizer_config(
         adapter,
         opts.tokenizer,
@@ -1261,6 +1288,8 @@ def finalize_opts(opts: TokenizeConfig) -> TokenizeConfig:
             or "dataset"
         )
 
+    if opts.tokenizer_backend == "bytes":
+        opts.tokenizer = "utf8-bytes-v1"
     if opts.prefix is None:
         tokenizer_dir = opts.tokenizer.rstrip("/").rsplit("/", 1)[-1]
         opts.prefix = f"preprocessed/{opts.label}/{opts.version}/{tokenizer_dir}"

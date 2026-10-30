@@ -20,7 +20,8 @@ class TokenizeConfig(Config):
     join_fields_with: str = "\n"
     trust_remote_code: bool = False
     tokenizer: str = "allenai/dolma2-tokenizer"
-    tokenizer_backend: Literal["tokenizers", "tiktoken"] = "tokenizers"
+    tokenizer_backend: Literal["tokenizers", "tiktoken", "bytes"] = "tokenizers"
+    special_tokens: dict[str, int] = field(default_factory=dict)
     eos_token_id: int | None = None
     pad_token_id: int | None = None
     dtype: Literal["uint8", "uint16", "uint32", "uint64"] | None = None

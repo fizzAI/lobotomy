@@ -81,6 +81,10 @@ def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfi
         recipe_base.loop = LoopRecipe()
     recipe = merge(recipe_base, recipe_values)
     values = {k: v for k, v in values.items() if not k.startswith("recipe.")}
+    if recipe.architecture == "hnet":
+        from .hnet import build_hnet_experiment
+
+        return build_hnet_experiment(recipe, values)
     if recipe.data.mix not in DATA_MIXES:
         raise ValueError(f"Unknown recipe.data.mix: {recipe.data.mix}")
     if recipe.loop is not None and recipe.engram.token_id_map_path:
@@ -90,6 +94,11 @@ def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfi
         if DATA_MIXES[recipe.data.mix].requires_rambley_tokenizer
         else TokenizerConfig.dolma2()
     )
+
+    if recipe.tokenizer == "bytes":
+        tokenizer = TokenizerConfig.bytes()
+        if recipe.download.train or recipe.download.eval:
+            raise ValueError("Byte recipes use explicit shard paths, not BPE downloads")
 
     # Decode path values through Config, including quoted strings and null values.
     @dataclass
@@ -230,7 +239,9 @@ def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfi
     _configure_context_scaling(config, seq_len)
     tokenizer = config.dataset.tokenizer
     if "model.vocab_size" not in values:
-        config.model.vocab_size = tokenizer.padded_vocab_size()
+        config.model.vocab_size = (
+            tokenizer.vocab_size if tokenizer.backend == "bytes" else tokenizer.padded_vocab_size()
+        )
     if config.model.vocab_size < tokenizer.vocab_size:
         raise ValueError("model.vocab_size must cover dataset.tokenizer.vocab_size")
     if config.model.engram is not None:

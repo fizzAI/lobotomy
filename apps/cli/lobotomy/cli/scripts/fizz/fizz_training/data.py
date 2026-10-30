@@ -25,7 +25,7 @@ DATA_MIXES = {
     "rambley_16k_pretrain_v1.1": DataMix.rambley_16k_pretrain_v1_1,
     "rambley_16k_hq_pretrain_v1": DataMix.rambley_16k_hq_pretrain_v1,
     "dclm_edu_1b": DataMix.dclm_edu_1b,
-    "rambley_16k_instruct_no_tools_v1": DataMix.rambley_16k_instruct_no_tools_v1
+    "rambley_16k_instruct_no_tools_v1": DataMix.rambley_16k_instruct_no_tools_v1,
 }
 
 
@@ -59,6 +59,14 @@ def build_eval_dataset(
 ) -> NumpyPaddedFSLDatasetConfig:
     """Build tokenizer-compatible PPL data, capping the WildAI training sample at 10,000 docs."""
     mix = get_eval_data_mix(recipe.data.mix)
+    if tokenizer.backend == "bytes":
+        return NumpyPaddedFSLDatasetConfig(
+            paths=recipe.data.eval_paths,
+            expand_glob=True,
+            tokenizer=tokenizer,
+            sequence_length=sequence_length,
+            work_dir=work_dir,
+        )
     return NumpyPaddedFSLDatasetConfig.from_data_mix(
         mix,
         tokenizer=tokenizer,
@@ -187,6 +195,10 @@ def predownload_data(
 
 
 def lm_eval_enabled(recipe: Recipe) -> bool:
+    if recipe.tokenizer == "bytes" or recipe.architecture == "hnet":
+        if recipe.eval.ppl is True and not recipe.data.eval_paths:
+            raise ValueError("Byte PPL evaluation requires recipe.data.eval_paths")
+        return bool(recipe.data.eval_paths) and recipe.eval.ppl is not False
     """Resolve automatic PPL selection or validate an explicit request."""
     available = (
         not DATA_MIXES[recipe.data.mix].requires_rambley_tokenizer
@@ -219,6 +231,22 @@ def build_dataset(
     if recipe.data.mode not in dataset_types:
         raise ValueError(f"Unknown recipe.data.mode: {recipe.data.mode}")
     dataset_type = dataset_types[recipe.data.mode]
+    if recipe.data.paths is not None:
+        return dataset_type(
+            paths=recipe.data.paths,
+            expand_glob=True,
+            tokenizer=tokenizer_config,
+            work_dir=work_dir,
+            sequence_length=sequence_length,
+            **(
+                {"max_target_sequence_length": sequence_length}
+                if recipe.data.mode == "chunk"
+                else {}
+            ),
+            **({"generate_doc_lengths": True} if recipe.data.mode == "pack" else {}),
+        )
+    if tokenizer_config.backend == "bytes":
+        raise ValueError("Byte datasets require recipe.data.paths pointing to byte shards")
     return dataset_type.from_data_mix(
         DATA_MIXES[recipe.data.mix],
         tokenizer=tokenizer_config,

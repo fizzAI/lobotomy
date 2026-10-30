@@ -207,7 +207,9 @@ class NumpyDatasetBase(ABC):
         """
         Extra values to include when calculating the data contents :data:`fingerprint`.
         """
-        return ("vocab_size", "pad_token_id", "eos_token_id", "dtype", "bos_token_id")
+        return ("vocab_size", "pad_token_id", "eos_token_id", "dtype", "bos_token_id") + (
+            ("tokenizer_fingerprint",) if hasattr(self, "tokenizer_fingerprint") else ()
+        )
 
     @property
     def fingerprint(self) -> str:
@@ -909,8 +911,9 @@ class NumpyPaddedFSLDataset(NumpyFSLDataset):
         if self._array_instance_offsets is None:
             item_size = self.indices_dtype(0).itemsize
             num_instances_per_path = self.map(
-                lambda path, _: get_file_size(self._get_instance_indices_path(path))
-                // (item_size * 2)
+                lambda path, _: (
+                    get_file_size(self._get_instance_indices_path(path)) // (item_size * 2)
+                )
             )
             array_instance_offsets = []
             start_offset = 0
@@ -2456,7 +2459,10 @@ class NumpyDatasetConfig(Config, ABC):
 
     def get_dtype(self) -> NumpyUIntTypes:
         if self.dtype is not None:
-            return NumpyDatasetDType(self.dtype).as_np_dtype()
+            dtype = NumpyDatasetDType(self.dtype).as_np_dtype()
+            if self.tokenizer.vocab_size - 1 > np.iinfo(dtype).max:
+                raise ValueError("Dataset dtype cannot hold the tokenizer vocabulary")
+            return dtype
 
         for dtype in (
             NumpyDatasetDType.uint8,
@@ -2473,6 +2479,12 @@ class NumpyDatasetConfig(Config, ABC):
     def _expand_globs(self, patterns: Sequence[str]) -> List[str]:
         expanded: List[str] = []
         for pattern in patterns:
+            if not any(char in pattern for char in "*?["):
+                from lobotomy.io import file_exists
+
+                if file_exists(pattern):
+                    expanded.append(pattern)
+                    continue
             log.info(f"Expanding '{pattern}'...")
             matches = deterministic_glob_directory(pattern)
             if not matches:
@@ -2551,9 +2563,30 @@ class NumpyDatasetConfig(Config, ABC):
             if resolved_label_masks is not None:
                 resolved_label_masks = [resolved_label_masks[i] for i in order]
 
+        if self.tokenizer.backend == "bytes":
+            import json
+            from lobotomy.io import get_bytes_range, get_file_size
+
+            expected = self.tokenizer.build()
+            if metadata is None:
+                metadata = [{"label": "bytes"} for _ in paths]
+            for path in paths:
+                marker_path = path.rsplit(".", 1)[0] + ".json"
+                marker = json.loads(get_bytes_range(marker_path, 0, get_file_size(marker_path)))
+                if (
+                    marker.get("tokenizer_backend") != "bytes"
+                    or marker.get("tokenizer_fingerprint") != expected.fingerprint
+                    or marker.get("vocab_size") != self.tokenizer.vocab_size
+                    or marker.get("eos_token_id") != self.tokenizer.eos_token_id
+                    or marker.get("pad_token_id") != self.tokenizer.pad_token_id
+                    or marker.get("dtype") != np.dtype(self.get_dtype()).name
+                ):
+                    raise ValueError(f"Byte shard metadata does not match tokenizer: {marker_path}")
         return paths, metadata, resolved_label_masks
 
     def _finalize(self, dataset: NumpyDatasetBase) -> NumpyDatasetBase:
+        if self.tokenizer.backend == "bytes":
+            dataset.tokenizer_fingerprint = self.tokenizer.build().fingerprint
         if self.work_dir is not None:
             dataset.work_dir = Path(self.work_dir)
         return dataset

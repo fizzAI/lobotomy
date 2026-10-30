@@ -221,13 +221,42 @@ class OptimConfig(Config, Registrable, Generic[Opt], metaclass=ABCMeta):
         default_override = OptimGroupOverride(
             [name for name in all_params.keys() if name not in overridden_param_names], {}
         )
+        no_decay = [
+            name
+            for name in default_override.params
+            if getattr(all_params[name], "_no_weight_decay", False)
+        ]
+        if no_decay:
+            default_override.params = [
+                name for name in default_override.params if name not in no_decay
+            ]
+            group_overrides.append(OptimGroupOverride(no_decay, {"weight_decay": 0.0}))
         group_overrides.append(default_override)
 
-        return [
-            {"params": [all_params[param_name] for param_name in go.params], **go.opts}
-            for go in group_overrides
-            if len(go.params) > 0
-        ]
+        groups = []
+        multipliers = getattr(getattr(model, "config", None), "stage_lr_multipliers", None)
+        if multipliers is not None:
+            if len(multipliers) != len(model.config.stages) + 1 or any(
+                value <= 0 for value in multipliers
+            ):
+                raise ValueError(
+                    "H-Net requires one positive LR multiplier per stage plus backbone"
+                )
+        for go in group_overrides:
+            partitions = {}
+            for name in go.params:
+                parameter = all_params[name]
+                multiplier = multipliers[name.count(".inner.")] if multipliers is not None else 1.0
+                key = (bool(getattr(parameter, "_no_weight_decay", False)), multiplier)
+                partitions.setdefault(key, []).append(parameter)
+            for (no_decay, multiplier), params in partitions.items():
+                options = dict(go.opts)
+                if no_decay:
+                    options["weight_decay"] = 0.0
+                if multiplier != 1.0:
+                    options["lr"] = options.get("lr", self.lr) * multiplier
+                groups.append({"params": params, **options})
+        return groups
 
     @classmethod
     @abstractmethod
@@ -328,7 +357,9 @@ class MatrixAwareOptimConfig(OptimConfig, Generic[Opt]):
         raise NotImplementedError
 
     def categorize_parameters(self, model: nn.Module) -> Dict[str, List[str]]:
-        assert isinstance(model, Transformer)
+        from lobotomy.modeling.nn.hnet import HNet
+
+        assert isinstance(model, (Transformer, HNet))
 
         # Iterate once over the model's deduplicated parameters. Tied embeddings belong to
         # their first name (embeddings.weight), rather than also appearing in the LM head.
@@ -339,6 +370,11 @@ class MatrixAwareOptimConfig(OptimConfig, Generic[Opt]):
             if not param.requires_grad:
                 continue
             component = name.split(".", 1)[0]
+            if component == "hierarchy":
+                categories[
+                    "matrix" if param.ndim == 2 and not name.endswith("conv_weight") else "vector"
+                ].append(name)
+                continue
             if component == "loop_residual_gate":
                 categories["vector"].append(name)
                 continue

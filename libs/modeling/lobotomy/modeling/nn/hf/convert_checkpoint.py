@@ -73,6 +73,19 @@ def convert_checkpoint_to_hf(
     if max_sequence_length is not None and max_sequence_length <= 0:
         raise ValueError(f"Invalid sequence length: {max_sequence_length}")
 
+    if "stages" in transformer_config_dict:
+        from lobotomy.modeling.nn.hnet.export import convert_hnet_checkpoint
+
+        return convert_hnet_checkpoint(
+            original_checkpoint_path,
+            output_path,
+            transformer_config_dict,
+            tokenizer_config_dict,
+            model_state_dict=model_state_dict,
+            dtype=dtype,
+            max_sequence_length=max_sequence_length,
+            validate=validate,
+        )
     model_config = TransformerConfig.from_dict(transformer_config_dict)
     # Residual precision is a training execution policy, not a weight property.
     # HF does not implement this override, and validation runs without autocast.
@@ -156,7 +169,13 @@ def convert_checkpoint_to_hf(
         else None
     )
     huggingface_tokenizer = None
-    if tokenizer_path is not None and tokenizer_path.exists():
+    if tokenizer_config.backend == "bytes":
+        from lobotomy.modeling.nn.hnet.export import save_byte_tokenizer
+
+        huggingface_tokenizer = save_byte_tokenizer(
+            tokenizer_config, output_path, max_sequence_length=max_sequence_length or 32768
+        )
+    elif tokenizer_path is not None and tokenizer_path.exists():
         log.info(f"Saving preexisting tokenizer from {tokenizer_path}")
         huggingface_tokenizer = AutoTokenizer.from_pretrained(tokenizer_path)
         huggingface_tokenizer.save_pretrained(output_path)

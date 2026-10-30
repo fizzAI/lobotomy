@@ -8,6 +8,7 @@ from lobotomy.data import NumpyDataLoaderConfig, NumpyDatasetConfig
 from lobotomy.modeling.distributed.checkpoint import get_checkpoint_metadata, load_state_dict
 from lobotomy.io import join_path, normalize_path
 from lobotomy.modeling.nn.transformer import TransformerConfig
+from lobotomy.modeling.nn.hnet import HNetConfig
 from .config import TrainerConfig
 from lobotomy.train.train_module import TransformerTrainModuleConfig
 
@@ -18,7 +19,7 @@ log = logging.getLogger(__name__)
 class ExperimentConfig(Config):
     """Shared model, data, and trainer configuration for Fizz training runs."""
 
-    model: TransformerConfig
+    model: TransformerConfig | HNetConfig
     dataset: NumpyDatasetConfig
     data_loader: NumpyDataLoaderConfig
     train_module: TransformerTrainModuleConfig

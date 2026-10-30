@@ -127,7 +127,9 @@ def build_model(recipe: Recipe, tokenizer_config: TokenizerConfig) -> Transforme
         "rope_theta": 10_000 if recipe.positional_encoding == "hope" else 500_000,
         "layer_norm_eps": 1e-6,
         "sliding_window": sliding_window,
-        "vocab_size": tokenizer_config.padded_vocab_size(),
+        "vocab_size": tokenizer_config.vocab_size
+        if tokenizer_config.backend == "bytes"
+        else tokenizer_config.padded_vocab_size(),
         "attn_backend": AttentionBackendName.flash_4,
         "dtype": DType.bfloat16 if recipe.precision == "bf16-native" else DType.float32,
         "tie_word_embeddings": True,
