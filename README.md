@@ -183,8 +183,13 @@ Train a native lobotomy transformer checkpoint on streamed query/document pairs 
 [Nomic's unsupervised dataset](https://huggingface.co/datasets/nomic-ai/nomic-embed-unsupervised-data):
 
 ```sh
-uv run --package embedding lobotomy-train-embeddings CHECKPOINT_DIR OUTPUT_DIR --split reddit_title_body --steps 1000
+uv run --package embedding lobotomy-train-embeddings CHECKPOINT_DIR OUTPUT_DIR
 ```
+
+By default, training streams every split once and runs until exhaustion; use
+`--split reddit_title_body` to select a split or `--steps 1000` to limit the run.
+The final batch is trained if it contains at least two pairs; a lone final pair
+is skipped because in-batch InfoNCE needs a negative.
 
 The checkpoint must contain `config.json` and `model_and_optim`, including the
 original tokenizer configuration. The trainer appends EOS after truncation and

@@ -66,3 +66,24 @@ def test_metrics_use_fizz_callbacks_and_finish_on_error(monkeypatch, tmp_path, c
     assert "[step=1/5" in caplog.text
     assert "[step=2/5" not in caplog.text
     assert "[step=3/5" in caplog.text
+
+
+def test_load_pairs_streams_all_splits_or_selected_split(monkeypatch):
+    import datasets
+    from lobotomy.embedding.train import load_pairs
+
+    rows = {
+        "first": [{"query": "a", "document": "A", "extra": 1}, {"query": "", "document": "empty", "extra": 2}],
+        "second": [{"query": "b", "document": "B", "extra": 3}],
+    }
+
+    def stream(name):
+        return datasets.IterableDataset.from_generator(lambda: iter(rows[name]))
+
+    def load_dataset(name, split=None, streaming=False):
+        assert streaming
+        return stream(split) if split else {key: stream(key) for key in rows}
+
+    monkeypatch.setattr(datasets, "load_dataset", load_dataset)
+    assert sorted(row["query"] for row in load_pairs(None, 42, 10)) == ["a", "b"]
+    assert [row["query"] for row in load_pairs("second", 42, 10)] == ["b"]
