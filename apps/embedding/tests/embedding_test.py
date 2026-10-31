@@ -87,3 +87,19 @@ def test_load_pairs_streams_all_splits_or_selected_split(monkeypatch):
     monkeypatch.setattr(datasets, "load_dataset", load_dataset)
     assert sorted(row["query"] for row in load_pairs(None, 42, 10)) == ["a", "b"]
     assert [row["query"] for row in load_pairs("second", 42, 10)] == ["b"]
+
+
+def test_estimated_steps_uses_metadata_and_caps(monkeypatch):
+    from types import SimpleNamespace
+
+    import datasets
+    from lobotomy.embedding.train import estimated_steps
+
+    info = SimpleNamespace(splits={
+        "one": SimpleNamespace(num_examples=9),
+        "two": SimpleNamespace(num_examples=6),
+    })
+    monkeypatch.setattr(datasets, "load_dataset_builder", lambda *args: SimpleNamespace(info=info))
+    assert estimated_steps(None, 4, None) == 4
+    assert estimated_steps("one", 4, None) == 2
+    assert estimated_steps(None, 4, 2) == 2

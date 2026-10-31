@@ -188,7 +188,8 @@ uv run --package embedding lobotomy-train-embeddings CHECKPOINT_DIR OUTPUT_DIR
 
 By default, training streams every split once and runs until exhaustion; use
 `--split reddit_title_body` to select a split or `--steps 1000` to limit the run.
-The final batch is trained if it contains at least two pairs; a lone final pair
+Progress uses published split row counts to estimate total steps; filtering invalid
+pairs can reduce the actual total. The final batch is trained if it contains at least two pairs; a lone final pair
 is skipped because in-batch InfoNCE needs a negative.
 
 The checkpoint must contain `config.json` and `model_and_optim`, including the

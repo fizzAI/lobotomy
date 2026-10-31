@@ -76,13 +76,31 @@ def load_pairs(split, seed, shuffle_buffer):
     dataset = dataset.shuffle(seed=seed, buffer_size=shuffle_buffer)
     return dataset.filter(lambda row: isinstance(row["query"], str) and bool(row["query"].strip()) and isinstance(row["document"], str) and bool(row["document"].strip()))
 
+
+def estimated_steps(split, batch_size, step_limit):
+    from datasets import load_dataset_builder
+
+    info = load_dataset_builder("nomic-ai/nomic-embed-unsupervised-data").info
+    if not info.splits:
+        log.warning("Dataset does not provide split row counts; total steps are unknown")
+        return step_limit
+    splits = [info.splits[split]] if split is not None else info.splits.values()
+    counts = [item.num_examples for item in splits]
+    if any(count is None for count in counts):
+        log.warning("Dataset does not provide all split row counts; total steps are unknown")
+        return step_limit
+    rows = sum(counts)
+    batches, remainder = divmod(rows, batch_size)
+    estimate = batches + (remainder >= 2)
+    return min(estimate, step_limit) if step_limit is not None else estimate
+
 class MetricsLogger:
-    def __init__(self, args, config):
+    def __init__(self, args, config, total_steps=None):
         from lobotomy.cli.callbacks.console_logger import ConsoleLoggerCallback
         from lobotomy.cli.callbacks.wandb import WandBCallback
 
         self.trainer = SimpleNamespace(
-            work_dir=Path(args.output), max_steps=args.steps, epoch=1,
+            work_dir=Path(args.output), max_steps=f"~{total_steps}" if total_steps is not None else args.steps, epoch=1,
             training_progress=SimpleNamespace(time_remaining=None), hard_stop=False,
         )
         self.console = ConsoleLoggerCallback(
@@ -187,6 +205,8 @@ def main():
         )
     if args.compile_model:
         model.apply_compile(mode=args.compile_mode)
+    total_steps = estimated_steps(args.split, args.batch_size, args.steps)
+    log.info("Estimated total steps: %s (before filtering invalid pairs)", total_steps if total_steps is not None else "unknown")
     dataset = load_pairs(args.split, args.seed, args.shuffle_buffer)
 
     def collate(rows):
@@ -196,7 +216,7 @@ def main():
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
     model.train()
     completed = 0
-    metrics = MetricsLogger(args, {"model": config["model"], "dataset": config["dataset"], "training": vars(args)})
+    metrics = MetricsLogger(args, {"model": config["model"], "dataset": config["dataset"], "training": vars(args), "estimated_total_steps": total_steps}, total_steps)
     metrics.start()
     try:
         batches = itertools.islice(loader, args.steps) if args.steps is not None else loader
