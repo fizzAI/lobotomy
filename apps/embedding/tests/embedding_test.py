@@ -103,3 +103,61 @@ def test_estimated_steps_uses_metadata_and_caps(monkeypatch):
     assert estimated_steps(None, 4, None) == 4
     assert estimated_steps("one", 4, None) == 2
     assert estimated_steps(None, 4, 2) == 2
+
+
+def test_periodic_checkpoint_is_loadable(monkeypatch, tmp_path):
+    import json
+    import sys
+    from types import SimpleNamespace
+
+    import datasets
+    import torch
+    from lobotomy.embedding.train import main
+    from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state, save_model_and_optim_state
+
+    config = TransformerConfig.llama_like(
+        d_model=16, vocab_size=260, n_layers=2, n_heads=2,
+        feed_forward=FeedForwardConfig(hidden_size=32, bias=False),
+    )
+    tokenizer = TokenizerConfig.bytes()
+    source, output, periodic = tmp_path / "source", tmp_path / "output", tmp_path / "periodic"
+    source.mkdir()
+    model = config.build(init_device="meta")
+    model.init_weights(device=torch.device("cpu"))
+    save_model_and_optim_state(str(source / "model_and_optim"), model)
+    (source / "config.json").write_text(json.dumps({
+        "model": config.as_config_dict(), "dataset": {"tokenizer": tokenizer.as_config_dict()},
+    }))
+    rows = [{"query": "a", "document": "A"}, {"query": "b", "document": "B"}]
+    monkeypatch.setattr(datasets, "load_dataset", lambda *args, **kwargs: datasets.IterableDataset.from_generator(lambda: iter(rows)))
+    monkeypatch.setattr(datasets, "load_dataset_builder", lambda *args: SimpleNamespace(info=SimpleNamespace(splits={"test": SimpleNamespace(num_examples=2)})))
+    monkeypatch.setattr(sys, "argv", [
+        "embedding", str(source), str(output), "--split", "test", "--batch-size", "2",
+        "--checkpoint-interval", "1", "--checkpoint-dir", str(periodic), "--device", "cpu",
+    ])
+    main()
+    saved = periodic / "step1"
+    saved_config = json.loads((saved / "config.json").read_text())
+    restored = TransformerConfig.from_dict(saved_config["model"]).build(init_device="meta")
+    restored.to_empty(device="cpu")
+    load_model_and_optim_state(str(saved / "model_and_optim"), restored, work_dir=str(tmp_path))
+    assert not torch.equal(model.embeddings.weight, restored.embeddings.weight)
+    assert (output / "model_and_optim" / ".metadata").exists()
+
+
+def test_checkpoint_remote_uploads_config(monkeypatch, tmp_path):
+    import json
+    import lobotomy.io
+    import lobotomy.modeling.distributed.checkpoint as checkpoint
+    from lobotomy.embedding.train import save_checkpoint
+
+    calls = []
+    monkeypatch.setattr(lobotomy.io, "file_exists", lambda path: False)
+    monkeypatch.setattr(checkpoint, "save_model_and_optim_state", lambda path, model: calls.append(("weights", str(path))))
+    monkeypatch.setattr(lobotomy.io, "upload", lambda source, target: calls.append(("config", target, json.loads(source.read_text()))))
+    path = "hf://buckets/org/bucket/embeddings/step2"
+    save_checkpoint(path, object(), {"model": {"name": "test"}})
+    assert calls == [
+        ("weights", path + "/model_and_optim"),
+        ("config", path + "/config.json", {"model": {"name": "test"}}),
+    ]

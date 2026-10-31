@@ -226,3 +226,17 @@ uv run --package embedding --extra wandb lobotomy-train-embeddings CHECKPOINT_DI
 
 The W&B callback requires `WANDB_API_KEY`; `--wandb-entity` and `--wandb-group`
 are also available. W&B logging is disabled unless `--wandb` is passed.
+
+To save periodic model checkpoints, set an interval and an optional local or
+remote destination. For example, to save every 1,000 steps to an HF bucket:
+
+```sh
+uv run --package embedding lobotomy-train-embeddings CHECKPOINT_DIR OUTPUT_DIR \
+  --checkpoint-interval 1000 --checkpoint-dir hf://buckets/ORG/BUCKET/embeddings
+```
+
+Checkpoints are written synchronously to `step1000`, `step2000`, and so on.
+Without `--checkpoint-dir`, they go under `OUTPUT_DIR/checkpoints`. The final
+model is still saved to `OUTPUT_DIR`. Existing checkpoints are not overwritten.
+Each checkpoint includes model weights and configuration; loading one starts a
+new run with a fresh optimizer and data stream, rather than resuming training.

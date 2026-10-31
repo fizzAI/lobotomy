@@ -128,6 +128,26 @@ class MetricsLogger:
         self.wandb.close()
 
 
+
+def save_checkpoint(path, model, config):
+    from lobotomy.io import file_exists, is_url, join_path, upload
+    from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
+
+    config_path = join_path(path, "config.json")
+    if file_exists(config_path):
+        raise FileExistsError(f"Checkpoint config already exists: {config_path}")
+    log.info("Saving checkpoint to %s", path)
+    save_model_and_optim_state(join_path(path, "model_and_optim"), model)
+    if is_url(path):
+        with TemporaryDirectory() as directory:
+            local_config = Path(directory) / "config.json"
+            local_config.write_text(json.dumps(config, indent=2))
+            upload(local_config, str(config_path))
+    else:
+        Path(path).mkdir(parents=True, exist_ok=True)
+        Path(config_path).write_text(json.dumps(config, indent=2))
+    log.info("Saved checkpoint to %s", path)
+
 def main():
     parser = argparse.ArgumentParser(
         description="Train EOS-pooled embeddings from a lobotomy checkpoint",
@@ -152,6 +172,8 @@ def main():
     parser.add_argument("--activation-memory-budget", type=float)
     parser.add_argument("--autocast", choices=("bfloat16",))
     parser.add_argument("--log-interval", type=int, default=10)
+    parser.add_argument("--checkpoint-interval", type=int, help="Save model weights every N steps")
+    parser.add_argument("--checkpoint-dir", help="Local path or URL for periodic checkpoints (default: OUTPUT/checkpoints)")
     parser.add_argument("--wandb", action="store_true", help="Enable W&B logging (requires the wandb extra)")
     parser.add_argument("--wandb-project")
     parser.add_argument("--wandb-name")
@@ -165,6 +187,10 @@ def main():
             raise ValueError("Only --model.* dotted overrides are supported")
     except ValueError as exc:
         parser.error(str(exc))
+    if args.checkpoint_interval is not None and args.checkpoint_interval < 1:
+        parser.error("checkpoint interval must be positive")
+    if args.checkpoint_dir and args.checkpoint_interval is None:
+        parser.error("--checkpoint-dir requires --checkpoint-interval")
     if args.log_interval < 1:
         parser.error("log interval must be positive")
     if args.activation_checkpointing == "budget" and not args.compile_model:
@@ -174,7 +200,7 @@ def main():
 
     from transformers import AutoTokenizer
     from lobotomy.io import join_path
-    from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state, save_model_and_optim_state
+    from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state
     from lobotomy.modeling.nn.hf.convert_checkpoint import load_config
     from lobotomy.modeling.nn.transformer.config import TransformerConfig
     from lobotomy.modeling.tokenizer import TokenizerConfig
@@ -233,14 +259,16 @@ def main():
             loss.backward()
             optimizer.step()
             completed += 1
+            if args.checkpoint_interval and completed % args.checkpoint_interval == 0:
+                from lobotomy.cli.checkpoint import Checkpointer
+
+                checkpoint_dir = args.checkpoint_dir or join_path(args.output, "checkpoints")
+                save_checkpoint(join_path(checkpoint_dir, Checkpointer.checkpoint_dirname(completed)), model, config)
             if args.wandb or completed == 1 or completed % args.log_interval == 0:
                 metrics.log(completed, loss.detach(), optimizer.param_groups[0]["lr"])
         if completed == 0:
             raise RuntimeError("Dataset did not provide a full batch")
-        output = Path(args.output)
-        output.mkdir(parents=True, exist_ok=True)
-        save_model_and_optim_state(str(output / "model_and_optim"), model)
-        (output / "config.json").write_text(json.dumps(config, indent=2))
+        save_checkpoint(args.output, model, config)
         if args.steps is None or completed < args.steps:
             log.info("Dataset exhausted after %d steps", completed)
     except BaseException as exc:
