@@ -176,3 +176,35 @@ Use `-m "not gpu"` to exclude GPU-marked tests. Depending on the suite, tests ma
 also require optional dependencies, distributed execution, or authenticated
 access to S3, GCS, or Hugging Face. Some cloud fixtures create and delete remote
 objects; excluding GPU tests does not exclude those fixtures.
+
+### Embedding training
+
+Train a native lobotomy transformer checkpoint on streamed query/document pairs from
+[Nomic's unsupervised dataset](https://huggingface.co/datasets/nomic-ai/nomic-embed-unsupervised-data):
+
+```sh
+uv run --package cli --extra hf lobotomy-train-embeddings CHECKPOINT_DIR OUTPUT_DIR --split reddit_title_body --steps 1000
+```
+
+The checkpoint must contain `config.json` and `model_and_optim`, including the
+original tokenizer configuration. The trainer appends EOS after truncation and
+pools its final hidden state after the language model head's normalization. It
+normalizes the embedding and uses query-to-document InfoNCE with in-batch
+negatives. The saved native checkpoint retains the language model head; use the
+same EOS pooling and normalization for embedding inference. This trainer runs on
+one device and saves model weights, not optimizer or data stream state. Use
+`--help` for training options.
+
+Execution settings can be overridden using the same `--model.field=value` syntax
+as Fizz. For example, `--model.block.sequence_mixer.backend=torch` changes the
+attention backend (the exact path depends on the checkpoint's block layout).
+Overrides are applied to the checkpoint configuration before model construction
+and saved in the output config. Weight-incompatible architecture changes will fail
+when loading the checkpoint.
+
+Use `--compile-model` and optionally `--compile-mode`, `--autocast bfloat16`, or
+`--activation-checkpointing full` to control execution. Activation checkpointing
+also supports `selected_blocks` with `--checkpoint-block-interval`, `selected_ops`,
+and `budget` with `--activation-memory-budget` and compilation. Kernel support
+and compilation depend on the device and installed dependencies. Fizz's distributed
+trainer, optimizer and scheduler options are not used by this single-device app.

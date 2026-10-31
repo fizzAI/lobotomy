@@ -289,6 +289,17 @@ class RambleyV2Attention(nn.Module):
                 "scale": cfg["softmax_scale"],
                 "enable_gqa": repeats > 1,
             }
+            if q.device.type == "cuda":
+                try:
+                    from torch.nn.attention.flex_attention import FlexKernelOptions
+                except ImportError:
+                    FlexKernelOptions = None
+                kwargs["kernel_options"] = (
+                    {"BACKEND": "TRITON"}
+                    if FlexKernelOptions is not None
+                    and "BACKEND" in FlexKernelOptions.__annotations__
+                    else {"FORCE_USE_FLEX_ATTENTION": True}
+                )
             if self.sink_bias is None:
                 output = flex_attention(q, k, v, **kwargs)
             else:
@@ -305,11 +316,31 @@ class RambleyV2Attention(nn.Module):
                     lse = aux.lse
                 factor = (lse.float() - self.sink_bias.float()[None, :, None]).sigmoid()
                 output = (output.float() * factor.unsqueeze(-1)).to(output.dtype)
-        elif (
-            self.sink_bias is None
-            and not output_attentions
-            and self.config._attn_implementation != "eager"
-        ):
+        elif not output_attentions and self.config._attn_implementation != "eager":
+            if self.sink_bias is not None:
+                k = torch.cat((k, k.new_zeros(*k.shape[:-2], 1, k.shape[-1])), dim=-2)
+                v = torch.cat((v, v.new_zeros(*v.shape[:-2], 1, v.shape[-1])), dim=-2)
+                if is_causal:
+                    attention_mask = torch.ones(
+                        length, k.shape[-2] - 1, device=x.device, dtype=torch.bool
+                    ).tril()
+                if attention_mask is None:
+                    attention_mask = torch.ones(
+                        1, 1, length, k.shape[-2] - 1, device=x.device, dtype=torch.bool
+                    )
+                bias_dtype = torch.float64 if q.dtype == torch.float64 else torch.float32
+                attention_bias = torch.zeros_like(attention_mask, dtype=bias_dtype).masked_fill(
+                    ~attention_mask, float("-inf")
+                )
+                shape = (batch, cfg["n_heads"], length, 1)
+                attention_mask = torch.cat(
+                    (
+                        attention_bias.expand(batch, cfg["n_heads"], length, -1),
+                        self.sink_bias.to(bias_dtype).view(1, -1, 1, 1).expand(shape),
+                    ),
+                    dim=-1,
+                )
+                is_causal = False
             # CUDA SDPA can consume grouped K/V directly. Other devices retain
             # the portable explicit expansion used by the original implementation.
             enable_gqa = repeats > 1 and q.device.type == "cuda"

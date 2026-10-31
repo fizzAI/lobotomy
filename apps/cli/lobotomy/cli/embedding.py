@@ -1,0 +1,140 @@
+import argparse
+from contextlib import nullcontext
+import itertools
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import torch
+import torch.nn.functional as F
+from torch.utils.data import DataLoader
+
+
+def tokenize_texts(tokenizer, tokenizer_config, texts, max_length):
+    encoded = [tokenizer.encode(text, add_special_tokens=False)[: max_length - 1] + [tokenizer_config.eos_token_id] for text in texts]
+    length = max(map(len, encoded))
+    return {
+        "input_ids": torch.tensor([ids + [tokenizer_config.pad_token_id] * (length - len(ids)) for ids in encoded]),
+        "lengths": torch.tensor([len(ids) for ids in encoded]),
+    }
+
+
+def embed(model, batch):
+    head = model.lm_head
+    model.lm_head = None
+    try:
+        hidden = model(batch["input_ids"])
+    finally:
+        model.lm_head = head
+    hidden = hidden[torch.arange(hidden.shape[0], device=hidden.device), batch["lengths"] - 1]
+    if head.norm is not None:
+        hidden = head.norm(hidden)
+    return F.normalize(hidden.float(), dim=-1)
+
+
+def contrastive_loss(queries, documents, temperature):
+    logits = queries @ documents.T / temperature
+    return F.cross_entropy(logits, torch.arange(len(queries), device=queries.device))
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Train EOS-pooled embeddings from a lobotomy checkpoint",
+        epilog="Override native model settings with --model.field=value, as in Fizz.",
+        allow_abbrev=False,
+    )
+    parser.add_argument("checkpoint", help="lobotomy checkpoint directory (local path or supported URL)")
+    parser.add_argument("output", help="Directory for the trained native checkpoint")
+    parser.add_argument("--split", default="reddit_title_body")
+    parser.add_argument("--steps", type=int, default=1000)
+    parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--max-length", type=int, default=512)
+    parser.add_argument("--learning-rate", type=float, default=2e-5)
+    parser.add_argument("--temperature", type=float, default=0.05)
+    parser.add_argument("--shuffle-buffer", type=int, default=10000)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--device", default=None)
+    parser.add_argument("--compile-model", action="store_true")
+    parser.add_argument("--compile-mode", default="default")
+    parser.add_argument("--activation-checkpointing", choices=("full", "selected_blocks", "selected_ops", "budget"))
+    parser.add_argument("--checkpoint-block-interval", type=int)
+    parser.add_argument("--activation-memory-budget", type=float)
+    parser.add_argument("--autocast", choices=("bfloat16",))
+    args, overrides = parser.parse_known_args()
+    from lobotomy.tokenize.cli import assignments, merge
+    try:
+        values = assignments(overrides)
+        if any(not key.startswith("model.") for key in values):
+            raise ValueError("Only --model.* dotted overrides are supported")
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.activation_checkpointing == "budget" and not args.compile_model:
+        parser.error("budget activation checkpointing requires --compile-model")
+    if args.steps < 1 or args.batch_size < 2 or args.max_length < 2 or args.temperature <= 0 or args.shuffle_buffer < 1 or args.learning_rate <= 0:
+        parser.error("steps, learning rate, temperature and shuffle buffer must be positive; batch size and max length must be at least 2")
+
+    from datasets import load_dataset
+    from transformers import AutoTokenizer
+    from lobotomy.io import join_path
+    from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state, save_model_and_optim_state
+    from lobotomy.modeling.nn.hf.convert_checkpoint import load_config
+    from lobotomy.modeling.nn.transformer.config import TransformerConfig
+    from lobotomy.modeling.tokenizer import TokenizerConfig
+
+    torch.manual_seed(args.seed)
+    device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"))
+    config = load_config(args.checkpoint)
+    tokenizer_config = TokenizerConfig.from_dict(config["dataset"]["tokenizer"])
+    tokenizer = tokenizer_config.build() if tokenizer_config.backend == "bytes" else AutoTokenizer.from_pretrained(tokenizer_config.identifier)
+    model_config = TransformerConfig.from_dict(config["model"])
+    model_config = merge(model_config, {key.removeprefix("model."): value for key, value in values.items()})
+    config["model"] = model_config.as_config_dict()
+    model = model_config.build(init_device="meta")
+    model.to_empty(device=device)
+    with TemporaryDirectory() as work_dir:
+        load_model_and_optim_state(join_path(args.checkpoint, "model_and_optim"), model, work_dir=work_dir)
+    if model.lm_head is None or not hasattr(model.lm_head, "norm"):
+        raise ValueError("Checkpoint must have a transformer language model head with a final norm")
+    if args.activation_checkpointing:
+        from lobotomy.modeling.nn.transformer import TransformerActivationCheckpointingMode
+        model.apply_activation_checkpointing(
+            TransformerActivationCheckpointingMode(args.activation_checkpointing),
+            block_interval=args.checkpoint_block_interval,
+            activation_memory_budget=args.activation_memory_budget,
+        )
+    if args.compile_model:
+        model.apply_compile(mode=args.compile_mode)
+    dataset = load_dataset("nomic-ai/nomic-embed-unsupervised-data", split=args.split, streaming=True)
+    dataset = dataset.shuffle(seed=args.seed, buffer_size=args.shuffle_buffer)
+    dataset = dataset.filter(lambda row: isinstance(row["query"], str) and bool(row["query"].strip()) and isinstance(row["document"], str) and bool(row["document"].strip()))
+
+    def collate(rows):
+        return tuple(tokenize_texts(tokenizer, tokenizer_config, [row[key] for row in rows], args.max_length) for key in ("query", "document"))
+
+    loader = DataLoader(dataset, batch_size=args.batch_size, collate_fn=collate, drop_last=True)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
+    model.train()
+    completed = 0
+    for query, document in itertools.islice(loader, args.steps):
+        query = {key: value.to(device) for key, value in query.items()}
+        document = {key: value.to(device) for key, value in document.items()}
+        context = torch.autocast(device.type, dtype=torch.bfloat16) if args.autocast else nullcontext()
+        with context:
+            loss = contrastive_loss(embed(model, query), embed(model, document), args.temperature)
+        optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        optimizer.step()
+        completed += 1
+        print(f"step {completed}: loss={loss.item():.4f}", flush=True)
+    if completed == 0:
+        raise RuntimeError("Dataset did not provide a full batch")
+    output = Path(args.output)
+    output.mkdir(parents=True, exist_ok=True)
+    save_model_and_optim_state(str(output / "model_and_optim"), model)
+    (output / "config.json").write_text(json.dumps(config, indent=2))
+    if completed < args.steps:
+        print(f"Dataset exhausted after {completed} steps.")
+
+
+if __name__ == "__main__":
+    main()

@@ -85,6 +85,9 @@ def test_eager_attention_and_cached_decoding(sinks):
         cfg["use_attention_sink"] = sinks
     config.block_configs[1]["window"] = 2
     sdpa = RambleyV2ForCausalLM(config).eval()
+    if sinks:
+        for layer in sdpa.model.layers:
+            layer.self_attn.sink_bias.data.copy_(torch.tensor([-1.0, 0.5, 1.0, 2.0]))
     eager = RambleyV2ForCausalLM(
         RambleyV2Config(**config.to_dict(), attn_implementation="eager")
     ).eval()
@@ -109,6 +112,56 @@ def test_eager_attention_and_cached_decoding(sinks):
                 attention[..., :2] * (~mask[:, None, None, :2]),
                 torch.zeros_like(attention[..., :2]),
             )
+
+
+def test_sdpa_sink_gradients_match_eager():
+    config = _config()
+    for cfg in config.block_configs:
+        cfg["use_attention_sink"] = True
+    sdpa = RambleyV2ForCausalLM(config)
+    eager = RambleyV2ForCausalLM(
+        RambleyV2Config(**config.to_dict(), attn_implementation="eager")
+    )
+    eager.load_state_dict(sdpa.state_dict())
+    ids = torch.tensor([[0, 2, 3, 4], [2, 3, 4, 5]])
+    mask = ids.ne(0)
+    with patch(
+        "torch.nn.functional.scaled_dot_product_attention", wraps=F.scaled_dot_product_attention
+    ) as attention:
+        sdpa(ids, attention_mask=mask, use_cache=False).logits.square().sum().backward()
+        assert attention.call_count == config.num_hidden_layers
+    eager(ids, attention_mask=mask, use_cache=False).logits.square().sum().backward()
+    for (name, parameter), (_, reference) in zip(sdpa.named_parameters(), eager.named_parameters()):
+        torch.testing.assert_close(parameter.grad, reference.grad, rtol=2e-3, atol=1e-5, msg=name)
+
+
+@requires_gpu
+def test_cuda_sdpa_sink_gradients_match_eager():
+    config = RambleyV2Config(
+        vocab_size=31,
+        hidden_size=128,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        intermediate_size=256,
+        max_position_embeddings=64,
+    )
+    for cfg in config.block_configs:
+        cfg["use_attention_sink"] = True
+    sdpa = RambleyV2ForCausalLM(config).cuda().bfloat16()
+    eager = RambleyV2ForCausalLM(
+        RambleyV2Config(**config.to_dict(), attn_implementation="eager")
+    ).cuda().bfloat16()
+    eager.load_state_dict(sdpa.state_dict())
+    ids = torch.tensor([[0, 2, 3, 4], [2, 3, 4, 5]], device="cuda")
+    mask = ids.ne(0)
+    actual = sdpa(ids, attention_mask=mask, use_cache=False).logits
+    expected = eager(ids, attention_mask=mask, use_cache=False).logits
+    torch.testing.assert_close(actual, expected, rtol=3e-2, atol=3e-3)
+    actual.float().square().sum().backward()
+    expected.float().square().sum().backward()
+    for (name, parameter), (_, reference) in zip(sdpa.named_parameters(), eager.named_parameters()):
+        torch.testing.assert_close(parameter.grad, reference.grad, rtol=1e-1, atol=3e-3, msg=name)
 
 
 @pytest.mark.parametrize("sinks", [False, True])
@@ -181,6 +234,36 @@ def test_flex_attention_gradients_match_eager(sinks):
     eager(ids, attention_mask=mask, use_cache=False).logits.square().sum().backward()
     for (name, parameter), (_, reference) in zip(flex.named_parameters(), eager.named_parameters()):
         torch.testing.assert_close(parameter.grad, reference.grad, rtol=2e-3, atol=1e-5, msg=name)
+
+
+@requires_gpu
+def test_cuda_flex_short_gqa_with_padding_and_sinks():
+    config = RambleyV2Config(
+        vocab_size=31,
+        hidden_size=896,
+        num_hidden_layers=1,
+        num_attention_heads=28,
+        num_key_value_heads=7,
+        intermediate_size=256,
+        max_position_embeddings=64,
+        attn_implementation="flex_attention",
+    )
+    config.block_configs[0]["use_attention_sink"] = True
+    flex = RambleyV2ForCausalLM(config).cuda().bfloat16()
+    eager = RambleyV2ForCausalLM(
+        RambleyV2Config(**config.to_dict(), attn_implementation="eager")
+    ).cuda().bfloat16()
+    eager.load_state_dict(flex.state_dict())
+    ids = torch.randint(1, 31, (2, 36), device="cuda")
+    ids[0, :2] = 0
+    mask = ids.ne(0)
+    actual = flex(ids, attention_mask=mask, use_cache=False).logits
+    expected = eager(ids, attention_mask=mask, use_cache=False).logits
+    torch.testing.assert_close(actual, expected, rtol=3e-2, atol=5e-3)
+    actual.float().square().sum().backward()
+    expected.float().square().sum().backward()
+    for (name, parameter), (_, reference) in zip(flex.named_parameters(), eager.named_parameters()):
+        torch.testing.assert_close(parameter.grad, reference.grad, rtol=1e-1, atol=5e-3, msg=name)
 
 
 @pytest.mark.parametrize(
