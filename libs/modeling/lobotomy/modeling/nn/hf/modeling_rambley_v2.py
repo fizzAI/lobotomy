@@ -225,7 +225,7 @@ def _prepare_flex_mask(length, key_length, past_length, window, attention_mask, 
 def _compiled_flex_attention():
     from torch.nn.attention.flex_attention import flex_attention
 
-    return torch.compile(flex_attention, dynamic=True)
+    return torch.compile(flex_attention, dynamic=False)
 
 
 class RambleyV2Attention(nn.Module):

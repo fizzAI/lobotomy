@@ -158,7 +158,16 @@ def test_flex_attention_remote_loading(tmp_path):
 @requires_gpu
 @pytest.mark.parametrize("sinks", [False, True])
 def test_flex_attention_gradients_match_eager(sinks):
-    config = _config(attn_implementation="flex_attention")
+    config = RambleyV2Config(
+        vocab_size=31,
+        hidden_size=128,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        intermediate_size=256,
+        max_position_embeddings=16,
+        attn_implementation="flex_attention",
+    )
     for cfg in config.block_configs:
         cfg["use_attention_sink"] = sinks
     flex = RambleyV2ForCausalLM(config).cuda()
