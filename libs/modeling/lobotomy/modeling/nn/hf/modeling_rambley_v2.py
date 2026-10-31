@@ -7,6 +7,7 @@ adds the vocabulary projection and optional, independently usable MTP modules.
 
 import json
 import math
+from functools import lru_cache
 from typing import ClassVar
 
 import torch
@@ -189,6 +190,44 @@ def _prepare_attention_mask(length, key_length, past_length, window, attention_m
     return mask, False
 
 
+def _prepare_flex_mask(length, key_length, past_length, window, attention_mask, device):
+    from torch.nn.attention.flex_attention import create_block_mask
+
+    if attention_mask is not None:
+        if attention_mask.ndim != 2 or attention_mask.shape[-1] < key_length:
+            raise ValueError(
+                "attention_mask must cover the complete cached sequence (batch, sequence)"
+            )
+        padding_mask = attention_mask[:, :key_length].bool()
+    else:
+        padding_mask = None
+
+    def mask_mod(batch, head, query, key):
+        position = query + past_length
+        valid = key <= position
+        if window != -1:
+            valid = valid & (key >= position - window)
+        if padding_mask is not None:
+            valid = valid & padding_mask[batch, key.clamp(max=key_length - 1)]
+        return valid
+
+    return create_block_mask(
+        mask_mod,
+        B=None if padding_mask is None else padding_mask.shape[0],
+        H=None,
+        Q_LEN=length,
+        KV_LEN=key_length,
+        device=device,
+    ), False
+
+
+@lru_cache(maxsize=1)
+def _compiled_flex_attention():
+    from torch.nn.attention.flex_attention import flex_attention
+
+    return torch.compile(flex_attention, dynamic=True)
+
+
 class RambleyV2Attention(nn.Module):
     """Grouped-query attention with Q/K normalization, output gating, and sinks."""
 
@@ -240,7 +279,33 @@ class RambleyV2Attention(nn.Module):
             k, v = cache.update(k, v, self.layer_idx)
         repeats = cfg["n_heads"] // cfg["n_kv_heads"]
         weights = None
-        if (
+        if self.config._attn_implementation == "flex_attention" and not output_attentions:
+            from torch.nn.attention.flex_attention import flex_attention
+
+            if q.device.type == "cuda":
+                flex_attention = _compiled_flex_attention()
+            kwargs = {
+                "block_mask": attention_mask,
+                "scale": cfg["softmax_scale"],
+                "enable_gqa": repeats > 1,
+            }
+            if self.sink_bias is None:
+                output = flex_attention(q, k, v, **kwargs)
+            else:
+                from packaging.version import Version
+
+                if Version(torch.__version__.split("+")[0]) < Version("2.7"):
+                    raise RuntimeError("Flex Attention with sinks requires PyTorch >= 2.7")
+                try:
+                    from torch.nn.attention.flex_attention import AuxRequest
+                except ImportError:
+                    output, lse = flex_attention(q, k, v, return_lse=True, **kwargs)
+                else:
+                    output, aux = flex_attention(q, k, v, return_aux=AuxRequest(lse=True), **kwargs)
+                    lse = aux.lse
+                factor = (lse.float() - self.sink_bias.float()[None, :, None]).sigmoid()
+                output = (output.float() * factor.unsqueeze(-1)).to(output.dtype)
+        elif (
             self.sink_bias is None
             and not output_attentions
             and self.config._attn_implementation != "eager"
@@ -409,7 +474,12 @@ class RambleyV2MTPModule(nn.Module):
         past_length = (
             cache.get_seq_length(self.block.self_attn.layer_idx) if cache is not None else 0
         )
-        mask, is_causal = _prepare_attention_mask(
+        prepare_mask = (
+            _prepare_flex_mask
+            if self.block.self_attn.config._attn_implementation == "flex_attention"
+            else _prepare_attention_mask
+        )
+        mask, is_causal = prepare_mask(
             inputs.shape[1],
             past_length + inputs.shape[1],
             past_length,
@@ -435,6 +505,7 @@ class RambleyV2PreTrainedModel(PreTrainedModel):
     config_class = RambleyV2Config
     base_model_prefix = "model"
     _supports_sdpa = True
+    _supports_flex_attn = True
     _no_split_modules: ClassVar[list[str]] = ["RambleyV2DecoderLayer", "RambleyV2MTPModule"]
 
     def _init_weights(self, module):
@@ -553,8 +624,13 @@ class RambleyV2Model(RambleyV2PreTrainedModel):
             key: rotary(position_ids, sequence_length if implicit_positions else None)
             for key, rotary in self.rotary_emb.items()
         }
+        prepare_mask = (
+            _prepare_flex_mask
+            if self.config._attn_implementation == "flex_attention" and not output_attentions
+            else _prepare_attention_mask
+        )
         masks = {
-            cfg["window"]: _prepare_attention_mask(
+            cfg["window"]: prepare_mask(
                 x.shape[1],
                 sequence_length,
                 past_length,

@@ -111,6 +111,69 @@ def test_eager_attention_and_cached_decoding(sinks):
             )
 
 
+@pytest.mark.parametrize("sinks", [False, True])
+def test_flex_attention_matches_eager_with_cache(sinks):
+    config = _config(attn_implementation="flex_attention")
+    for cfg in config.block_configs:
+        cfg["use_attention_sink"] = sinks
+    config.block_configs[1]["window"] = 2
+    config.block_configs[0]["softmax_scale"] = 0.3
+    flex = RambleyV2ForCausalLM(config)
+    eager = RambleyV2ForCausalLM(
+        RambleyV2Config(**config.to_dict(), attn_implementation="eager")
+    )
+    eager.load_state_dict(flex.state_dict())
+    ids = torch.tensor([[0, 0, 2, 3, 4, 5], [2, 3, 4, 5, 6, 7]])
+    mask = ids.ne(0)
+    with torch.no_grad():
+        expected = eager(ids, attention_mask=mask, use_cache=False).logits
+        actual = flex(ids, attention_mask=mask, use_cache=False).logits
+        torch.testing.assert_close(actual, expected, rtol=1e-4, atol=1e-5)
+        prefix = flex(ids[:, :3], attention_mask=mask[:, :3])
+        suffix = flex(ids[:, 3:5], attention_mask=mask[:, :5], past_key_values=prefix.past_key_values)
+        last = flex(ids[:, 5:], attention_mask=mask, past_key_values=suffix.past_key_values)
+        torch.testing.assert_close(suffix.logits, expected[:, 3:5], rtol=1e-4, atol=1e-5)
+        torch.testing.assert_close(last.logits, expected[:, 5:], rtol=1e-4, atol=1e-5)
+        attentions = flex(ids, attention_mask=mask, use_cache=False, output_attentions=True)
+        torch.testing.assert_close(attentions.logits, expected, rtol=1e-4, atol=1e-5)
+        torch.testing.assert_close(
+            flex(ids, use_cache=False).logits,
+            eager(ids, use_cache=False).logits,
+            rtol=1e-4,
+            atol=1e-5,
+        )
+
+
+def test_flex_attention_remote_loading(tmp_path):
+    model = RambleyV2ForCausalLM(_config()).eval()
+    model.save_pretrained(tmp_path)
+    restored = AutoModelForCausalLM.from_pretrained(
+        tmp_path, trust_remote_code=True, attn_implementation="flex_attention"
+    ).eval()
+    ids = torch.tensor([[2, 3, 4]])
+    with torch.no_grad():
+        torch.testing.assert_close(restored(ids).logits, model(ids).logits, rtol=1e-4, atol=1e-5)
+
+
+@requires_gpu
+@pytest.mark.parametrize("sinks", [False, True])
+def test_flex_attention_gradients_match_eager(sinks):
+    config = _config(attn_implementation="flex_attention")
+    for cfg in config.block_configs:
+        cfg["use_attention_sink"] = sinks
+    flex = RambleyV2ForCausalLM(config).cuda()
+    eager = RambleyV2ForCausalLM(
+        RambleyV2Config(**config.to_dict(), attn_implementation="eager")
+    ).cuda()
+    eager.load_state_dict(flex.state_dict())
+    ids = torch.tensor([[0, 2, 3, 4], [2, 3, 4, 5]], device="cuda")
+    mask = ids.ne(0)
+    flex(ids, attention_mask=mask, use_cache=False).logits.square().sum().backward()
+    eager(ids, attention_mask=mask, use_cache=False).logits.square().sum().backward()
+    for (name, parameter), (_, reference) in zip(flex.named_parameters(), eager.named_parameters()):
+        torch.testing.assert_close(parameter.grad, reference.grad, rtol=2e-3, atol=1e-5, msg=name)
+
+
 @pytest.mark.parametrize(
     "scaling",
     [
