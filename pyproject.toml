@@ -9,6 +9,7 @@ dependencies = []
 [dependency-groups]
 dev = [
     "cli",
+    "embedding",
     "tokenize",
     "config",
     "data",
@@ -27,6 +28,7 @@ package = false
 
 [tool.uv.sources]
 cli = { workspace = true }
+embedding = { workspace = true }
 tokenize = { workspace = true }
 config = { workspace = true }
 data = { workspace = true }
@@ -52,6 +54,7 @@ testpaths = [
     "libs/eval/tests",
     "libs/train/tests",
     "apps/cli/tests",
+    "apps/embedding/tests",
     "apps/tokenize/tests",
 ]
 python_classes = ["Test*", "*Test"]

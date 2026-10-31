@@ -35,7 +35,6 @@ hf = ["huggingface_hub>=1.30.0", "datasets>=5.1.0", "tokenizers>=0.23.3"]
 wandb = ["wandb"]
 
 [project.scripts]
-lobotomy-train-embeddings = "lobotomy.cli.embedding:main"
 lobotomy-fizz-pretrain = "lobotomy.cli.scripts.fizz.fizz_training.pretrain:main"
 
 [build-system]

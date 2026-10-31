@@ -183,7 +183,7 @@ Train a native lobotomy transformer checkpoint on streamed query/document pairs 
 [Nomic's unsupervised dataset](https://huggingface.co/datasets/nomic-ai/nomic-embed-unsupervised-data):
 
 ```sh
-uv run --package cli --extra hf lobotomy-train-embeddings CHECKPOINT_DIR OUTPUT_DIR --split reddit_title_body --steps 1000
+uv run --package embedding lobotomy-train-embeddings CHECKPOINT_DIR OUTPUT_DIR --split reddit_title_body --steps 1000
 ```
 
 The checkpoint must contain `config.json` and `model_and_optim`, including the
@@ -208,3 +208,15 @@ also supports `selected_blocks` with `--checkpoint-block-interval`, `selected_op
 and `budget` with `--activation-memory-budget` and compilation. Kernel support
 and compilation depend on the device and installed dependencies. Fizz's distributed
 trainer, optimizer and scheduler options are not used by this single-device app.
+
+Training logs use the Fizz console and W&B callbacks. Console metrics are reported
+on step 1 and every 10 steps by default (`--log-interval` changes the interval).
+To enable W&B and log InfoNCE loss and learning rate on every step:
+
+```sh
+uv run --package embedding --extra wandb lobotomy-train-embeddings CHECKPOINT_DIR OUTPUT_DIR \
+  --wandb --wandb-project PROJECT --wandb-name RUN_NAME
+```
+
+The W&B callback requires `WANDB_API_KEY`; `--wandb-entity` and `--wandb-group`
+are also available. W&B logging is disabled unless `--wandb` is passed.

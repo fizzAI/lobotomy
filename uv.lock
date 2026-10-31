@@ -15,6 +15,7 @@ members = [
     "cli",
     "config",
     "data",
+    "embedding",
     "eval",
     "io",
     "lobotomy",
@@ -995,6 +996,40 @@ wheels = [
 ]
 
 [[package]]
+name = "embedding"
+version = "0.1.0"
+source = { editable = "apps/embedding" }
+dependencies = [
+    { name = "cli" },
+    { name = "datasets" },
+    { name = "io" },
+    { name = "modeling" },
+    { name = "runtime" },
+    { name = "tokenize" },
+    { name = "torch" },
+    { name = "transformers" },
+]
+
+[package.optional-dependencies]
+wandb = [
+    { name = "wandb" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cli", editable = "apps/cli" },
+    { name = "datasets", specifier = ">=5.1.0" },
+    { name = "io", editable = "libs/io" },
+    { name = "modeling", editable = "libs/modeling" },
+    { name = "runtime", editable = "libs/runtime" },
+    { name = "tokenize", editable = "apps/tokenize" },
+    { name = "torch", specifier = ">=2.6.0" },
+    { name = "transformers", specifier = ">=5.21.0" },
+    { name = "wandb", marker = "extra == 'wandb'" },
+]
+provides-extras = ["wandb"]
+
+[[package]]
 name = "eval"
 version = "0.1.0"
 source = { editable = "libs/eval" }
@@ -1501,6 +1536,7 @@ dev = [
     { name = "cli" },
     { name = "config" },
     { name = "data" },
+    { name = "embedding" },
     { name = "eval" },
     { name = "io" },
     { name = "modeling" },
@@ -1519,6 +1555,7 @@ dev = [
     { name = "cli", editable = "apps/cli" },
     { name = "config", editable = "libs/config" },
     { name = "data", editable = "libs/data" },
+    { name = "embedding", editable = "apps/embedding" },
     { name = "eval", editable = "libs/eval" },
     { name = "io", editable = "libs/io" },
     { name = "modeling", editable = "libs/modeling" },

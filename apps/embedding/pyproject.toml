@@ -1,0 +1,38 @@
+[project]
+name = "embedding"
+version = "0.1.0"
+description = "Train EOS-pooled embeddings from native lobotomy checkpoints."
+requires-python = ">=3.12"
+dependencies = [
+    "cli",
+    "tokenize",
+    "io",
+    "modeling",
+    "runtime",
+    "datasets>=5.1.0",
+    "torch>=2.6.0",
+    "transformers>=5.21.0",
+]
+
+[project.optional-dependencies]
+wandb = ["wandb"]
+
+[project.scripts]
+lobotomy-train-embeddings = "lobotomy.embedding.train:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv.sources]
+cli = { workspace = true }
+tokenize = { workspace = true }
+io = { workspace = true }
+modeling = { workspace = true }
+runtime = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["lobotomy"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["tests", "tests/**"]

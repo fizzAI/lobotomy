@@ -2,12 +2,17 @@ import argparse
 from contextlib import nullcontext
 import itertools
 import json
+import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
 import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
+
+
+log = logging.getLogger(__name__)
 
 
 def checkpoint_config(config):
@@ -58,6 +63,40 @@ def contrastive_loss(queries, documents, temperature):
     return F.cross_entropy(logits, torch.arange(len(queries), device=queries.device))
 
 
+class MetricsLogger:
+    def __init__(self, args, config):
+        from lobotomy.cli.callbacks.console_logger import ConsoleLoggerCallback
+        from lobotomy.cli.callbacks.wandb import WandBCallback
+
+        self.trainer = SimpleNamespace(
+            work_dir=Path(args.output), max_steps=args.steps, epoch=1,
+            training_progress=SimpleNamespace(time_remaining=None), hard_stop=False,
+        )
+        self.console = ConsoleLoggerCallback(
+            metrics_log_interval=args.log_interval,
+            metrics=["train/InfoNCE loss", "optim/LR"],
+        )
+        self.console.trainer = self.trainer
+        self.wandb = WandBCallback(
+            enabled=args.wandb, name=args.wandb_name, project=args.wandb_project,
+            entity=args.wandb_entity, group=args.wandb_group, config=config,
+        )
+        self.wandb.trainer = self.trainer
+
+    def start(self):
+        self.wandb.pre_train()
+
+    def log(self, step, loss, lr):
+        metrics = {"train/InfoNCE loss": float(loss), "optim/LR": lr}
+        self.console.log_metrics(step, metrics)
+        self.wandb.log_metrics(step, metrics)
+
+    def close(self, error=None):
+        if error is not None:
+            self.wandb.on_error(error)
+        self.wandb.close()
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Train EOS-pooled embeddings from a lobotomy checkpoint",
@@ -81,6 +120,12 @@ def main():
     parser.add_argument("--checkpoint-block-interval", type=int)
     parser.add_argument("--activation-memory-budget", type=float)
     parser.add_argument("--autocast", choices=("bfloat16",))
+    parser.add_argument("--log-interval", type=int, default=10)
+    parser.add_argument("--wandb", action="store_true", help="Enable W&B logging (requires the wandb extra)")
+    parser.add_argument("--wandb-project")
+    parser.add_argument("--wandb-name")
+    parser.add_argument("--wandb-entity")
+    parser.add_argument("--wandb-group")
     args, overrides = parser.parse_known_args()
     from lobotomy.tokenize.cli import assignments, merge
     try:
@@ -89,6 +134,8 @@ def main():
             raise ValueError("Only --model.* dotted overrides are supported")
     except ValueError as exc:
         parser.error(str(exc))
+    if args.log_interval < 1:
+        parser.error("log interval must be positive")
     if args.activation_checkpointing == "budget" and not args.compile_model:
         parser.error("budget activation checkpointing requires --compile-model")
     if args.steps < 1 or args.batch_size < 2 or args.max_length < 2 or args.temperature <= 0 or args.shuffle_buffer < 1 or args.learning_rate <= 0:
@@ -102,6 +149,9 @@ def main():
     from lobotomy.modeling.nn.transformer.config import TransformerConfig
     from lobotomy.modeling.tokenizer import TokenizerConfig
 
+    from lobotomy.runtime.environment import prepare_cli_environment
+
+    prepare_cli_environment()
     torch.manual_seed(args.seed)
     device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"))
     config = checkpoint_config(load_config(args.checkpoint))
@@ -136,25 +186,35 @@ def main():
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
     model.train()
     completed = 0
-    for query, document in itertools.islice(loader, args.steps):
-        query = {key: value.to(device) for key, value in query.items()}
-        document = {key: value.to(device) for key, value in document.items()}
-        context = torch.autocast(device.type, dtype=torch.bfloat16) if args.autocast else nullcontext()
-        with context:
-            loss = contrastive_loss(embed(model, query), embed(model, document), args.temperature)
-        optimizer.zero_grad(set_to_none=True)
-        loss.backward()
-        optimizer.step()
-        completed += 1
-        print(f"step {completed}: loss={loss.item():.4f}", flush=True)
-    if completed == 0:
-        raise RuntimeError("Dataset did not provide a full batch")
-    output = Path(args.output)
-    output.mkdir(parents=True, exist_ok=True)
-    save_model_and_optim_state(str(output / "model_and_optim"), model)
-    (output / "config.json").write_text(json.dumps(config, indent=2))
-    if completed < args.steps:
-        print(f"Dataset exhausted after {completed} steps.")
+    metrics = MetricsLogger(args, {"model": config["model"], "dataset": config["dataset"], "training": vars(args)})
+    metrics.start()
+    try:
+        for query, document in itertools.islice(loader, args.steps):
+            query = {key: value.to(device) for key, value in query.items()}
+            document = {key: value.to(device) for key, value in document.items()}
+            context = torch.autocast(device.type, dtype=torch.bfloat16) if args.autocast else nullcontext()
+            with context:
+                loss = contrastive_loss(embed(model, query), embed(model, document), args.temperature)
+            optimizer.zero_grad(set_to_none=True)
+            loss.backward()
+            optimizer.step()
+            completed += 1
+            if args.wandb or completed == 1 or completed % args.log_interval == 0:
+                metrics.log(completed, loss.detach(), optimizer.param_groups[0]["lr"])
+        if completed == 0:
+            raise RuntimeError("Dataset did not provide a full batch")
+        output = Path(args.output)
+        output.mkdir(parents=True, exist_ok=True)
+        save_model_and_optim_state(str(output / "model_and_optim"), model)
+        (output / "config.json").write_text(json.dumps(config, indent=2))
+        if completed < args.steps:
+            log.info("Dataset exhausted after %d steps", completed)
+    except BaseException as exc:
+        metrics.close(exc)
+        raise
+    else:
+        metrics.close()
+
 
 
 if __name__ == "__main__":
