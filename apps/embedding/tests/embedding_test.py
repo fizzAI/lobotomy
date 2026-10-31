@@ -103,6 +103,8 @@ def test_estimated_steps_uses_metadata_and_caps(monkeypatch):
     assert estimated_steps(None, 4, None) == 4
     assert estimated_steps("one", 4, None) == 2
     assert estimated_steps(None, 4, 2) == 2
+    assert estimated_steps(None, 4, None, 3) == 2
+    assert estimated_steps(None, 4, 1, 3) == 1
 
 
 def test_periodic_checkpoint_is_loadable(monkeypatch, tmp_path):
@@ -161,3 +163,48 @@ def test_checkpoint_remote_uploads_config(monkeypatch, tmp_path):
         ("weights", path + "/model_and_optim"),
         ("config", path + "/config.json", {"model": {"name": "test"}}),
     ]
+
+
+def test_accumulation_updates_match_weighted_microbatch_losses(monkeypatch, tmp_path):
+    import json
+    import sys
+
+    import datasets
+    import torch
+    from lobotomy.embedding import train
+    from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state, save_model_and_optim_state
+
+    config = TransformerConfig.llama_like(
+        d_model=16, vocab_size=260, n_layers=2, n_heads=2,
+        feed_forward=FeedForwardConfig(hidden_size=32, bias=False),
+    )
+    tok_config = TokenizerConfig.bytes()
+    tokenizer = tok_config.build()
+    source, output = tmp_path / "source", tmp_path / "output"
+    source.mkdir()
+    model = config.build(init_device="meta")
+    model.init_weights(device=torch.device("cpu"))
+    save_model_and_optim_state(str(source / "model_and_optim"), model)
+    (source / "config.json").write_text(json.dumps({"model": config.as_config_dict(), "dataset": {"tokenizer": tok_config.as_config_dict()}}))
+    rows = [{"query": str(i), "document": "doc" + str(i)} for i in range(8)]
+    monkeypatch.setattr(train, "load_pairs", lambda *args: datasets.IterableDataset.from_generator(lambda: iter(rows)))
+    monkeypatch.setattr(train, "estimated_steps", lambda *args: 1)
+    monkeypatch.setattr(sys, "argv", ["embedding", str(source), str(output), "--batch-size", "3", "--gradient-accumulation-steps", "4", "--checkpoint-interval", "1", "--steps", "1", "--device", "cpu"])
+    train.main()
+
+    optimizer = torch.optim.AdamW(model.parameters(), lr=2e-5)
+    model.train()
+    optimizer.zero_grad(set_to_none=True)
+    for start in (0, 3, 6):
+        batch = rows[start:start + 3]
+        q = train.tokenize_texts(tokenizer, tok_config, [row["query"] for row in batch], 512)
+        d = train.tokenize_texts(tokenizer, tok_config, [row["document"] for row in batch], 512)
+        loss = train.contrastive_loss(train.embed(model, q), train.embed(model, d), 0.05)
+        (loss * len(batch) / len(rows)).backward()
+    optimizer.step()
+
+    restored = config.build(init_device="meta")
+    restored.to_empty(device="cpu")
+    load_model_and_optim_state(str(output / "model_and_optim"), restored, work_dir=str(tmp_path))
+    torch.testing.assert_close(restored.embeddings.weight, model.embeddings.weight)
+    assert (output / "checkpoints" / "step1" / "model_and_optim" / ".metadata").exists()

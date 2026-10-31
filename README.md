@@ -192,6 +192,14 @@ Progress uses published split row counts to estimate total steps; filtering inva
 pairs can reduce the actual total. The final batch is trained if it contains at least two pairs; a lone final pair
 is skipped because in-batch InfoNCE needs a negative.
 
+Use `--gradient-accumulation-steps 4` to accumulate four microbatches before
+an optimizer update. `--batch-size` is the number of pairs per microbatch, so
+this example processes up to four times that many pairs per update. InfoNCE
+negatives remain within each microbatch; accumulation does not enlarge the
+negative pool. Partial accumulation groups are weighted by pair count and still
+produce an update. `--steps`, the estimated total, metrics, and checkpoint
+intervals all count optimizer updates.
+
 The checkpoint must contain `config.json` and `model_and_optim`, including the
 original tokenizer configuration. The trainer appends EOS after truncation and
 pools its final hidden state after the language model head's normalization. It
@@ -240,3 +248,26 @@ Without `--checkpoint-dir`, they go under `OUTPUT_DIR/checkpoints`. The final
 model is still saved to `OUTPUT_DIR`. Existing checkpoints are not overwritten.
 Each checkpoint includes model weights and configuration; loading one starts a
 new run with a fresh optimizer and data stream, rather than resuming training.
+
+### Export embeddings
+
+Export a native embedding checkpoint to a local Sentence Transformers model:
+
+```sh
+uv run --package embedding --extra export lobotomy-export-embeddings CHECKPOINT_DIR OUTPUT_DIR --max-length 512
+```
+
+The export uses the checkpoint tokenizer and the native Hugging Face converter,
+then adds last-token pooling and L2 normalization. It preserves tokenizer EOS
+handling when it matches training; otherwise it configures a fast tokenizer to
+append EOS after truncation. Slow tokenizers that do not already match this
+behavior cannot be exported. Set `--max-length` to the training sequence length
+(the default is 512). Conversion validates the native-to-Hugging Face model by
+default; `--no-validate` skips that check. `--overwrite` replaces an existing
+output directory. For exports with custom model code, load with:
+
+```python
+from sentence_transformers import SentenceTransformer
+model = SentenceTransformer("OUTPUT_DIR", trust_remote_code=True)
+embeddings = model.encode(["example text"])
+```

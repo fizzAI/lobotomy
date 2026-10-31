@@ -77,7 +77,7 @@ def load_pairs(split, seed, shuffle_buffer):
     return dataset.filter(lambda row: isinstance(row["query"], str) and bool(row["query"].strip()) and isinstance(row["document"], str) and bool(row["document"].strip()))
 
 
-def estimated_steps(split, batch_size, step_limit):
+def estimated_steps(split, batch_size, step_limit, accumulation_steps=1):
     from datasets import load_dataset_builder
 
     info = load_dataset_builder("nomic-ai/nomic-embed-unsupervised-data").info
@@ -91,7 +91,8 @@ def estimated_steps(split, batch_size, step_limit):
         return step_limit
     rows = sum(counts)
     batches, remainder = divmod(rows, batch_size)
-    estimate = batches + (remainder >= 2)
+    microbatches = batches + (remainder >= 2)
+    estimate = (microbatches + accumulation_steps - 1) // accumulation_steps
     return min(estimate, step_limit) if step_limit is not None else estimate
 
 class MetricsLogger:
@@ -158,7 +159,8 @@ def main():
     parser.add_argument("output", help="Directory for the trained native checkpoint")
     parser.add_argument("--split", default=None, help="Dataset split (default: all splits)")
     parser.add_argument("--steps", type=int, default=None, help="Maximum steps (default: one pass through the data)")
-    parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--batch-size", type=int, default=32, help="Pairs per microbatch")
+    parser.add_argument("--gradient-accumulation-steps", type=int, default=1, help="Microbatches per optimizer step")
     parser.add_argument("--max-length", type=int, default=512)
     parser.add_argument("--learning-rate", type=float, default=2e-5)
     parser.add_argument("--temperature", type=float, default=0.05)
@@ -191,6 +193,8 @@ def main():
         parser.error("checkpoint interval must be positive")
     if args.checkpoint_dir and args.checkpoint_interval is None:
         parser.error("--checkpoint-dir requires --checkpoint-interval")
+    if args.gradient_accumulation_steps < 1:
+        parser.error("gradient accumulation steps must be positive")
     if args.log_interval < 1:
         parser.error("log interval must be positive")
     if args.activation_checkpointing == "budget" and not args.compile_model:
@@ -231,7 +235,7 @@ def main():
         )
     if args.compile_model:
         model.apply_compile(mode=args.compile_mode)
-    total_steps = estimated_steps(args.split, args.batch_size, args.steps)
+    total_steps = estimated_steps(args.split, args.batch_size, args.steps, args.gradient_accumulation_steps)
     log.info("Estimated total steps: %s (before filtering invalid pairs)", total_steps if total_steps is not None else "unknown")
     dataset = load_pairs(args.split, args.seed, args.shuffle_buffer)
 
@@ -245,18 +249,31 @@ def main():
     metrics = MetricsLogger(args, {"model": config["model"], "dataset": config["dataset"], "training": vars(args), "estimated_total_steps": total_steps}, total_steps)
     metrics.start()
     try:
-        batches = itertools.islice(loader, args.steps) if args.steps is not None else loader
-        for query, document in batches:
-            if query["input_ids"].shape[0] < 2:
-                log.info("Skipping final unpaired example; InfoNCE requires at least two pairs")
-                continue
-            query = {key: value.to(device) for key, value in query.items()}
-            document = {key: value.to(device) for key, value in document.items()}
-            context = torch.autocast(device.type, dtype=torch.bfloat16) if args.autocast else nullcontext()
-            with context:
-                loss = contrastive_loss(embed(model, query), embed(model, document), args.temperature)
+        def valid_batches():
+            for query, document in loader:
+                if query["input_ids"].shape[0] < 2:
+                    log.info("Skipping final unpaired example; InfoNCE requires at least two pairs")
+                    continue
+                yield query, document
+
+        batches = iter(valid_batches())
+        groups = iter(lambda: list(itertools.islice(batches, args.gradient_accumulation_steps)), [])
+        if args.steps is not None:
+            groups = itertools.islice(groups, args.steps)
+        for group in groups:
             optimizer.zero_grad(set_to_none=True)
-            loss.backward()
+            pair_count = sum(query["input_ids"].shape[0] for query, _ in group)
+            step_loss = None
+            for query, document in group:
+                size = query["input_ids"].shape[0]
+                query = {key: value.to(device) for key, value in query.items()}
+                document = {key: value.to(device) for key, value in document.items()}
+                context = torch.autocast(device.type, dtype=torch.bfloat16) if args.autocast else nullcontext()
+                with context:
+                    loss = contrastive_loss(embed(model, query), embed(model, document), args.temperature)
+                weighted_loss = loss * (size / pair_count)
+                weighted_loss.backward()
+                step_loss = weighted_loss.detach() if step_loss is None else step_loss + weighted_loss.detach()
             optimizer.step()
             completed += 1
             if args.checkpoint_interval and completed % args.checkpoint_interval == 0:
@@ -265,7 +282,7 @@ def main():
                 checkpoint_dir = args.checkpoint_dir or join_path(args.output, "checkpoints")
                 save_checkpoint(join_path(checkpoint_dir, Checkpointer.checkpoint_dirname(completed)), model, config)
             if args.wandb or completed == 1 or completed % args.log_interval == 0:
-                metrics.log(completed, loss.detach(), optimizer.param_groups[0]["lr"])
+                metrics.log(completed, step_loss, optimizer.param_groups[0]["lr"])
         if completed == 0:
             raise RuntimeError("Dataset did not provide a full batch")
         save_checkpoint(args.output, model, config)
