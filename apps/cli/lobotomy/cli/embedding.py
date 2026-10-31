@@ -10,6 +10,27 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 
+def checkpoint_config(config):
+    from lobotomy.cli.scripts.migrate_core_checkpoint import migrate_config
+
+    config = migrate_config({"model": config["model"], "dataset": {"tokenizer": config["dataset"]["tokenizer"]}})
+
+    def remap(value):
+        if isinstance(value, list):
+            return [remap(item) for item in value]
+        if isinstance(value, dict):
+            result = {key: remap(item) for key, item in value.items()}
+            name = result.get("_CLASS_")
+            if isinstance(name, str) and name.startswith("olmo_core.nn."):
+                result["_CLASS_"] = "lobotomy.modeling.nn." + name.removeprefix("olmo_core.nn.")
+            elif name == "olmo_core.data.tokenizer.TokenizerConfig":
+                result["_CLASS_"] = "lobotomy.modeling.tokenizer.TokenizerConfig"
+            return result
+        return value
+
+    return remap(config)
+
+
 def tokenize_texts(tokenizer, tokenizer_config, texts, max_length):
     encoded = [tokenizer.encode(text, add_special_tokens=False)[: max_length - 1] + [tokenizer_config.eos_token_id] for text in texts]
     length = max(map(len, encoded))
@@ -83,7 +104,7 @@ def main():
 
     torch.manual_seed(args.seed)
     device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"))
-    config = load_config(args.checkpoint)
+    config = checkpoint_config(load_config(args.checkpoint))
     tokenizer_config = TokenizerConfig.from_dict(config["dataset"]["tokenizer"])
     tokenizer = tokenizer_config.build() if tokenizer_config.backend == "bytes" else AutoTokenizer.from_pretrained(tokenizer_config.identifier)
     model_config = TransformerConfig.from_dict(config["model"])
