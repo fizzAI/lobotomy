@@ -192,6 +192,22 @@ Progress uses published split row counts to estimate total steps; filtering inva
 pairs can reduce the actual total. The final batch is trained if it contains at least two pairs; a lone final pair
 is skipped because in-batch InfoNCE needs a negative.
 
+To train on [Nomic's supervised dataset](https://huggingface.co/datasets/nomic-ai/nomic-embed-supervised-data), select it explicitly:
+
+```sh
+uv run --package embedding lobotomy-train-embeddings CHECKPOINT_DIR OUTPUT_DIR \
+  --dataset supervised --hard-negatives 1
+```
+
+The trainer samples up to one hard negative per query by default; change that
+with `--hard-negatives` (or use `0` for in-batch negatives only). Sampling is
+seeded by `--seed`. All positive documents and sampled hard negatives in a
+microbatch are candidates for each query; only the query's paired document is
+labeled positive. Rows with fewer valid hard negatives contribute those available.
+Each additional negative requires another encoded document and increases memory
+use; adjust the microbatch size for your device. The dataset defaults to
+`unsupervised`, and `--split`, accumulation, and checkpointing work in both modes.
+
 Microbatch sequence lengths are padded up to a multiple of 64 by default,
 capped at `--max-length`. This limits the number of allocation shapes for
 variable-length data, at the cost of extra padding and computation. Use

@@ -3,6 +3,7 @@ from contextlib import nullcontext
 import itertools
 import json
 import logging
+import random
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -59,29 +60,32 @@ def embed(model, batch):
     return F.normalize(hidden.float(), dim=-1)
 
 
-def contrastive_loss(queries, documents, temperature):
+def contrastive_loss(queries, documents, temperature, hard_negatives=None):
+    if hard_negatives is not None:
+        documents = torch.cat((documents, hard_negatives), dim=0)
     logits = queries @ documents.T / temperature
     return F.cross_entropy(logits, torch.arange(len(queries), device=queries.device))
 
 
 
-def load_pairs(split, seed, shuffle_buffer):
+def load_pairs(split, seed, shuffle_buffer, dataset_type="unsupervised"):
     from datasets import concatenate_datasets, load_dataset
 
-    name = "nomic-ai/nomic-embed-unsupervised-data"
+    name = f"nomic-ai/nomic-embed-{dataset_type}-data"
+    columns = ["query", "document"] + (["negative"] if dataset_type == "supervised" else [])
     if split is None:
         splits = load_dataset(name, streaming=True)
-        dataset = concatenate_datasets([part.select_columns(["query", "document"]) for part in splits.values()])
+        dataset = concatenate_datasets([part.select_columns(columns) for part in splits.values()])
     else:
-        dataset = load_dataset(name, split=split, streaming=True).select_columns(["query", "document"])
+        dataset = load_dataset(name, split=split, streaming=True).select_columns(columns)
     dataset = dataset.shuffle(seed=seed, buffer_size=shuffle_buffer)
     return dataset.filter(lambda row: isinstance(row["query"], str) and bool(row["query"].strip()) and isinstance(row["document"], str) and bool(row["document"].strip()))
 
 
-def estimated_steps(split, batch_size, step_limit, accumulation_steps=1):
+def estimated_steps(split, batch_size, step_limit, accumulation_steps=1, dataset_type="unsupervised"):
     from datasets import load_dataset_builder
 
-    info = load_dataset_builder("nomic-ai/nomic-embed-unsupervised-data").info
+    info = load_dataset_builder(f"nomic-ai/nomic-embed-{dataset_type}-data").info
     if not info.splits:
         log.warning("Dataset does not provide split row counts; total steps are unknown")
         return step_limit
@@ -174,6 +178,8 @@ def main():
     )
     parser.add_argument("checkpoint", help="lobotomy checkpoint directory (local path or supported URL)")
     parser.add_argument("output", help="Directory for the trained native checkpoint")
+    parser.add_argument("--dataset", choices=("unsupervised", "supervised"), default="unsupervised")
+    parser.add_argument("--hard-negatives", type=int, default=1, help="Maximum hard negatives sampled per query in supervised mode (default: 1)")
     parser.add_argument("--split", default=None, help="Dataset split (default: all splits)")
     parser.add_argument("--steps", type=int, default=None, help="Maximum steps (default: one pass through the data)")
     parser.add_argument("--batch-size", type=int, default=32, help="Pairs per microbatch")
@@ -211,6 +217,8 @@ def main():
         parser.error("checkpoint interval must be positive")
     if args.checkpoint_dir and args.checkpoint_interval is None:
         parser.error("--checkpoint-dir requires --checkpoint-interval")
+    if args.hard_negatives < 0:
+        parser.error("hard negatives must be nonnegative")
     if args.pad_to_multiple_of < 1:
         parser.error("pad-to-multiple-of must be positive")
     if args.gradient_accumulation_steps < 1:
@@ -255,12 +263,23 @@ def main():
         )
     if args.compile_model:
         model.apply_compile(mode=args.compile_mode)
-    total_steps = estimated_steps(args.split, args.batch_size, args.steps, args.gradient_accumulation_steps)
+    total_steps = estimated_steps(args.split, args.batch_size, args.steps, args.gradient_accumulation_steps, args.dataset)
     log.info("Estimated total steps: %s (before filtering invalid pairs)", total_steps if total_steps is not None else "unknown")
-    dataset = load_pairs(args.split, args.seed, args.shuffle_buffer)
+    dataset = load_pairs(args.split, args.seed, args.shuffle_buffer, args.dataset)
+
+    negative_rng = random.Random(args.seed)
 
     def collate(rows):
-        return tuple(tokenize_texts(tokenizer, tokenizer_config, [row[key] for row in rows], args.max_length, args.pad_to_multiple_of) for key in ("query", "document"))
+        batches = [tokenize_texts(tokenizer, tokenizer_config, [row[key] for row in rows], args.max_length, args.pad_to_multiple_of) for key in ("query", "document")]
+        if args.dataset == "supervised":
+            negatives = []
+            for row in rows:
+                candidates = [item for item in (row.get("negative") or []) if isinstance(item, str) and item.strip()]
+                negatives.extend(negative_rng.sample(candidates, min(args.hard_negatives, len(candidates))))
+            if negatives:
+                batches.append(tokenize_texts(tokenizer, tokenizer_config, negatives, args.max_length, args.pad_to_multiple_of))
+        return tuple(batches)
+
 
     loader = DataLoader(dataset, batch_size=args.batch_size, collate_fn=collate, drop_last=False)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
@@ -274,11 +293,11 @@ def main():
         torch.cuda.reset_peak_memory_stats(device)
     try:
         def valid_batches():
-            for query, document in loader:
-                if query["input_ids"].shape[0] < 2:
+            for batch in loader:
+                if batch[0]["input_ids"].shape[0] < 2:
                     log.info("Skipping final unpaired example; InfoNCE requires at least two pairs")
                     continue
-                yield query, document
+                yield batch
 
         batches = iter(valid_batches())
         groups = iter(lambda: list(itertools.islice(batches, args.gradient_accumulation_steps)), [])
@@ -286,18 +305,27 @@ def main():
             groups = itertools.islice(groups, args.steps)
         for group in groups:
             optimizer.zero_grad(set_to_none=True)
-            pair_count = sum(query["input_ids"].shape[0] for query, _ in group)
+            pair_count = sum(batch[0]["input_ids"].shape[0] for batch in group)
             step_loss = None
-            for query, document in group:
-                batch_shapes = (tuple(query["input_ids"].shape), tuple(document["input_ids"].shape))
+            for batch in group:
+                query, document = batch[:2]
+                negative = batch[2] if len(batch) > 2 else None
+                batch_shapes = {"query": tuple(query["input_ids"].shape), "document": tuple(document["input_ids"].shape)}
+                if negative is not None:
+                    batch_shapes["negative"] = tuple(negative["input_ids"].shape)
                 phase = "transferring batch"
                 size = query["input_ids"].shape[0]
                 query = {key: value.to(device) for key, value in query.items()}
                 document = {key: value.to(device) for key, value in document.items()}
+                if negative is not None:
+                    negative = {key: value.to(device) for key, value in negative.items()}
                 context = torch.autocast(device.type, dtype=torch.bfloat16) if args.autocast else nullcontext()
                 phase = "forward"
                 with context:
-                    loss = contrastive_loss(embed(model, query), embed(model, document), args.temperature)
+                    query_embeddings = embed(model, query)
+                    document_embeddings = embed(model, document)
+                    negative_embeddings = embed(model, negative) if negative is not None else None
+                    loss = contrastive_loss(query_embeddings, document_embeddings, args.temperature, negative_embeddings)
                 weighted_loss = loss * (size / pair_count)
                 phase = "backward"
                 weighted_loss.backward()
@@ -325,7 +353,7 @@ def main():
     except BaseException as exc:
         log.exception("Embedding training failed at optimizer step %d", completed + 1)
         if isinstance(exc, torch.cuda.OutOfMemoryError):
-            log.error("CUDA out of memory after %d completed optimizer steps during %s; query/document shapes=%s; memory=%s", completed, phase, batch_shapes, cuda_memory_metrics(device))
+            log.error("CUDA out of memory after %d completed optimizer steps during %s; batch shapes=%s; memory=%s", completed, phase, batch_shapes, cuda_memory_metrics(device))
         metrics.close(exc)
         raise
     else:

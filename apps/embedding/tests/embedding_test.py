@@ -288,3 +288,55 @@ def test_padding_buckets_preserve_eos_embeddings():
     assert bucketed["input_ids"].shape[1] == 16
     assert capped["input_ids"].shape[1] == 30
     torch.testing.assert_close(embed(model, plain), embed(model, bucketed), atol=1e-6, rtol=1e-5)
+
+
+def test_hard_negatives_contribute_to_infonce_and_receive_gradients():
+    import torch
+    import torch.nn.functional as F
+    from lobotomy.embedding.train import contrastive_loss
+
+    queries = torch.tensor([[1., 0.], [0., 1.]], requires_grad=True)
+    positives = torch.tensor([[1., 0.], [0., 1.]], requires_grad=True)
+    negatives = torch.tensor([[0.9, 0.1], [-0.5, 0.5]], requires_grad=True)
+    loss = contrastive_loss(queries, positives, 0.5, negatives)
+    expected = F.cross_entropy(queries @ torch.cat([positives, negatives]).T / 0.5, torch.arange(2))
+    torch.testing.assert_close(loss, expected)
+    assert loss > contrastive_loss(queries, positives, 0.5)
+    loss.backward()
+    assert negatives.grad is not None and negatives.grad.abs().sum() > 0
+
+
+def test_supervised_trainer_streams_and_uses_hard_negatives(monkeypatch, tmp_path):
+    import json
+    import sys
+    import datasets
+    import torch
+    from lobotomy.embedding import train
+    from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
+
+    config = TransformerConfig.llama_like(d_model=16, vocab_size=260, n_layers=2, n_heads=2, feed_forward=FeedForwardConfig(hidden_size=32, bias=False))
+    source = tmp_path / "source"
+    source.mkdir()
+    model = config.build(init_device="meta")
+    model.init_weights(device=torch.device("cpu"))
+    save_model_and_optim_state(str(source / "model_and_optim"), model)
+    (source / "config.json").write_text(json.dumps({"model": config.as_config_dict(), "dataset": {"tokenizer": TokenizerConfig.bytes().as_config_dict()}}))
+    rows = [
+        {"query": "one", "document": "first", "negative": ["bad 1", "bad 2", "bad 3"]},
+        {"query": "two", "document": "second", "negative": ["bad 4"]},
+        {"query": "three", "document": "third", "negative": []},
+    ]
+    calls = []
+    def load(split, seed, buffer, kind):
+        calls.append(kind)
+        return datasets.IterableDataset.from_generator(lambda: iter(rows))
+    monkeypatch.setattr(train, "load_pairs", load)
+    monkeypatch.setattr(train, "estimated_steps", lambda *args: 1)
+    original_loss = train.contrastive_loss
+    def record_loss(queries, documents, temperature, hard_negatives=None):
+        calls.append((queries.shape[0], hard_negatives.shape[0], hard_negatives.requires_grad))
+        return original_loss(queries, documents, temperature, hard_negatives)
+    monkeypatch.setattr(train, "contrastive_loss", record_loss)
+    monkeypatch.setattr(sys, "argv", ["embedding", str(source), str(tmp_path / "out"), "--dataset", "supervised", "--hard-negatives", "2", "--batch-size", "3", "--device", "cpu"])
+    train.main()
+    assert calls == ["supervised", (3, 3, True)]
