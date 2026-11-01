@@ -36,9 +36,10 @@ def checkpoint_config(config):
     return remap(config)
 
 
-def tokenize_texts(tokenizer, tokenizer_config, texts, max_length):
+def tokenize_texts(tokenizer, tokenizer_config, texts, max_length, pad_to_multiple_of=1):
     encoded = [tokenizer.encode(text, add_special_tokens=False)[: max_length - 1] + [tokenizer_config.eos_token_id] for text in texts]
     length = max(map(len, encoded))
+    length = min(max_length, ((length + pad_to_multiple_of - 1) // pad_to_multiple_of) * pad_to_multiple_of)
     return {
         "input_ids": torch.tensor([ids + [tokenizer_config.pad_token_id] * (length - len(ids)) for ids in encoded]),
         "lengths": torch.tensor([len(ids) for ids in encoded]),
@@ -178,6 +179,7 @@ def main():
     parser.add_argument("--batch-size", type=int, default=32, help="Pairs per microbatch")
     parser.add_argument("--gradient-accumulation-steps", type=int, default=1, help="Microbatches per optimizer step")
     parser.add_argument("--max-length", type=int, default=512)
+    parser.add_argument("--pad-to-multiple-of", type=int, default=64, help="Round padded microbatch lengths up to this multiple (default: 64; use 1 to disable)")
     parser.add_argument("--learning-rate", type=float, default=2e-5)
     parser.add_argument("--temperature", type=float, default=0.05)
     parser.add_argument("--shuffle-buffer", type=int, default=10000)
@@ -209,6 +211,8 @@ def main():
         parser.error("checkpoint interval must be positive")
     if args.checkpoint_dir and args.checkpoint_interval is None:
         parser.error("--checkpoint-dir requires --checkpoint-interval")
+    if args.pad_to_multiple_of < 1:
+        parser.error("pad-to-multiple-of must be positive")
     if args.gradient_accumulation_steps < 1:
         parser.error("gradient accumulation steps must be positive")
     if args.log_interval < 1:
@@ -256,7 +260,7 @@ def main():
     dataset = load_pairs(args.split, args.seed, args.shuffle_buffer)
 
     def collate(rows):
-        return tuple(tokenize_texts(tokenizer, tokenizer_config, [row[key] for row in rows], args.max_length) for key in ("query", "document"))
+        return tuple(tokenize_texts(tokenizer, tokenizer_config, [row[key] for row in rows], args.max_length, args.pad_to_multiple_of) for key in ("query", "document"))
 
     loader = DataLoader(dataset, batch_size=args.batch_size, collate_fn=collate, drop_last=False)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)

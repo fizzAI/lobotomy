@@ -192,6 +192,11 @@ Progress uses published split row counts to estimate total steps; filtering inva
 pairs can reduce the actual total. The final batch is trained if it contains at least two pairs; a lone final pair
 is skipped because in-batch InfoNCE needs a negative.
 
+Microbatch sequence lengths are padded up to a multiple of 64 by default,
+capped at `--max-length`. This limits the number of allocation shapes for
+variable-length data, at the cost of extra padding and computation. Use
+`--pad-to-multiple-of 1` to disable rounding or select a different multiple.
+
 Use `--gradient-accumulation-steps 4` to accumulate four microbatches before
 an optimizer update. `--batch-size` is the number of pairs per microbatch, so
 this example processes up to four times that many pairs per update. InfoNCE

@@ -197,8 +197,8 @@ def test_accumulation_updates_match_weighted_microbatch_losses(monkeypatch, tmp_
     optimizer.zero_grad(set_to_none=True)
     for start in (0, 3, 6):
         batch = rows[start:start + 3]
-        q = train.tokenize_texts(tokenizer, tok_config, [row["query"] for row in batch], 512)
-        d = train.tokenize_texts(tokenizer, tok_config, [row["document"] for row in batch], 512)
+        q = train.tokenize_texts(tokenizer, tok_config, [row["query"] for row in batch], 512, 64)
+        d = train.tokenize_texts(tokenizer, tok_config, [row["document"] for row in batch], 512, 64)
         loss = train.contrastive_loss(train.embed(model, q), train.embed(model, d), 0.05)
         (loss * len(batch) / len(rows)).backward()
     optimizer.step()
@@ -266,3 +266,25 @@ def test_failure_traceback_is_logged_before_wandb_closes(monkeypatch, tmp_path, 
         train.main()
     assert closed == [True]
     assert "Traceback" in caplog.text
+
+
+def test_padding_buckets_preserve_eos_embeddings():
+    import torch
+    from lobotomy.embedding.train import embed, tokenize_texts
+
+    config = TransformerConfig.llama_like(
+        d_model=16, vocab_size=260, n_layers=2, n_heads=2,
+        feed_forward=FeedForwardConfig(hidden_size=32, bias=False),
+    )
+    model = config.build(init_device="meta")
+    model.init_weights(device=torch.device("cpu"))
+    model.eval()
+    token_config = TokenizerConfig.bytes()
+    tokenizer = token_config.build()
+    texts = ["hello", "a longer string"]
+    plain = tokenize_texts(tokenizer, token_config, texts, 30)
+    bucketed = tokenize_texts(tokenizer, token_config, texts, 30, 8)
+    capped = tokenize_texts(tokenizer, token_config, ["x" * 100], 30, 8)
+    assert bucketed["input_ids"].shape[1] == 16
+    assert capped["input_ids"].shape[1] == 30
+    torch.testing.assert_close(embed(model, plain), embed(model, bucketed), atol=1e-6, rtol=1e-5)
