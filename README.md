@@ -188,10 +188,11 @@ uv run --package embedding lobotomy-train-embeddings CHECKPOINT_DIR OUTPUT_DIR
 
 By default, training streams every split once and runs until exhaustion; use
 `--split reddit_title_body` to select a split or `--steps 1000` to limit the run.
-At each optimizer update the trainer samples a source split, weighted approximately
-by its remaining published row count. Every microbatch in that update comes from
-that split, including when gradient accumulation is enabled. Splits are streamed
-until exhausted; no source is restarted. `--seed` controls both source selection
+At each optimizer update the trainer chooses uniformly among the source splits
+that still have data. Every microbatch in that update comes from that split,
+including when gradient accumulation is enabled. Splits are streamed until
+exhausted; no source is restarted. Smaller splits can run out earlier, leaving
+only larger splits near the end. `--seed` controls both source selection
 and each split's shuffle. `--shuffle-buffer` is divided across the selected splits
 (with at least one row per split), bounding the total shuffle buffer approximately.
 Progress uses published split row counts to estimate total steps; filtering invalid

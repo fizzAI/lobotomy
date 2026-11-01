@@ -88,20 +88,14 @@ def load_pairs(split, seed, shuffle_buffer, dataset_type="unsupervised"):
 
 def source_groups(sources, batch_size, accumulation_steps, seed, collate):
     rng = random.Random(seed)
-    remaining = {}
-    for name, source in sources.items():
-        info = getattr(source, "info", None)
-        info = info.splits if info is not None else None
-        remaining[name] = info[name].num_examples if info and name in info else None
+    active = list(sources)
     loaders = {
         name: DataLoader(source, batch_size=batch_size, collate_fn=collate, drop_last=False)
         for name, source in sources.items()
     }
     iterators = {}
-    while remaining:
-        names = list(remaining)
-        weights = [max(remaining[name], 1) if remaining[name] is not None else 1 for name in names]
-        name = rng.choices(names, weights=weights, k=1)[0]
+    while active:
+        name = rng.choice(active)
         if name not in iterators:
             iterators[name] = iter(loaders[name])
         group = []
@@ -109,12 +103,10 @@ def source_groups(sources, batch_size, accumulation_steps, seed, collate):
             try:
                 batch = next(iterators[name])
             except StopIteration:
-                del remaining[name]
+                active.remove(name)
                 del iterators[name]
                 break
             size = batch[0]["input_ids"].shape[0]
-            if remaining[name] is not None:
-                remaining[name] = max(remaining[name] - size, 0)
             if size < 2:
                 log.info("Skipping final unpaired example in split %s; InfoNCE requires at least two pairs", name)
                 continue

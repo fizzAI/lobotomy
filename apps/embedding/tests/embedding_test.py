@@ -372,3 +372,26 @@ def test_source_groups_keep_each_update_in_one_split_and_cover_data():
     assert len(seen) == 16
     assert len(set(seen)) == len(seen)
     assert set(seen) == {(name, index) for name, count in (("a", 6), ("b", 6), ("c", 4)) for index in range(count)}
+
+
+def test_source_selection_is_uniform_despite_unequal_sizes():
+    import itertools
+    from types import SimpleNamespace
+
+    import torch
+    from lobotomy.embedding.train import source_groups
+
+    class Source(torch.utils.data.IterableDataset):
+        def __init__(self, name, size):
+            self.name = name
+            self.info = SimpleNamespace(splits={name: SimpleNamespace(num_examples=size)})
+
+        def __iter__(self):
+            return itertools.repeat(self.name)
+
+    def collate(rows):
+        return ({"input_ids": torch.ones(len(rows), 1), "source": rows[0]},)
+
+    sources = {"small": Source("small", 10), "large": Source("large", 1000000)}
+    selected = [next(source_groups(sources, 2, 1, seed, collate))[0][0]["source"] for seed in range(200)]
+    assert 70 < selected.count("small") < 130
