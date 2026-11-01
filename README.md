@@ -232,6 +232,11 @@ uv run --package embedding --extra wandb lobotomy-train-embeddings CHECKPOINT_DI
   --wandb --wandb-project PROJECT --wandb-name RUN_NAME
 ```
 
+On CUDA, logged metrics also include current and peak allocated and reserved
+memory, inactive split memory, and cumulative allocator retries and OOMs. Peak
+values cover the period since the previous metrics report. The same diagnostics
+are logged if a CUDA out-of-memory exception occurs.
+
 The W&B callback requires `WANDB_API_KEY`; `--wandb-entity` and `--wandb-group`
 are also available. W&B logging is disabled unless `--wandb` is passed.
 

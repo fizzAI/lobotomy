@@ -208,3 +208,61 @@ def test_accumulation_updates_match_weighted_microbatch_losses(monkeypatch, tmp_
     load_model_and_optim_state(str(output / "model_and_optim"), restored, work_dir=str(tmp_path))
     torch.testing.assert_close(restored.embeddings.weight, model.embeddings.weight)
     assert (output / "checkpoints" / "step1" / "model_and_optim" / ".metadata").exists()
+
+
+def test_cuda_memory_metrics_distinguishes_live_and_reserved(monkeypatch):
+    import torch
+    from lobotomy.embedding.train import cuda_memory_metrics
+
+    gib = 1024**3
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 2 * gib)
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 4 * gib)
+    monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda device: 3 * gib)
+    monkeypatch.setattr(torch.cuda, "max_memory_reserved", lambda device: 5 * gib)
+    monkeypatch.setattr(torch.cuda, "memory_stats", lambda device: {"inactive_split_bytes.all.current": gib, "num_alloc_retries": 2, "num_ooms": 1})
+    assert cuda_memory_metrics(torch.device("cpu")) == {}
+    metrics = cuda_memory_metrics(torch.device("cuda:0"))
+    assert metrics["gpu_memory/allocated (GiB)"] == 2
+    assert metrics["gpu_memory/reserved (GiB)"] == 4
+    assert metrics["gpu_memory/peak allocated (GiB)"] == 3
+    assert metrics["gpu_memory/inactive split (GiB)"] == 1
+    assert metrics["gpu_memory/allocation retries"] == 2
+    assert metrics["gpu_memory/OOMs"] == 1
+
+
+def test_failure_traceback_is_logged_before_wandb_closes(monkeypatch, tmp_path, caplog):
+    import json
+    import logging
+    import sys
+    import pytest
+    import torch
+    from lobotomy.embedding import train
+    from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
+
+    config = TransformerConfig.llama_like(
+        d_model=16, vocab_size=260, n_layers=2, n_heads=2,
+        feed_forward=FeedForwardConfig(hidden_size=32, bias=False),
+    )
+    source = tmp_path / "source"
+    source.mkdir()
+    model = config.build(init_device="meta")
+    model.init_weights(device=torch.device("cpu"))
+    save_model_and_optim_state(str(source / "model_and_optim"), model)
+    (source / "config.json").write_text(json.dumps({"model": config.as_config_dict(), "dataset": {"tokenizer": TokenizerConfig.bytes().as_config_dict()}}))
+
+    class BrokenDataset(torch.utils.data.IterableDataset):
+        def __iter__(self):
+            raise RuntimeError("simulated training failure")
+            yield
+
+    monkeypatch.setattr(train, "load_pairs", lambda *args: BrokenDataset())
+    monkeypatch.setattr(train, "estimated_steps", lambda *args: 1)
+    closed = []
+    def close(self, error=None):
+        closed.append("simulated training failure" in caplog.text)
+    monkeypatch.setattr(train.MetricsLogger, "close", close)
+    monkeypatch.setattr(sys, "argv", ["embedding", str(source), str(tmp_path / "out"), "--device", "cpu"])
+    with caplog.at_level(logging.ERROR, logger="lobotomy.embedding.train"), pytest.raises(RuntimeError, match="simulated training failure"):
+        train.main()
+    assert closed == [True]
+    assert "Traceback" in caplog.text

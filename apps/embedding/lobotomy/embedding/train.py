@@ -95,6 +95,22 @@ def estimated_steps(split, batch_size, step_limit, accumulation_steps=1):
     estimate = (microbatches + accumulation_steps - 1) // accumulation_steps
     return min(estimate, step_limit) if step_limit is not None else estimate
 
+
+def cuda_memory_metrics(device):
+    if device.type != "cuda":
+        return {}
+    gib = 1024**3
+    stats = torch.cuda.memory_stats(device)
+    return {
+        "gpu_memory/allocated (GiB)": torch.cuda.memory_allocated(device) / gib,
+        "gpu_memory/reserved (GiB)": torch.cuda.memory_reserved(device) / gib,
+        "gpu_memory/peak allocated (GiB)": torch.cuda.max_memory_allocated(device) / gib,
+        "gpu_memory/peak reserved (GiB)": torch.cuda.max_memory_reserved(device) / gib,
+        "gpu_memory/inactive split (GiB)": stats.get("inactive_split_bytes.all.current", 0) / gib,
+        "gpu_memory/allocation retries": stats.get("num_alloc_retries", 0),
+        "gpu_memory/OOMs": stats.get("num_ooms", 0),
+    }
+
 class MetricsLogger:
     def __init__(self, args, config, total_steps=None):
         from lobotomy.cli.callbacks.console_logger import ConsoleLoggerCallback
@@ -106,7 +122,7 @@ class MetricsLogger:
         )
         self.console = ConsoleLoggerCallback(
             metrics_log_interval=args.log_interval,
-            metrics=["train/InfoNCE loss", "optim/LR"],
+            metrics=["train/InfoNCE loss", "optim/LR", "gpu_memory/*"],
         )
         self.console.trainer = self.trainer
         self.wandb = WandBCallback(
@@ -118,8 +134,8 @@ class MetricsLogger:
     def start(self):
         self.wandb.pre_train()
 
-    def log(self, step, loss, lr):
-        metrics = {"train/InfoNCE loss": float(loss), "optim/LR": lr}
+    def log(self, step, loss, lr, memory=None):
+        metrics = {"train/InfoNCE loss": float(loss), "optim/LR": lr, **(memory or {})}
         self.console.log_metrics(step, metrics)
         self.wandb.log_metrics(step, metrics)
 
@@ -248,6 +264,10 @@ def main():
     completed = 0
     metrics = MetricsLogger(args, {"model": config["model"], "dataset": config["dataset"], "training": vars(args), "estimated_total_steps": total_steps}, total_steps)
     metrics.start()
+    phase = "loading data"
+    batch_shapes = None
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
     try:
         def valid_batches():
             for query, document in loader:
@@ -265,30 +285,43 @@ def main():
             pair_count = sum(query["input_ids"].shape[0] for query, _ in group)
             step_loss = None
             for query, document in group:
+                batch_shapes = (tuple(query["input_ids"].shape), tuple(document["input_ids"].shape))
+                phase = "transferring batch"
                 size = query["input_ids"].shape[0]
                 query = {key: value.to(device) for key, value in query.items()}
                 document = {key: value.to(device) for key, value in document.items()}
                 context = torch.autocast(device.type, dtype=torch.bfloat16) if args.autocast else nullcontext()
+                phase = "forward"
                 with context:
                     loss = contrastive_loss(embed(model, query), embed(model, document), args.temperature)
                 weighted_loss = loss * (size / pair_count)
+                phase = "backward"
                 weighted_loss.backward()
                 step_loss = weighted_loss.detach() if step_loss is None else step_loss + weighted_loss.detach()
+            phase = "optimizer step"
             optimizer.step()
             completed += 1
             if args.checkpoint_interval and completed % args.checkpoint_interval == 0:
                 from lobotomy.cli.checkpoint import Checkpointer
 
                 checkpoint_dir = args.checkpoint_dir or join_path(args.output, "checkpoints")
+                phase = "checkpoint save"
                 save_checkpoint(join_path(checkpoint_dir, Checkpointer.checkpoint_dirname(completed)), model, config)
             if args.wandb or completed == 1 or completed % args.log_interval == 0:
-                metrics.log(completed, step_loss, optimizer.param_groups[0]["lr"])
+                memory = cuda_memory_metrics(device)
+                metrics.log(completed, step_loss, optimizer.param_groups[0]["lr"], memory)
+                if device.type == "cuda":
+                    torch.cuda.reset_peak_memory_stats(device)
+            phase = "loading data"
         if completed == 0:
             raise RuntimeError("Dataset did not provide a full batch")
         save_checkpoint(args.output, model, config)
         if args.steps is None or completed < args.steps:
             log.info("Dataset exhausted after %d steps", completed)
     except BaseException as exc:
+        log.exception("Embedding training failed at optimizer step %d", completed + 1)
+        if isinstance(exc, torch.cuda.OutOfMemoryError):
+            log.error("CUDA out of memory after %d completed optimizer steps during %s; query/document shapes=%s; memory=%s", completed, phase, batch_shapes, cuda_memory_metrics(device))
         metrics.close(exc)
         raise
     else:
