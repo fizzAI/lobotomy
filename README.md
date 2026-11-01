@@ -188,9 +188,16 @@ uv run --package embedding lobotomy-train-embeddings CHECKPOINT_DIR OUTPUT_DIR
 
 By default, training streams every split once and runs until exhaustion; use
 `--split reddit_title_body` to select a split or `--steps 1000` to limit the run.
+At each optimizer update the trainer samples a source split, weighted approximately
+by its remaining published row count. Every microbatch in that update comes from
+that split, including when gradient accumulation is enabled. Splits are streamed
+until exhausted; no source is restarted. `--seed` controls both source selection
+and each split's shuffle. `--shuffle-buffer` is divided across the selected splits
+(with at least one row per split), bounding the total shuffle buffer approximately.
 Progress uses published split row counts to estimate total steps; filtering invalid
-pairs can reduce the actual total. The final batch is trained if it contains at least two pairs; a lone final pair
-is skipped because in-batch InfoNCE needs a negative.
+pairs can reduce the actual total. The final batch from each split is trained if it
+contains at least two pairs; a lone final pair is skipped because in-batch InfoNCE
+needs a negative.
 
 To train on [Nomic's supervised dataset](https://huggingface.co/datasets/nomic-ai/nomic-embed-supervised-data), select it explicitly:
 

@@ -69,17 +69,58 @@ def contrastive_loss(queries, documents, temperature, hard_negatives=None):
 
 
 def load_pairs(split, seed, shuffle_buffer, dataset_type="unsupervised"):
-    from datasets import concatenate_datasets, load_dataset
+    from datasets import load_dataset
 
     name = f"nomic-ai/nomic-embed-{dataset_type}-data"
     columns = ["query", "document"] + (["negative"] if dataset_type == "supervised" else [])
     if split is None:
         splits = load_dataset(name, streaming=True)
-        dataset = concatenate_datasets([part.select_columns(columns) for part in splits.values()])
     else:
-        dataset = load_dataset(name, split=split, streaming=True).select_columns(columns)
-    dataset = dataset.shuffle(seed=seed, buffer_size=shuffle_buffer)
-    return dataset.filter(lambda row: isinstance(row["query"], str) and bool(row["query"].strip()) and isinstance(row["document"], str) and bool(row["document"].strip()))
+        splits = {split: load_dataset(name, split=split, streaming=True)}
+    per_source_buffer = max(1, shuffle_buffer // len(splits))
+    sources = {}
+    for index, (name, dataset) in enumerate(splits.items()):
+        dataset = dataset.select_columns(columns)
+        dataset = dataset.shuffle(seed=seed + index, buffer_size=per_source_buffer)
+        sources[name] = dataset.filter(lambda row: isinstance(row["query"], str) and bool(row["query"].strip()) and isinstance(row["document"], str) and bool(row["document"].strip()))
+    return sources
+
+
+def source_groups(sources, batch_size, accumulation_steps, seed, collate):
+    rng = random.Random(seed)
+    remaining = {}
+    for name, source in sources.items():
+        info = getattr(source, "info", None)
+        info = info.splits if info is not None else None
+        remaining[name] = info[name].num_examples if info and name in info else None
+    loaders = {
+        name: DataLoader(source, batch_size=batch_size, collate_fn=collate, drop_last=False)
+        for name, source in sources.items()
+    }
+    iterators = {}
+    while remaining:
+        names = list(remaining)
+        weights = [max(remaining[name], 1) if remaining[name] is not None else 1 for name in names]
+        name = rng.choices(names, weights=weights, k=1)[0]
+        if name not in iterators:
+            iterators[name] = iter(loaders[name])
+        group = []
+        for _ in range(accumulation_steps):
+            try:
+                batch = next(iterators[name])
+            except StopIteration:
+                del remaining[name]
+                del iterators[name]
+                break
+            size = batch[0]["input_ids"].shape[0]
+            if remaining[name] is not None:
+                remaining[name] = max(remaining[name] - size, 0)
+            if size < 2:
+                log.info("Skipping final unpaired example in split %s; InfoNCE requires at least two pairs", name)
+                continue
+            group.append(batch)
+        if group:
+            yield group
 
 
 def estimated_steps(split, batch_size, step_limit, accumulation_steps=1, dataset_type="unsupervised"):
@@ -94,10 +135,11 @@ def estimated_steps(split, batch_size, step_limit, accumulation_steps=1, dataset
     if any(count is None for count in counts):
         log.warning("Dataset does not provide all split row counts; total steps are unknown")
         return step_limit
-    rows = sum(counts)
-    batches, remainder = divmod(rows, batch_size)
-    microbatches = batches + (remainder >= 2)
-    estimate = (microbatches + accumulation_steps - 1) // accumulation_steps
+    estimate = 0
+    for rows in counts:
+        batches, remainder = divmod(rows, batch_size)
+        microbatches = batches + (remainder >= 2)
+        estimate += (microbatches + accumulation_steps - 1) // accumulation_steps
     return min(estimate, step_limit) if step_limit is not None else estimate
 
 
@@ -294,7 +336,6 @@ def main():
         return tuple(batches)
 
 
-    loader = DataLoader(dataset, batch_size=args.batch_size, collate_fn=collate, drop_last=False)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
     model.train()
     completed = 0
@@ -305,15 +346,7 @@ def main():
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
     try:
-        def valid_batches():
-            for batch in loader:
-                if batch[0]["input_ids"].shape[0] < 2:
-                    log.info("Skipping final unpaired example; InfoNCE requires at least two pairs")
-                    continue
-                yield batch
-
-        batches = iter(valid_batches())
-        groups = iter(lambda: list(itertools.islice(batches, args.gradient_accumulation_steps)), [])
+        groups = source_groups(dataset, args.batch_size, args.gradient_accumulation_steps, args.seed, collate)
         if args.steps is not None:
             groups = itertools.islice(groups, args.steps)
         for group in groups:

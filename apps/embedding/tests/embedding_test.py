@@ -87,8 +87,8 @@ def test_load_pairs_streams_all_splits_or_selected_split(monkeypatch):
         return stream(split) if split else {key: stream(key) for key in rows}
 
     monkeypatch.setattr(datasets, "load_dataset", load_dataset)
-    assert sorted(row["query"] for row in load_pairs(None, 42, 10)) == ["a", "b"]
-    assert [row["query"] for row in load_pairs("second", 42, 10)] == ["b"]
+    assert sorted(row["query"] for source in load_pairs(None, 42, 10).values() for row in source) == ["a", "b"]
+    assert [row["query"] for row in load_pairs("second", 42, 10)["second"]] == ["b"]
 
 
 def test_estimated_steps_uses_metadata_and_caps(monkeypatch):
@@ -189,7 +189,7 @@ def test_accumulation_updates_match_weighted_microbatch_losses(monkeypatch, tmp_
     save_model_and_optim_state(str(source / "model_and_optim"), model)
     (source / "config.json").write_text(json.dumps({"model": config.as_config_dict(), "dataset": {"tokenizer": tok_config.as_config_dict()}}))
     rows = [{"query": str(i), "document": "doc" + str(i)} for i in range(8)]
-    monkeypatch.setattr(train, "load_pairs", lambda *args: datasets.IterableDataset.from_generator(lambda: iter(rows)))
+    monkeypatch.setattr(train, "load_pairs", lambda *args: {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))})
     monkeypatch.setattr(train, "estimated_steps", lambda *args: 1)
     monkeypatch.setattr(sys, "argv", ["embedding", str(source), str(output), "--batch-size", "3", "--gradient-accumulation-steps", "4", "--checkpoint-interval", "1", "--steps", "1", "--device", "cpu"])
     train.main()
@@ -257,7 +257,7 @@ def test_failure_traceback_is_logged_before_wandb_closes(monkeypatch, tmp_path, 
             raise RuntimeError("simulated training failure")
             yield
 
-    monkeypatch.setattr(train, "load_pairs", lambda *args: BrokenDataset())
+    monkeypatch.setattr(train, "load_pairs", lambda *args: {"test": BrokenDataset()})
     monkeypatch.setattr(train, "estimated_steps", lambda *args: 1)
     closed = []
     def close(self, error=None):
@@ -332,7 +332,7 @@ def test_supervised_trainer_streams_and_uses_hard_negatives(monkeypatch, tmp_pat
     calls = []
     def load(split, seed, buffer, kind):
         calls.append(kind)
-        return datasets.IterableDataset.from_generator(lambda: iter(rows))
+        return {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))}
     monkeypatch.setattr(train, "load_pairs", load)
     monkeypatch.setattr(train, "estimated_steps", lambda *args: 1)
     original_loss = train.contrastive_loss
@@ -343,3 +343,32 @@ def test_supervised_trainer_streams_and_uses_hard_negatives(monkeypatch, tmp_pat
     monkeypatch.setattr(sys, "argv", ["embedding", str(source), str(tmp_path / "out"), "--dataset", "supervised", "--hard-negatives", count, "--batch-size", "3", "--device", "cpu"])
     train.main()
     assert calls == ["supervised", (3, expected, True)]
+
+
+def test_source_groups_keep_each_update_in_one_split_and_cover_data():
+    import torch
+    from datasets import IterableDataset
+    from lobotomy.embedding.train import source_groups
+
+    def sources():
+        result = {}
+        for name, count in (("a", 7), ("b", 6), ("c", 4)):
+            rows = [{"source": name, "id": index} for index in range(count)]
+            result[name] = IterableDataset.from_generator(lambda rows=rows: iter(rows))
+        return result
+
+    def collate(rows):
+        return ({"input_ids": torch.ones(len(rows), 1), "rows": rows},)
+
+    def run():
+        groups = list(source_groups(sources(), batch_size=2, accumulation_steps=2, seed=7, collate=collate))
+        rows_by_group = [[row for batch in group for row in batch[0]["rows"]] for group in groups]
+        assert all(len({row["source"] for row in group}) == 1 for group in rows_by_group)
+        return [[(row["source"], row["id"]) for row in group] for group in rows_by_group]
+
+    first = run()
+    assert first == run()
+    seen = [row for group in first for row in group]
+    assert len(seen) == 16
+    assert len(set(seen)) == len(seen)
+    assert set(seen) == {(name, index) for name, count in (("a", 6), ("b", 6), ("c", 4)) for index in range(count)}
