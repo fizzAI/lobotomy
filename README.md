@@ -200,12 +200,14 @@ uv run --package embedding lobotomy-train-embeddings CHECKPOINT_DIR OUTPUT_DIR \
 ```
 
 The trainer samples up to one hard negative per query by default; change that
-with `--hard-negatives` (or use `0` for in-batch negatives only). Sampling is
+with `--hard-negatives` (use `all` for every valid negative, or `0` for in-batch
+negatives only). Sampling is
 seeded by `--seed`. All positive documents and sampled hard negatives in a
 microbatch are candidates for each query; only the query's paired document is
 labeled positive. Rows with fewer valid hard negatives contribute those available.
 Each additional negative requires another encoded document and increases memory
-use; adjust the microbatch size for your device. The dataset defaults to
+use; `all` can use very large amounts of memory because all negatives are encoded
+with gradients in each microbatch. Adjust the microbatch size for your device. The dataset defaults to
 `unsupervised`, and `--split`, accumulation, and checkpointing work in both modes.
 
 Microbatch sequence lengths are padded up to a multiple of 64 by default,

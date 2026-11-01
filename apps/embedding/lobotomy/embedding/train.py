@@ -170,6 +170,18 @@ def save_checkpoint(path, model, config):
         Path(config_path).write_text(json.dumps(config, indent=2))
     log.info("Saved checkpoint to %s", path)
 
+
+def hard_negative_count(value):
+    if value == "all":
+        return None
+    try:
+        count = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("hard negatives must be a nonnegative integer or 'all'") from exc
+    if count < 0:
+        raise argparse.ArgumentTypeError("hard negatives must be a nonnegative integer or 'all'")
+    return count
+
 def main():
     parser = argparse.ArgumentParser(
         description="Train EOS-pooled embeddings from a lobotomy checkpoint",
@@ -179,7 +191,7 @@ def main():
     parser.add_argument("checkpoint", help="lobotomy checkpoint directory (local path or supported URL)")
     parser.add_argument("output", help="Directory for the trained native checkpoint")
     parser.add_argument("--dataset", choices=("unsupervised", "supervised"), default="unsupervised")
-    parser.add_argument("--hard-negatives", type=int, default=1, help="Maximum hard negatives sampled per query in supervised mode (default: 1)")
+    parser.add_argument("--hard-negatives", type=hard_negative_count, default=1, metavar="N|all", help="Hard negatives per query, or all (default: 1)")
     parser.add_argument("--split", default=None, help="Dataset split (default: all splits)")
     parser.add_argument("--steps", type=int, default=None, help="Maximum steps (default: one pass through the data)")
     parser.add_argument("--batch-size", type=int, default=32, help="Pairs per microbatch")
@@ -217,8 +229,6 @@ def main():
         parser.error("checkpoint interval must be positive")
     if args.checkpoint_dir and args.checkpoint_interval is None:
         parser.error("--checkpoint-dir requires --checkpoint-interval")
-    if args.hard_negatives < 0:
-        parser.error("hard negatives must be nonnegative")
     if args.pad_to_multiple_of < 1:
         parser.error("pad-to-multiple-of must be positive")
     if args.gradient_accumulation_steps < 1:
@@ -275,7 +285,10 @@ def main():
             negatives = []
             for row in rows:
                 candidates = [item for item in (row.get("negative") or []) if isinstance(item, str) and item.strip()]
-                negatives.extend(negative_rng.sample(candidates, min(args.hard_negatives, len(candidates))))
+                if args.hard_negatives is None:
+                    negatives.extend(candidates)
+                else:
+                    negatives.extend(negative_rng.sample(candidates, min(args.hard_negatives, len(candidates))))
             if negatives:
                 batches.append(tokenize_texts(tokenizer, tokenizer_config, negatives, args.max_length, args.pad_to_multiple_of))
         return tuple(batches)

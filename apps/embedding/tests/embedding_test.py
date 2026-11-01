@@ -1,3 +1,5 @@
+import pytest
+
 from lobotomy.embedding.train import checkpoint_config
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
 from lobotomy.modeling.nn.transformer import TransformerConfig
@@ -306,7 +308,8 @@ def test_hard_negatives_contribute_to_infonce_and_receive_gradients():
     assert negatives.grad is not None and negatives.grad.abs().sum() > 0
 
 
-def test_supervised_trainer_streams_and_uses_hard_negatives(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("count", "expected"), [("2", 3), ("all", 4)])
+def test_supervised_trainer_streams_and_uses_hard_negatives(monkeypatch, tmp_path, count, expected):
     import json
     import sys
     import datasets
@@ -337,6 +340,6 @@ def test_supervised_trainer_streams_and_uses_hard_negatives(monkeypatch, tmp_pat
         calls.append((queries.shape[0], hard_negatives.shape[0], hard_negatives.requires_grad))
         return original_loss(queries, documents, temperature, hard_negatives)
     monkeypatch.setattr(train, "contrastive_loss", record_loss)
-    monkeypatch.setattr(sys, "argv", ["embedding", str(source), str(tmp_path / "out"), "--dataset", "supervised", "--hard-negatives", "2", "--batch-size", "3", "--device", "cpu"])
+    monkeypatch.setattr(sys, "argv", ["embedding", str(source), str(tmp_path / "out"), "--dataset", "supervised", "--hard-negatives", count, "--batch-size", "3", "--device", "cpu"])
     train.main()
-    assert calls == ["supervised", (3, 3, True)]
+    assert calls == ["supervised", (3, expected, True)]
