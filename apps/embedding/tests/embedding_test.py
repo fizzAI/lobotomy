@@ -395,3 +395,38 @@ def test_source_selection_is_uniform_despite_unequal_sizes():
     sources = {"small": Source("small", 10), "large": Source("large", 1000000)}
     selected = [next(source_groups(sources, 2, 1, seed, collate))[0][0]["source"] for seed in range(200)]
     assert 70 < selected.count("small") < 130
+
+
+def test_training_retains_tied_weights_after_loading_checkpoint(monkeypatch, tmp_path):
+    import json
+    import sys
+    import datasets
+    import torch
+    from lobotomy.embedding import train
+    from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
+
+    config = TransformerConfig.llama_like(
+        d_model=16, vocab_size=260, n_layers=2, n_heads=2,
+        feed_forward=FeedForwardConfig(hidden_size=32, bias=False), tie_word_embeddings=True,
+    )
+    model = config.build(init_device="meta")
+    model.init_weights(device=torch.device("cpu"))
+    model.lm_head.w_out.weight = torch.nn.Parameter(model.embeddings.weight.detach().clone())
+    with torch.no_grad():
+        model.embeddings.weight.add_(0.1)
+    source = tmp_path / "source"
+    source.mkdir()
+    save_model_and_optim_state(str(source / "model_and_optim"), model)
+    (source / "config.json").write_text(json.dumps({"model": config.as_config_dict(), "dataset": {"tokenizer": TokenizerConfig.bytes().as_config_dict()}}))
+    rows = [{"query": "a", "document": "first"}, {"query": "b", "document": "second"}]
+    monkeypatch.setattr(train, "load_pairs", lambda *args: {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))})
+    monkeypatch.setattr(train, "estimated_steps", lambda *args: 1)
+    saved = []
+    def save(path, trained, config):
+        saved.append((trained.embeddings.weight is trained.lm_head.w_out.weight, trained.embeddings.weight.detach().clone()))
+    monkeypatch.setattr(train, "save_checkpoint", save)
+    monkeypatch.setattr(sys, "argv", ["embedding", str(source), str(tmp_path / "out"), "--batch-size", "2", "--device", "cpu"])
+    train.main()
+    assert saved[0][0]
+    assert torch.max((saved[0][1] - model.embeddings.weight).abs()).item() < 0.001
+    assert not torch.equal(saved[0][1], model.embeddings.weight)

@@ -13,7 +13,8 @@ from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.modeling.tokenizer import TokenizerConfig
 
 
-def test_export_embeddings_match_native_after_reload(tmp_path, monkeypatch):
+@pytest.mark.parametrize("diverged", [False, True])
+def test_export_embeddings_match_native_after_reload(tmp_path, monkeypatch, diverged):
     sentence_transformers = pytest.importorskip("sentence_transformers")
     from lobotomy.embedding.export import main
 
@@ -26,16 +27,21 @@ def test_export_embeddings_match_native_after_reload(tmp_path, monkeypatch):
     tokenizer = PreTrainedTokenizerFast(
         tokenizer_object=raw, unk_token="[UNK]", pad_token="[PAD]", eos_token="[EOS]"
     )
+    tokenizer.chat_template = "{{ raise_exception('embedding inputs must not use chat templates') }}"
     tokenizer.save_pretrained(tokenizer_dir)
     tokenizer_config = TokenizerConfig(
         vocab_size=5, eos_token_id=1, pad_token_id=0, identifier=str(tokenizer_dir)
     )
     config = TransformerConfig.llama_like(
         d_model=16, vocab_size=5, n_layers=2, n_heads=2,
-        feed_forward=FeedForwardConfig(hidden_size=32, bias=False),
+        feed_forward=FeedForwardConfig(hidden_size=32, bias=False), tie_word_embeddings=diverged,
     )
     model = config.build(init_device="meta")
     model.init_weights(device=torch.device("cpu"))
+    if diverged:
+        model.lm_head.w_out.weight = torch.nn.Parameter(model.embeddings.weight.detach().clone())
+        with torch.no_grad():
+            model.embeddings.weight.add_(0.05)
     model.eval()
     checkpoint, output = tmp_path / "checkpoint", tmp_path / "output"
     checkpoint.mkdir()
@@ -45,7 +51,7 @@ def test_export_embeddings_match_native_after_reload(tmp_path, monkeypatch):
         "dataset": {"tokenizer": tokenizer_config.as_config_dict()},
     }))
     monkeypatch.setattr(sys, "argv", [
-        "export", str(checkpoint), str(output), "--max-length", "8", "--no-validate"
+        "export", str(checkpoint), str(output), "--max-length", "8"
     ])
     main()
     exported = sentence_transformers.SentenceTransformer(str(output), trust_remote_code=True, device="cpu")

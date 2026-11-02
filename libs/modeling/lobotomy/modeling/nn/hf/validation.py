@@ -112,6 +112,7 @@ def run_validation_forwards(
     sliding_window: int | None = None,
     hf_revision: str | None = None,
     trust_remote_code: bool = False,
+    reference_fp32: bool = False,
 ):
     """Run HF and core forwards, returning config, logits, and directional debug states.
 
@@ -149,6 +150,8 @@ def run_validation_forwards(
         .eval()
     )
     hf_config = hf_model.config
+    if reference_fp32:
+        hf_model.float()
     olmo_core_state, hf_state, handles = {}, {}, []
     if debug:
         olmo_core_state, hf_state, handles = _register_debug_hooks(hf_model, model)
@@ -164,6 +167,8 @@ def run_validation_forwards(
             model = model.to(dtype=dtype)
         elif not trust_remote_code:
             model = model.to(dtype=getattr(hf_config, "torch_dtype", torch.float32))
+        if reference_fp32:
+            model = model.float()
         model = model.to(device=device).eval()
         with torch.no_grad():
             logits = model(input_ids=input_ids)

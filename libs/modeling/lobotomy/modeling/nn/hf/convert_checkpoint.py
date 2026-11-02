@@ -228,6 +228,13 @@ def convert_checkpoint_to_hf(
             # Load the provided state dict into the model so that validation works.
             model.load_state_dict(model_state_dict)
 
+        if model.tie_word_embeddings and model.embeddings is not None and model.lm_head is not None:
+            embedding_weight = model_state_dict["embeddings.weight"]
+            output_weight = model_state_dict["lm_head.w_out.weight"]
+            if not torch.equal(embedding_weight, output_weight):
+                log.warning("Checkpoint has different input and output weights despite tie_word_embeddings=true; preserving both as untied weights")
+                model.tie_word_embeddings = False
+
         hybrid = is_olmo_hybrid_model(model)
 
         if hybrid:
@@ -325,6 +332,7 @@ def validate_conversion(
         device=device,
         sliding_window=sliding_window,
         trust_remote_code=True,
+        reference_fp32=True,
     )
 
     if debug:

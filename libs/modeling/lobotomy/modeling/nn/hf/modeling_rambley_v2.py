@@ -328,7 +328,7 @@ class RambleyV2Attention(nn.Module):
                     attention_mask = torch.ones(
                         1, 1, length, k.shape[-2] - 1, device=x.device, dtype=torch.bool
                     )
-                bias_dtype = torch.float64 if q.dtype == torch.float64 else torch.float32
+                bias_dtype = q.dtype
                 attention_bias = torch.zeros_like(attention_mask, dtype=bias_dtype).masked_fill(
                     ~attention_mask, float("-inf")
                 )

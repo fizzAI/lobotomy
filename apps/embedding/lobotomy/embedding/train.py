@@ -296,6 +296,10 @@ def main():
     model.to_empty(device=device)
     with TemporaryDirectory() as work_dir:
         load_model_and_optim_state(join_path(args.checkpoint, "model_and_optim"), model, work_dir=work_dir)
+    if model.tie_word_embeddings:
+        if not torch.equal(model.embeddings.weight, model.lm_head.w_out.weight):
+            log.warning("Checkpoint input and output embeddings differ; using trained input embeddings for tied weights")
+        model._tie_weights()
     if model.lm_head is None or not hasattr(model.lm_head, "norm"):
         raise ValueError("Checkpoint must have a transformer language model head with a final norm")
     if args.activation_checkpointing:

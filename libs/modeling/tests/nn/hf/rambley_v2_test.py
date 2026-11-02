@@ -402,3 +402,23 @@ def test_base_auto_model_from_config():
     model = AutoModel.from_config(_config())
     assert isinstance(model, RambleyV2Model)
     assert not hasattr(model, "lm_head")
+
+
+def test_bf16_sdpa_sink_bias_matches_query_dtype_and_eager():
+    config = _config()
+    for cfg in config.block_configs:
+        cfg["use_attention_sink"] = True
+    sdpa = RambleyV2ForCausalLM(config).bfloat16().eval()
+    eager = RambleyV2ForCausalLM(RambleyV2Config(**config.to_dict(), attn_implementation="eager")).bfloat16().eval()
+    eager.load_state_dict(sdpa.state_dict())
+    ids = torch.tensor([[0, 2, 3, 4], [2, 3, 4, 5]])
+    mask = ids.ne(0)
+    native_sdpa = F.scaled_dot_product_attention
+    def check_dtype(q, k, v, **kwargs):
+        assert kwargs["attn_mask"].dtype == q.dtype
+        return native_sdpa(q, k, v, **kwargs)
+    with torch.no_grad(), patch("torch.nn.functional.scaled_dot_product_attention", side_effect=check_dtype):
+        actual = sdpa(ids, attention_mask=mask, use_cache=False).logits
+    with torch.no_grad():
+        expected = eager(ids, attention_mask=mask, use_cache=False).logits
+    torch.testing.assert_close(actual, expected, rtol=3e-2, atol=3e-3)

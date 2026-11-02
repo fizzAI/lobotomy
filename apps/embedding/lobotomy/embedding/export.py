@@ -82,9 +82,11 @@ def main():
             str(hf_path), max_seq_length=args.max_length,
             model_kwargs={"trust_remote_code": True},
             processor_kwargs={"trust_remote_code": True},
+            modality_config={"text": {"method": "forward", "method_output_name": "last_hidden_state"}},
+            module_output_name="token_embeddings",
         )
         pooling = Pooling(transformer.get_embedding_dimension(), pooling_mode="lasttoken")
-        model = SentenceTransformer(modules=[transformer, pooling, Normalize()])
+        model = SentenceTransformer(modules=[transformer, pooling, Normalize()], device=args.device or "cpu")
         with _staged_output(Path(args.output).absolute(), args.overwrite) as output:
             model.save_pretrained(str(output), create_model_card=False)
 
