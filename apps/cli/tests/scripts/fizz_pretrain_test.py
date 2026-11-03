@@ -26,7 +26,7 @@ from lobotomy.modeling.nn.transformer import (
     TransformerConfig,
     TransformerType,
 )
-from lobotomy.train.optim import FractionationScheduler, SchedulerUnits
+from lobotomy.train.optim import AIR, FractionationScheduler, SchedulerUnits
 from lobotomy.cli.scripts.fizz.fizz_training.cli import get_parser
 from lobotomy.cli.scripts.fizz.fizz_training.config import build_config, prepare_data
 from lobotomy.cli.scripts.fizz.fizz_training.recipe import Recipe
@@ -46,6 +46,27 @@ def options(*args):
 
 def build_train_module(args, sequence_length):
     return build_config(args, [f"dataset.sequence_length={sequence_length}"]).train_module
+
+
+def test_air_scheduler_in_fizz():
+    cfg = build_config(
+        options(
+            "--recipe.data.mix=dclm_edu_1b",
+            "--train_module.optim.type=muon",
+            "--train_module.scheduler.type=air",
+            "--train_module.scheduler.warmup=20",
+            "--train_module.scheduler.alpha_f=0.2",
+            "--train_module.scheduler.units=tokens",
+        )
+    ).train_module
+    assert isinstance(cfg.scheduler, AIR)
+    assert type(cfg).from_dict(cfg.as_config_dict()).scheduler == cfg.scheduler
+    trainer = Mock(global_train_tokens_seen=100, max_tokens=100)
+    for peak in (0.02, 0.001):
+        group = {"lr": peak}
+        assert cfg.scheduler.set_lr(group, trainer) == pytest.approx(peak * 0.2)
+    with pytest.raises(ValueError, match="Schedule-free optimizers"):
+        build_config(options("--recipe.data.mix=dclm_edu_1b", "--train_module.scheduler.type=air"))
 
 
 @pytest.mark.parametrize("precision", ["bf16-mixed", "fp32", "bf16-native"])

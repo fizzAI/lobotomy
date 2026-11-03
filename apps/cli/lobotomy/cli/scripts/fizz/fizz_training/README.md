@@ -38,7 +38,7 @@ resolved configuration.
 | Data mix/root | `recipe.data.mix=fizzmaxxing_v3`, `recipe.data.root=...` |
 | Training data mode | `recipe.data.mode=chunk` (default), `truncate`, or `pack` |
 | Optimizer | `train_module.optim.type=muon` |
-| Scheduler | `train_module.scheduler.type=linear_with_warmup`, `cos_with_warmup`, `wsd`, `constant_with_warmup`, `constant`, or `fractionation` |
+| Scheduler | `train_module.scheduler.type=linear_with_warmup`, `cos_with_warmup`, `air`, `wsd`, `constant_with_warmup`, `constant`, or `fractionation` |
 | Learning rate / decay | `train_module.optim.lr`, `.weight_decay`, `.weight_decay_mode` |
 | Adam betas | `'--train_module.optim.betas=[0.9,0.999]'` |
 | Scheduled warmup | `train_module.scheduler.warmup=2500` |
@@ -311,6 +311,16 @@ exclusive. To specify an absolute decay duration, set `decay_fraction=null` and 
 
 `constant_with_warmup` provides warmup followed by a stable LR, and `constant` provides a stable LR
 throughout. Use these schedules with Muon or another optimizer that supports external scheduling.
+
+### AIR LR schedule
+
+Select `--recipe.data.mix=dclm_edu_1b --train_module.optim.type=muon --train_module.scheduler.type=air` to use
+affine inverse-square-root decay after warmup. `train_module.scheduler.alpha_f` sets
+the final LR as a fraction of each parameter group's peak LR (default `0.1`).
+`train_module.scheduler.time_scale_fraction` sets the decay time scale as a fraction
+of the post-warmup duration (default `0.125`, as in the paper). Warmup defaults to
+Fizz's usual step count and can be overridden with `train_module.scheduler.warmup`.
+AIR schedules nominal LR; the effective LR also depends on parameter norms.
 
 ### Fractionation LR schedule
 

@@ -368,6 +368,46 @@ class LinearWithWarmup(Scheduler):
             return initial_lr - (initial_lr - eta_min) * (current / t_max)
 
 
+@Scheduler.register("air")
+@dataclass
+class AIR(Scheduler):
+    """Affine inverse-square-root decay after linear warmup."""
+
+    warmup: Optional[int] = None
+    warmup_fraction: Optional[float] = None
+    warmup_min_lr: float = 0.0
+    alpha_f: float = 0.1
+    time_scale_fraction: float = 0.125
+    t_max: Optional[int] = None
+
+    def __post_init__(self, *args):
+        del args
+        _validate_duration(self.warmup, self.warmup_fraction, "warmup")
+        if self.warmup is not None and self.warmup < 0:
+            raise OLMoConfigurationError("'warmup' must be nonnegative.")
+        if not 0 <= self.alpha_f <= 1:
+            raise OLMoConfigurationError("'alpha_f' must be between 0 and 1.")
+        if not 0 < self.time_scale_fraction < float("inf"):
+            raise OLMoConfigurationError("'time_scale_fraction' must be finite and positive.")
+
+    def get_lr(
+        self, initial_lr: Union[float, torch.Tensor], current: int, t_max: int
+    ) -> Union[float, torch.Tensor]:
+        t_max = t_max if self.t_max is None else self.t_max
+        warmup = _resolve_duration(self.warmup, self.warmup_fraction, t_max)
+        if t_max <= warmup:
+            raise OLMoConfigurationError("AIR requires a positive decay duration after warmup.")
+        if current < warmup:
+            return _linear_warmup(initial_lr, current, warmup, self.warmup_min_lr)
+        if current >= t_max:
+            return initial_lr * self.alpha_f
+
+        progress = (current - warmup) / (t_max - warmup)
+        q = 1 / sqrt(1 + progress / self.time_scale_fraction)
+        q_end = 1 / sqrt(1 + 1 / self.time_scale_fraction)
+        return initial_lr * (self.alpha_f + (1 - self.alpha_f) * (q - q_end) / (1 - q_end))
+
+
 @Scheduler.register("inv_sqrt_with_warmup")
 @dataclass
 class InvSqrtWithWarmup(Scheduler):

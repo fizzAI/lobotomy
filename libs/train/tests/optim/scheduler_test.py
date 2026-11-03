@@ -7,6 +7,7 @@ import torch
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.train.optim import (
+    AIR,
     ConstantWithWarmup,
     CosWithWarmup,
     ExponentialScheduler,
@@ -26,6 +27,34 @@ from lobotomy.train.optim.scheduler import (
     Scheduler,
     SchedulerUnits,
 )
+
+
+@pytest.mark.parametrize("tensor_lr", [False, True])
+def test_air_schedule(tensor_lr):
+    scheduler = AIR(warmup=20, alpha_f=0.1)
+    peak = torch.tensor(10.0) if tensor_lr else 10.0
+    assert scheduler.get_lr(peak, 0, 100) == pytest.approx(0)
+    assert scheduler.get_lr(peak, 10, 100) == pytest.approx(5)
+    assert scheduler.get_lr(peak, 20, 100) == pytest.approx(10)
+    assert scheduler.get_lr(peak, 30, 100) == pytest.approx(
+        1 + 9 * (1 / math.sqrt(2) - 1 / 3) / (2 / 3)
+    )
+    assert scheduler.get_lr(peak, 100, 100) == pytest.approx(1)
+    assert scheduler.get_lr(peak, 120, 100) == pytest.approx(1)
+    values = [float(scheduler.get_lr(peak, step, 100)) for step in range(20, 101)]
+    assert all(a > b for a, b in zip(values, values[1:]))
+
+
+def test_air_configuration_and_horizon():
+    scheduler = AIR(warmup_fraction=0.2, time_scale_fraction=0.25, t_max=100)
+    assert scheduler.get_lr(1.0, 60, 200) == pytest.approx(
+        0.1 + 0.9 * (1 / math.sqrt(3) - 1 / math.sqrt(5)) / (1 - 1 / math.sqrt(5))
+    )
+    for kwargs in ({"time_scale_fraction": 0}, {"alpha_f": 1.1}, {"warmup": -1}):
+        with pytest.raises(OLMoConfigurationError):
+            AIR(**({"warmup": 0} | kwargs))
+    with pytest.raises(OLMoConfigurationError, match="positive decay duration"):
+        AIR(warmup=100).get_lr(1.0, 0, 100)
 
 
 def test_constant_with_warmup():

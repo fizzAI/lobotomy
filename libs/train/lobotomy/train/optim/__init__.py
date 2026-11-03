@@ -27,6 +27,7 @@ from .schedule_free import (
     ScheduleFreePlusAdamWConfig,
 )
 from .scheduler import (
+    AIR,
     ConstantScheduler,
     ConstantWithWarmup,
     CosWithWarmup,
@@ -51,6 +52,7 @@ __all__ = [
     "LR_FIELD",
     "WSD",
     "WSDS",
+    "AIR",
     "AdamConfig",
     "AdamWConfig",
     "ConstantScheduler",
