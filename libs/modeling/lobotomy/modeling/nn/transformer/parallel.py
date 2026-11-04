@@ -188,9 +188,12 @@ def parallelize_model(
     ac_config: Optional[TransformerActivationCheckpointingConfig] = None,
     pp_enabled: bool = False,
 ) -> M:
-    from lobotomy.modeling.nn.hnet import HNet
+    try:
+        from lobotomy.experiments.nn.hnet import HNet
+    except ImportError:
+        HNet = None
 
-    if isinstance(model, HNet) and (
+    if HNet is not None and isinstance(model, HNet) and (
         tp_config
         or cp_config
         or ep_config

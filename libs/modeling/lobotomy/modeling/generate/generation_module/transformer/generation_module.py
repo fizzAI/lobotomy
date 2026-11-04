@@ -442,7 +442,13 @@ class TransformerGenerationModule(GenerationModule):
                 # Avoid loading the entire experiment config b/c we don't care about validation outside
                 # of the transformer config and the tokenizer config
                 if "stages" in config_dict["model"]:
-                    from lobotomy.modeling.nn.hnet import HNetConfig
+                    try:
+                        from lobotomy.experiments.nn.hnet import HNetConfig
+                    except ImportError as exc:
+                        raise OLMoConfigurationError(
+                            "This checkpoint contains an H-Net model. Install and import the "
+                            "`experiments` package (lobotomy.experiments) to load it."
+                        ) from exc
 
                     transformer_config = HNetConfig.from_dict(config_dict["model"])
                 else:
@@ -463,10 +469,15 @@ class TransformerGenerationModule(GenerationModule):
             (transformer_config, work_dir, tokenizer_config)
         )
 
-        from lobotomy.modeling.nn.hnet import HNetConfig
+        try:
+            from lobotomy.experiments.nn.hnet import HNetConfig
+        except ImportError:
+            HNetConfig = None
 
-        if isinstance(transformer_config, HNetConfig):
-            from lobotomy.modeling.generate.generation_module.hnet import HNetGenerationModule
+        if HNetConfig is not None and isinstance(transformer_config, HNetConfig):
+            from lobotomy.experiments.generate.hnet_generation_module import (
+                HNetGenerationModule,
+            )
 
             return HNetGenerationModule.from_checkpoint(
                 checkpoint_dir, generation_config=generation_config, dtype=dtype, **kwargs

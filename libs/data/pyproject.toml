@@ -14,6 +14,8 @@ dependencies = [
     "bettermap",
     "rich",
     "importlib_resources",
+    "requests",
+    "filelock",
 ]
 requires-python = ">=3.12"
 

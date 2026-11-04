@@ -357,9 +357,16 @@ class MatrixAwareOptimConfig(OptimConfig, Generic[Opt]):
         raise NotImplementedError
 
     def categorize_parameters(self, model: nn.Module) -> Dict[str, List[str]]:
-        from lobotomy.modeling.nn.hnet import HNet
+        try:
+            from lobotomy.experiments.nn.hnet import HNet
+        except ImportError:
+            HNet = None
 
-        assert isinstance(model, (Transformer, HNet))
+        accepted = (Transformer,) if HNet is None else (Transformer, HNet)
+        assert isinstance(model, accepted), (
+            "expected a Transformer or an HNet model "
+            "(H-Net support requires the `experiments` package)"
+        )
 
         # Iterate once over the model's deduplicated parameters. Tied embeddings belong to
         # their first name (embeddings.weight), rather than also appearing in the LM head.

@@ -1,0 +1,53 @@
+[project]
+name = "experiments"
+version = "0.1.0"
+description = "Experimental architectures and trainers for lobotomy: RL/OPD, Model Ladder, benchmarks, Engram memory, and H-Net."
+authors = []
+dependencies = [
+    "io",
+    "utils",
+    "config",
+    "runtime",
+    "modeling",
+    "data",
+    "train",
+    "cli",
+    "tokenize",
+    "numpy",
+    "torch>=2.6.0",
+    "cached-path>=1.7.2",
+    "click",
+    "rich",
+    "safetensors",
+    "transformers>=5.21.0",
+]
+requires-python = ">=3.12"
+
+[project.optional-dependencies]
+analysis = ["pandas", "matplotlib"]
+hf = ["tokenizers>=0.23.3", "datasets>=5.1.0"]
+wandb = ["wandb"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.uv.sources]
+io = { workspace = true }
+utils = { workspace = true }
+config = { workspace = true }
+runtime = { workspace = true }
+modeling = { workspace = true }
+data = { workspace = true }
+train = { workspace = true }
+cli = { workspace = true }
+tokenize = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["lobotomy"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["tests", "tests/**"]

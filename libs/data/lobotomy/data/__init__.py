@@ -48,6 +48,8 @@ from .numpy_dataset import (
     VSLNaturalCurriculum,
 )
 from .patch_data_loader import PatchDataLoader
+from .predownload import predownload_data, predownload_eval_data
+from .train_mixes import DATA_MIXES
 from lobotomy.modeling.tokenizer import TokenizerConfig, TokenizerName
 from .types import LongDocStrategy, NumpyDatasetDType
 
@@ -89,4 +91,7 @@ __all__ = [
     "NumpyVSLDataLoader",
     "NumpyDataLoaderConfig",
     "LongDocStrategy",
+    "predownload_data",
+    "predownload_eval_data",
+    "DATA_MIXES",
 ]

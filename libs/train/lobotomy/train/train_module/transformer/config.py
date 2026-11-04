@@ -244,9 +244,14 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
         from .pipeline_train_module import TransformerPipelineTrainModule
         from .train_module import TransformerTrainModule
 
-        from lobotomy.modeling.nn.hnet import HNet
+        try:
+            from lobotomy.experiments.nn.hnet import HNet
+        except ImportError:
+            HNet = None
 
-        if isinstance(model, HNet) and (self.patch is not None or self.pp_config is not None):
+        if HNet is not None and isinstance(model, HNet) and (
+            self.patch is not None or self.pp_config is not None
+        ):
             raise ValueError("H-Net does not support patch training or pipeline parallelism")
         kwargs = self.as_dict(exclude_none=True, recurse=False)
         if (autocast_precision := kwargs.pop("autocast_precision", None)) is not None:

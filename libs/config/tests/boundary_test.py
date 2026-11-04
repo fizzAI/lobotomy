@@ -9,7 +9,7 @@ import sys
 import lobotomy.config
 import lobotomy.config.exceptions
 
-forbidden = ("torch", "lobotomy.modeling", "lobotomy.runtime", "lobotomy.data", "lobotomy.train", "lobotomy.cli")
+forbidden = ("torch", "lobotomy.modeling", "lobotomy.runtime", "lobotomy.data", "lobotomy.train", "lobotomy.cli", "lobotomy.experiments", "lobotomy.pretrain")
 loaded = [
     name
     for name in sys.modules

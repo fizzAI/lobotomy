@@ -17,7 +17,7 @@ import lobotomy.runtime.logging
 import lobotomy.runtime.random
 import lobotomy.runtime.tensor
 
-forbidden = ("lobotomy.modeling", "lobotomy.data", "lobotomy.train", "lobotomy.cli", "lobotomy.tokenize")
+forbidden = ("lobotomy.modeling", "lobotomy.data", "lobotomy.train", "lobotomy.cli", "lobotomy.tokenize", "lobotomy.experiments", "lobotomy.pretrain")
 loaded = [name for name in sys.modules if any(name == f or name.startswith(f + ".") for f in forbidden)]
 assert not loaded, f"unexpected modules loaded: {sorted(loaded)}"
 """

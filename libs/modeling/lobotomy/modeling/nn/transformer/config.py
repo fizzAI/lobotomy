@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from itertools import cycle, islice
-from typing import Dict, List, Optional, TYPE_CHECKING, cast
+from typing import Any, Dict, List, Optional, TYPE_CHECKING, cast
 
 from lobotomy.config import Config, StrEnum, UNSET
 from lobotomy.runtime.dtypes import DType
@@ -25,7 +25,6 @@ from ..attention.recurrent import GatedDeltaNetConfig
 from ..attention_residual import AttentionResidualConfig
 from ..buffer_cache import BufferCache
 from ..config import ModelConfig, ModuleConfig
-from ..engram import EngramConfig
 from ..feed_forward import ActivationFunction, FeedForwardConfig, FeedForwardType
 from ..layer_norm import LayerNormConfig, LayerNormType
 from ..lm_head import LMHeadConfig, LMHeadType
@@ -499,8 +498,10 @@ class TransformerConfig(ModelConfig):
     block_overrides: Optional[Dict[int, TransformerBlockConfig]] = None
     embed_scale: Optional[float] = None
     tie_word_embeddings: bool = False
-    engram: Optional[EngramConfig] = None
-    """Optional Engram memory; EngramConfig defaults to the original hashed implementation."""
+    engram: Optional[Any] = None
+    """Optional extra memory attached to blocks (e.g. experimental Engram, provided by
+    the ``lobotomy.experiments`` package). Decoded as an opaque sub-config; see the
+    experiments package for the concrete configuration type."""
     mtp: MTPConfig | None = None
     """Optional sequential multi-token prediction training objective."""
     loop: Optional[LoopConfig] = None
@@ -826,7 +827,7 @@ class TransformerConfig(ModelConfig):
         memory = self.engram
         if memory is not None and memory.share_factors:
             shared_active = memory.factor_num_params(self.vocab_size)
-            if isinstance(memory, EngramConfig) and memory.type == "hashed":
+            if getattr(memory, "type", None) == "hashed":
                 shared_active = (memory.max_order - 1) * memory.embedding_dim
             num_active_params -= (len(memory.layers) - 1) * shared_active
         if self.attention_residual is not None:

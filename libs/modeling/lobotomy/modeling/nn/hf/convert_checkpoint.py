@@ -74,7 +74,13 @@ def convert_checkpoint_to_hf(
         raise ValueError(f"Invalid sequence length: {max_sequence_length}")
 
     if "stages" in transformer_config_dict:
-        from lobotomy.modeling.nn.hnet.export import convert_hnet_checkpoint
+        try:
+            from lobotomy.experiments.nn.hnet.export import convert_hnet_checkpoint
+        except ImportError as exc:
+            raise OLMoConfigurationError(
+                "This checkpoint contains an H-Net model. Install and import the "
+                "`experiments` package (lobotomy.experiments) to convert it."
+            ) from exc
 
         return convert_hnet_checkpoint(
             original_checkpoint_path,
@@ -170,7 +176,12 @@ def convert_checkpoint_to_hf(
     )
     huggingface_tokenizer = None
     if tokenizer_config.backend == "bytes":
-        from lobotomy.modeling.nn.hnet.export import save_byte_tokenizer
+        try:
+            from lobotomy.experiments.nn.hnet.export import save_byte_tokenizer
+        except ImportError as exc:
+            raise OLMoConfigurationError(
+                "Byte tokenizers require the `experiments` package (lobotomy.experiments)."
+            ) from exc
 
         huggingface_tokenizer = save_byte_tokenizer(
             tokenizer_config, output_path, max_sequence_length=max_sequence_length or 32768

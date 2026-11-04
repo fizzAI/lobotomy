@@ -19,13 +19,15 @@ uv sync
 
 This installs all workspace packages in editable mode, along with the
 development dependencies. Optional integrations are declared on individual
-packages. For example, install Hugging Face dataset tooling and W&B support with:
+packages. For example, install Hugging Face dataset tooling and W&B support for the
+pretrainer with:
 
 ```bash
-uv sync --package cli --extra hf --extra wandb
+uv sync --package pretrain --extra hf --extra wandb
 ```
 
-Other extras include `eval` and `comet` on `cli`, and `fa4`, `fla`, and `torchao`
+Other extras include `eval` and `comet` on `cli` and `pretrain` (and `hf`, `wandb`
+on `experiments`), and `fa4`, `fla`, and `torchao`
 on `modeling`. Install the dependencies required by your chosen attention backend
 and training configuration; the base installation does not include every backend.
 
@@ -40,7 +42,7 @@ After updating the checkout, stop running training/tokenization processes and ru
 this once from the repository root:
 
 ```bash
-uv pip uninstall cli tokenize config data eval io modeling runtime train utils
+uv pip uninstall cli tokenize config data eval io modeling runtime train utils experiments pretrain
 uv sync --locked --inexact
 ```
 
@@ -84,7 +86,7 @@ for booleans.
 
 Before starting a run, configure the tokenized data source, attention backend,
 batch sizes, and evaluation settings for your environment. The
-[training guide](apps/cli/lobotomy/cli/scripts/fizz/fizz_training/README.md)
+[training guide](apps/pretrain/lobotomy/pretrain/README.md)
 covers data preparation, model presets, optimizers, distributed launches,
 checkpoint loading, and experimental features.
 
@@ -94,9 +96,9 @@ For streaming tokenization of Hugging Face datasets:
 uv run lobotomy-fizz-tokenize --help
 ```
 
-See the [tokenization guide](apps/cli/lobotomy/cli/scripts/fizz/fizz_training/README.md#streaming-tokenizer)
+See the [tokenization guide](apps/pretrain/lobotomy/pretrain/README.md#streaming-tokenizer)
 for a complete example. Both commands are also available as Python modules:
-`lobotomy.cli.scripts.fizz.fizz_training.pretrain` and
+`lobotomy.pretrain.pretrain` and
 `lobotomy.tokenize.tokenize_hf_stream`.
 
 ## Repository layout
@@ -111,12 +113,16 @@ for a complete example. Both commands are also available as Python modules:
 | [`libs/data`](libs/data) | `lobotomy.data` | Datasets, data loaders, packing, and data mixtures |
 | [`libs/eval`](libs/eval) | `lobotomy.eval` | In-loop evaluation tasks, metrics, tokenizers, and bundled datasets |
 | [`libs/train`](libs/train) | `lobotomy.train` | Training modules, optimizers, and learning-rate schedules |
+| [`libs/cli`](libs/cli) | `lobotomy.cli` | Trainer, callbacks, evaluation, and checkpoint tools |
+| [`libs/experiments`](libs/experiments) | `lobotomy.experiments` | Experimental architectures and trainers: RL/OPD, Model Ladder, benchmarks, Engram memory, and H-Net |
 | [`apps/tokenize`](apps/tokenize) | `lobotomy.tokenize` | Streaming Hugging Face dataset tokenization and shard publication |
-| [`apps/cli`](apps/cli) | `lobotomy.cli` | Trainer, callbacks, evaluation, RL, checkpoint tools, and training scripts |
+| [`apps/pretrain`](apps/pretrain) | `lobotomy.pretrain` | The Fizz pretraining application |
 
 `utils`, `io`, and `config` form the dependency base. `runtime` adds execution-time
 primitives on top of `config`. `modeling` depends on all four. `data` depends on
-`modeling`; `train` depends on both; `cli` brings everything together.
+`modeling`; `train` depends on both; `cli` adds the trainer and callbacks on top. `experiments`
+depends on `cli` (experimental architectures and trainers, plus benchmarks and debug
+scripts); `pretrain` is the application that brings everything together.
 
 ## Import path changes
 
@@ -169,7 +175,9 @@ uv run pytest libs/modeling/tests
 uv run pytest libs/data/tests
 uv run pytest libs/eval/tests -m "not slow"
 uv run pytest libs/train/tests
-uv run pytest apps/cli/tests
+uv run pytest libs/cli/tests
+uv run pytest libs/experiments/tests
+uv run pytest apps/pretrain/tests
 ```
 
 Use `-m "not gpu"` to exclude GPU-marked tests. Depending on the suite, tests may

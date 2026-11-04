@@ -1,0 +1,56 @@
+[project]
+name = "cli"
+version = "0.1.0"
+description = "Trainer, callbacks, evaluation, and checkpoint tools for lobotomy."
+authors = []
+dependencies = [
+    "io",
+    "utils",
+    "config",
+    "runtime",
+    "modeling",
+    "data",
+    "train",
+    "numpy",
+    "torch>=2.6.0",
+    "cached-path>=1.7.2",
+    "click",
+    "huggingface_hub",
+    "packaging",
+    "requests",
+    "rich",
+    "safetensors",
+    "tqdm",
+    "transformers>=5.21.0",
+    "urllib3",
+]
+requires-python = ">=3.12"
+
+[project.optional-dependencies]
+comet = ["comet_ml"]
+eval = ["eval"]
+hf = ["huggingface_hub>=1.30.0", "datasets>=5.1.0", "tokenizers>=0.23.3"]
+wandb = ["wandb"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.uv.sources]
+io = { workspace = true }
+utils = { workspace = true }
+config = { workspace = true }
+runtime = { workspace = true }
+modeling = { workspace = true }
+data = { workspace = true }
+eval = { workspace = true }
+train = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["lobotomy"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["tests", "tests/**"]

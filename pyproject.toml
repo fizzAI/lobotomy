@@ -19,6 +19,8 @@ dev = [
     "runtime",
     "train",
     "utils",
+    "pretrain",
+    "experiments",
     "pytest",
     "pytest-xdist",
 ]
@@ -38,6 +40,8 @@ modeling = { workspace = true }
 runtime = { workspace = true }
 train = { workspace = true }
 utils = { workspace = true }
+pretrain = { workspace = true }
+experiments = { workspace = true }
 
 [tool.uv.workspace]
 members = ["apps/*", "libs/*"]
@@ -53,7 +57,9 @@ testpaths = [
     "libs/data/tests",
     "libs/eval/tests",
     "libs/train/tests",
-    "apps/cli/tests",
+    "libs/cli/tests",
+    "libs/experiments/tests",
+    "apps/pretrain/tests",
     "apps/embedding/tests",
     "apps/tokenize/tests",
 ]

@@ -1,0 +1,102 @@
+"""Extension hook for optional extra modules attached to a :class:`Transformer`.
+
+Mainline modeling ships no concrete implementations of this hook. The experiments
+package implements the Engram memory through it; importing :mod:`lobotomy.experiments`
+registers the Engram extra, allowing configs like ``model.engram.*`` to build.
+
+An extra owns modules that are registered directly on the transformer (so their
+parameter names in checkpoints stay stable) and implements the memory-shaped hooks
+the transformer needs: computing per-document IDs, precomputing shared latents, adding
+per-block memory updates, and reporting flops and compilation behavior.
+"""
+
+from typing import Any, Callable, List, Optional, Tuple
+
+import torch
+import torch.nn as nn
+
+from lobotomy.config.exceptions import OLMoConfigurationError
+
+
+class TransformerExtra:
+    """Base interface for transformer extras (e.g. experimental Engram memory).
+
+    Subclasses must set :attr:`engrams` and :attr:`factors` before returning from
+    ``__init__``. ``engrams`` is a module dict keyed by block index as a string;
+    ``factors`` holds any shared parameter tank shared across blocks (or ``None``).
+    """
+
+    engrams: nn.ModuleDict
+    factors: Optional[nn.Module]
+
+    def document_ids(self, input_ids: torch.Tensor, all_block_kwargs: dict) -> Optional[torch.Tensor]:
+        """Compute the document ID per token, or ``None`` when documents aren't tracked."""
+        raise NotImplementedError
+
+    def mark_dynamic_inputs(self, input_ids: torch.Tensor, document_ids: Optional[torch.Tensor]) -> None:
+        """Mark input tensors dynamic for ``torch.compile``."""
+        raise NotImplementedError
+
+    def shared_latents(
+        self,
+        input_ids: torch.Tensor,
+        document_ids: Optional[torch.Tensor],
+        compile_enabled: bool,
+    ) -> Optional[torch.Tensor]:
+        """Precompute shared per-token latents used by the blocks, if any."""
+        raise NotImplementedError
+
+    def add_memory(
+        self,
+        block_key: str,
+        input_ids: torch.Tensor,
+        h: torch.Tensor,
+        document_ids: Optional[torch.Tensor],
+        shared_latents: Optional[torch.Tensor],
+        residual_dtype: Optional[torch.dtype],
+    ) -> torch.Tensor:
+        """Apply this extra's update for a block, returning the new hidden state."""
+        raise NotImplementedError
+
+    def reset_parameters(self, generator: Optional[torch.Generator] = None) -> None:
+        raise NotImplementedError
+
+    def num_flops_per_token(self, seq_len: int) -> int:
+        return 0
+
+    def apply_compile(self, mode: str = "default") -> None:
+        raise NotImplementedError
+
+
+ExtraBuilder = Callable[[Any, nn.Module, str], TransformerExtra]
+ExtraPredicate = Callable[[Any], bool]
+
+_BUILDERS: List[Tuple[str, ExtraPredicate, ExtraBuilder]] = []
+
+
+def register_transformer_extra(
+    name: str, predicate: ExtraPredicate, builder: ExtraBuilder
+) -> None:
+    """Register an extra provider.
+
+    :param name: Human-readable name used in error messages.
+    :param predicate: Accepts the decoded ``model.engram`` (or similar) sub-config and
+        returns whether this provider handles it.
+    :param builder: ``builder(config, transformer, init_device) -> TransformerExtra``.
+    """
+    _BUILDERS.append((name, predicate, builder))
+
+
+def build_transformer_extra(config: Any, transformer: nn.Module, init_device: str) -> TransformerExtra:
+    """Build the extra for ``config`` using the registered providers."""
+    for name, predicate, builder in _BUILDERS:
+        if predicate(config):
+            try:
+                return builder(config, transformer, init_device)
+            except Exception as e:
+                raise OLMoConfigurationError(f"Failed to build transformer extra {name!r}: {e}") from e
+    raise OLMoConfigurationError(
+        f"Unsupported transformer extra configuration {type(config).__name__!r}. Extra modules "
+        "such as Engram live in the experiments package; install and import "
+        "`lobotomy.experiments` to enable them."
+    )

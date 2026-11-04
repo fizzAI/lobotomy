@@ -1,0 +1,58 @@
+[project]
+name = "pretrain"
+version = "0.1.0"
+description = "The Fizz pretraining application for lobotomy."
+authors = []
+dependencies = [
+    "io",
+    "utils",
+    "config",
+    "runtime",
+    "modeling",
+    "data",
+    "train",
+    "cli",
+    "experiments",
+    "tokenize",
+    "numpy",
+    "torch>=2.6.0",
+    "prejac @ git+https://code.allura.moe/fizz/prejac.git@0abaead908680ba34e28dc3262ab71b225dda949",
+    "packaging",
+    "rich",
+]
+requires-python = ">=3.12"
+
+[project.optional-dependencies]
+comet = ["comet_ml"]
+eval = ["eval"]
+hf = ["huggingface_hub>=1.30.0", "datasets>=5.1.0", "tokenizers>=0.23.3", "transformers>=5.21.0"]
+wandb = ["wandb"]
+
+[project.scripts]
+lobotomy-fizz-pretrain = "lobotomy.pretrain.pretrain:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.uv.sources]
+io = { workspace = true }
+utils = { workspace = true }
+config = { workspace = true }
+runtime = { workspace = true }
+modeling = { workspace = true }
+data = { workspace = true }
+eval = { workspace = true }
+train = { workspace = true }
+cli = { workspace = true }
+experiments = { workspace = true }
+tokenize = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["lobotomy"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["tests", "tests/**"]

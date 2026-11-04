@@ -1,4 +1,4 @@
-from .configs import BF16_ATOL, BF16_RTOL, tiny_engram_config
+from .configs import BF16_ATOL, BF16_RTOL
 from .distributed import run_distributed_test
 from .utils import (
     BACKENDS,
@@ -57,5 +57,4 @@ __all__ = [
     "run_distributed_test",
     "BF16_ATOL",
     "BF16_RTOL",
-    "tiny_engram_config",
 ]

@@ -1,7 +1,7 @@
 """Traditional looped transformers with prelude, looped, and coda blocks."""
 
 from contextlib import ExitStack, contextmanager
-from typing import List, Optional
+from typing import Any, List, Optional
 
 import torch
 from torch.distributed import DeviceMesh
@@ -12,7 +12,6 @@ from lobotomy.modeling.nn.attention.ring import (
     UlyssesContextParallelStyle,
 )
 
-from ..engram import EngramConfig
 from ..layer_norm import LayerNormConfig
 from ..lm_head import LMHeadConfig
 from .config import LoopConfig, MTPConfig, TransformerBlockConfig
@@ -66,7 +65,7 @@ class LoopedTransformer(Transformer):
         embedding_init_std: Optional[float] = None,
         embed_scale: Optional[float] = None,
         tie_word_embeddings: bool = False,
-        engram: Optional[EngramConfig] = None,
+        engram: Optional[Any] = None,
         residual_dtype: Optional[torch.dtype] = None,
         mtp: Optional[MTPConfig] = None,
     ):

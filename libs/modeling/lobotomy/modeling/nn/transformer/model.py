@@ -48,7 +48,6 @@ from ..attention import (
 )
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
 from ..buffer_cache import BufferCache
-from ..engram import Engram, EngramConfig, EngramTables, EngramType
 from ..functional import l2_normalize
 from ..layer_norm import LayerNormConfig
 from ..lm_head import (
@@ -60,8 +59,8 @@ from ..lm_head import (
 from ..moe import MoEBase
 from ..residual_stream import ResidualStream
 from ..rope import RoPEBuffers, RotaryEmbeddingBase
-from ..tensorized_engram import TensorizedEngram, TensorizedEngramFactors
 from ..utils import selective_checkpointing_context_fn
+from .extras import build_transformer_extra
 from .block import (
     MoETransformerBlock,
     NormalizedTransformerBlock,
@@ -113,7 +112,9 @@ class Transformer(nn.Module):
     :param embed_scale: The scale factor for the embeddings.
     :param residual_dtype: Optional dtype for hidden residual activations and additions.
     :param attention_residual: Optional Full/Block AttnRes for pre-norm or reordered-norm blocks.
-    :param engram: Optional Engram memory, defaulting to the original hashed implementation.
+    :param engram: Optional extra memory attached to blocks (e.g. experimental Engram,
+        provided by the ``lobotomy.experiments`` package). Decoded sub-configs are passed
+        through to the registered extra builder.
     :param mtp: Optional sequential multi-token prediction training objective.
     """
 
@@ -136,7 +137,7 @@ class Transformer(nn.Module):
         block_pattern: Optional[List[str]] = None,
         embed_scale: Optional[float] = None,
         tie_word_embeddings: bool = False,
-        engram: Optional[EngramConfig] = None,
+        engram: Optional[Any] = None,
         residual_dtype: torch.dtype | None = None,
         attention_residual: Optional[AttentionResidualConfig] = None,
         mtp: MTPConfig | None = None,
@@ -188,39 +189,13 @@ class Transformer(nn.Module):
         )
 
         self.engrams = nn.ModuleDict()
-        self.engram_factors: Optional[Union[TensorizedEngramFactors, EngramTables]] = None
-        memory_config = engram
-        if memory_config is not None:
-            memory_config.validate_dimensions(vocab_size, n_layers)
-            shared_hashed = memory_config.type == EngramType.hashed and memory_config.share_factors
-            if shared_hashed:
-                self.engram_factors = EngramTables(
-                    vocab_size, memory_config, init_device=init_device
-                )
-            elif memory_config.share_factors:
-                tn_config = memory_config._tensorized_config()
-                assert tn_config is not None
-                self.engram_factors = TensorizedEngramFactors(
-                    vocab_size, tn_config, init_device=init_device
-                )
-            for layer in memory_config.layers:
-                if shared_hashed:
-                    self.engrams[str(layer)] = Engram(
-                        d_model,
-                        vocab_size,
-                        memory_config,
-                        init_device=init_device,
-                        with_tables=False,
-                    )
-                    continue
-                if self.engram_factors is not None:
-                    memory = TensorizedEngram(
-                        d_model, vocab_size, tn_config, init_device=init_device, with_factors=False
-                    )
-                    self.engrams[str(layer)] = memory
-                    continue
-                memory = memory_config.build(d_model, vocab_size, init_device, layer_idx=layer)
-                self.engrams[str(layer)] = memory
+        self.engram_factors: Optional[nn.Module] = None
+        self._extras = None
+        if engram is not None:
+            extra = build_transformer_extra(engram, self, init_device)
+            self.engrams = extra.engrams
+            self.engram_factors = extra.factors
+            self._extras = extra
 
         self.blocks = nn.ModuleDict()
         for block_idx in range(n_layers):
@@ -438,10 +413,8 @@ class Transformer(nn.Module):
                 generator=generator,
             )
 
-        if self.engram_factors is not None:
-            self.engram_factors.reset_parameters(generator=generator)
-        for memory in self.engrams.values():
-            memory.reset_parameters(generator=generator)
+        if self._extras is not None:
+            self._extras.reset_parameters(generator=generator)
 
         # Re-establish weight tying since `to_empty` above allocates fresh storage.
         if self.tie_word_embeddings:
@@ -693,16 +666,10 @@ class Transformer(nn.Module):
             # Mark sizes as dynamic for torch.compile().
             if self.compile_enabled:
                 mark_dynamic(h, (0, 1), strict=False)
-            if block_key in self.engrams:
-                if shared_latents is None:
-                    memory_update = self.engrams[block_key](input_ids, h, document_ids)
-                else:
-                    memory_update = self.engrams[block_key](
-                        input_ids, h, document_ids, normalized_latents=shared_latents
-                    )
-                if self.residual_dtype is not None:
-                    memory_update = memory_update.to(self.residual_dtype)
-                h = h + memory_update
+            if self._extras is not None:
+                h = self._extras.add_memory(
+                    block_key, input_ids, h, document_ids, shared_latents, self.residual_dtype
+                )
             if self.final_attention_residual is not None:
                 assert residual_sources is not None
                 if self.compile_enabled:
@@ -902,24 +869,20 @@ class Transformer(nn.Module):
         if self.residual_dtype is not None:
             h = h.to(self.residual_dtype)
 
-        document_ids = None
-        if self.engrams and all_block_kwargs.get("cu_doc_lens") is not None:
-            boundaries = all_block_kwargs["cu_doc_lens"]
-            positions = torch.arange(input_ids.numel(), device=input_ids.device)
-            document_ids = torch.bucketize(positions, boundaries[1:], right=True).view_as(input_ids)
-
-        if self.compile_enabled and self.engrams:
-            mark_dynamic(input_ids, (0, 1), strict=False)
-            if document_ids is not None:
-                mark_dynamic(document_ids, (0, 1), strict=False)
-
-        shared_latents = (
-            self.engram_factors.normalized_token_latents(input_ids, document_ids)
-            if self.engram_factors is not None
+        document_ids = (
+            self._extras.document_ids(input_ids, all_block_kwargs)
+            if self._extras is not None
             else None
         )
-        if self.compile_enabled and shared_latents is not None:
-            mark_dynamic(shared_latents, (0, 1), strict=False)
+
+        if self.compile_enabled and self._extras is not None:
+            self._extras.mark_dynamic_inputs(input_ids, document_ids)
+
+        shared_latents = (
+            self._extras.shared_latents(input_ids, document_ids, self.compile_enabled)
+            if self._extras is not None
+            else None
+        )
 
         residual_sources: torch.Tensor | tuple[torch.Tensor, ...] | None = None
         residual_rms: Optional[torch.Tensor] = None
@@ -1272,7 +1235,7 @@ class Transformer(nn.Module):
 
     def apply_compile(self, *, mode: str = "default"):
         """
-        Apply ``torch.compile()`` to transformer blocks, Engram memory, and the output head.
+        Apply ``torch.compile()`` to transformer blocks, extra memory, and the output head.
         Compiling blocks separately makes compilation efficient due to repeated structure.
 
         :param mode: Mode passed to :func:`torch.compile` for all model regions.
@@ -1281,12 +1244,8 @@ class Transformer(nn.Module):
             This must be called after :meth:`apply_activation_checkpointing()` but
             before :meth:`apply_fsdp()` or :meth:`apply_ddp()`.
         """
-        if self.engram_factors is not None:
-            self.engram_factors.normalized_token_latents = torch.compile(  # type: ignore[method-assign]
-                self.engram_factors.normalized_token_latents, fullgraph=False, mode=mode
-            )
-        for memory in self.engrams.values():
-            memory.compile(fullgraph=False, mode=mode)
+        if self._extras is not None:
+            self._extras.apply_compile(mode=mode)
 
         for block in self.blocks.values():
             block = cast(TransformerBlockBase, block)
@@ -1440,8 +1399,8 @@ class Transformer(nn.Module):
         blocks = cast(List[TransformerBlockBase], list(self.blocks.values()))
         for block in blocks:
             flops_per_token += block.num_flops_per_token(seq_len)
-        for memory in self.engrams.values():
-            flops_per_token += memory.num_flops_per_token(seq_len)
+        if self._extras is not None:
+            flops_per_token += self._extras.num_flops_per_token(seq_len)
         for module in self.mtp_modules.values():
             flops_per_token += 12 * self.d_model**2
             flops_per_token += module.block.num_flops_per_token(seq_len)
