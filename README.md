@@ -117,6 +117,7 @@ for a complete example. Both commands are also available as Python modules:
 | [`libs/experiments`](libs/experiments) | `lobotomy.experiments` | Experimental architectures and trainers: RL/OPD, Model Ladder, benchmarks, Engram memory, and H-Net |
 | [`apps/tokenize`](apps/tokenize) | `lobotomy.tokenize` | Streaming Hugging Face dataset tokenization and shard publication |
 | [`apps/pretrain`](apps/pretrain) | `lobotomy.pretrain` | The Fizz pretraining application |
+| [`apps/hf`](apps/hf) | `lobotomy.hf` | Hugging Face checkpoint import/export, merging, and Hub upload (`lobotomy-export-hf`) |
 
 `utils`, `io`, and `config` form the dependency base. `runtime` adds execution-time
 primitives on top of `config`. `modeling` depends on all four. `data` depends on

@@ -3,7 +3,7 @@ Utilities for converting OLMo Core checkpoints to HuggingFace format.
 
 This module exposes :func:`convert_checkpoint_to_hf`, :func:`validate_conversion`, and
 :func:`load_config` for both programmatic use (e.g. from a training callback) and from
-the CLI script at ``src/scripts/huggingface/convert_checkpoint_to_hf.py``.
+the ``lobotomy-export-hf`` command (``lobotomy.hf.export_to_hf``).
 
 Supports both standard architectures (olmo2, olmo3) and hybrid (GDN + attention)
 architectures. Hybrid models are saved as raw ``config.json`` + ``model.safetensors``

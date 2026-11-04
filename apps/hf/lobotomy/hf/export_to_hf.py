@@ -7,10 +7,7 @@ in one step. It uses the nn.hf conversion utilities.
 """
 
 import logging
-from contextlib import contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from typing import Iterator
 
 import click
 import torch
@@ -19,6 +16,7 @@ from lobotomy.runtime.dtypes import DType
 from lobotomy.io import file_exists, normalize_path
 from lobotomy.modeling.nn.hf import convert_checkpoint_to_hf, load_config
 from lobotomy.runtime.environment import prepare_cli_environment
+from lobotomy.cli.export_utils import staged_output
 
 log = logging.getLogger(__name__)
 
@@ -59,40 +57,6 @@ def _get_config_dir(checkpoint_dir: str) -> str:
         return normalized[: -len("/model_and_optim")]
     return normalized
 
-
-@contextmanager
-def _staged_output(output_path: Path, overwrite: bool) -> Iterator[Path]:
-    """Publish a completed export, restoring the previous output if publication fails."""
-
-    def check_destination() -> None:
-        if output_path.is_symlink():
-            raise click.ClickException(f"Output directory must not be a symlink: {output_path}")
-        if output_path.exists():
-            if not output_path.is_dir():
-                raise click.ClickException(f"Output path is not a directory: {output_path}")
-            if not overwrite and any(output_path.iterdir()):
-                raise click.ClickException(
-                    f"Output directory is not empty: {output_path}. Use --overwrite to replace it."
-                )
-
-    check_destination()
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    # Keep staging and backup on the destination filesystem so publication uses renames.
-    with TemporaryDirectory(prefix=f".{output_path.name}-export-", dir=output_path.parent) as tmp:
-        work_dir = Path(tmp)
-        staged = work_dir / "model"
-        staged.mkdir()
-        yield staged
-        check_destination()
-        backup = work_dir / "previous"
-        if output_path.exists():
-            output_path.rename(backup)
-        try:
-            staged.rename(output_path)
-        except BaseException:
-            if backup.exists():
-                backup.rename(output_path)
-            raise
 
 
 @click.command()
@@ -211,7 +175,7 @@ def main(
         log.info(f"Validate: {validate}")
 
     output_path = Path(output_dir).absolute()
-    with _staged_output(output_path, overwrite) as staged_path:
+    with staged_output(output_path, overwrite) as staged_path:
         convert_checkpoint_to_hf(
             original_checkpoint_path=checkpoint_dir,
             output_path=staged_path,

@@ -10,7 +10,7 @@ from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state
 from lobotomy.modeling.nn.attention import AttentionBackendName
 from lobotomy.modeling.nn.transformer.config import TransformerConfig
 from lobotomy.modeling.nn.transformer.model import Transformer
-from lobotomy.cli.scripts.huggingface.convert_checkpoint_from_hf import convert_checkpoint_from_hf
+from lobotomy.hf.convert_checkpoint_from_hf import convert_checkpoint_from_hf
 
 try:
     from transformers import Olmo3Config

@@ -2,7 +2,7 @@ import argparse
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from lobotomy.cli.scripts.export_to_hf import _staged_output
+from lobotomy.cli.export_utils import staged_output
 from lobotomy.embedding.train import checkpoint_config
 from lobotomy.modeling.nn.hf.convert_checkpoint import convert_checkpoint_to_hf, load_config
 from lobotomy.modeling.tokenizer import TokenizerConfig
@@ -87,7 +87,7 @@ def main():
         )
         pooling = Pooling(transformer.get_embedding_dimension(), pooling_mode="lasttoken")
         model = SentenceTransformer(modules=[transformer, pooling, Normalize()], device=args.device or "cpu")
-        with _staged_output(Path(args.output).absolute(), args.overwrite) as output:
+        with staged_output(Path(args.output).absolute(), args.overwrite) as output:
             model.save_pretrained(str(output), create_model_card=False)
 
 

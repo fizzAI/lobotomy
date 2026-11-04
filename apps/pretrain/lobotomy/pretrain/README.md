@@ -457,7 +457,7 @@ to default pre-norm. Export
 a saved step (replace `step2500` with the step to export):
 
 ```bash
-.venv/bin/python -m lobotomy.cli.scripts.export_to_hf \
+.venv/bin/lobotomy-export-hf \
   hf://buckets/allura-forge/rambley-v2-50m-ckpts/10m-v4.1/step2500 \
   --output-dir=./exports/rambley-v4.1 --max-sequence-length=2048
 ```

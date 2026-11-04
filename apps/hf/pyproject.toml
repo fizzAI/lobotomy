@@ -1,0 +1,42 @@
+[project]
+name = "hf"
+version = "0.1.0"
+description = "Hugging Face checkpoint tools for lobotomy: HF export, import, merging, and Hub upload."
+authors = []
+dependencies = [
+    "io",
+    "runtime",
+    "modeling",
+    "cli",
+    "torch>=2.6.0",
+    "cached-path>=1.7.2",
+    "click",
+    "huggingface_hub",
+    "rich",
+    "safetensors",
+    "tqdm",
+    "transformers>=5.21.0",
+]
+requires-python = ">=3.12"
+
+[project.scripts]
+lobotomy-export-hf = "lobotomy.hf.export_to_hf:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.uv.sources]
+io = { workspace = true }
+runtime = { workspace = true }
+modeling = { workspace = true }
+cli = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["lobotomy"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["tests", "tests/**"]

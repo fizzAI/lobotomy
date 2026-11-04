@@ -21,6 +21,7 @@ dev = [
     "utils",
     "pretrain",
     "experiments",
+    "hf",
     "pytest",
     "pytest-xdist",
 ]
@@ -42,6 +43,7 @@ train = { workspace = true }
 utils = { workspace = true }
 pretrain = { workspace = true }
 experiments = { workspace = true }
+hf = { workspace = true }
 
 [tool.uv.workspace]
 members = ["apps/*", "libs/*"]
@@ -60,6 +62,7 @@ testpaths = [
     "libs/cli/tests",
     "libs/experiments/tests",
     "apps/pretrain/tests",
+    "apps/hf/tests",
     "apps/embedding/tests",
     "apps/tokenize/tests",
 ]

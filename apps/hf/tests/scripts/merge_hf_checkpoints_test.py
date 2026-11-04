@@ -13,7 +13,7 @@ from click.testing import CliRunner
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
 # Import the merge_hf_checkpoints module
-from lobotomy.cli.scripts import merge_hf_checkpoints as merge_module
+from lobotomy.hf import merge_hf_checkpoints as merge_module
 
 
 # ==================== Helper Functions ====================

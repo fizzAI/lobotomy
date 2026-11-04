@@ -18,6 +18,7 @@ members = [
     "embedding",
     "eval",
     "experiments",
+    "hf",
     "io",
     "lobotomy",
     "modeling",
@@ -1571,6 +1572,41 @@ wheels = [
 ]
 
 [[package]]
+name = "hf"
+version = "0.1.0"
+source = { editable = "apps/hf" }
+dependencies = [
+    { name = "cached-path" },
+    { name = "cli" },
+    { name = "click" },
+    { name = "huggingface-hub" },
+    { name = "io" },
+    { name = "modeling" },
+    { name = "rich" },
+    { name = "runtime" },
+    { name = "safetensors" },
+    { name = "torch" },
+    { name = "tqdm" },
+    { name = "transformers" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cached-path", specifier = ">=1.7.2" },
+    { name = "cli", editable = "libs/cli" },
+    { name = "click" },
+    { name = "huggingface-hub" },
+    { name = "io", editable = "libs/io" },
+    { name = "modeling", editable = "libs/modeling" },
+    { name = "rich" },
+    { name = "runtime", editable = "libs/runtime" },
+    { name = "safetensors" },
+    { name = "torch", specifier = ">=2.6.0" },
+    { name = "tqdm" },
+    { name = "transformers", specifier = ">=5.21.0" },
+]
+
+[[package]]
 name = "hf-xet"
 version = "1.7.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1890,6 +1926,7 @@ dev = [
     { name = "embedding" },
     { name = "eval" },
     { name = "experiments" },
+    { name = "hf" },
     { name = "io" },
     { name = "modeling" },
     { name = "pretrain" },
@@ -1911,6 +1948,7 @@ dev = [
     { name = "embedding", editable = "apps/embedding" },
     { name = "eval", editable = "libs/eval" },
     { name = "experiments", editable = "libs/experiments" },
+    { name = "hf", editable = "apps/hf" },
     { name = "io", editable = "libs/io" },
     { name = "modeling", editable = "libs/modeling" },
     { name = "pretrain", editable = "apps/pretrain" },
