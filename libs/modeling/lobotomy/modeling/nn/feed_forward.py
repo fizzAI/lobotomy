@@ -24,6 +24,7 @@ __all__ = [
     "FeedForwardConfig",
     "FeedForward",
     "NormalizedFeedForward",
+    "BottleneckGatedFeedForward",
 ]
 
 
@@ -66,6 +67,11 @@ class FeedForwardType(StrEnum):
     ➡️ :class:`NormalizedFeedForward`
     """
 
+    bottleneck_gated = "bottleneck_gated"
+    """
+    ➡️ :class:`BottleneckGatedFeedForward`
+    """
+
 
 @dataclass
 class FeedForwardConfig(ModuleConfig):
@@ -90,6 +96,20 @@ class FeedForwardConfig(ModuleConfig):
     value and clamp the linear branch to its negative and positive values. ``None``
     disables clamping. Only supported with :attr:`ActivationFunction.silu`.
     """
+    bottleneck_rank: Optional[int] = None
+    """
+    The bottleneck rank ``r`` of the low-rank gate. Required for
+    :attr:`FeedForwardType.bottleneck_gated` and rejected for the other implementations.
+    """
+
+    def _get_bottleneck_rank(self) -> int:
+        if self.bottleneck_rank is None:
+            raise OLMoConfigurationError(
+                "bottleneck_rank is required for 'bottleneck_gated' feed-forward"
+            )
+        if self.bottleneck_rank < 1:
+            raise OLMoConfigurationError("bottleneck_rank must be a positive integer")
+        return self.bottleneck_rank
 
     def num_params(self, d_model: int) -> int:
         """
@@ -108,6 +128,13 @@ class FeedForwardConfig(ModuleConfig):
         # w1 + w3 scaling factors
         if self.name == FeedForwardType.normalized:
             params += 2 * self.hidden_size
+
+        # bottleneck gate projections
+        if self.name == FeedForwardType.bottleneck_gated:
+            rank = self._get_bottleneck_rank()
+            params += self.hidden_size * rank + rank * d_model
+            if bias:
+                params += rank + d_model
 
         return params
 
@@ -128,6 +155,12 @@ class FeedForwardConfig(ModuleConfig):
         elif dtype is not None:
             kwargs["dtype"] = dtype
 
+        if self.name != FeedForwardType.bottleneck_gated and self.bottleneck_rank is not None:
+            raise OLMoConfigurationError(
+                f"bottleneck_rank is only supported by 'bottleneck_gated' feed-forward, "
+                f"got '{self.name}'"
+            )
+
         try:
             if self.name == FeedForwardType.default:
                 return FeedForward(**kwargs)
@@ -138,6 +171,9 @@ class FeedForwardConfig(ModuleConfig):
                         f"NormalizedFeedForward only supports 'silu' activation, got '{activation}'"
                     )
                 return NormalizedFeedForward(**kwargs)
+            elif self.name == FeedForwardType.bottleneck_gated:
+                self._get_bottleneck_rank()
+                return BottleneckGatedFeedForward(**kwargs)
             else:
                 raise NotImplementedError(self.name)
         except TypeError as e:
@@ -308,3 +344,86 @@ class NormalizedFeedForward(FeedForward):
 
     def _normalize_matrix(self, w: torch.Tensor, dim: int = -1):
         w.copy_(l2_normalize(w, dim=dim))
+
+
+@beta_feature
+class BottleneckGatedFeedForward(FeedForward):
+    """
+    A feed-forward module with a low-rank Hadamard gate on the down projection output.
+
+    Alongside the down projection, a bottleneck branch converts the activated hidden
+    state from ``hidden_size`` to ``bottleneck_rank`` and back to ``d_model``, and its
+    output is elementwise multiplied with the down projection output through a
+    residual gate::
+
+        h = activation(w1(x)) * w3(x)
+        out = w2(h) * (1 + wb2(activation(wb1(h))))
+
+    The gate branch is initialized close to zero, so the module starts out
+    approximately equivalent to :class:`FeedForward` and learns the modulation.
+
+    :param bottleneck_rank: The bottleneck rank ``r`` of the gate branch.
+    """
+
+    def __init__(
+        self,
+        *,
+        d_model: int,
+        hidden_size: int,
+        bottleneck_rank: int,
+        bias: bool = True,
+        dtype: torch.dtype = torch.float32,
+        init_device: str = "cpu",
+        activation: ActivationFunction = ActivationFunction.silu,
+        swiglu_limit: Optional[float] = None,
+    ):
+        super().__init__(
+            d_model=d_model,
+            hidden_size=hidden_size,
+            bias=bias,
+            dtype=dtype,
+            init_device=init_device,
+            activation=activation,
+            swiglu_limit=swiglu_limit,
+        )
+        if bottleneck_rank < 1:
+            raise OLMoConfigurationError("bottleneck_rank must be a positive integer")
+        self.bottleneck_rank = bottleneck_rank
+        self.wb1 = nn.Linear(
+            hidden_size, bottleneck_rank, bias=bias, dtype=dtype, device=init_device
+        )
+        self.wb2 = nn.Linear(
+            bottleneck_rank, d_model, bias=bias, dtype=dtype, device=init_device
+        )
+        self.reset_parameters()
+
+    def reset_parameters(self):
+        self.wb1.reset_parameters()
+        # Start close to the ungated FeedForward by keeping the gate branch near zero.
+        nn.init.normal_(self.wb2.weight, std=1e-3)
+        if self.wb2.bias is not None:
+            nn.init.zeros_(self.wb2.bias)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Run the feed-forward on the input ``x``.
+
+        :param x: The input of shape ``(*, d_model)``.
+        """
+        h = self._gated_activation(self.w1(x), self.w3(x))
+        gate = self.wb2(self.activation_fn(self.wb1(h)))
+        return self.w2(h) * (1 + gate)
+
+    def apply_tp(
+        self,
+        tp_mesh: DeviceMesh,
+        input_layout: Optional[Placement] = None,
+        output_layout: Optional[Placement] = None,
+        use_local_output: bool = True,
+        float8_enabled: bool = False,
+    ):
+        del tp_mesh, input_layout, output_layout, use_local_output, float8_enabled
+
+        raise NotImplementedError(
+            "TP is not implemented yet for the bottleneck gated feed-forward variant"
+        )

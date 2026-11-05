@@ -71,6 +71,7 @@ class RambleyV2Config(PretrainedConfig):
             "qk_norm": True,
             "use_head_qk_norm": False,
             "swiglu_limit": None,
+            "bottleneck_rank": None,
             "use_attention_sink": False,
             "clip_qkv": None,
             "gate": None,

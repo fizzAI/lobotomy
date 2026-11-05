@@ -118,6 +118,36 @@ def test_convert_layers_from_hf():
         )
 
 
+def test_convert_bottleneck_gated_from_hf():
+    hf_config = _get_olmo2_config()
+    rank = 2
+
+    hf_state = {}
+    for i in range(hf_config.num_hidden_layers):
+        hf_state.update(
+            {
+                f"model.layers.{i}.mlp.bottleneck_in_proj.weight": torch.randn(
+                    rank, hf_config.intermediate_size
+                ),
+                f"model.layers.{i}.mlp.bottleneck_out_proj.weight": torch.randn(
+                    hf_config.hidden_size, rank
+                ),
+            }
+        )
+
+    converted_state = convert_state_from_hf(hf_config, hf_state)
+
+    for i in range(hf_config.num_hidden_layers):
+        torch.testing.assert_close(
+            converted_state[f"blocks.{i}.feed_forward.wb1.weight"],
+            hf_state[f"model.layers.{i}.mlp.bottleneck_in_proj.weight"],
+        )
+        torch.testing.assert_close(
+            converted_state[f"blocks.{i}.feed_forward.wb2.weight"],
+            hf_state[f"model.layers.{i}.mlp.bottleneck_out_proj.weight"],
+        )
+
+
 def test_convert_model_type_specific_from_hf():
     hf_config = _get_olmo2_config()
 
@@ -266,6 +296,83 @@ def test_convert_layers_to_hf():
             converted_state[f"model.layers.{i}.post_attention_layernorm.weight"],
             olmo_core_state[f"blocks.{i}.attention_norm.weight"],
         )
+
+
+def test_convert_bottleneck_gated_to_hf():
+    hf_config = _get_olmo2_config()
+    rank = 2
+
+    olmo_core_state = {}
+    for i in range(hf_config.num_hidden_layers):
+        olmo_core_state.update(
+            {
+                f"blocks.{i}.feed_forward.wb1.weight": torch.randn(
+                    rank, hf_config.intermediate_size
+                ),
+                f"blocks.{i}.feed_forward.wb2.weight": torch.randn(hf_config.hidden_size, rank),
+            }
+        )
+
+    converted_state = convert_state_to_hf(hf_config, olmo_core_state)
+
+    for i in range(hf_config.num_hidden_layers):
+        torch.testing.assert_close(
+            converted_state[f"model.layers.{i}.mlp.bottleneck_in_proj.weight"],
+            olmo_core_state[f"blocks.{i}.feed_forward.wb1.weight"],
+        )
+        torch.testing.assert_close(
+            converted_state[f"model.layers.{i}.mlp.bottleneck_out_proj.weight"],
+            olmo_core_state[f"blocks.{i}.feed_forward.wb2.weight"],
+        )
+
+
+def test_convert_bottleneck_gated_rambley_v2_roundtrip():
+    from lobotomy.modeling.nn.hf.config_rambley_v2 import RambleyV2Config
+
+    rank = 2
+    hf_config = RambleyV2Config(
+        vocab_size=64,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        num_key_value_heads=2,
+        tie_word_embeddings=False,
+    )
+
+    olmo_core_state = {}
+    for i in range(hf_config.num_hidden_layers):
+        olmo_core_state.update(
+            {
+                f"blocks.{i}.feed_forward.w1.weight": torch.randn(32, 16),
+                f"blocks.{i}.feed_forward.w2.weight": torch.randn(16, 32),
+                f"blocks.{i}.feed_forward.w3.weight": torch.randn(32, 16),
+                f"blocks.{i}.feed_forward.wb1.weight": torch.randn(rank, 32),
+                f"blocks.{i}.feed_forward.wb2.weight": torch.randn(16, rank),
+            }
+        )
+
+    hf_state = convert_state_to_hf(hf_config, olmo_core_state)
+    for i in range(hf_config.num_hidden_layers):
+        for hf_name, olmo_name in [
+            ("gate_proj", "w1"),
+            ("down_proj", "w2"),
+            ("up_proj", "w3"),
+            ("bottleneck_in_proj", "wb1"),
+            ("bottleneck_out_proj", "wb2"),
+        ]:
+            torch.testing.assert_close(
+                hf_state[f"model.layers.{i}.mlp.{hf_name}.weight"],
+                olmo_core_state[f"blocks.{i}.feed_forward.{olmo_name}.weight"],
+            )
+
+    roundtrip_state = convert_state_from_hf(hf_config, hf_state, model_type="rambley_v2")
+    for i in range(hf_config.num_hidden_layers):
+        for name in ("w1", "w2", "w3", "wb1", "wb2"):
+            torch.testing.assert_close(
+                roundtrip_state[f"blocks.{i}.feed_forward.{name}.weight"],
+                olmo_core_state[f"blocks.{i}.feed_forward.{name}.weight"],
+            )
 
 
 def test_convert_state_to_hf_and_unflatten():

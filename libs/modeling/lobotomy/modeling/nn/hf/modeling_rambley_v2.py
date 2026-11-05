@@ -403,7 +403,7 @@ class RambleyV2Attention(nn.Module):
 
 
 class RambleyV2MLP(nn.Module):
-    """SwiGLU feed-forward branch with optional activation limits."""
+    """SwiGLU feed-forward branch with optional activation limits and bottleneck gate."""
 
     def __init__(self, config, cfg):
         super().__init__()
@@ -411,14 +411,25 @@ class RambleyV2MLP(nn.Module):
         self.down_proj = nn.Linear(cfg["hidden_size"], config.hidden_size, bias=False)
         self.up_proj = nn.Linear(config.hidden_size, cfg["hidden_size"], bias=False)
         self.limit = cfg["swiglu_limit"]
+        rank = cfg.get("bottleneck_rank")
+        self.bottleneck_in_proj = (
+            nn.Linear(cfg["hidden_size"], rank, bias=False) if rank is not None else None
+        )
+        self.bottleneck_out_proj = (
+            nn.Linear(rank, config.hidden_size, bias=False) if rank is not None else None
+        )
 
     def forward(self, x):
-        """Apply SwiGLU, optionally clamping its two branches."""
+        """Apply SwiGLU, optionally clamping its two branches, with the optional bottleneck gate."""
         gate, linear = self.gate_proj(x), self.up_proj(x)
         if self.limit is not None:
             gate = gate.clamp(max=self.limit)
             linear = linear.clamp(-self.limit, self.limit)
-        return self.down_proj(F.silu(gate) * linear)
+        h = F.silu(gate) * linear
+        out = self.down_proj(h)
+        if self.bottleneck_in_proj is not None:
+            out = out * (1 + self.bottleneck_out_proj(F.silu(self.bottleneck_in_proj(h))))
+        return out
 
 
 class RambleyV2DecoderLayer(nn.Module):

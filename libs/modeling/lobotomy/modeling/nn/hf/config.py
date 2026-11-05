@@ -7,7 +7,7 @@ from transformers import Olmo2Config, PretrainedConfig
 from lobotomy.modeling.doc_utils import beta_feature
 from lobotomy.modeling.nn.attention import Attention
 from lobotomy.modeling.nn.attention.recurrent import GatedDeltaNet
-from lobotomy.modeling.nn.feed_forward import FeedForward
+from lobotomy.modeling.nn.feed_forward import BottleneckGatedFeedForward, FeedForward
 from lobotomy.modeling.nn.layer_norm import RMSNorm
 from lobotomy.modeling.nn.moe.mlp import DroplessMoEMLP, MoEMLP
 from lobotomy.modeling.nn.rope import (
@@ -73,7 +73,7 @@ def _get_rambley_v2_hf_config(model: Transformer) -> PretrainedConfig:
             raise NotImplementedError("HF rambley_v2 export requires default pre-norm blocks")
         att = block.attention
         ff = block.feed_forward
-        if type(att) is not Attention or type(ff) is not FeedForward:
+        if type(att) is not Attention or type(ff) not in (FeedForward, BottleneckGatedFeedForward):
             raise NotImplementedError("HF rambley_v2 export requires standard attention and SwiGLU")
         validate_norm(block.attention_norm)
         validate_norm(block.feed_forward_norm)
@@ -90,9 +90,11 @@ def _get_rambley_v2_hf_config(model: Transformer) -> PretrainedConfig:
                 raise NotImplementedError(
                     "HF rambley_v2 export requires matching Q/K norm epsilons"
                 )
+        ff_projections = [ff.w1, ff.w2, ff.w3]
+        if type(ff) is BottleneckGatedFeedForward:
+            ff_projections += [ff.wb1, ff.wb2]
         if any(
-            proj.bias is not None
-            for proj in (att.w_q, att.w_k, att.w_v, att.w_out, ff.w1, ff.w2, ff.w3)
+            proj.bias is not None for proj in (att.w_q, att.w_k, att.w_v, att.w_out, *ff_projections)
         ):
             raise NotImplementedError("HF rambley_v2 export requires unbiased projections")
         if ff.activation_fn is not torch.nn.functional.silu:
@@ -114,6 +116,9 @@ def _get_rambley_v2_hf_config(model: Transformer) -> PretrainedConfig:
             "eps": block.attention_norm.eps,
             "hidden_size": ff.hidden_size,
             "swiglu_limit": ff.swiglu_limit,
+            "bottleneck_rank": (
+                ff.bottleneck_rank if type(ff) is BottleneckGatedFeedForward else None
+            ),
             "use_attention_sink": att.sink_bias is not None,
             "clip_qkv": att.clip_qkv,
             "gate": str(att.gate.granularity) if att.gate is not None else None,

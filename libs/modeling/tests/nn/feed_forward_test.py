@@ -12,6 +12,7 @@ from lobotomy.runtime.distributed import get_rank, get_world_size
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.feed_forward import (
     ActivationFunction,
+    BottleneckGatedFeedForward,
     FeedForward,
     FeedForwardConfig,
     FeedForwardType,
@@ -145,8 +146,9 @@ def test_swiglu_clamping(name: FeedForwardType, limit: float | None):
     config = FeedForwardConfig(
         hidden_size=4,
         name=name,
-        bias=False if name == FeedForwardType.default else None,
+        bias=None if name == FeedForwardType.normalized else False,
         swiglu_limit=limit,
+        **({"bottleneck_rank": 2} if name == FeedForwardType.bottleneck_gated else {}),
     )
     ff = config.build(4)
     with torch.no_grad():
@@ -154,6 +156,11 @@ def test_swiglu_clamping(name: FeedForwardType, limit: float | None):
             projection.weight.copy_(torch.eye(4))
         if name == FeedForwardType.normalized:
             ff.sw1.fill_(0.5)
+        if name == FeedForwardType.bottleneck_gated:
+            # Neutralize the gate branch so the base expectations hold unchanged.
+            ff.wb2.weight.zero_()
+            if ff.wb2.bias is not None:
+                ff.wb2.bias.zero_()
 
     x = torch.tensor([[-20.0, -2.0, 2.0, 20.0]], requires_grad=True)
     y = ff(x)
@@ -185,3 +192,99 @@ def test_swiglu_clamping_requires_silu():
         FeedForwardConfig(
             hidden_size=4, activation=ActivationFunction.gelu_tanh, swiglu_limit=10.0
         ).build(4)
+
+
+def test_bottleneck_gated_matches_feed_forward_with_zeroed_gate():
+    seed_all(0)
+    d_model, hidden_size, rank = 16, 32, 4
+
+    base = FeedForward(d_model=d_model, hidden_size=hidden_size, bias=False)
+    gated = BottleneckGatedFeedForward(
+        d_model=d_model, hidden_size=hidden_size, bottleneck_rank=rank, bias=False
+    )
+    with torch.no_grad():
+        gated.w1.weight.copy_(base.w1.weight)
+        gated.w2.weight.copy_(base.w2.weight)
+        gated.w3.weight.copy_(base.w3.weight)
+        gated.wb2.weight.zero_()
+
+    x = torch.randn(2, 8, d_model)
+    torch.testing.assert_close(gated(x), base(x))
+
+    gated(x).sum().backward()
+    base(x).sum().backward()
+    torch.testing.assert_close(gated.w2.weight.grad, base.w2.weight.grad)
+
+
+def test_bottleneck_gated_near_identity_at_init():
+    seed_all(0)
+    d_model, hidden_size, rank = 16, 32, 4
+
+    base = FeedForward(d_model=d_model, hidden_size=hidden_size, bias=False)
+    gated = BottleneckGatedFeedForward(
+        d_model=d_model, hidden_size=hidden_size, bottleneck_rank=rank, bias=False
+    )
+    with torch.no_grad():
+        gated.w1.weight.copy_(base.w1.weight)
+        gated.w2.weight.copy_(base.w2.weight)
+        gated.w3.weight.copy_(base.w3.weight)
+
+    x = torch.randn(2, 8, d_model)
+    # The gate branch is initialized near zero, so the module starts out
+    # approximately equivalent to the ungated FeedForward.
+    torch.testing.assert_close(gated(x), base(x), rtol=0.05, atol=0.05)
+
+
+def test_bottleneck_gated_gradients_flow_to_bottleneck():
+    seed_all(0)
+    config = FeedForwardConfig(
+        hidden_size=32, name=FeedForwardType.bottleneck_gated, bottleneck_rank=4, bias=False
+    )
+    ff = config.build(16)
+
+    x = torch.randn(2, 8, 16)
+    ff(x).sum().backward()
+
+    for param in (ff.wb1.weight, ff.wb2.weight):
+        assert param.grad is not None
+        assert param.grad.abs().sum() > 0
+
+
+@pytest.mark.parametrize("bias", [True, False])
+def test_bottleneck_gated_num_params(bias: bool):
+    d_model, hidden_size, rank = 16, 32, 4
+    config = FeedForwardConfig(
+        hidden_size=hidden_size,
+        name=FeedForwardType.bottleneck_gated,
+        bottleneck_rank=rank,
+        bias=bias,
+    )
+    ff = config.build(d_model)
+    assert config.num_params(d_model) == sum(p.numel() for p in ff.parameters())
+
+
+def test_bottleneck_gated_requires_rank():
+    with pytest.raises(OLMoConfigurationError, match="bottleneck_rank is required"):
+        FeedForwardConfig(hidden_size=4, name=FeedForwardType.bottleneck_gated).build(4)
+
+
+@pytest.mark.parametrize("name", [FeedForwardType.default, FeedForwardType.normalized])
+def test_bottleneck_rank_rejected_for_other_variants(name: FeedForwardType):
+    with pytest.raises(OLMoConfigurationError, match="bottleneck_rank is only supported"):
+        FeedForwardConfig(hidden_size=4, name=name, bottleneck_rank=2).build(4)
+
+
+@pytest.mark.parametrize("rank", [0, -1])
+def test_invalid_bottleneck_rank(rank: int):
+    with pytest.raises(OLMoConfigurationError, match="bottleneck_rank must be a positive integer"):
+        FeedForwardConfig(
+            hidden_size=4, name=FeedForwardType.bottleneck_gated, bottleneck_rank=rank
+        ).build(4)
+
+
+def test_bottleneck_gated_tp_not_implemented():
+    ff = FeedForwardConfig(
+        hidden_size=8, name=FeedForwardType.bottleneck_gated, bottleneck_rank=2
+    ).build(4)
+    with pytest.raises(NotImplementedError, match="TP is not implemented"):
+        ff.apply_tp(None)  # type: ignore[arg-type]

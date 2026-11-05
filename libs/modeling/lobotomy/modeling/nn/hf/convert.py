@@ -40,6 +40,8 @@ HF_TO_OLMO_CORE_WEIGHT_MAPPINGS: Dict[str, str] = {
     f"model.layers.{LAYER}.mlp.gate_proj.weight": f"blocks.{LAYER}.feed_forward.w1.weight",
     f"model.layers.{LAYER}.mlp.down_proj.weight": f"blocks.{LAYER}.feed_forward.w2.weight",
     f"model.layers.{LAYER}.mlp.up_proj.weight": f"blocks.{LAYER}.feed_forward.w3.weight",
+    f"model.layers.{LAYER}.mlp.bottleneck_in_proj.weight": f"blocks.{LAYER}.feed_forward.wb1.weight",
+    f"model.layers.{LAYER}.mlp.bottleneck_out_proj.weight": f"blocks.{LAYER}.feed_forward.wb2.weight",
     # Layer norms.
     f"model.layers.{LAYER}.input_layernorm.weight": f"blocks.{LAYER}.attention_norm.weight",
     f"model.layers.{LAYER}.post_attention_layernorm.weight": f"blocks.{LAYER}.attention_norm.weight",
@@ -75,6 +77,8 @@ HF_TO_OLMO_CORE_MODULE_MAPPINGS: Dict[str, str] = {
     f"model.layers.{LAYER}.mlp.gate_proj": f"blocks.{LAYER}.feed_forward.w1",
     f"model.layers.{LAYER}.mlp.down_proj": f"blocks.{LAYER}.feed_forward.w2",
     f"model.layers.{LAYER}.mlp.up_proj": f"blocks.{LAYER}.feed_forward.w3",
+    f"model.layers.{LAYER}.mlp.bottleneck_in_proj": f"blocks.{LAYER}.feed_forward.wb1",
+    f"model.layers.{LAYER}.mlp.bottleneck_out_proj": f"blocks.{LAYER}.feed_forward.wb2",
     # Layer norms.
     f"model.layers.{LAYER}.input_layernorm": f"blocks.{LAYER}.attention_norm",
     f"model.layers.{LAYER}.post_attention_layernorm": f"blocks.{LAYER}.attention_norm",
@@ -193,6 +197,8 @@ OLMO_CORE_TO_HF_WEIGHT_MAPPINGS: Dict[str, str] = {
     f"blocks.{LAYER}.feed_forward.w1.weight": f"model.layers.{LAYER}.mlp.gate_proj.weight",
     f"blocks.{LAYER}.feed_forward.w2.weight": f"model.layers.{LAYER}.mlp.down_proj.weight",
     f"blocks.{LAYER}.feed_forward.w3.weight": f"model.layers.{LAYER}.mlp.up_proj.weight",
+    f"blocks.{LAYER}.feed_forward.wb1.weight": f"model.layers.{LAYER}.mlp.bottleneck_in_proj.weight",
+    f"blocks.{LAYER}.feed_forward.wb2.weight": f"model.layers.{LAYER}.mlp.bottleneck_out_proj.weight",
     # Layer norms.
     f"blocks.{LAYER}.attention_norm.weight": f"model.layers.{LAYER}.post_attention_layernorm.weight",
     f"blocks.{LAYER}.feed_forward_norm.weight": f"model.layers.{LAYER}.post_feedforward_layernorm.weight",
@@ -225,6 +231,8 @@ OLMO_CORE_TO_HF_MODULE_MAPPINGS: Dict[str, str] = {
     f"blocks.{LAYER}.feed_forward.w1": f"model.layers.{LAYER}.mlp.gate_proj",
     f"blocks.{LAYER}.feed_forward.w2": f"model.layers.{LAYER}.mlp.down_proj",
     f"blocks.{LAYER}.feed_forward.w3": f"model.layers.{LAYER}.mlp.up_proj",
+    f"blocks.{LAYER}.feed_forward.wb1": f"model.layers.{LAYER}.mlp.bottleneck_in_proj",
+    f"blocks.{LAYER}.feed_forward.wb2": f"model.layers.{LAYER}.mlp.bottleneck_out_proj",
     # Layer norms.
     f"blocks.{LAYER}.attention_norm": f"model.layers.{LAYER}.post_attention_layernorm",
     f"blocks.{LAYER}.feed_forward_norm": f"model.layers.{LAYER}.post_feedforward_layernorm",
@@ -766,7 +774,9 @@ def _get_rambley_v2_converter(*, from_hf: bool = False) -> StateConverter:
         f"blocks.{LAYER}.attention.{name}"
         for name in ("w_q", "w_k", "w_v", "w_out", "w_g", "q_norm", "k_norm")
     )
-    modules.extend(f"blocks.{LAYER}.feed_forward.{name}" for name in ("w1", "w2", "w3"))
+    modules.extend(
+        f"blocks.{LAYER}.feed_forward.{name}" for name in ("w1", "w2", "w3", "wb1", "wb2")
+    )
     # The layer bound covers both backbone and MTP depths; absent keys are ignored.
     mtp_block_modules = [
         module.replace(f"blocks.{LAYER}", f"mtp_modules.{LAYER}.block")
@@ -808,6 +818,8 @@ def _get_rambley_v2_converter(*, from_hf: bool = False) -> StateConverter:
             "w1": "gate_proj",
             "w2": "down_proj",
             "w3": "up_proj",
+            "wb1": "bottleneck_in_proj",
+            "wb2": "bottleneck_out_proj",
         }
         return ".".join(renames.get(part, part) for part in parts)
 
