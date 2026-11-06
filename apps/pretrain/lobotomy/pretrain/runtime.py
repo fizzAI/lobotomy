@@ -79,8 +79,10 @@ def validate_runtime(config, recipe: Recipe) -> None:
     tm = config.train_module
     if config.model.gated_residual is not None:
         config.model._validate()
-        if any(value is not None for value in (tm.pp_config, tm.tp_config, tm.cp_config, tm.ep_config, tm.patch)):
-            raise ValueError("Gated residuals support data parallelism only, without patch training")
+        if any(
+            value is not None for value in (tm.pp_config, tm.tp_config, tm.cp_config, tm.ep_config)
+        ):
+            raise ValueError("Gated residuals support data parallelism only")
         if tm.float8_config is not None and tm.float8_config.enabled:
             raise ValueError("Gated residuals do not support FP8")
     expected_dtype, expected_autocast = precision_dtypes(recipe.precision)

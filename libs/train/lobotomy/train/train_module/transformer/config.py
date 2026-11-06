@@ -261,11 +261,10 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
                     self.tp_config,
                     self.cp_config,
                     self.ep_config,
-                    self.patch,
                 )
             ):
                 raise OLMoConfigurationError(
-                    "Gated residuals support data parallelism only, without patch training"
+                    "Gated residuals support data parallelism only"
                 )
             if self.float8_config is not None and self.float8_config.enabled:
                 raise OLMoConfigurationError("Gated residuals do not support FP8")

@@ -200,8 +200,17 @@ def loop_patch_config(*overrides):
 
 
 @pytest.mark.parametrize("optimizer", ["skip_step_adamw", "schedule_free_plus_adamw"])
-def test_fizz_patch_forward_and_transition(optimizer):
-    config = tiny_config(f"--train_module.optim.type={optimizer}")
+@pytest.mark.parametrize("gated_ffn", [None, "default", "bottleneck_gated"])
+def test_fizz_patch_forward_and_transition(optimizer, gated_ffn):
+    overrides = []
+    if gated_ffn is not None:
+        overrides = [
+            "--model.gated_residual.num_streams=3",
+            f"--model.block.feed_forward.name={gated_ffn}",
+        ]
+        if gated_ffn == "bottleneck_gated":
+            overrides.append("--model.block.feed_forward.bottleneck_rank=4")
+    config = tiny_config(f"--train_module.optim.type={optimizer}", *overrides)
     patch = config.train_module.patch
     assert (patch.patch_steps, patch.token_steps) == (20, 20)
     assert config.trainer.max_duration.value == 40
@@ -213,8 +222,19 @@ def test_fizz_patch_forward_and_transition(optimizer):
     module._trainer = trainer
     ids = torch.randint(0, 32, (2, 32))
     before = module.model.embeddings.weight.detach().clone()
+    gr_parameters = {
+        name: parameter
+        for name, parameter in module.model.named_parameters()
+        if "_gr." in name or name.startswith("final_gated_residual.")
+    }
+    gr_before = {name: parameter.detach().clone() for name, parameter in gr_parameters.items()}
     module.train_batch({"input_ids": ids})
+    for parameter in gr_parameters.values():
+        assert parameter.grad is not None and torch.isfinite(parameter.grad).all()
+        assert parameter.grad.abs().sum() > 0
     module.optim_step()
+    for name, parameter in gr_parameters.items():
+        assert not torch.equal(gr_before[name], parameter)
     module.zero_grads()
     assert not torch.equal(before, module.model.embeddings.weight)
     reference = copy.deepcopy(module.model)
@@ -256,8 +276,14 @@ def test_fizz_patch_forward_and_transition(optimizer):
     assert module.optim is optimizer
     trainer.global_step = 21
     trainer.global_train_tokens_seen = 1296
+    gr_before = {name: parameter.detach().clone() for name, parameter in gr_parameters.items()}
     module.train_batch({"input_ids": ids[:, :8].contiguous()})
+    for parameter in gr_parameters.values():
+        assert parameter.grad is not None and torch.isfinite(parameter.grad).all()
+        assert parameter.grad.abs().sum() > 0
     module.optim_step()
+    for name, parameter in gr_parameters.items():
+        assert not torch.equal(gr_before[name], parameter)
     assert module.eval_batch({"input_ids": eval_ids}, labels=eval_labels).ce_loss.shape == (2, 8)
 
 

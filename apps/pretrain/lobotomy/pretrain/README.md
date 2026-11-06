@@ -978,7 +978,12 @@ with the same model/trainer arguments and `--recipe.parallelism=ddp` (or `fsdp`)
 FP32, BF16 mixed, and BF16 native precision use the existing recipe settings.
 GR supports compilation, activation checkpointing, and checkpoint resume. It is
 mutually exclusive with attention residuals; looped models, MTP, Engram, embedding
-norms, patch training, FP8, and TP/PP/CP/EP are unsupported.
+norms, FP8, and TP/PP/CP/EP are unsupported.
+
+GR supports patch training with either FFN variant. Add `--recipe.patch.size=4`
+and `--recipe.patch.frac=0.8` to the GR command to train on pooled patches before
+switching to token training. Patch pooling happens before residual-stream expansion;
+the existing patch schedule, masking, and optimizer reset at the transition apply.
 
 The existing HF export command exports GR as standalone Rambley V2 code and weights,
 including all read/write gates and the final read-only mixer. Load the result with

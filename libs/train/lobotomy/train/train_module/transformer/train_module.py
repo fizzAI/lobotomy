@@ -139,9 +139,9 @@ class TransformerTrainModule(TrainModule):
         super().__init__()
 
         if getattr(model, "final_gated_residual", None) is not None:
-            if any(value is not None for value in (tp_config, cp_config, ep_config, patch)):
+            if any(value is not None for value in (tp_config, cp_config, ep_config)):
                 raise OLMoConfigurationError(
-                    "Gated residuals support data parallelism only, without patch training"
+                    "Gated residuals support data parallelism only"
                 )
             if float8_config is not None and float8_config.enabled:
                 raise OLMoConfigurationError("Gated residuals do not support FP8")
