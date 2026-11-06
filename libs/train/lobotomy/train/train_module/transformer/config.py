@@ -266,8 +266,6 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
                 raise OLMoConfigurationError(
                     "Gated residuals support data parallelism only"
                 )
-            if self.float8_config is not None and self.float8_config.enabled:
-                raise OLMoConfigurationError("Gated residuals do not support FP8")
         kwargs = self.as_dict(exclude_none=True, recurse=False)
         if (autocast_precision := kwargs.pop("autocast_precision", None)) is not None:
             kwargs["autocast_precision"] = cast(DType, autocast_precision).as_pt()

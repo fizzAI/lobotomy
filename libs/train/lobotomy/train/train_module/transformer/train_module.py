@@ -143,8 +143,6 @@ class TransformerTrainModule(TrainModule):
                 raise OLMoConfigurationError(
                     "Gated residuals support data parallelism only"
                 )
-            if float8_config is not None and float8_config.enabled:
-                raise OLMoConfigurationError("Gated residuals do not support FP8")
 
         # Validate some options.
         if sfplus_diagnostics_interval < 0 or sfplus_diagnostics_prediction_tokens < 0:

@@ -976,9 +976,9 @@ Single-GPU training uses `--recipe.parallelism=single`. For multiple GPUs on one
 node, launch `torchrun --standalone --nproc-per-node=4 -m lobotomy.pretrain.pretrain`
 with the same model/trainer arguments and `--recipe.parallelism=ddp` (or `fsdp`).
 FP32, BF16 mixed, and BF16 native precision use the existing recipe settings.
-GR supports compilation, activation checkpointing, and checkpoint resume. It is
-mutually exclusive with attention residuals; looped models, MTP, Engram, embedding
-norms, FP8, and TP/PP/CP/EP are unsupported.
+GR supports compilation, activation checkpointing, checkpoint resume, and FP8
+tensorwise training. It is mutually exclusive with attention residuals; looped
+models, MTP, Engram, embedding norms, and TP/PP/CP/EP are unsupported.
 
 GR supports patch training with either FFN variant. Add `--recipe.patch.size=4`
 and `--recipe.patch.frac=0.8` to the GR command to train on pooled patches before

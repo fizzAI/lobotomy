@@ -1032,8 +1032,6 @@ class Transformer(nn.Module):
         """
         Use an FP8 recipe on most linear layers.
         """
-        if float8_config.enabled and self.final_gated_residual is not None:
-            raise NotImplementedError("Gated residuals do not support FP8")
         if not float8_config.enabled:
             return
 
