@@ -17,6 +17,7 @@ from lobotomy.modeling.nn.rope import (
 )
 from lobotomy.modeling.nn.transformer.block import (
     AttentionResidualTransformerBlock,
+    GatedResidualTransformerBlock,
     MoEReorderedNormTransformerBlock,
     ReorderedNormTransformerBlock,
     TransformerBlock,
@@ -47,7 +48,10 @@ def _get_rambley_v2_hf_config(model: Transformer) -> PretrainedConfig:
 
     if model.engrams or model.embedding_norm is not None:
         raise NotImplementedError("HF rambley_v2 export does not support Engram or embedding norm")
-    if not isinstance(model.lm_head.norm, RMSNorm) or model.lm_head.w_out.bias is not None:
+    gr = model.final_gated_residual
+    if (
+        gr is None and not isinstance(model.lm_head.norm, RMSNorm)
+    ) or model.lm_head.w_out.bias is not None:
         raise NotImplementedError("HF rambley_v2 export requires an unbiased RMSNorm LM head")
 
     def validate_norm(norm):
@@ -59,12 +63,14 @@ def _get_rambley_v2_hf_config(model: Transformer) -> PretrainedConfig:
         ):
             raise NotImplementedError("HF rambley_v2 export requires affine full precision RMSNorm")
 
-    validate_norm(model.lm_head.norm)
+    if gr is None:
+        validate_norm(model.lm_head.norm)
 
     def block_config(block):
         if type(block) not in (
             TransformerBlock,
             AttentionResidualTransformerBlock,
+            GatedResidualTransformerBlock,
         ):
             raise NotImplementedError(
                 f"Unsupported block for HF rambley_v2 export: {type(block).__name__}"
@@ -75,18 +81,23 @@ def _get_rambley_v2_hf_config(model: Transformer) -> PretrainedConfig:
         ff = block.feed_forward
         if type(att) is not Attention or type(ff) not in (FeedForward, BottleneckGatedFeedForward):
             raise NotImplementedError("HF rambley_v2 export requires standard attention and SwiGLU")
-        validate_norm(block.attention_norm)
-        validate_norm(block.feed_forward_norm)
-        if block.attention_norm.eps != block.feed_forward_norm.eps:
-            raise NotImplementedError("HF rambley_v2 export requires matching branch norm epsilons")
+        eps = (
+            (att.q_norm.eps if att.q_norm is not None else gr.eps)
+            if gr is not None
+            else block.attention_norm.eps
+        )
+        if gr is None:
+            validate_norm(block.attention_norm)
+            validate_norm(block.feed_forward_norm)
+            if block.attention_norm.eps != block.feed_forward_norm.eps:
+                raise NotImplementedError(
+                    "HF rambley_v2 export requires matching branch norm epsilons"
+                )
         if att.q_norm is not None:
             assert att.k_norm is not None
             validate_norm(att.q_norm)
             validate_norm(att.k_norm)
-            if (
-                att.q_norm.eps != block.attention_norm.eps
-                or att.k_norm.eps != block.attention_norm.eps
-            ):
+            if att.q_norm.eps != eps or att.k_norm.eps != eps:
                 raise NotImplementedError(
                     "HF rambley_v2 export requires matching Q/K norm epsilons"
                 )
@@ -113,7 +124,7 @@ def _get_rambley_v2_hf_config(model: Transformer) -> PretrainedConfig:
             "head_dim": att.head_dim,
             "qk_norm": att.q_norm is not None,
             "use_head_qk_norm": att.use_head_qk_norm,
-            "eps": block.attention_norm.eps,
+            "eps": eps,
             "hidden_size": ff.hidden_size,
             "swiglu_limit": ff.swiglu_limit,
             "bottleneck_rank": (
@@ -176,7 +187,15 @@ def _get_rambley_v2_hf_config(model: Transformer) -> PretrainedConfig:
             if model.final_attention_residual is not None
             else None
         ),
-        rms_norm_eps=model.lm_head.norm.eps,
+        gated_residual=(
+            {"num_streams": gr.num_streams, "rank": gr.rank, "eps": gr.eps}
+            if gr is not None
+            else None
+        ),
+        residual_dtype=str(model.residual_dtype).removeprefix("torch.")
+        if gr is not None and model.residual_dtype is not None
+        else None,
+        rms_norm_eps=gr.eps if gr is not None else model.lm_head.norm.eps,
         tie_word_embeddings=model.tie_word_embeddings,
         pad_token_id=None,
         bos_token_id=None,
@@ -261,6 +280,7 @@ def get_hf_config(model: Transformer) -> PretrainedConfig:
     if (
         type(first_block) is TransformerBlock
         or model.final_attention_residual is not None
+        or model.final_gated_residual is not None
         or model.mtp_modules
         or any(
             isinstance(block.attention, Attention)

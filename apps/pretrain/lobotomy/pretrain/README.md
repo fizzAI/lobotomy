@@ -940,3 +940,50 @@ Effective tokens count one position per patch during patch training and one per 
 thereafter. These totals include the first step and are reconstructed from the saved
 raw-token count and patch schedule on resume. Both counts include padding, following
 the data loader's accounting. Without patches, raw and effective totals are equal.
+
+
+### Gated Residuals
+
+Gated Residuals widen the residual stream and learn an elementwise read gate and
+per-stream write gate for each attention and FFN sublayer. Enable them with native
+model overrides:
+
+```bash
+lobotomy-fizz-pretrain \
+  --recipe.model_shape=10m \
+  --trainer.save_folder=/path/to/run \
+  --model.gated_residual.num_streams=4
+```
+
+The defaults are four streams, GR bottleneck rank `max(1, d_model // 8)`, and
+`eps=1e-6`. Override the latter with `--model.gated_residual.rank=16` and
+`--model.gated_residual.eps=1e-6`. Use `--model.gated_residual=null` to disable GR.
+Append `--dry-run` to inspect the resolved configuration before training.
+
+Both standard pre-norm SwiGLU and the existing bottleneck-gated FFN are supported.
+Select the latter by adding:
+
+```bash
+--model.block.feed_forward.name=bottleneck_gated \
+--model.block.feed_forward.bottleneck_rank=16
+```
+
+The FFN bottleneck rank is independent of the GR bottleneck rank. GR replaces the
+sublayer norms and final LM-head norm with stream-wise normalization and gated
+reads. Ordinary residual checkpoints are not automatically converted to GR.
+
+Single-GPU training uses `--recipe.parallelism=single`. For multiple GPUs on one
+node, launch `torchrun --standalone --nproc-per-node=4 -m lobotomy.pretrain.pretrain`
+with the same model/trainer arguments and `--recipe.parallelism=ddp` (or `fsdp`).
+FP32, BF16 mixed, and BF16 native precision use the existing recipe settings.
+GR supports compilation, activation checkpointing, and checkpoint resume. It is
+mutually exclusive with attention residuals; looped models, MTP, Engram, embedding
+norms, patch training, FP8, and TP/PP/CP/EP are unsupported.
+
+The existing HF export command exports GR as standalone Rambley V2 code and weights,
+including all read/write gates and the final read-only mixer. Load the result with
+`AutoModelForCausalLM.from_pretrained(path, trust_remote_code=True)`. Existing HF
+attention/FFN export restrictions still apply.
+
+References: [paper §2.2](https://arxiv.org/html/2608.30320v1#S2.SS2) and
+[HF Qwen3.8-Flash-Next (`qwen4_exp`)](https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4_exp/modeling_qwen4_exp.py).

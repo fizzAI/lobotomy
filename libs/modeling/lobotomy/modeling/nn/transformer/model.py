@@ -47,6 +47,7 @@ from ..attention import (
     SequenceMixer,
 )
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
+from ..gated_residual import GatedResidual, GatedResidualConfig
 from ..buffer_cache import BufferCache
 from ..functional import l2_normalize
 from ..layer_norm import LayerNormConfig
@@ -140,6 +141,7 @@ class Transformer(nn.Module):
         engram: Optional[Any] = None,
         residual_dtype: torch.dtype | None = None,
         attention_residual: Optional[AttentionResidualConfig] = None,
+        gated_residual: GatedResidualConfig | None = None,
         mtp: MTPConfig | None = None,
     ):
         super().__init__()
@@ -151,6 +153,27 @@ class Transformer(nn.Module):
         self.n_layers = n_layers
         self.dtype = dtype
         self.residual_dtype = residual_dtype
+        if gated_residual is not None:
+            gated_residual.__post_init__()
+            if lm_head.name != "default":
+                raise OLMoConfigurationError("Gated residuals require a standard LM head")
+            if any(
+                value is not None for value in (attention_residual, engram, mtp, embedding_norm)
+            ):
+                raise OLMoConfigurationError(
+                    "Gated residuals do not support attention residuals, Engram, MTP, or embedding norm"
+                )
+        self.final_gated_residual = (
+            GatedResidual(
+                d_model,
+                gated_residual,
+                write=False,
+                init_device=init_device,
+                dtype=dtype,
+            )
+            if gated_residual is not None
+            else None
+        )
         if attention_residual is not None:
             attention_residual.__post_init__()
             if engram is not None:
@@ -207,11 +230,15 @@ class Transformer(nn.Module):
                     init_device=init_device,
                     cache=cache,
                     attention_residual=attention_residual,
+                    gated_residual=gated_residual,
                 )
             )
         self.lm_head = lm_head.build(
             d_model=d_model, vocab_size=vocab_size, init_device=init_device
         )
+
+        if gated_residual is not None:
+            self.lm_head.norm = None
 
         self.mtp = mtp
         self.mtp_modules = nn.ModuleDict()
@@ -469,6 +496,10 @@ class Transformer(nn.Module):
                 # Warm up RoPE cache.
                 if max_seq_len is not None and att.rope is not None:
                     att.rope.warmup_cache(max_seq_len, device)
+
+        for module in self.modules():
+            if isinstance(module, GatedResidual):
+                module.reset_parameters(generator=generator, std=self.init_std)
 
         for module in self.mtp_modules.values():
             std = (
@@ -869,6 +900,9 @@ class Transformer(nn.Module):
         if self.residual_dtype is not None:
             h = h.to(self.residual_dtype)
 
+        if self.final_gated_residual is not None:
+            h = h.repeat(1, 1, self.final_gated_residual.num_streams)
+
         document_ids = (
             self._extras.document_ids(input_ids, all_block_kwargs)
             if self._extras is not None
@@ -918,6 +952,9 @@ class Transformer(nn.Module):
                 else:
                     mark_dynamic(residual_sources, (1, 2), strict=False)
             h = self.final_attention_residual(residual_sources, cached_rms=residual_rms)
+
+        if self.final_gated_residual is not None:
+            h, _ = self.final_gated_residual(h)
 
         # Get final logits but again pass-through in case of pipeline parallelism.
         if self.lm_head is not None:
@@ -995,6 +1032,8 @@ class Transformer(nn.Module):
         """
         Use an FP8 recipe on most linear layers.
         """
+        if float8_config.enabled and self.final_gated_residual is not None:
+            raise NotImplementedError("Gated residuals do not support FP8")
         if not float8_config.enabled:
             return
 
@@ -1015,6 +1054,8 @@ class Transformer(nn.Module):
         """
         Prepare the model for pipeline parallelism after it's been split into stages.
         """
+        if self.final_gated_residual is not None:
+            raise NotImplementedError("Gated residuals support data parallelism only")
         if self.mtp is not None:
             raise NotImplementedError("MTP does not yet support pipeline parallelism")
         if self.final_attention_residual is not None:
@@ -1034,6 +1075,8 @@ class Transformer(nn.Module):
         :param loss_parallel: Set to ``True`` if parallelizing the loss function as well.
         :param float8_enabled: Set this to ``True`` if training with float8 linear layers.
         """
+        if self.final_gated_residual is not None:
+            raise NotImplementedError("Gated residuals support data parallelism only")
         if self.mtp is not None:
             raise NotImplementedError("MTP does not yet support tensor parallelism")
         if self.final_attention_residual is not None:
@@ -1102,6 +1145,8 @@ class Transformer(nn.Module):
         :param ring: The ring context parallel style.
         :param uly: The ulysses context parallel style.
         """
+        if self.final_gated_residual is not None:
+            raise NotImplementedError("Gated residuals support data parallelism only")
         if self.mtp is not None:
             raise NotImplementedError("MTP does not yet support context parallelism")
         if self.engrams:
@@ -1254,6 +1299,8 @@ class Transformer(nn.Module):
             module.block.apply_compile(mode=mode)
             module.compile(fullgraph=False, mode=mode)
 
+        if self.final_gated_residual is not None:
+            self.final_gated_residual.compile(fullgraph=False, mode=mode)
         if self.final_attention_residual is not None:
             self.final_attention_residual.compile(fullgraph=False, mode=mode)
 

@@ -395,6 +395,9 @@ class MatrixAwareOptimConfig(OptimConfig, Generic[Opt]):
                     category = "vector"
                 categories[category].append(name)
                 continue
+            if component == "final_gated_residual":
+                categories["matrix" if param.ndim == 2 else "vector"].append(name)
+                continue
             if component == "final_attention_residual" and param.ndim == 1:
                 # AttnRes queries and RMS key scales use the auxiliary AdamW path,
                 # just like their counterparts inside transformer blocks.

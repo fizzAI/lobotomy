@@ -1,3 +1,4 @@
+from ..gated_residual import GatedResidual, GatedResidualConfig
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
 from .block import (
     LayerNormScaledTransformerBlock,
@@ -38,6 +39,8 @@ from .residual_gate import (
 )
 
 __all__ = [
+    "GatedResidual",
+    "GatedResidualConfig",
     "LoopConfig",
     "LoopedTransformer",
     "MTPConfig",

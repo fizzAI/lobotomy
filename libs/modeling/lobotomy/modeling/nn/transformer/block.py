@@ -17,6 +17,7 @@ from lobotomy.modeling.ops import attach_auxiliary_loss
 from ..attention.base import SequenceMixerConfig
 from ..attention.ring import RingContextParallelStyle, UlyssesContextParallelStyle
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
+from ..gated_residual import GatedResidual
 from ..buffer_cache import BufferCache
 from ..feed_forward import FeedForward, FeedForwardConfig
 from ..functional import l2_normalize
@@ -229,6 +230,38 @@ class TransformerBlock(TransformerBlockBase):
         attn_flops = self.attention.num_flops_per_token(seq_len)
         ff_flops = self.feed_forward.num_flops_per_token(seq_len)
         return attn_flops + ff_flops
+
+
+class GatedResidualTransformerBlock(TransformerBlock):
+    def __init__(self, *, gated_residual, **kwargs):
+        super().__init__(**kwargs)
+        self.attention_norm = nn.Identity()
+        self.feed_forward_norm = nn.Identity()
+        self.attention_gr = GatedResidual(
+            self.d_model,
+            gated_residual,
+            init_device=kwargs.get("init_device", "cpu"),
+            dtype=self.feed_forward.w1.weight.dtype,
+        )
+        self.feed_forward_gr = GatedResidual(
+            self.d_model,
+            gated_residual,
+            init_device=kwargs.get("init_device", "cpu"),
+            dtype=self.feed_forward.w1.weight.dtype,
+        )
+
+    def forward(self, x, *, loss_div_factor=None, **kwargs):
+        mixed, injection = self.attention_gr(x)
+        stream = self.attention_residual_stream
+        output = stream.dropout(self.attention(mixed, **kwargs)) * stream.alpha
+        x = self.attention_gr.write(x, output, injection)
+        mixed, injection = self.feed_forward_gr(x)
+        stream = self.feed_forward_residual_stream
+        output = stream.dropout(self.feed_forward(mixed)) * stream.alpha
+        return self.feed_forward_gr.write(x, output, injection)
+
+    def apply_tp(self, *args, **kwargs):
+        raise NotImplementedError("Gated residuals do not support tensor parallelism")
 
 
 class AttentionResidualTransformerBlock(TransformerBlock):

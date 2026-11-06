@@ -30,6 +30,8 @@ class RambleyV2Config(PretrainedConfig):
         hope_training_sequence_length=None,
         block_configs=None,
         attention_residual_eps=None,
+        gated_residual=None,
+        residual_dtype=None,
         mtp_configs=None,
         embed_scale=None,
         max_position_embeddings=2048,
@@ -55,6 +57,19 @@ class RambleyV2Config(PretrainedConfig):
         self.rope_theta = rope_theta
         self.rope_scaling = deepcopy(rope_scaling)
         self.hope_training_sequence_length = hope_training_sequence_length
+        self.gated_residual = deepcopy(gated_residual)
+        self.residual_dtype = residual_dtype
+        if gated_residual is not None:
+            if attention_residual_eps is not None or mtp_configs:
+                raise ValueError("Gated residuals cannot be combined with attention residuals or MTP")
+            for name in ("num_streams", "rank"):
+                value = gated_residual.get(name)
+                if type(value) is not int or value < 1:
+                    raise ValueError(f"gated residual {name} must be a positive integer")
+            if not 0 < gated_residual.get("eps", 0) < float("inf"):
+                raise ValueError("gated residual eps must be finite and positive")
+        if residual_dtype not in (None, "float32", "bfloat16", "float16"):
+            raise ValueError("Unsupported residual dtype")
         self.attention_residual_eps = attention_residual_eps
         self.mtp_configs = deepcopy(mtp_configs) if mtp_configs is not None else []
         self.embed_scale = embed_scale

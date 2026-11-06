@@ -94,9 +94,9 @@ def convert_checkpoint_to_hf(
         )
     model_config = TransformerConfig.from_dict(transformer_config_dict)
     # Residual precision is a training execution policy, not a weight property.
-    # HF does not implement this override, and validation runs without autocast.
+    # Only GR exports implement this override; validation runs without autocast.
     # Build the export-only reference using the selected export/weight dtype.
-    if model_config.residual_dtype is not None:
+    if model_config.residual_dtype is not None and model_config.gated_residual is None:
         log.info("Disabling training residual_dtype override for HF conversion and validation")
         model_config.residual_dtype = None
     rich.print(model_config)

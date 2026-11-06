@@ -253,6 +253,22 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
             self.patch is not None or self.pp_config is not None
         ):
             raise ValueError("H-Net does not support patch training or pipeline parallelism")
+        if getattr(model, "final_gated_residual", None) is not None:
+            if any(
+                value is not None
+                for value in (
+                    self.pp_config,
+                    self.tp_config,
+                    self.cp_config,
+                    self.ep_config,
+                    self.patch,
+                )
+            ):
+                raise OLMoConfigurationError(
+                    "Gated residuals support data parallelism only, without patch training"
+                )
+            if self.float8_config is not None and self.float8_config.enabled:
+                raise OLMoConfigurationError("Gated residuals do not support FP8")
         kwargs = self.as_dict(exclude_none=True, recurse=False)
         if (autocast_precision := kwargs.pop("autocast_precision", None)) is not None:
             kwargs["autocast_precision"] = cast(DType, autocast_precision).as_pt()

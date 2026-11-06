@@ -186,3 +186,18 @@ def configure_residual_gate_optimizer(config) -> None:
             opts={"weight_decay_mode": "adamc", "weight_decay": 0.0},
         ),
     ]
+
+
+def configure_gated_residual_optimizer(config) -> None:
+    optim = config.train_module.optim
+    if config.model.gated_residual is None or not isinstance(
+        optim, (ScheduleFreeAdamWConfig, ScheduleFreePlusAdamWConfig)
+    ):
+        return
+    replacements = {
+        "*.feed_forward_norm.weight": "*.feed_forward_gr.weight",
+        "*.attention_norm.weight": "*.attention_gr.weight",
+        "lm_head.norm.weight": "final_gated_residual.weight",
+    }
+    for group in optim.group_overrides or []:
+        group.params = [replacements.get(name, name) for name in group.params]

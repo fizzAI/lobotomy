@@ -1993,3 +1993,73 @@ def test_attention_residual_matrix_optimizer_update(optimizer, block_name, block
     module.optim.step()
     assert not torch.equal(before, module.model.final_attention_residual.query)
     assert all(torch.isfinite(params[name]).all() for name in attnres_names)
+
+
+@pytest.mark.parametrize("precision", ["fp32", "bf16-mixed", "bf16-native"])
+@pytest.mark.parametrize("ffn", ["default", "bottleneck_gated"])
+def test_gated_residual_cli_training(precision, ffn, monkeypatch):
+    monkeypatch.setenv("WORLD_SIZE", "1")
+    config = build_config(
+        options(
+            f"--recipe.precision={precision}",
+            "--recipe.parallelism=single",
+            "--model.gated_residual.num_streams=3",
+            "--model.gated_residual.rank=5",
+            f"--model.block.feed_forward.name={ffn}",
+            *(
+                ["--model.block.feed_forward.bottleneck_rank=4"]
+                if ffn == "bottleneck_gated"
+                else []
+            ),
+            "--model.block.sequence_mixer.backend=torch",
+            "--model.block.sequence_mixer.head_dim=8",
+            "--model.block.sequence_mixer.n_heads=2",
+            "--model.block.sequence_mixer.n_kv_heads=1",
+            "--model.d_model=16",
+            "--model.n_layers=2",
+            "--model.block.feed_forward.hidden_size=32",
+            "--model.vocab_size=32",
+            "--dataset.tokenizer.vocab_size=32",
+            "--dataset.sequence_length=8",
+            "--train_module.rank_microbatch_size=8",
+            "--train_module.compile_model=false",
+        )
+    )
+    restored = TransformerConfig.from_dict(config.model.as_config_dict())
+    module = config.train_module.build(
+        restored.build(init_device="meta"), device=torch.device("cpu")
+    )
+    module._trainer = Mock(max_steps=1000, global_step=100)
+    before = module.model.final_gated_residual.down.weight.detach().clone()
+    module.zero_grads()
+    module.train_batch({"input_ids": torch.randint(0, 32, (2, 8))})
+    module.optim_step()
+    assert not torch.equal(before, module.model.final_gated_residual.down.weight)
+    with pytest.raises(OLMoConfigurationError, match="mutually exclusive"):
+        build_config(
+            options(
+                "--model.gated_residual.num_streams=4", "--model.attention_residual.block_size=1"
+            )
+        )
+
+
+def test_muon_gated_residual_groups():
+    from lobotomy.train.optim import MuonConfig
+    from lobotomy.modeling.nn.transformer import GatedResidualConfig
+
+    config = TransformerConfig.llama_like(
+        d_model=16,
+        vocab_size=32,
+        n_layers=1,
+        n_heads=2,
+        n_kv_heads=1,
+        attn_backend=AttentionBackendName.torch,
+        block_name=TransformerBlockType.default,
+        gated_residual=GatedResidualConfig(),
+    )
+    model = config.build()
+    groups = MuonConfig().categorize_parameters(model)
+    for name, parameter in model.named_parameters():
+        if "_gr." in name or "final_gated_residual" in name:
+            assert name in groups["matrix" if parameter.ndim == 2 else "vector"]
+    assert sum(len(group) for group in groups.values()) == len(list(model.parameters()))

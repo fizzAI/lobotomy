@@ -77,6 +77,12 @@ def build_train_module(recipe: Recipe, sequence_length: int, optimizer: str):
 def validate_runtime(config, recipe: Recipe) -> None:
     """Validate final merged settings so dotted overrides cannot silently change precision."""
     tm = config.train_module
+    if config.model.gated_residual is not None:
+        config.model._validate()
+        if any(value is not None for value in (tm.pp_config, tm.tp_config, tm.cp_config, tm.ep_config, tm.patch)):
+            raise ValueError("Gated residuals support data parallelism only, without patch training")
+        if tm.float8_config is not None and tm.float8_config.enabled:
+            raise ValueError("Gated residuals do not support FP8")
     expected_dtype, expected_autocast = precision_dtypes(recipe.precision)
     mode = resolve_parallelism(recipe)
     if config.model.residual_dtype == DType.bfloat16 and recipe.precision == "fp32":

@@ -362,3 +362,43 @@ assert model.generate(ids, max_new_tokens=2, do_sample=False, eos_token_id=None)
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("bottleneck", [False, True])
+def test_gated_residual_export_and_cached_generation(tmp_path, bottleneck):
+    from lobotomy.modeling.nn.transformer import GatedResidualConfig
+
+    config = _model_config(block_size=None, gate=None)
+    config.gated_residual = GatedResidualConfig(num_streams=3, rank=7, eps=1e-5)
+    if bottleneck:
+        config.block.feed_forward.name = "bottleneck_gated"
+        config.block.feed_forward.bottleneck_rank = 8
+    model = config.build()
+    model.init_weights()
+    model.eval()
+    with torch.no_grad():
+        for name, parameter in model.named_parameters():
+            if "_gr." in name or "final_gated_residual" in name:
+                parameter.normal_(mean=0.1, std=0.2)
+    output = tmp_path / "gr"
+    convert_checkpoint_to_hf(
+        None,
+        output,
+        config.as_config_dict(),
+        TokenizerConfig(vocab_size=64, eos_token_id=1, pad_token_id=0).as_config_dict(),
+        model_state_dict=model.state_dict(),
+        max_sequence_length=32,
+        validate=False,
+    )
+    hf, info = AutoModelForCausalLM.from_pretrained(
+        output, trust_remote_code=True, output_loading_info=True
+    )
+    assert not info["missing_keys"] and not info["unexpected_keys"]
+    ids = torch.randint(2, 64, (2, 11))
+    with torch.no_grad():
+        expected = model(ids)
+        actual = hf(ids, use_cache=False).logits
+        torch.testing.assert_close(actual, expected, atol=1e-6, rtol=1e-5)
+        prefix = hf(ids[:, :7], use_cache=True)
+        continuation = hf(ids[:, 7:], past_key_values=prefix.past_key_values, use_cache=True)
+        torch.testing.assert_close(continuation.logits, actual[:, 7:], atol=1e-6, rtol=1e-5)

@@ -138,6 +138,14 @@ class TransformerTrainModule(TrainModule):
     ):
         super().__init__()
 
+        if getattr(model, "final_gated_residual", None) is not None:
+            if any(value is not None for value in (tp_config, cp_config, ep_config, patch)):
+                raise OLMoConfigurationError(
+                    "Gated residuals support data parallelism only, without patch training"
+                )
+            if float8_config is not None and float8_config.enabled:
+                raise OLMoConfigurationError("Gated residuals do not support FP8")
+
         # Validate some options.
         if sfplus_diagnostics_interval < 0 or sfplus_diagnostics_prediction_tokens < 0:
             raise OLMoConfigurationError("SF+ diagnostic settings must be non-negative")

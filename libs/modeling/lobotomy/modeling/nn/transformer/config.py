@@ -23,6 +23,7 @@ from ..attention import (
 )
 from ..attention.recurrent import GatedDeltaNetConfig
 from ..attention_residual import AttentionResidualConfig
+from ..gated_residual import GatedResidualConfig
 from ..buffer_cache import BufferCache
 from ..config import ModelConfig, ModuleConfig
 from ..feed_forward import ActivationFunction, FeedForwardConfig, FeedForwardType
@@ -210,9 +211,11 @@ class TransformerBlockConfig(ModuleConfig):
         init_device: str = "cpu",
         cache: Optional[BufferCache] = None,
         attention_residual: Optional[AttentionResidualConfig] = None,
+        gated_residual: GatedResidualConfig | None = None,
     ) -> "TransformerBlockBase":
         from .block import (
             AttentionResidualTransformerBlock,
+            GatedResidualTransformerBlock,
             LayerNormScaledTransformerBlock,
             MoEHybridReorderedNormTransformerBlock,
             MoEHybridTransformerBlock,
@@ -233,6 +236,18 @@ class TransformerBlockConfig(ModuleConfig):
             init_device=init_device,
             cache=cache,
         )
+
+        if gated_residual is not None:
+            if attention_residual is not None or self.name != TransformerBlockType.default:
+                raise OLMoConfigurationError(
+                    "Gated residuals require pre-norm blocks without attention residuals"
+                )
+            if self.feed_forward is None or self.feed_forward.name not in (
+                "default",
+                "bottleneck_gated",
+            ):
+                raise OLMoConfigurationError("Gated residuals require standard or bottleneck FFNs")
+            return GatedResidualTransformerBlock(gated_residual=gated_residual, **kwargs)
 
         if attention_residual is not None:
             if self.name not in (TransformerBlockType.default, TransformerBlockType.reordered_norm):
@@ -485,6 +500,7 @@ class TransformerConfig(ModelConfig):
     embedding_norm: Optional[LayerNormConfig] = None
     name: TransformerType = TransformerType.default
     dtype: DType = DType.float32
+    gated_residual: GatedResidualConfig | None = None
     attention_residual: Optional[AttentionResidualConfig] = None
     """Optional Full/Block AttnRes for dense pre-norm or reordered-norm transformers."""
     residual_dtype: DType | None = None
@@ -511,6 +527,30 @@ class TransformerConfig(ModelConfig):
         self._validate()
 
     def _validate(self):
+        if self.gated_residual is not None:
+            self.gated_residual.__post_init__()
+            if self.lm_head.name != "default":
+                raise OLMoConfigurationError("Gated residuals require a standard LM head")
+            if self.attention_residual is not None:
+                raise OLMoConfigurationError(
+                    "Gated residuals and attention residuals are mutually exclusive"
+                )
+            if self.name != TransformerType.default or any(
+                value is not None
+                for value in (self.loop, self.engram, self.mtp, self.embedding_norm)
+            ):
+                raise OLMoConfigurationError(
+                    "Gated residuals require a standard transformer without loop, Engram, MTP, or embedding norm"
+                )
+            for block in self.resolved_block_configs:
+                if (
+                    block.name != TransformerBlockType.default
+                    or block.feed_forward is None
+                    or block.feed_forward.name not in ("default", "bottleneck_gated")
+                ):
+                    raise OLMoConfigurationError(
+                        "Gated residuals require pre-norm blocks with standard or bottleneck FFNs"
+                    )
         self._validate_mtp()
         self._validate_loop()
         if self.attention_residual is not None:
@@ -628,6 +668,7 @@ class TransformerConfig(ModelConfig):
                 lm_head=self.lm_head,
                 dtype=self.dtype.as_pt(),
                 attention_residual=self.attention_residual,
+                gated_residual=self.gated_residual,
                 residual_dtype=(
                     self.residual_dtype.as_pt() if self.residual_dtype is not None else None
                 ),
@@ -795,6 +836,7 @@ class TransformerConfig(ModelConfig):
         num_params += self.num_mtp_params
         if self.loop is not None and self.loop.residual_gate is not None:
             num_params += self.loop.residual_gate.num_params(self.d_model)
+        num_params += self.gated_residual_param_delta
         return num_params
 
     @property
@@ -839,7 +881,23 @@ class TransformerConfig(ModelConfig):
             )
         if self.loop is not None and self.loop.residual_gate is not None:
             num_active_params += self.loop.residual_gate.num_params(self.d_model)
+        num_active_params += self.gated_residual_param_delta
         return num_active_params
+
+    @property
+    def gated_residual_param_delta(self) -> int:
+        if self.gated_residual is None:
+            return 0
+        removed = sum(
+            2 * block.layer_norm.num_params(self.d_model) for block in self.resolved_block_configs
+        )
+        if self.lm_head.layer_norm is not None:
+            removed += self.lm_head.layer_norm.num_params(self.d_model)
+        return (
+            2 * self.n_layers * self.gated_residual.num_params(self.d_model)
+            + self.gated_residual.num_params(self.d_model, write=False)
+            - removed
+        )
 
     @property
     def num_non_embedding_params(self) -> int:
