@@ -1038,6 +1038,13 @@ class Transformer(nn.Module):
         modules_to_ignore = set()
         if self.lm_head is not None:
             modules_to_ignore.add("lm_head.w_out")
+        for name, module in self.named_modules():
+            if isinstance(module, GatedResidual):
+                modules_to_ignore.update(
+                    f"{name}.{child_name}"
+                    for child_name, child in module.named_modules()
+                    if child_name and isinstance(child, nn.Linear)
+                )
         if float8_config.modules_to_ignore is not None:
             modules_to_ignore.update(float8_config.modules_to_ignore)
 

@@ -45,6 +45,43 @@ def test_read_write_values_and_gradients(streams, rank):
         torch.testing.assert_close(parameter.grad, expected_parameter.grad)
 
 
+def test_float8_conversion_excludes_all_gated_residual_projections():
+    from lobotomy.modeling.float8 import AOFloat8LinearRecipe, Float8Config
+
+    config = TransformerConfig.llama_like(
+        d_model=128,
+        vocab_size=256,
+        n_layers=2,
+        n_heads=4,
+        n_kv_heads=2,
+        hidden_size_multiple_of=16,
+        attn_backend=AttentionBackendName.torch,
+        block_name=TransformerBlockType.default,
+        gated_residual=GatedResidualConfig(),
+    )
+    model = config.build()
+
+    class RecordingFloat8Config(Float8Config):
+        def apply_float8_linear(self, model, *, modules_to_ignore=None):
+            self.ignored = modules_to_ignore
+
+    float8_config = RecordingFloat8Config(
+        ao_recipe=AOFloat8LinearRecipe.tensorwise,
+        modules_to_ignore=["blocks.0.feed_forward.w1"],
+    )
+    model.apply_fp8(float8_config)
+
+    for name, module in model.named_modules():
+        if isinstance(module, GatedResidual):
+            for projection in ("down", "up"):
+                assert f"{name}.{projection}" in float8_config.ignored
+            if module.inject is not None:
+                assert f"{name}.inject" in float8_config.ignored
+    assert "blocks.0.feed_forward.w1" in float8_config.ignored
+    assert "blocks.1.feed_forward.w1" not in float8_config.ignored
+    assert "lm_head.w_out" in float8_config.ignored
+
+
 @pytest.mark.parametrize("ffn", ["default", "bottleneck_gated"])
 def test_training_resume_and_parameter_accounting(ffn):
     config = TransformerConfig.llama_like(

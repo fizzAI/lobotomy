@@ -971,6 +971,7 @@ Select the latter by adding:
 The FFN bottleneck rank is independent of the GR bottleneck rank. GR replaces the
 sublayer norms and final LM-head norm with stream-wise normalization and gated
 reads. Ordinary residual checkpoints are not automatically converted to GR.
+When Float8 training is enabled, GR projections retain the model's parameter precision.
 
 Single-GPU training uses `--recipe.parallelism=single`. For multiple GPUs on one
 node, launch `torchrun --standalone --nproc-per-node=4 -m lobotomy.pretrain.pretrain`

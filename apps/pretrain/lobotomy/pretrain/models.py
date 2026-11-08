@@ -28,7 +28,14 @@ from .recipe import LoopRecipe, Recipe
 MODEL_SHAPES: dict[str, dict[str, Any]] = {
     # 49,438,944 parameters with the tied Rambley 16k embedding (43,147,488 excluding it).
     "50m": {"d_model": 384, "n_layers": 13, "n_heads": 12, "n_kv_heads": 3},
-    "50m-v2": {"d_model": 384, "n_layers": 18, "n_heads": 8, "n_kv_heads": 2},
+    "50m-v2": {
+        "d_model": 384,
+        "n_layers": 18,
+        "n_heads": 8,
+        "n_kv_heads": 2,
+        "hidden_size_multiplier": 2.46875,
+        "hidden_size_multiple_of": 16,
+    },
     # 348,131,392 parameters with the tied Rambley 16k embedding (333,451,328 excluding it).
     "350m": {"d_model": 896, "n_layers": 18, "n_heads": 28, "n_kv_heads": 7},
     # 493,946,880 parameters with the tied Rambley 16k embedding (477,169,664 excluding it).
