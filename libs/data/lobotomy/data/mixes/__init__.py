@@ -37,6 +37,7 @@ class DataMix(DataMixBase):
 
     rambley_16k_pretrain_v1 = "rambley_16k/pretrain_v1"
     rambley_16k_pretrain_v1_1 = "rambley_16k/pretrain_v11"
+    rambley_16k_pretrain_v1_2 = "rambley_16k/pretrain_v12"
     rambley_16k_hq_pretrain_v1 = "rambley_16k/hq_pretrain_v1"
 
     rambley_16k_decay_v1 = "rambley_16k/decay_v1"
@@ -55,6 +56,7 @@ class DataMix(DataMixBase):
         return (
             self is DataMix.rambley_16k_pretrain_v1 or
             self is DataMix.rambley_16k_pretrain_v1_1 or
+            self is DataMix.rambley_16k_pretrain_v1_2 or
             self is DataMix.rambley_16k_decay_v1 or
             self is DataMix.rambley_16k_synth_decay_v1 or
             self is DataMix.rambley_16k_hq_pretrain_v1 or
