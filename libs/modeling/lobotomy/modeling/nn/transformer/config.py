@@ -657,6 +657,8 @@ class TransformerConfig(ModelConfig):
             f"Building transformer with {self.num_params:,d} total params, "
             f"{self.num_non_embedding_params:,d} non-embedding params"
         )
+        if (folded_params := self.num_params_with_vha_folded) is not None:
+            log.info("Estimated total params with VHA folded: %s", f"{folded_params:,d}")
         model: Transformer
         if self.name == TransformerType.default:
             model = Transformer(
@@ -764,11 +766,17 @@ class TransformerConfig(ModelConfig):
             f"- {model.num_non_embedding_params:,d} non-embedding params\n"
             f"- {model.num_trainable_params:,d} trainable params"
         )
+        if (folded_params := self.num_params_with_vha_folded) is not None:
+            parameter_summary += f"\n- {folded_params:,d} estimated params with VHA folded"
         if self.mtp is not None:
             parameter_summary += (
                 f"\n- {model.num_mtp_params:,d} MTP params"
                 f"\n- {model.num_params - model.num_mtp_params:,d} params without MTP"
             )
+            if (folded_without_mtp := self.num_params_with_vha_folded_without_mtp) is not None:
+                parameter_summary += (
+                    f"\n- {folded_without_mtp:,d} estimated params with VHA folded without MTP"
+                )
         if self.loop is not None:
             parameter_summary += (
                 f"\n- {self.loop.default_loop_count} loop iterations at evaluation by default"
@@ -838,6 +846,43 @@ class TransformerConfig(ModelConfig):
             num_params += self.loop.residual_gate.num_params(self.d_model)
         num_params += self.gated_residual_param_delta
         return num_params
+
+    @property
+    def num_params_with_vha_folded(self) -> Optional[int]:
+        """Estimate the model size if all virtual attention layers are folded into GQA.
+
+        This retains all other model parameters, including MTP layers. It is a shape
+        estimate and does not guarantee that every configured operation can be folded.
+        """
+        blocks = self.resolved_block_configs
+        mixers = [block.sequence_mixer for block in blocks]
+        if self.mtp is not None:
+            block = self.mtp.block or blocks[-1]
+            mixers.extend([block.sequence_mixer] * self.mtp.num_layers)
+        virtual_mixers = [
+            mixer
+            for mixer in mixers
+            if isinstance(mixer, AttentionConfig) and mixer.name == AttentionType.virtual
+        ]
+        if not virtual_mixers:
+            return None
+        return self.num_params + sum(
+            mixer.virtual_folding_param_delta(self.d_model) for mixer in virtual_mixers
+        )
+
+    @property
+    def num_params_with_vha_folded_without_mtp(self) -> Optional[int]:
+        folded_params = self.num_params_with_vha_folded
+        if folded_params is None or self.mtp is None:
+            return folded_params
+        block = self.mtp.block or self.resolved_block_configs[-1]
+        mixer = block.sequence_mixer
+        delta = (
+            mixer.virtual_folding_param_delta(self.d_model)
+            if isinstance(mixer, AttentionConfig)
+            else 0
+        )
+        return folded_params - self.num_mtp_params - self.mtp.num_layers * delta
 
     @property
     def num_active_params(self) -> int:

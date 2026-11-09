@@ -32,6 +32,9 @@ class RuntimeReportCallback(Callback):
                 f"Actual parameter dtypes {dict(counts)} disagree with selected precision"
             )
         log.info("Actual parameter counts by dtype: %s", dict(counts))
+        folded_params = getattr(module.model, "num_params_with_vha_folded", None)
+        if folded_params is not None:
+            log.info("Estimated total parameters with VHA folded: %s", f"{folded_params:,d}")
         log.info(
             "Execution: parallelism=%s; autocast=%s; global tokens=%s; microbatch tokens=%s",
             module.dp_config.name if module.dp_config else "single",

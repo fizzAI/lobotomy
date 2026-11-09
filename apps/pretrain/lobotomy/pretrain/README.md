@@ -25,6 +25,11 @@ Dependent values are then derived and validated. Explicit conflicting values fai
 model allocation, or distributed initialization. Training checkpoints save the recipe and
 resolved configuration.
 
+For virtual head attention, parameter reports also estimate the total and non-embedding
+counts after folding its query and output mixing into standard GQA projections. The estimate
+includes MTP layers if configured; export may omit those layers or require a different
+representation for options such as query clipping or attention gating.
+
 | Choice | Configuration |
 | --- | --- |
 | Model shape | `recipe.model_shape=10m` (`50m`, `350m`, `500m`, `baseline`, `monad_like` also supported) |

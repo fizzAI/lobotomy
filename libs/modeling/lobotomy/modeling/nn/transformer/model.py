@@ -43,6 +43,7 @@ from lobotomy.runtime.tensor import mark_dynamic, move_to_device
 from ..attention import (
     Attention,
     FusedAttention,
+    VirtualHeadAttention,
     RingAttentionLoadBalancer,
     SequenceMixer,
 )
@@ -1428,6 +1429,13 @@ class Transformer(nn.Module):
     @cached_property
     def num_params(self) -> int:
         return sum(p.numel() for p in self.parameters())
+
+    @property
+    def num_params_with_vha_folded(self) -> Optional[int]:
+        virtual_attention = [m for m in self.modules() if isinstance(m, VirtualHeadAttention)]
+        if not virtual_attention:
+            return None
+        return self.num_params + sum(m.virtual_folding_param_delta() for m in virtual_attention)
 
     @cached_property
     def num_mtp_params(self) -> int:

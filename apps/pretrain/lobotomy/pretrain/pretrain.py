@@ -28,12 +28,24 @@ def main() -> None:
         rich.print(
             f"[b blue]Non-embedding parameters:[/] {config.model.num_non_embedding_params:,d}"
         )
+        if (folded_params := config.model.num_params_with_vha_folded) is not None:
+            rich.print(f"[b blue]Estimated parameters with VHA folded:[/] {folded_params:,d}")
+            rich.print(
+                f"[b blue]Estimated non-embedding parameters with VHA folded:[/] "
+                f"{folded_params - config.model.d_model * config.model.vocab_size:,d}"
+            )
         if config.model.mtp is not None:
             rich.print(f"[b blue]MTP parameters:[/] {config.model.num_mtp_params:,d}")
             rich.print(
                 f"[b blue]Parameters without MTP:[/] "
                 f"{config.model.num_params - config.model.num_mtp_params:,d}"
             )
+            folded_without_mtp = config.model.num_params_with_vha_folded_without_mtp
+            if folded_without_mtp is not None:
+                rich.print(
+                    f"[b blue]Estimated parameters with VHA folded, without MTP:[/] "
+                    f"{folded_without_mtp:,d}"
+                )
         if (
             config.train_module.patch is not None
             and config.trainer.max_duration.unit == DurationUnit.epochs

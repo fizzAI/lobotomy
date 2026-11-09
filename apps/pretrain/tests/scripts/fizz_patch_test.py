@@ -56,6 +56,26 @@ def test_patch_loss_gradients(implementation, reduction):
             torch.testing.assert_close(parameter.grad, ref_parameter.grad)
 
 
+def test_virtual_attention_patch_training():
+    config = tiny_config(
+        "--model.block.sequence_mixer.name=virtual",
+        "--model.block.sequence_mixer.virtual_expansion=2",
+    )
+    module = config.train_module.build(
+        config.model.build(init_device="meta"), device=torch.device("cpu")
+    )
+    model = module.model
+    ids = torch.randint(0, 32, (2, 32))
+    labels = get_patch_labels({"input_ids": ids}, 4)
+    loss = model(ids, patch_size=4, labels=labels).loss
+    loss.backward()
+    for block in model.blocks.values():
+        attention = block.attention
+        assert attention.premix.grad is not None
+        assert attention.premix.grad.abs().sum() > 0
+        assert attention.postmix_b.grad.abs().sum() > 0
+
+
 def test_patch_targets():
     batch = {
         "input_ids": torch.tensor([[1, 2, 3, 4, 5, 6, 7, 8]]),

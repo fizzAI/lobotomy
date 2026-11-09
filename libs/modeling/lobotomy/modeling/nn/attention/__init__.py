@@ -80,6 +80,7 @@ __all__ = [
     "TEAttentionBackend",
     "AttentionConfig",
     "Attention",
+    "VirtualHeadAttention",
     "FusedAttention",
     "NormalizedAttention",
     "RingAttentionLoadBalancerType",
@@ -186,6 +187,7 @@ class AttentionType(StrEnum):
     """
     ➡️ :class:`NormalizedAttention`
     """
+    virtual = "virtual"
 
 
 @SequenceMixerConfig.register("attention")
@@ -220,6 +222,36 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
     contributes only to the softmax denominator, allowing attention weights to sum to
     less than one. Supported by the torch and flash_4 backends with unfused attention.
     """
+    virtual_expansion: Optional[int] = None
+    """Number of virtual heads produced per physical query head; defaults to the KV head count."""
+    postmix_rank: Optional[int] = None
+    """Postmix bottleneck rank; defaults to half the physical query head count, at least one."""
+
+    def _virtual_dimensions(self) -> tuple[int, int, int]:
+        kv_heads = self.n_kv_heads if self.n_kv_heads is not None else self.n_heads
+        expansion = self.virtual_expansion if self.virtual_expansion is not None else kv_heads
+        if self.n_heads <= 0 or kv_heads <= 0 or expansion <= 0:
+            raise OLMoConfigurationError("head counts and virtual_expansion must be positive")
+        if self.n_heads % kv_heads or self.n_heads % expansion:
+            raise OLMoConfigurationError(
+                "n_heads must be divisible by n_kv_heads and virtual_expansion"
+            )
+        physical_heads = self.n_heads // expansion
+        rank = self.postmix_rank if self.postmix_rank is not None else max(1, physical_heads // 2)
+        if rank <= 0:
+            raise OLMoConfigurationError("postmix_rank must be positive")
+        return expansion, physical_heads, rank
+
+    def virtual_folding_param_delta(self, d_model: int) -> int:
+        """Change in parameter count if VHA is folded into standard GQA projections."""
+        if self.name != AttentionType.virtual:
+            return 0
+        expansion, physical_heads, rank = self._virtual_dimensions()
+        head_dim = self.head_dim or d_model // self.n_heads
+        bias = self.bias if self.bias is not None else True
+        added_query = (self.n_heads - physical_heads) * head_dim * (d_model + int(bias))
+        removed_mixing = expansion * head_dim**2 + 2 * self.n_heads * rank
+        return added_query - removed_mixing
 
     def num_params(self, d_model: int) -> int:
         """
@@ -237,9 +269,16 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
             params += n_heads
 
         # Block attention Q projection.
-        params += d_model * n_heads * head_dim
+        physical_heads = (
+            self._virtual_dimensions()[1] if self.name == AttentionType.virtual else n_heads
+        )
+        params += d_model * physical_heads * head_dim
         if bias:
-            params += n_heads * head_dim
+            params += physical_heads * head_dim
+
+        if self.name == AttentionType.virtual:
+            expansion, _, rank = self._virtual_dimensions()
+            params += expansion * head_dim * head_dim + 2 * n_heads * rank
 
         # Block attention KV projections.
         params += 2 * d_model * n_kv_heads * head_dim
@@ -295,6 +334,14 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
         kwargs = self.as_dict(exclude_none=True, recurse=False)
         kwargs.pop("name")
 
+        if self.name != AttentionType.virtual:
+            if self.virtual_expansion is not None or self.postmix_rank is not None:
+                raise OLMoConfigurationError("virtual attention options require name='virtual'")
+            kwargs.pop("virtual_expansion", None)
+            kwargs.pop("postmix_rank", None)
+        else:
+            self._virtual_dimensions()
+
         sliding_window_config: Optional[SlidingWindowAttentionConfig] = kwargs.pop(
             "sliding_window", None
         )
@@ -317,6 +364,8 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
         try:
             if self.name == "default":
                 return Attention(**kwargs)
+            elif self.name == "virtual":
+                return VirtualHeadAttention(**kwargs)
             elif self.name == "fused":
                 if kwargs.pop("use_attention_sink"):
                     raise OLMoConfigurationError(
@@ -619,6 +668,8 @@ class Attention(SequenceMixer):
             k.clamp_(min=-self.clip_qkv, max=self.clip_qkv)
             v.clamp_(min=-self.clip_qkv, max=self.clip_qkv)
 
+        q = self._expand_queries(q, B, T)
+
         if not self.use_head_qk_norm:
             if self.q_norm is not None:
                 q = self.q_norm(q)
@@ -666,6 +717,8 @@ class Attention(SequenceMixer):
             cache_leftpad=cache_leftpad,
         )
 
+        att = self._mix_attention(att)
+
         if self.gate is not None:
             assert self.w_g is not None
             g = self.w_g(x)
@@ -685,6 +738,12 @@ class Attention(SequenceMixer):
 
         # shape: (batch_size, seq_len, d_model)
         return self.w_out(att)
+
+    def _expand_queries(self, q: torch.Tensor, batch_size: int, seq_len: int) -> torch.Tensor:
+        return q
+
+    def _mix_attention(self, att: torch.Tensor) -> torch.Tensor:
+        return att
 
     def apply_tp(
         self,
@@ -850,6 +909,121 @@ class Attention(SequenceMixer):
         attn_flops = 12 * self.n_heads * self.head_dim * effective_seq_len
 
         return param_flops + attn_flops
+
+
+class VirtualHeadAttention(Attention):
+    """VHA with factorized query expansion and low-rank residual head mixing.
+
+    ``n_heads`` counts virtual heads. Each physical head is transformed by every
+    expansion matrix, with the resulting heads ordered by expansion matrix. The
+    default expansion equals the KV head count, matching the paper's grouping.
+    For example, 16 virtual heads, 2 KV heads, and expansion 2 use 8 physical
+    query heads. Both the KV head count and expansion must divide ``n_heads``.
+    With other expansion factors, contiguous virtual heads are assigned to KV
+    heads in the same order as standard grouped-query attention.
+    """
+
+    def __init__(
+        self,
+        *,
+        virtual_expansion: Optional[int] = None,
+        postmix_rank: Optional[int] = None,
+        **kwargs,
+    ):
+        n_heads = kwargs["n_heads"]
+        kv_heads = kwargs.get("n_kv_heads")
+        config = AttentionConfig(
+            name=AttentionType.virtual,
+            n_heads=n_heads,
+            n_kv_heads=kv_heads,
+            virtual_expansion=virtual_expansion,
+            postmix_rank=postmix_rank,
+        )
+        expansion, physical_heads, rank = config._virtual_dimensions()
+        super().__init__(**kwargs)
+        self.virtual_expansion = expansion
+        self.n_physical_heads = physical_heads
+        self.postmix_rank = rank
+        self.w_q = nn.Linear(
+            self.d_model,
+            physical_heads * self.head_dim,
+            bias=self.w_q.bias is not None,
+            dtype=self.w_q.weight.dtype,
+            device=self.w_q.weight.device,
+        )
+        self.premix = nn.Parameter(
+            torch.empty(
+                expansion,
+                self.head_dim,
+                self.head_dim,
+                dtype=self.w_q.weight.dtype,
+                device=self.w_q.weight.device,
+            )
+        )
+        self.postmix_a = nn.Parameter(
+            torch.empty(
+                n_heads,
+                rank,
+                dtype=self.w_q.weight.dtype,
+                device=self.w_q.weight.device,
+            )
+        )
+        self.postmix_b = nn.Parameter(torch.empty_like(self.postmix_a))
+        self._init_mix_weights()
+
+    def _init_mix_weights(self, generator: Optional[torch.Generator] = None) -> None:
+        with torch.no_grad():
+            nn.init.normal_(self.premix, std=0.002, generator=generator)
+            self.premix.add_(
+                torch.eye(self.head_dim, device=self.premix.device, dtype=self.premix.dtype)
+            )
+            nn.init.normal_(self.postmix_a, std=0.02, generator=generator)
+            nn.init.zeros_(self.postmix_b)
+
+    def init_weights(
+        self,
+        *,
+        init_method: "InitMethod",
+        d_model: int,
+        block_idx: int,
+        num_blocks: int,
+        std: float = 0.02,
+        generator: Optional[torch.Generator] = None,
+    ) -> None:
+        super().init_weights(
+            init_method=init_method,
+            d_model=d_model,
+            block_idx=block_idx,
+            num_blocks=num_blocks,
+            std=std,
+            generator=generator,
+        )
+        self._init_mix_weights(generator)
+
+    def _expand_queries(self, q: torch.Tensor, batch_size: int, seq_len: int) -> torch.Tensor:
+        q = q.reshape(batch_size, seq_len, self.n_physical_heads, self.head_dim)
+        return torch.einsum("btid,gde->btgie", q, self.premix).reshape(batch_size, seq_len, -1)
+
+    def _mix_attention(self, att: torch.Tensor) -> torch.Tensor:
+        mixed = torch.einsum("bthd,hr->btrd", att, self.postmix_a)
+        return att + torch.einsum("btrd,hr->bthd", mixed, self.postmix_b)
+
+    def apply_tp(self, *args, **kwargs):
+        raise OLMoConfigurationError("VirtualHeadAttention does not support tensor parallelism")
+
+    def num_flops_per_token(self, seq_len: int) -> int:
+        mix_params = self.premix.numel() + self.postmix_a.numel() + self.postmix_b.numel()
+        premix_flops = 6 * self.n_heads * self.head_dim * self.head_dim
+        postmix_flops = 12 * self.n_heads * self.postmix_rank * self.head_dim
+        return super().num_flops_per_token(seq_len) - 6 * mix_params + premix_flops + postmix_flops
+
+    def virtual_folding_param_delta(self) -> int:
+        added_query = (
+            (self.n_heads - self.n_physical_heads)
+            * self.head_dim
+            * (self.d_model + int(self.w_q.bias is not None))
+        )
+        return added_query - self.premix.numel() - self.postmix_a.numel() - self.postmix_b.numel()
 
 
 @beta_feature
