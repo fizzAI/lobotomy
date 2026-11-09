@@ -130,6 +130,10 @@ def convert_checkpoint_to_hf(
                 f"skipping attention backend override"
             )
             return
+        if attention_config.dynamic_conv is not None:
+            raise NotImplementedError(
+                f"HF export does not yet support dynamic convolution in {block_label}"
+            )
         if attention_config.name == AttentionType.fused:
             backend = attention_config.backend
             assert backend in (

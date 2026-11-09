@@ -403,6 +403,9 @@ class MatrixAwareOptimConfig(OptimConfig, Generic[Opt]):
                 # just like their counterparts inside transformer blocks.
                 categories["vector"].append(name)
                 continue
+            if component in ("blocks", "mtp_modules") and name.endswith(".attention.premix"):
+                categories["vector"].append(name)
+                continue
             if param.ndim > 2:
                 raise OLMoConfigurationError(
                     f"Matrix-aware optimizers do not support {name} with {param.ndim} dimensions"

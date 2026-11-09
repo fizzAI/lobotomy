@@ -30,6 +30,14 @@ counts after folding its query and output mixing into standard GQA projections. 
 includes MTP layers if configured; export may omit those layers or require a different
 representation for options such as query clipping or attention gating.
 
+Add `--model.block.sequence_mixer.dynamic_conv='{width: 4, rank: 16}'` to enable
+low-rank dynamic short convolutions on Q, K, and V. With virtual attention, Q is
+convolved before virtual expansion. CUDA uses the vendored Triton kernel for ordinary
+sequences; packed documents use a boundary-aware PyTorch implementation. Dynamic
+convolutions do not currently support tensor or context parallelism. The query
+convolution sits between the physical query projection and virtual premix, so the
+reported folded VHA parameter count is a hypothetical estimate for this combination.
+
 | Choice | Configuration |
 | --- | --- |
 | Model shape | `recipe.model_shape=10m` (`50m`, `350m`, `500m`, `baseline`, `monad_like` also supported) |

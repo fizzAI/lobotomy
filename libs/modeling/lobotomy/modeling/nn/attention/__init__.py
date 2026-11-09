@@ -38,6 +38,7 @@ from ..rope import (
 )
 from ..utils import get_tp_wrappers
 from . import flash_attn_api
+from .dynamic_conv import DynamicConvConfig, DynamicShortConv
 from .backend import (
     AttentionBackend,
     AttentionBackendName,
@@ -79,6 +80,7 @@ __all__ = [
     "FlashAttention4Backend",
     "TEAttentionBackend",
     "AttentionConfig",
+    "DynamicConvConfig",
     "Attention",
     "VirtualHeadAttention",
     "FusedAttention",
@@ -226,6 +228,7 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
     """Number of virtual heads produced per physical query head; defaults to the KV head count."""
     postmix_rank: Optional[int] = None
     """Postmix bottleneck rank; defaults to half the physical query head count, at least one."""
+    dynamic_conv: Optional[DynamicConvConfig] = None
 
     def _virtual_dimensions(self) -> tuple[int, int, int]:
         kv_heads = self.n_kv_heads if self.n_kv_heads is not None else self.n_heads
@@ -279,6 +282,14 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
         if self.name == AttentionType.virtual:
             expansion, _, rank = self._virtual_dimensions()
             params += expansion * head_dim * head_dim + 2 * n_heads * rank
+
+        if self.dynamic_conv is not None:
+            if self.name not in (AttentionType.default, AttentionType.virtual):
+                raise OLMoConfigurationError(
+                    "dynamic convolution requires default or virtual attention"
+                )
+            params += self.dynamic_conv.num_params(d_model, physical_heads * head_dim)
+            params += 2 * self.dynamic_conv.num_params(d_model, n_kv_heads * head_dim)
 
         # Block attention KV projections.
         params += 2 * d_model * n_kv_heads * head_dim
@@ -440,6 +451,8 @@ class Attention(SequenceMixer):
         cache: Optional[BufferCache] = None,
         use_head_qk_norm: bool = False,
         use_attention_sink: bool = False,
+        dynamic_conv: Optional[DynamicConvConfig] = None,
+        _physical_heads: Optional[int] = None,
     ):
         super().__init__()
 
@@ -452,7 +465,11 @@ class Attention(SequenceMixer):
         else:
             self.head_dim = d_model // n_heads
         self.w_q = nn.Linear(
-            d_model, n_heads * self.head_dim, bias=bias, dtype=dtype, device=init_device
+            d_model,
+            (_physical_heads or n_heads) * self.head_dim,
+            bias=bias,
+            dtype=dtype,
+            device=init_device,
         )
         self.w_k = nn.Linear(
             d_model, self.n_kv_heads * self.head_dim, bias=bias, dtype=dtype, device=init_device
@@ -463,6 +480,20 @@ class Attention(SequenceMixer):
         self.w_out = nn.Linear(
             n_heads * self.head_dim, d_model, bias=bias, dtype=dtype, device=init_device
         )
+
+        self.dynamic_conv_q: Optional[DynamicShortConv] = None
+        self.dynamic_conv_k: Optional[DynamicShortConv] = None
+        self.dynamic_conv_v: Optional[DynamicShortConv] = None
+        if dynamic_conv is not None:
+            self.dynamic_conv_q = DynamicShortConv(
+                d_model, self.w_q.out_features, dynamic_conv, dtype=dtype, init_device=init_device
+            )
+            self.dynamic_conv_k = DynamicShortConv(
+                d_model, self.w_k.out_features, dynamic_conv, dtype=dtype, init_device=init_device
+            )
+            self.dynamic_conv_v = DynamicShortConv(
+                d_model, self.w_v.out_features, dynamic_conv, dtype=dtype, init_device=init_device
+            )
 
         self.gate = gate
         self.w_g: Optional[nn.Linear] = None
@@ -668,6 +699,13 @@ class Attention(SequenceMixer):
             k.clamp_(min=-self.clip_qkv, max=self.clip_qkv)
             v.clamp_(min=-self.clip_qkv, max=self.clip_qkv)
 
+        if self.dynamic_conv_q is not None:
+            if self.cp_enabled or any(
+                arg is not None for arg in (cu_doc_lens_q, cu_doc_lens_k, local_k_slice)
+            ):
+                raise RuntimeError("dynamic convolution does not support context parallelism")
+            q, k, v = self._convolve_qkv(x, q, k, v, cu_doc_lens, cache_leftpad)
+
         q = self._expand_queries(q, B, T)
 
         if not self.use_head_qk_norm:
@@ -742,6 +780,39 @@ class Attention(SequenceMixer):
     def _expand_queries(self, q: torch.Tensor, batch_size: int, seq_len: int) -> torch.Tensor:
         return q
 
+    def _convolve_qkv(self, x, q, k, v, cu_doc_lens, cache_leftpad):
+        assert self.dynamic_conv_q is not None
+        assert self.dynamic_conv_k is not None and self.dynamic_conv_v is not None
+        modules = (self.dynamic_conv_q, self.dynamic_conv_k, self.dynamic_conv_v)
+        projections = (q, k, v)
+        manager = self.kv_cache_manager
+        if manager is None:
+            return tuple(
+                module(value, x, cu_doc_lens) for module, value in zip(modules, projections)
+            )
+        if cu_doc_lens is not None:
+            raise ValueError("dynamic convolution cannot combine document packing and KV caching")
+        history_len = self.dynamic_conv_q.width - 1
+        position = manager.current_position()
+        leftpad = cache_leftpad if cache_leftpad is not None else manager.cache_leftpad
+        valid = torch.arange(x.shape[1], device=x.device) + position >= leftpad.to(x.device)[:, None]
+        values = tuple(value * valid.unsqueeze(-1) for value in projections)
+        history = getattr(manager, "dynamic_conv_history", None) if position else None
+        if history is None:
+            history = tuple(
+                value.new_zeros(value.shape[0], history_len, value.shape[-1]) for value in values
+            )
+        extended = tuple(torch.cat((old, value), dim=1) for old, value in zip(history, values))
+        context = torch.cat((x.new_zeros(x.shape[0], history_len, x.shape[-1]), x), dim=1)
+        result = tuple(
+            module(value, context)[:, history_len:] for module, value in zip(modules, extended)
+        )
+        manager.dynamic_conv_history = tuple(
+            value[:, -history_len:].detach() if history_len else value[:, :0].detach()
+            for value in extended
+        )
+        return result
+
     def _mix_attention(self, att: torch.Tensor) -> torch.Tensor:
         return att
 
@@ -753,6 +824,8 @@ class Attention(SequenceMixer):
         use_local_output: bool = True,
         float8_enabled: bool = False,
     ):
+        if self.dynamic_conv_q is not None:
+            raise OLMoConfigurationError("dynamic convolution does not support tensor parallelism")
         rowwise_parallel, colwise_parallel, prepare_module_input = get_tp_wrappers(
             float8_enabled=float8_enabled
         )
@@ -817,6 +890,8 @@ class Attention(SequenceMixer):
         :param ring: The ring context parallel style.
         :param uly: The ulysses context parallel style.
         """
+        if self.dynamic_conv_q is not None:
+            raise OLMoConfigurationError("dynamic convolution does not support context parallelism")
         self.backend.apply_cp(cp_mesh, ring=ring, uly=uly)
 
     def init_weights(
@@ -832,6 +907,10 @@ class Attention(SequenceMixer):
         from lobotomy.modeling.nn.transformer.init import InitMethod, init_linear
 
         self.reset_parameters()
+
+        for conv in (self.dynamic_conv_q, self.dynamic_conv_k, self.dynamic_conv_v):
+            if conv is not None:
+                conv.reset_parameters(generator=generator)
 
         # Compute std for Q/K/V initialization
         if init_method == InitMethod.fan_in:
@@ -908,7 +987,12 @@ class Attention(SequenceMixer):
         effective_seq_len = min(self.window_size, seq_len) if self.window_size else seq_len
         attn_flops = 12 * self.n_heads * self.head_dim * effective_seq_len
 
-        return param_flops + attn_flops
+        conv_flops = sum(
+            6 * conv.width * conv.channels
+            for conv in (self.dynamic_conv_q, self.dynamic_conv_k, self.dynamic_conv_v)
+            if conv is not None
+        )
+        return param_flops + attn_flops + conv_flops
 
 
 class VirtualHeadAttention(Attention):
@@ -940,17 +1024,10 @@ class VirtualHeadAttention(Attention):
             postmix_rank=postmix_rank,
         )
         expansion, physical_heads, rank = config._virtual_dimensions()
-        super().__init__(**kwargs)
+        super().__init__(**kwargs, _physical_heads=physical_heads)
         self.virtual_expansion = expansion
         self.n_physical_heads = physical_heads
         self.postmix_rank = rank
-        self.w_q = nn.Linear(
-            self.d_model,
-            physical_heads * self.head_dim,
-            bias=self.w_q.bias is not None,
-            dtype=self.w_q.weight.dtype,
-            device=self.w_q.weight.device,
-        )
         self.premix = nn.Parameter(
             torch.empty(
                 expansion,
