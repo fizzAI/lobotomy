@@ -136,6 +136,8 @@ def run_validation_forwards(
         trust_remote_code=trust_remote_code,
         **config_kwargs,
     )
+    if reference_fp32 and getattr(hf_config, "gated_residual", None) is not None:
+        hf_config.residual_dtype = None
     hf_model = (
         AutoModelForCausalLM.from_pretrained(
             hf_path,
@@ -153,6 +155,7 @@ def run_validation_forwards(
     if reference_fp32:
         hf_model.float()
     olmo_core_state, hf_state, handles = {}, {}, []
+    residual_dtype = model.residual_dtype
     if debug:
         olmo_core_state, hf_state, handles = _register_debug_hooks(hf_model, model)
     try:
@@ -169,10 +172,12 @@ def run_validation_forwards(
             model = model.to(dtype=getattr(hf_config, "torch_dtype", torch.float32))
         if reference_fp32:
             model = model.float()
+            model.residual_dtype = None
         model = model.to(device=device).eval()
         with torch.no_grad():
             logits = model(input_ids=input_ids)
     finally:
+        model.residual_dtype = residual_dtype
         for handle in handles:
             handle.remove()
     return hf_config, hf_logits, logits, olmo_core_state, hf_state

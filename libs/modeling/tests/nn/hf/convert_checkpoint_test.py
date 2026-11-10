@@ -97,3 +97,39 @@ def test_export_preserves_diverged_checkpoint_embedding_and_head(tmp_path: Path)
     hf_model = AutoModelForCausalLM.from_pretrained(output, trust_remote_code=True, dtype="auto")
     torch.testing.assert_close(hf_model.model.embed_tokens.weight, model.embeddings.weight, rtol=0, atol=0)
     torch.testing.assert_close(hf_model.lm_head.weight, model.lm_head.w_out.weight, rtol=0, atol=0)
+
+
+def test_gated_residual_bf16_export_validation(tmp_path: Path):
+    import pytest
+    from safetensors.torch import load_file, save_file
+    from transformers import AutoConfig
+
+    from lobotomy.modeling.nn.gated_residual import GatedResidualConfig
+    from lobotomy.modeling.nn.hf.convert_checkpoint import validate_conversion
+
+    config = TransformerConfig.llama_like(
+        d_model=64, n_layers=4, n_heads=4, n_kv_heads=2, vocab_size=512,
+        dtype=DType.bfloat16, residual_dtype=DType.bfloat16,
+        gated_residual=GatedResidualConfig(), attn_backend=AttentionBackendName.torch,
+    )
+    config.block.feed_forward.name = "bottleneck_gated"
+    config.block.feed_forward.bottleneck_rank = 16
+    model = config.build(init_device="cpu")
+    model.init_weights()
+    tokenizer = TokenizerConfig(vocab_size=512, eos_token_id=1, pad_token_id=0)
+    output = tmp_path / "hf"
+    convert_checkpoint_to_hf(
+        None, output, config.as_config_dict(), tokenizer.as_config_dict(),
+        model_state_dict=model.state_dict(), dtype=DType.bfloat16,
+        validate=True, max_sequence_length=128,
+    )
+    assert AutoConfig.from_pretrained(output, trust_remote_code=True).residual_dtype == "bfloat16"
+    validate_conversion(output, model, tokenizer.vocab_size, dtype=DType.bfloat16)
+    assert model.residual_dtype == torch.bfloat16
+
+    weights_path = output / "model.safetensors"
+    weights = load_file(weights_path)
+    weights["model.layers.0.self_attn.q_proj.weight"].zero_()
+    save_file(weights, weights_path, metadata={"format": "pt"})
+    with pytest.raises(AssertionError):
+        validate_conversion(output, model, tokenizer.vocab_size, dtype=DType.bfloat16)
