@@ -46,6 +46,7 @@ class DataMix(DataMixBase):
     rambley_16k_instruct_no_tools_v1 = "rambley_16k/instruct-no-tools-v1"
 
     dclm_edu_1b = "rambley_16k/ablation_dclm-edu_1B"
+    openwebtext2 = "rambley_16k/openwebtext2"
 
     # PPL evaluation samples from training data
     wildai_ppl_eval = "wildai-ppl-eval"
@@ -62,6 +63,7 @@ class DataMix(DataMixBase):
             self is DataMix.rambley_16k_hq_pretrain_v1 or
             self is DataMix.rambley_16k_instruct_no_tools_v1 or
             self is DataMix.dclm_edu_1b or
+            self is DataMix.openwebtext2 or
             self is DataMix.wildai_ppl_eval
         )
 
