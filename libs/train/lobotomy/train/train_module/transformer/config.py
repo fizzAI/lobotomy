@@ -253,7 +253,7 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
             self.patch is not None or self.pp_config is not None
         ):
             raise ValueError("H-Net does not support patch training or pipeline parallelism")
-        if getattr(model, "final_gated_residual", None) is not None:
+        if getattr(model, "hyper_connection", None) is not None:
             if any(
                 value is not None
                 for value in (

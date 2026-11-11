@@ -138,7 +138,7 @@ class TransformerTrainModule(TrainModule):
     ):
         super().__init__()
 
-        if getattr(model, "final_gated_residual", None) is not None:
+        if getattr(model, "hyper_connection", None) is not None:
             if any(value is not None for value in (tp_config, cp_config, ep_config)):
                 raise OLMoConfigurationError(
                     "Gated residuals support data parallelism only"

@@ -23,7 +23,7 @@ from ..attention import (
 )
 from ..attention.recurrent import GatedDeltaNetConfig
 from ..attention_residual import AttentionResidualConfig
-from ..gated_residual import GatedResidualConfig
+from ..hyper_connection import HyperConnectionConfig
 from ..buffer_cache import BufferCache
 from ..config import ModelConfig, ModuleConfig
 from ..feed_forward import ActivationFunction, FeedForwardConfig, FeedForwardType
@@ -211,11 +211,11 @@ class TransformerBlockConfig(ModuleConfig):
         init_device: str = "cpu",
         cache: Optional[BufferCache] = None,
         attention_residual: Optional[AttentionResidualConfig] = None,
-        gated_residual: GatedResidualConfig | None = None,
+        hyper_connection: HyperConnectionConfig | None = None,
     ) -> "TransformerBlockBase":
         from .block import (
             AttentionResidualTransformerBlock,
-            GatedResidualTransformerBlock,
+            HyperConnectionTransformerBlock,
             LayerNormScaledTransformerBlock,
             MoEHybridReorderedNormTransformerBlock,
             MoEHybridTransformerBlock,
@@ -237,17 +237,17 @@ class TransformerBlockConfig(ModuleConfig):
             cache=cache,
         )
 
-        if gated_residual is not None:
-            if attention_residual is not None or self.name != TransformerBlockType.default:
-                raise OLMoConfigurationError(
-                    "Gated residuals require pre-norm blocks without attention residuals"
-                )
-            if self.feed_forward is None or self.feed_forward.name not in (
-                "default",
-                "bottleneck_gated",
+        if hyper_connection is not None:
+            if (
+                attention_residual is not None
+                or self.name != TransformerBlockType.default
+                or self.feed_forward is None
+                or self.feed_forward.name not in ("default", "bottleneck_gated")
             ):
-                raise OLMoConfigurationError("Gated residuals require standard or bottleneck FFNs")
-            return GatedResidualTransformerBlock(gated_residual=gated_residual, **kwargs)
+                raise OLMoConfigurationError(
+                    "Hyperconnections require pre-norm blocks without other residual variants"
+                )
+            return HyperConnectionTransformerBlock(hyper_connection=hyper_connection, **kwargs)
 
         if attention_residual is not None:
             if self.name not in (TransformerBlockType.default, TransformerBlockType.reordered_norm):
@@ -500,7 +500,7 @@ class TransformerConfig(ModelConfig):
     embedding_norm: Optional[LayerNormConfig] = None
     name: TransformerType = TransformerType.default
     dtype: DType = DType.float32
-    gated_residual: GatedResidualConfig | None = None
+    hyper_connection: HyperConnectionConfig | None = None
     attention_residual: Optional[AttentionResidualConfig] = None
     """Optional Full/Block AttnRes for dense pre-norm or reordered-norm transformers."""
     residual_dtype: DType | None = None
@@ -527,21 +527,20 @@ class TransformerConfig(ModelConfig):
         self._validate()
 
     def _validate(self):
-        if self.gated_residual is not None:
-            self.gated_residual.__post_init__()
-            if self.lm_head.name != "default":
-                raise OLMoConfigurationError("Gated residuals require a standard LM head")
+        if self.hyper_connection is not None:
+            self.hyper_connection.__post_init__()
             if self.attention_residual is not None:
                 raise OLMoConfigurationError(
-                    "Gated residuals and attention residuals are mutually exclusive"
+                    "Hyperconnections, gated residuals and attention residuals are mutually exclusive"
                 )
             if self.name != TransformerType.default or any(
-                value is not None
-                for value in (self.loop, self.engram, self.mtp, self.embedding_norm)
+                value is not None for value in (self.loop, self.engram, self.mtp, self.embedding_norm)
             ):
                 raise OLMoConfigurationError(
-                    "Gated residuals require a standard transformer without loop, Engram, MTP, or embedding norm"
+                    "Hyperconnections require a standard transformer without loop, Engram, MTP, or embedding norm"
                 )
+            if self.lm_head.name != "default":
+                raise OLMoConfigurationError("Hyperconnections require a standard LM head")
             for block in self.resolved_block_configs:
                 if (
                     block.name != TransformerBlockType.default
@@ -549,7 +548,7 @@ class TransformerConfig(ModelConfig):
                     or block.feed_forward.name not in ("default", "bottleneck_gated")
                 ):
                     raise OLMoConfigurationError(
-                        "Gated residuals require pre-norm blocks with standard or bottleneck FFNs"
+                        "Hyperconnections require pre-norm blocks with standard or bottleneck FFNs"
                     )
         self._validate_mtp()
         self._validate_loop()
@@ -670,7 +669,7 @@ class TransformerConfig(ModelConfig):
                 lm_head=self.lm_head,
                 dtype=self.dtype.as_pt(),
                 attention_residual=self.attention_residual,
-                gated_residual=self.gated_residual,
+                hyper_connection=self.hyper_connection,
                 residual_dtype=(
                     self.residual_dtype.as_pt() if self.residual_dtype is not None else None
                 ),
@@ -844,7 +843,7 @@ class TransformerConfig(ModelConfig):
         num_params += self.num_mtp_params
         if self.loop is not None and self.loop.residual_gate is not None:
             num_params += self.loop.residual_gate.num_params(self.d_model)
-        num_params += self.gated_residual_param_delta
+        num_params += self.hyper_connection_param_delta
         return num_params
 
     @property
@@ -926,23 +925,22 @@ class TransformerConfig(ModelConfig):
             )
         if self.loop is not None and self.loop.residual_gate is not None:
             num_active_params += self.loop.residual_gate.num_params(self.d_model)
-        num_active_params += self.gated_residual_param_delta
+        num_active_params += self.hyper_connection_param_delta
         return num_active_params
 
     @property
-    def gated_residual_param_delta(self) -> int:
-        if self.gated_residual is None:
+    def hyper_connection_param_delta(self) -> int:
+        if self.hyper_connection is None:
             return 0
-        removed = sum(
-            2 * block.layer_norm.num_params(self.d_model) for block in self.resolved_block_configs
-        )
-        if self.lm_head.layer_norm is not None:
-            removed += self.lm_head.layer_norm.num_params(self.d_model)
-        return (
-            2 * self.n_layers * self.gated_residual.num_params(self.d_model)
-            + self.gated_residual.num_params(self.d_model, write=False)
-            - removed
-        )
+        config = self.hyper_connection
+        count = 2 * self.n_layers * config.num_params(self.d_model)
+        if not config.branch_norm:
+            count -= sum(2 * block.layer_norm.num_params(self.d_model) for block in self.resolved_block_configs)
+        if config.final_read:
+            count += config.num_params(self.d_model, write=False)
+            if self.lm_head.layer_norm is not None:
+                count -= self.lm_head.layer_norm.num_params(self.d_model)
+        return count
 
     @property
     def num_non_embedding_params(self) -> int:

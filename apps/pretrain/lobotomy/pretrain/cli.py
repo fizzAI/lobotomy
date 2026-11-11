@@ -13,7 +13,7 @@ def get_parser() -> DottedParser:
         "Select --train_module.optim.type=muon and "
         "--train_module.scheduler.type=linear_with_warmup. "
         "Select --recipe.data.mode=chunk (default), truncate, or pack. "
-        "Enable Gated Residuals with --model.gated_residual.num_streams=4. "
+        "Enable hyperconnections with --model.hyper_connection.preset=identity_hc. "
         "Enable Full/Block AttnRes with --model.attention_residual.block_size=1 (or larger). "
         "Enable multi-token prediction with --model.mtp.num_layers=1 "
         "and --model.mtp.loss_weight=0.3. "

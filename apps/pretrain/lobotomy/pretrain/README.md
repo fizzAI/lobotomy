@@ -955,54 +955,58 @@ raw-token count and patch schedule on resume. Both counts include padding, follo
 the data loader's accounting. Without patches, raw and effective totals are equal.
 
 
-### Gated Residuals
+### Hyperconnections
 
-Gated Residuals widen the residual stream and learn an elementwise read gate and
-per-stream write gate for each attention and FFN sublayer. Enable them with native
-model overrides:
+Hyperconnections keep multiple residual streams and configure the read, write,
+and stream mixer independently. For example:
 
 ```bash
 lobotomy-fizz-pretrain \
   --recipe.model_shape=10m \
   --trainer.save_folder=/path/to/run \
-  --model.gated_residual.num_streams=4
+  --model.hyper_connection.preset=identity_hc \
+  --model.hyper_connection.read.granularity=elementwise \
+  --model.hyper_connection.read.generator=low_rank_mlp \
+  --model.hyper_connection.read.rank=16 \
+  --model.hyper_connection.mixer.kind=unconstrained
 ```
 
-The defaults are four streams, GR bottleneck rank `max(1, d_model // 8)`, and
-`eps=1e-6`. Override the latter with `--model.gated_residual.rank=16` and
-`--model.gated_residual.eps=1e-6`. Use `--model.gated_residual=null` to disable GR.
-Append `--dry-run` to inspect the resolved configuration before training.
+Presets are `hc` (static HC; `shc` is an alias), `dhc` (dynamic HC),
+`identity_hc`, and `gated_residual`. Preset values can be overridden by
+other `model.hyper_connection.*` arguments. The `gated_residual` preset reproduces
+the previous gated-residual architecture, including stream-wise affine
+normalization and the final gated read. Existing GR checkpoints need explicit
+parameter conversion before loading.
 
-Both standard pre-norm SwiGLU and the existing bottleneck-gated FFN are supported.
-Select the latter by adding:
+`read` and `write` each support `granularity` (`scalar`, `elementwise`),
+`generator` (`static`, `linear`, `low_rank_mlp`), `context` (`per_stream`,
+`all_streams`), and `activation` (`identity`, `sigmoid`, `sigmoid_x2`,
+`base_plus_tanh`). Low-rank generators accept `rank`, defaulting to model width
+divided by eight. Per-stream generators share their projection across streams;
+all-stream generators project the flattened state. Dynamic gates have learned
+base and scale parameters by default; `learned_base` and `scale_mode` configure
+these. `base_plus_tanh` adds a scaled tanh to its base. Static `base_plus_tanh`
+returns its learned base. `stream_affine`, `branch_norm`, and `final_read`
+control the stream normalization and branch/final reads used by the gated
+residual preset.
 
-```bash
---model.block.feed_forward.name=bottleneck_gated \
---model.block.feed_forward.bottleneck_rank=16
-```
+The mixer uses `kind=identity` or `unconstrained`, with `generator=static` or
+`linear` and `context=per_stream` or `all_streams`. Dynamic unconstrained
+mixing adds a scaled tanh projection to a learned identity-initialized matrix.
+`doubly_stochastic` is reserved and currently rejected. `read_norm` controls
+normalization before read aggregation; `gate_norm` independently controls the
+gate inputs (`per_stream_rms`, `full_state_rms`, or `per_stream_layer_norm`).
+`read_reduction` chooses `sum` or `mean` for reads and for the final stream
+reduction before the LM head. SimpleHC's grouped gate inputs and fused kernels
+are not part of the identity HC preset.
 
-The FFN bottleneck rank is independent of the GR bottleneck rank. GR replaces the
-sublayer norms and final LM-head norm with stream-wise normalization and gated
-reads. Ordinary residual checkpoints are not automatically converted to GR.
-When Float8 training is enabled, GR projections retain the model's parameter precision.
+Hyperconnections are mutually exclusive with attention residuals.
+They support standard and bottleneck-gated pre-norm FFNs, patch training,
+FP8 backbone projections, activation checkpointing, compilation, and data
+parallelism. Gate projections stay in model precision under FP8. Loop models,
+MTP, Engram, embedding norms, tensor/pipeline/context/expert parallelism, and
+HF export for other hyperconnection variants are not supported. The exact
+`gated_residual` preset supports standalone Rambley V2 HF export.
 
-Single-GPU training uses `--recipe.parallelism=single`. For multiple GPUs on one
-node, launch `torchrun --standalone --nproc-per-node=4 -m lobotomy.pretrain.pretrain`
-with the same model/trainer arguments and `--recipe.parallelism=ddp` (or `fsdp`).
-FP32, BF16 mixed, and BF16 native precision use the existing recipe settings.
-GR supports compilation, activation checkpointing, checkpoint resume, and FP8
-tensorwise training. It is mutually exclusive with attention residuals; looped
-models, MTP, Engram, embedding norms, and TP/PP/CP/EP are unsupported.
-
-GR supports patch training with either FFN variant. Add `--recipe.patch.size=4`
-and `--recipe.patch.frac=0.8` to the GR command to train on pooled patches before
-switching to token training. Patch pooling happens before residual-stream expansion;
-the existing patch schedule, masking, and optimizer reset at the transition apply.
-
-The existing HF export command exports GR as standalone Rambley V2 code and weights,
-including all read/write gates and the final read-only mixer. Load the result with
-`AutoModelForCausalLM.from_pretrained(path, trust_remote_code=True)`. Existing HF
-attention/FFN export restrictions still apply.
-
-References: [paper §2.2](https://arxiv.org/html/2608.30320v1#S2.SS2) and
-[HF Qwen3.8-Flash-Next (`qwen4_exp`)](https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4_exp/modeling_qwen4_exp.py).
+The gated residual preset follows [Qwen3.8-Flash-Next §2.2](https://arxiv.org/html/2608.30320v1#S2.SS2)
+and its [Hugging Face implementation](https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4_exp/modeling_qwen4_exp.py).

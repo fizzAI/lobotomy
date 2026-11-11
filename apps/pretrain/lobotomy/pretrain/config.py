@@ -15,7 +15,9 @@ from lobotomy.data import (
 from lobotomy.io import is_url
 from lobotomy.experiments.nn.engram import EngramConfig
 from lobotomy.modeling.nn.rope import YaRNRoPEScalingConfig
-from lobotomy.modeling.nn.transformer import AttentionResidualConfig, GatedResidualConfig, MTPConfig
+from lobotomy.modeling.nn.transformer import (
+    AttentionResidualConfig, HyperConnectionConfig, MTPConfig,
+)
 from lobotomy.train.optim.scheduler import Scheduler
 from lobotomy.cli.script_utils import ExperimentConfig
 from lobotomy.cli import Duration, LoadStrategy
@@ -150,10 +152,13 @@ def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfi
         if "warmup" in {f.name for f in fields(scheduler_class)}:
             defaults["warmup"] = DEFAULT_WARMUP_STEPS
         config.train_module.scheduler = Scheduler.from_dict(defaults)
-    if config.model.gated_residual is None and any(
-        k.startswith("model.gated_residual.") for k in values
+    hyper_preset = values.pop("model.hyper_connection.preset", None)
+    if hyper_preset is not None:
+        config.model.hyper_connection = HyperConnectionConfig.preset(hyper_preset)
+    elif config.model.hyper_connection is None and any(
+        k.startswith("model.hyper_connection.") for k in values
     ):
-        config.model.gated_residual = GatedResidualConfig()
+        config.model.hyper_connection = HyperConnectionConfig()
     if config.model.attention_residual is None and any(
         k.startswith("model.attention_residual.") for k in values
     ):

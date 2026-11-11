@@ -770,14 +770,15 @@ def _get_rambley_v2_converter(*, from_hf: bool = False) -> StateConverter:
         f"blocks.{LAYER}.attention_residual",
         f"blocks.{LAYER}.feed_forward_residual",
     ]
-    gr_modules = [
-        "final_gated_residual",
-        f"blocks.{LAYER}.attention_gr",
-        f"blocks.{LAYER}.feed_forward_gr",
+    hc_modules = [
+        "final_hyper_connection",
+        f"blocks.{LAYER}.attention_hc",
+        f"blocks.{LAYER}.feed_forward_hc",
     ]
-    modules.extend(gr_modules)
+    modules.extend(hc_modules)
     modules.extend(
-        f"{module}.{projection}" for module in gr_modules for projection in ("down", "up", "inject")
+        f"{module}.{projection}" for module in hc_modules
+        for projection in ("read", "write_gate", "read.down", "read.projection", "write_gate.projection")
     )
     modules.extend(
         f"blocks.{LAYER}.attention.{name}"
@@ -809,7 +810,7 @@ def _get_rambley_v2_converter(*, from_hf: bool = False) -> StateConverter:
             return "model.norm"
         if name == "lm_head.w_out":
             return "lm_head"
-        if name == "final_gated_residual" or name.startswith("final_gated_residual."):
+        if name == "final_hyper_connection" or name.startswith("final_hyper_connection."):
             return "model." + name
         if name == "final_attention_residual":
             return "model.final_attention_residual"
@@ -843,7 +844,8 @@ def _get_rambley_v2_converter(*, from_hf: bool = False) -> StateConverter:
     for module in modules:
         suffixes = (
             ("query", "key_scale")
-            if module.endswith("residual") and module != "final_gated_residual"
+            if module.endswith("residual")
+            else ("stream_weight",) if module in hc_modules
             else ("weight",)
         )
         templates.extend(

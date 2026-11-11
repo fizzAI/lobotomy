@@ -1,4 +1,6 @@
-from ..gated_residual import GatedResidual, GatedResidualConfig
+from ..hyper_connection import (
+    HyperConnection, HyperConnectionConfig, HyperGateConfig, HyperMixerConfig,
+)
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
 from .block import (
     LayerNormScaledTransformerBlock,
@@ -39,8 +41,10 @@ from .residual_gate import (
 )
 
 __all__ = [
-    "GatedResidual",
-    "GatedResidualConfig",
+    "HyperConnection",
+    "HyperConnectionConfig",
+    "HyperGateConfig",
+    "HyperMixerConfig",
     "LoopConfig",
     "LoopedTransformer",
     "MTPConfig",

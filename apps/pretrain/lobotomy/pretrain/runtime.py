@@ -77,7 +77,7 @@ def build_train_module(recipe: Recipe, sequence_length: int, optimizer: str):
 def validate_runtime(config, recipe: Recipe) -> None:
     """Validate final merged settings so dotted overrides cannot silently change precision."""
     tm = config.train_module
-    if config.model.gated_residual is not None:
+    if config.model.hyper_connection is not None:
         config.model._validate()
         if any(
             value is not None for value in (tm.pp_config, tm.tp_config, tm.cp_config, tm.ep_config)

@@ -225,7 +225,8 @@ def test_fizz_patch_forward_and_transition(optimizer, gated_ffn):
     overrides = []
     if gated_ffn is not None:
         overrides = [
-            "--model.gated_residual.num_streams=3",
+            "--model.hyper_connection.preset=gated_residual",
+            "--model.hyper_connection.streams=3",
             f"--model.block.feed_forward.name={gated_ffn}",
         ]
         if gated_ffn == "bottleneck_gated":
@@ -245,7 +246,7 @@ def test_fizz_patch_forward_and_transition(optimizer, gated_ffn):
     gr_parameters = {
         name: parameter
         for name, parameter in module.model.named_parameters()
-        if "_gr." in name or name.startswith("final_gated_residual.")
+        if "_hc." in name or name.startswith("final_hyper_connection.")
     }
     gr_before = {name: parameter.detach().clone() for name, parameter in gr_parameters.items()}
     module.train_batch({"input_ids": ids})

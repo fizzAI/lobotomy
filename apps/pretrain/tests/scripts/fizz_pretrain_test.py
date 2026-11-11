@@ -2003,8 +2003,9 @@ def test_gated_residual_cli_training(precision, ffn, monkeypatch):
         options(
             f"--recipe.precision={precision}",
             "--recipe.parallelism=single",
-            "--model.gated_residual.num_streams=3",
-            "--model.gated_residual.rank=5",
+            "--model.hyper_connection.preset=gated_residual",
+            "--model.hyper_connection.streams=3",
+            "--model.hyper_connection.read.rank=5",
             f"--model.block.feed_forward.name={ffn}",
             *(
                 ["--model.block.feed_forward.bottleneck_rank=4"]
@@ -2030,22 +2031,22 @@ def test_gated_residual_cli_training(precision, ffn, monkeypatch):
         restored.build(init_device="meta"), device=torch.device("cpu")
     )
     module._trainer = Mock(max_steps=1000, global_step=100)
-    before = module.model.final_gated_residual.down.weight.detach().clone()
+    before = module.model.final_hyper_connection.read.down.weight.detach().clone()
     module.zero_grads()
     module.train_batch({"input_ids": torch.randint(0, 32, (2, 8))})
     module.optim_step()
-    assert not torch.equal(before, module.model.final_gated_residual.down.weight)
+    assert not torch.equal(before, module.model.final_hyper_connection.read.down.weight)
     with pytest.raises(OLMoConfigurationError, match="mutually exclusive"):
         build_config(
             options(
-                "--model.gated_residual.num_streams=4", "--model.attention_residual.block_size=1"
+                "--model.hyper_connection.preset=gated_residual", "--model.attention_residual.block_size=1"
             )
         )
 
 
 def test_muon_gated_residual_groups():
     from lobotomy.train.optim import MuonConfig
-    from lobotomy.modeling.nn.transformer import GatedResidualConfig
+    from lobotomy.modeling.nn.transformer import HyperConnectionConfig
 
     config = TransformerConfig.llama_like(
         d_model=16,
@@ -2055,11 +2056,11 @@ def test_muon_gated_residual_groups():
         n_kv_heads=1,
         attn_backend=AttentionBackendName.torch,
         block_name=TransformerBlockType.default,
-        gated_residual=GatedResidualConfig(),
+        hyper_connection=HyperConnectionConfig.preset("gated_residual"),
     )
     model = config.build()
     groups = MuonConfig().categorize_parameters(model)
     for name, parameter in model.named_parameters():
-        if "_gr." in name or "final_gated_residual" in name:
+        if "_hc." in name or "final_hyper_connection" in name:
             assert name in groups["matrix" if parameter.ndim == 2 else "vector"]
     assert sum(len(group) for group in groups.values()) == len(list(model.parameters()))

@@ -104,13 +104,13 @@ def test_gated_residual_bf16_export_validation(tmp_path: Path):
     from safetensors.torch import load_file, save_file
     from transformers import AutoConfig
 
-    from lobotomy.modeling.nn.gated_residual import GatedResidualConfig
+    from lobotomy.modeling.nn.hyper_connection import HyperConnectionConfig
     from lobotomy.modeling.nn.hf.convert_checkpoint import validate_conversion
 
     config = TransformerConfig.llama_like(
         d_model=64, n_layers=4, n_heads=4, n_kv_heads=2, vocab_size=512,
         dtype=DType.bfloat16, residual_dtype=DType.bfloat16,
-        gated_residual=GatedResidualConfig(), attn_backend=AttentionBackendName.torch,
+        hyper_connection=HyperConnectionConfig.preset("gated_residual"), attn_backend=AttentionBackendName.torch,
     )
     config.block.feed_forward.name = "bottleneck_gated"
     config.block.feed_forward.bottleneck_rank = 16

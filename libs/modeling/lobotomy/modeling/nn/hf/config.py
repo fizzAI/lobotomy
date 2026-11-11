@@ -17,7 +17,7 @@ from lobotomy.modeling.nn.rope import (
 )
 from lobotomy.modeling.nn.transformer.block import (
     AttentionResidualTransformerBlock,
-    GatedResidualTransformerBlock,
+    HyperConnectionTransformerBlock,
     MoEReorderedNormTransformerBlock,
     ReorderedNormTransformerBlock,
     TransformerBlock,
@@ -50,7 +50,16 @@ def _get_rambley_v2_hf_config(
 
     if model.engrams or model.embedding_norm is not None:
         raise NotImplementedError("HF rambley_v2 export does not support Engram or embedding norm")
-    gr = model.final_gated_residual
+    gr = model.final_hyper_connection
+    if model.hyper_connection is not None:
+        from lobotomy.modeling.nn.hyper_connection import HyperConnectionConfig
+
+        expected = HyperConnectionConfig.preset("gated_residual")
+        expected.streams = model.hyper_connection.streams
+        expected.read.rank = model.hyper_connection.read.rank
+        expected.eps = model.hyper_connection.eps
+        if model.hyper_connection.as_dict() != expected.as_dict():
+            raise NotImplementedError("HF export supports only the gated_residual hyperconnection preset")
     if (
         gr is None and not isinstance(model.lm_head.norm, RMSNorm)
     ) or model.lm_head.w_out.bias is not None:
@@ -72,7 +81,7 @@ def _get_rambley_v2_hf_config(
         if type(block) not in (
             TransformerBlock,
             AttentionResidualTransformerBlock,
-            GatedResidualTransformerBlock,
+            HyperConnectionTransformerBlock,
         ):
             raise NotImplementedError(
                 f"Unsupported block for HF rambley_v2 export: {type(block).__name__}"
@@ -97,7 +106,7 @@ def _get_rambley_v2_hf_config(
                     "VHA postmix folding does not support attention gating; use fold-premix or unfolded export"
                 )
         eps = (
-            (att.q_norm.eps if att.q_norm is not None else gr.eps)
+            (att.q_norm.eps if att.q_norm is not None else gr.config.eps)
             if gr is not None
             else block.attention_norm.eps
         )
@@ -208,14 +217,14 @@ def _get_rambley_v2_hf_config(
             else None
         ),
         gated_residual=(
-            {"num_streams": gr.num_streams, "rank": gr.rank, "eps": gr.eps}
+            {"num_streams": gr.config.streams, "rank": gr.read.down.out_features, "eps": gr.config.eps}
             if gr is not None
             else None
         ),
         residual_dtype=str(model.residual_dtype).removeprefix("torch.")
         if gr is not None and model.residual_dtype is not None
         else None,
-        rms_norm_eps=gr.eps if gr is not None else model.lm_head.norm.eps,
+        rms_norm_eps=gr.config.eps if gr is not None else model.lm_head.norm.eps,
         tie_word_embeddings=model.tie_word_embeddings,
         pad_token_id=None,
         bos_token_id=None,
@@ -304,7 +313,7 @@ def get_hf_config(model: Transformer, *, vha_export: str = "unfolded") -> Pretra
     if (
         type(first_block) is TransformerBlock
         or model.final_attention_residual is not None
-        or model.final_gated_residual is not None
+        or model.hyper_connection is not None
         or model.mtp_modules
         or any(
             isinstance(block.attention, Attention)

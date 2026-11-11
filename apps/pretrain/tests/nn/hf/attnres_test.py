@@ -366,10 +366,13 @@ assert model.generate(ids, max_new_tokens=2, do_sample=False, eos_token_id=None)
 
 @pytest.mark.parametrize("bottleneck", [False, True])
 def test_gated_residual_export_and_cached_generation(tmp_path, bottleneck):
-    from lobotomy.modeling.nn.transformer import GatedResidualConfig
+    from lobotomy.modeling.nn.transformer import HyperConnectionConfig
 
     config = _model_config(block_size=None, gate=None)
-    config.gated_residual = GatedResidualConfig(num_streams=3, rank=7, eps=1e-5)
+    config.hyper_connection = HyperConnectionConfig.preset("gated_residual")
+    config.hyper_connection.streams = 3
+    config.hyper_connection.read.rank = 7
+    config.hyper_connection.eps = 1e-5
     if bottleneck:
         config.block.feed_forward.name = "bottleneck_gated"
         config.block.feed_forward.bottleneck_rank = 8
@@ -378,8 +381,17 @@ def test_gated_residual_export_and_cached_generation(tmp_path, bottleneck):
     model.eval()
     with torch.no_grad():
         for name, parameter in model.named_parameters():
-            if "_gr." in name or "final_gated_residual" in name:
+            if "_hc." in name or "final_hyper_connection" in name:
                 parameter.normal_(mean=0.1, std=0.2)
+    from lobotomy.modeling.nn.hf.config import get_hf_config
+    from lobotomy.modeling.nn.hf.convert import convert_state_from_hf, convert_state_to_hf
+
+    hf_config = get_hf_config(model)
+    hf_state = convert_state_to_hf(hf_config, model.state_dict())
+    roundtrip = convert_state_from_hf(hf_config, hf_state, model_type="rambley_v2")
+    assert roundtrip.keys() == model.state_dict().keys()
+    for key, value in model.state_dict().items():
+        torch.testing.assert_close(roundtrip[key], value)
     output = tmp_path / "gr"
     convert_checkpoint_to_hf(
         None,

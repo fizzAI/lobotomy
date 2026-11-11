@@ -377,6 +377,11 @@ class MatrixAwareOptimConfig(OptimConfig, Generic[Opt]):
             if not param.requires_grad:
                 continue
             component = name.split(".", 1)[0]
+            if ".attention_hc." in name or ".feed_forward_hc." in name or component == "final_hyper_connection":
+                hc = getattr(model, "hyper_connection", None)
+                category = "matrix" if hc is not None and hc.stream_affine and param.ndim == 2 else "vector"
+                categories[category].append(name)
+                continue
             if component == "hierarchy":
                 categories[
                     "matrix" if param.ndim == 2 and not name.endswith("conv_weight") else "vector"
@@ -394,9 +399,6 @@ class MatrixAwareOptimConfig(OptimConfig, Generic[Opt]):
                     # Norm/scalar/absorption parameters and 3D depthwise kernels use AdamW.
                     category = "vector"
                 categories[category].append(name)
-                continue
-            if component == "final_gated_residual":
-                categories["matrix" if param.ndim == 2 else "vector"].append(name)
                 continue
             if component == "final_attention_residual" and param.ndim == 1:
                 # AttnRes queries and RMS key scales use the auxiliary AdamW path,

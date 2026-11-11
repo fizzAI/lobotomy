@@ -9,6 +9,7 @@ import json
 import math
 from functools import lru_cache
 from typing import ClassVar
+from types import SimpleNamespace
 
 import torch
 import torch.nn.functional as F
@@ -459,45 +460,200 @@ class RambleyV2MLP(nn.Module):
         return out
 
 
-class RambleyV2GatedResidual(nn.Module):
-    def __init__(self, d_model, config, *, write=True, init_device="cpu", dtype=None):
+def _hyper_connection_config(config):
+    read = SimpleNamespace(
+        granularity="elementwise", generator="low_rank_mlp", context="all_streams",
+        activation="sigmoid", rank=config["rank"], learned_base=False, scale_mode="divide_streams",
+    )
+    write = SimpleNamespace(
+        granularity="scalar", generator="linear", context="all_streams", activation="sigmoid_x2",
+        rank=None, learned_base=False, scale_mode="divide_streams",
+    )
+    mixer = SimpleNamespace(kind="identity", generator="linear", context="all_streams")
+    return SimpleNamespace(
+        streams=config["num_streams"], read=read, write=write, mixer=mixer, eps=config["eps"],
+        gate_norm="per_stream_rms", read_norm="per_stream_rms", read_reduction="mean",
+        stream_affine=True, uses_shared_scale=False,
+    )
+
+
+class HyperGate(nn.Module):
+    def __init__(self, width, streams, config, *, role, index, device, dtype):
         super().__init__()
-        self.d_model = d_model
-        self.num_streams = config["num_streams"]
-        self.rank = config["rank"]
-        self.eps = config["eps"]
-        width = self.num_streams * d_model
-        self.weight = nn.Parameter(torch.zeros(width, device=init_device, dtype=dtype))
-        self.down = nn.Linear(width, self.rank, bias=False, device=init_device, dtype=dtype)
-        self.up = nn.Linear(self.rank, width, bias=False, device=init_device, dtype=dtype)
-        self.inject = (
-            nn.Linear(width, self.num_streams, bias=False, device=init_device, dtype=dtype)
-            if write
-            else None
+        self.width, self.streams, self.config = width, streams, config
+        self.role, self.index = role, index
+        self.channels = width if config.granularity == "elementwise" else 1
+        output_size = self.channels if config.context == "per_stream" else streams * self.channels
+        input_size = width if config.context == "per_stream" else streams * width
+        self.base = (
+            nn.Parameter(torch.zeros(streams, self.channels, device=device, dtype=dtype))
+            if config.learned_base else None
         )
+        self.scale = (
+            nn.Parameter(torch.full((1,), 0.01, device=device, dtype=dtype))
+            if config.generator != "static" and config.scale_mode == "learned" else None
+        )
+        self.down = None
+        self.projection = None
+        if config.generator == "low_rank_mlp":
+            rank = config.rank or max(1, width // 8)
+            self.down = nn.Linear(input_size, rank, bias=False, device=device, dtype=dtype)
+            self.projection = nn.Linear(rank, output_size, bias=False, device=device, dtype=dtype)
+        elif config.generator == "linear":
+            self.projection = nn.Linear(
+                input_size, output_size, bias=False, device=device, dtype=dtype
+            )
+        self.reset_parameters()
 
     def reset_parameters(self, *, generator=None, std=0.02):
-        nn.init.zeros_(self.weight)
-        for projection in (self.down, self.up, self.inject):
-            if projection is not None:
-                nn.init.normal_(projection.weight, std=std, generator=generator)
+        with torch.no_grad():
+            if self.base is not None:
+                self.base.zero_()
+            if self.base is not None and self.config.activation in ("identity", "base_plus_tanh"):
+                if self.role == "write":
+                    self.base.fill_(1)
+                else:
+                    self.base[self.index % self.streams].fill_(1)
+            if self.scale is not None:
+                self.scale.fill_(0.01)
+        for linear in (self.down, self.projection):
+            if linear is not None:
+                if self.config.activation == "base_plus_tanh" and linear is self.projection:
+                    nn.init.zeros_(linear.weight)
+                else:
+                    nn.init.normal_(linear.weight, std=std, generator=generator)
+
+    def forward(self, normalized):
+        if self.projection is None:
+            logits = self.base
+            if self.config.activation == "base_plus_tanh":
+                return logits
+        else:
+            x = normalized if self.config.context == "per_stream" else normalized.flatten(-2)
+            x = x.to(self.projection.weight.dtype)
+            if self.down is not None:
+                x = self.down(x)
+                if self.config.scale_mode == "divide_streams":
+                    x = x / self.streams
+                x = F.silu(x)
+            logits = self.projection(x)
+            if self.down is None and self.config.scale_mode == "divide_streams":
+                logits = logits / self.streams
+            if self.config.context == "all_streams":
+                logits = logits.unflatten(-1, (self.streams, self.channels))
+            if self.config.activation == "base_plus_tanh":
+                dynamic = logits.tanh()
+                if self.scale is not None:
+                    dynamic = self.scale * dynamic
+                return self.base + dynamic
+            if self.scale is not None:
+                logits = self.scale * logits
+            if self.base is not None:
+                logits = logits + self.base
+        if self.config.activation == "identity":
+            return logits
+        if self.config.activation == "sigmoid_x2":
+            return 2 * logits.sigmoid()
+        return logits.sigmoid()
+
+
+class HyperConnection(nn.Module):
+    def __init__(self, d_model, config, *, index=0, write=True, init_device="cpu", dtype=None):
+        super().__init__()
+        self.d_model, self.config = d_model, config
+        n = config.streams
+        self.read = HyperGate(
+            d_model, n, config.read, role="read", index=index, device=init_device, dtype=dtype
+        )
+        self.write_gate = (
+            HyperGate(
+                d_model, n, config.write, role="write", index=index,
+                device=init_device, dtype=dtype,
+            ) if write else None
+        )
+        self.stream_weight = (
+            nn.Parameter(torch.zeros(n * d_model, device=init_device, dtype=dtype))
+            if config.stream_affine else None
+        )
+        self.gate_layer_norm = (
+            nn.LayerNorm(d_model, eps=config.eps, device=init_device, dtype=dtype)
+            if config.gate_norm == "per_stream_layer_norm" else None
+        )
+        self.mixer_base = None
+        self.mixer_scale = None
+        self.mixer_projection = None
+        if write and config.mixer.kind == "unconstrained":
+            self.mixer_base = nn.Parameter(torch.eye(n, device=init_device, dtype=dtype))
+            if config.mixer.generator == "linear":
+                self.mixer_scale = (
+                    self.read.scale if config.uses_shared_scale
+                    else nn.Parameter(torch.full((1,), 0.01, device=init_device, dtype=dtype))
+                )
+                in_size = d_model if config.mixer.context == "per_stream" else n * d_model
+                out_size = n if config.mixer.context == "per_stream" else n * n
+                self.mixer_projection = nn.Linear(
+                    in_size, out_size, bias=False, device=init_device, dtype=dtype
+                )
+                nn.init.zeros_(self.mixer_projection.weight)
+
+    def reset_parameters(self, *, generator=None, std=0.02):
+        self.read.reset_parameters(generator=generator, std=std)
+        if self.write_gate is not None:
+            self.write_gate.reset_parameters(generator=generator, std=std)
+        if self.stream_weight is not None:
+            nn.init.zeros_(self.stream_weight)
+        if self.gate_layer_norm is not None:
+            self.gate_layer_norm.reset_parameters()
+        if self.mixer_base is not None:
+            with torch.no_grad():
+                self.mixer_base.copy_(torch.eye(
+                    self.config.streams, device=self.mixer_base.device, dtype=self.mixer_base.dtype
+                ))
+                if self.mixer_scale is not None:
+                    self.mixer_scale.fill_(0.01)
+                    nn.init.zeros_(self.mixer_projection.weight)
 
     def forward(self, residual):
-        branches = residual.unflatten(-1, (self.num_streams, self.d_model)).float()
-        normalized = branches * torch.rsqrt(branches.square().mean(-1, keepdim=True) + self.eps)
-        normalized = (normalized.flatten(-2) * (1 + self.weight.float())).to(self.down.weight.dtype)
-        gates = torch.sigmoid(self.up(F.silu(self.down(normalized) / self.num_streams)))
-        mixed = (gates * normalized).unflatten(-1, (self.num_streams, self.d_model)).mean(-2)
-        injection = (
-            2 * torch.sigmoid(self.inject(normalized) / self.num_streams)
-            if self.inject is not None
-            else None
+        n = self.config.streams
+        state = residual.unflatten(-1, (n, self.d_model))
+        if self.config.gate_norm == "per_stream_layer_norm":
+            normalized = self.gate_layer_norm(state.to(self.gate_layer_norm.weight.dtype))
+        elif self.config.gate_norm == "per_stream_rms":
+            normalized = F.rms_norm(state.float(), (self.d_model,), eps=self.config.eps)
+        else:
+            normalized = F.rms_norm(
+                residual.float(), (n * self.d_model,), eps=self.config.eps
+            ).unflatten(-1, (n, self.d_model))
+        if self.stream_weight is not None:
+            normalized = (
+                (normalized.flatten(-2) * (1 + self.stream_weight.float()))
+                .to(self.stream_weight.dtype)
+                .unflatten(-1, (n, self.d_model))
+            )
+        values = (
+            normalized if self.stream_weight is not None
+            else F.rms_norm(state.float(), (self.d_model,), eps=self.config.eps).to(state.dtype)
+            if self.config.read_norm == "per_stream_rms" else state
         )
-        return mixed, injection
+        gate = self.read(normalized)
+        mixed = (gate * values).sum(-2)
+        if self.config.read_reduction == "mean":
+            mixed = mixed / n
+        write = self.write_gate(normalized) if self.write_gate is not None else None
+        matrix = self.mixer_base
+        if self.mixer_projection is not None:
+            x = normalized if self.config.mixer.context == "per_stream" else normalized.flatten(-2)
+            dynamic = self.mixer_projection(x.to(self.mixer_projection.weight.dtype))
+            if self.config.mixer.context == "all_streams":
+                dynamic = dynamic.unflatten(-1, (n, n))
+            matrix = matrix + self.mixer_scale * dynamic.tanh()
+        return mixed if self.stream_weight is not None else mixed.to(state.dtype), write, matrix
 
-    def write(self, residual, output, injection):
-        update = (output.unsqueeze(-2) * injection.unsqueeze(-1)).flatten(-2)
-        return residual + update.to(residual.dtype)
+    def update(self, residual, output, write, matrix):
+        state = residual.unflatten(-1, (self.config.streams, self.d_model))
+        if matrix is not None:
+            state = torch.matmul(matrix.transpose(-1, -2).to(state.dtype), state).to(residual.dtype)
+        return (state + (write * output.unsqueeze(-2)).to(state.dtype)).flatten(-2)
 
 
 class RambleyV2DecoderLayer(nn.Module):
@@ -508,13 +664,13 @@ class RambleyV2DecoderLayer(nn.Module):
         self.cfg = cfg
         self.self_attn = RambleyV2Attention(config, cfg, layer_idx)
         self.mlp = RambleyV2MLP(config, cfg)
-        self.attention_gr = (
-            RambleyV2GatedResidual(config.hidden_size, config.gated_residual)
+        self.attention_hc = (
+            HyperConnection(config.hidden_size, _hyper_connection_config(config.gated_residual))
             if config.gated_residual is not None
             else None
         )
-        self.feed_forward_gr = (
-            RambleyV2GatedResidual(config.hidden_size, config.gated_residual)
+        self.feed_forward_hc = (
+            HyperConnection(config.hidden_size, _hyper_connection_config(config.gated_residual))
             if config.gated_residual is not None
             else None
         )
@@ -547,8 +703,8 @@ class RambleyV2DecoderLayer(nn.Module):
         output_attentions=False,
     ):
         """Apply attention and MLP branches and update the depth residual sources."""
-        if self.attention_gr is not None:
-            mixed, injection = self.attention_gr(x)
+        if self.attention_hc is not None:
+            mixed, injection, matrix = self.attention_hc(x)
             branch, weights = self.self_attn(
                 mixed,
                 position_embeddings,
@@ -557,9 +713,9 @@ class RambleyV2DecoderLayer(nn.Module):
                 cache,
                 output_attentions,
             )
-            x = self.attention_gr.write(x, branch * self.cfg["alphas"][0], injection)
-            mixed, injection = self.feed_forward_gr(x)
-            x = self.feed_forward_gr.write(x, self.mlp(mixed) * self.cfg["alphas"][1], injection)
+            x = self.attention_hc.update(x, branch * self.cfg["alphas"][0], injection, matrix)
+            mixed, injection, matrix = self.feed_forward_hc(x)
+            x = self.feed_forward_hc.update(x, self.mlp(mixed) * self.cfg["alphas"][1], injection, matrix)
             return x, None, weights
         if sources is not None:
             x = self.attention_residual(sources)
@@ -653,8 +809,8 @@ class RambleyV2PreTrainedModel(PreTrainedModel):
     def _init_weights(self, module):
         if isinstance(module, (nn.Linear, nn.Embedding)):
             nn.init.normal_(module.weight, mean=0.0, std=self.config.initializer_range)
-        elif isinstance(module, RambleyV2GatedResidual):
-            nn.init.zeros_(module.weight)
+        elif isinstance(module, HyperConnection):
+            module.reset_parameters(std=self.config.initializer_range)
         elif isinstance(module, RambleyV2RMSNorm):
             nn.init.ones_(module.weight)
         elif isinstance(module, RambleyV2AttentionResidual):
@@ -688,8 +844,8 @@ class RambleyV2Model(RambleyV2PreTrainedModel):
             if config.attention_residual_eps is not None
             else None
         )
-        self.final_gated_residual = (
-            RambleyV2GatedResidual(config.hidden_size, config.gated_residual, write=False)
+        self.final_hyper_connection = (
+            HyperConnection(config.hidden_size, _hyper_connection_config(config.gated_residual), write=False)
             if config.gated_residual is not None
             else None
         )
@@ -803,10 +959,10 @@ class RambleyV2Model(RambleyV2PreTrainedModel):
             )
             for cfg in {cfg["window"]: cfg for cfg in self.config.block_configs}.values()
         }
-        if self.final_gated_residual is not None:
+        if self.final_hyper_connection is not None:
             if self.config.residual_dtype is not None:
                 x = x.to(getattr(torch, self.config.residual_dtype))
-            x = x.repeat(1, 1, self.final_gated_residual.num_streams)
+            x = x.repeat(1, 1, self.final_hyper_connection.config.streams)
         sources = x.unsqueeze(0) if self.final_attention_residual is not None else None
         all_hidden_states: tuple[torch.Tensor, ...] | None = () if output_hidden_states else None
         all_attentions: tuple[torch.Tensor, ...] | None = () if output_attentions else None
@@ -828,8 +984,8 @@ class RambleyV2Model(RambleyV2PreTrainedModel):
         if sources is not None:
             assert self.final_attention_residual is not None
             x = self.final_attention_residual(sources)
-        if self.final_gated_residual is not None:
-            x, _ = self.final_gated_residual(x)
+        if self.final_hyper_connection is not None:
+            x, _, _ = self.final_hyper_connection(x)
         x = self.norm(x)
         if all_hidden_states is not None:
             all_hidden_states += (x,)
