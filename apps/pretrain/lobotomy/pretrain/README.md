@@ -971,9 +971,24 @@ lobotomy-fizz-pretrain \
   --model.hyper_connection.mixer.kind=unconstrained
 ```
 
-Presets are `hc` (static HC; `shc` is an alias), `dhc` (dynamic HC),
-`identity_hc`, and `gated_residual`. Preset values can be overridden by
-other `model.hyper_connection.*` arguments. The `gated_residual` preset reproduces
+The table shows the resolved configuration for each preset. Gate entries list
+`granularity / generator / context / activation`; mixer entries list
+`kind / generator / context`. Static gates ignore their context, and identity
+mixers ignore their generator and context.
+
+| Preset | Read gate | Write gate | Mixer | Normalization and reduction | Other settings |
+| --- | --- | --- | --- | --- | --- |
+| `hc` (`shc`) | `scalar / static / all_streams / identity` | `scalar / static / all_streams / identity` | `unconstrained / static / all_streams` | `read_norm=none`, `gate_norm=per_stream_rms`, `read_reduction=sum` | Defaults |
+| `dhc` | `scalar / linear / per_stream / base_plus_tanh` | `scalar / linear / per_stream / base_plus_tanh` | `unconstrained / linear / per_stream` | `read_norm=none`, `gate_norm=per_stream_layer_norm`, `read_reduction=sum` | `eps=1e-5`, `share_read_mixer_scale=true` |
+| `identity_hc` (`identityhc`) | `scalar / linear / all_streams / sigmoid` | `scalar / linear / all_streams / sigmoid_x2` | `identity / linear / all_streams` | `read_norm=none`, `gate_norm=full_state_rms`, `read_reduction=sum` | Defaults |
+| `gated_residual` (`gated_residual_like`) | `elementwise / low_rank_mlp / all_streams / sigmoid` | `scalar / linear / all_streams / sigmoid_x2` | `identity / linear / all_streams` | `read_norm=per_stream_rms`, `gate_norm=per_stream_rms`, `read_reduction=mean` | Both gates: `learned_base=false`, `scale_mode=divide_streams`; `stream_affine=true`, `branch_norm=false`, `final_read=true` |
+
+All presets default to `streams=4` and `eps=1e-6`, except where shown. Gate
+defaults are `rank=null`, `learned_base=true`, and `scale_mode=learned`; a null
+rank resolves to `max(1, d_model // 8)` for a low-rank generator. Unless shown,
+`share_read_mixer_scale=false`, `stream_affine=false`, `branch_norm=true`, and
+`final_read=false`. Preset values can be overridden by other
+`model.hyper_connection.*` arguments. The `gated_residual` preset reproduces
 the previous gated-residual architecture, including stream-wise affine
 normalization and the final gated read. Existing GR checkpoints need explicit
 parameter conversion before loading.
