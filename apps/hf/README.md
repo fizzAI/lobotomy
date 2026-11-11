@@ -15,3 +15,20 @@ Hugging Face checkpoint tools for lobotomy.
   the Hugging Face Hub.
 
 Add `--help` to any command for its options.
+
+VHA models with Rambley v2 pre-norm blocks can be exported in four representations:
+
+```bash
+lobotomy-export-hf /path/to/checkpoint -o /path/to/hf --vha-export unfolded
+lobotomy-export-hf /path/to/checkpoint -o /path/to/hf --vha-export fold-premix
+lobotomy-export-hf /path/to/checkpoint -o /path/to/hf --vha-export fold-postmix
+lobotomy-export-hf /path/to/checkpoint -o /path/to/hf --vha-export folded
+```
+
+`unfolded` is the default and keeps the physical query projection, premix, and postmix
+in the standalone HF model. `fold-premix` folds the query expansion and keeps postmix,
+supporting attention gating. `fold-postmix` folds the output mixing and keeps premix,
+supporting QKV clipping. `folded` absorbs both operations and requires no clipping or
+attention gating. All four use the portable Rambley v2 model and require
+`trust_remote_code=True` when loading. VHA export does not currently support MoE,
+hybrid models, or dynamic convolutions.

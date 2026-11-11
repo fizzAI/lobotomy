@@ -854,6 +854,11 @@ def _get_rambley_v2_converter(*, from_hf: bool = False) -> StateConverter:
         template(f"{module}.sink_bias", f"{hf_module_name(module)}.sink_bias")
         for module in (f"blocks.{LAYER}.attention", f"mtp_modules.{LAYER}.block.attention")
     )
+    templates.extend(
+        template(f"{module}.{name}", f"{hf_module_name(module)}.{name}")
+        for module in (f"blocks.{LAYER}.attention", f"mtp_modules.{LAYER}.block.attention")
+        for name in ("premix", "postmix_a", "postmix_b")
+    )
     return StateConverter(templates)
 
 

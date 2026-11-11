@@ -61,6 +61,12 @@ def parse_args():
         help="If set, validation to check that the converted model matches the original model is skipped.",
     )
     parser.add_argument(
+        "--vha-export",
+        choices=("unfolded", "fold-premix", "fold-postmix", "folded"),
+        default="unfolded",
+        help="Choose which VHA mixing operations to fold into projections.",
+    )
+    parser.add_argument(
         "--debug",
         dest="debug",
         action="store_true",
@@ -122,6 +128,7 @@ def main():
         moe_capacity_factor=args.moe_capacity_factor,
         validation_device=args.validation_device or args.device,
         validation_sliding_window=args.validation_sliding_window,
+        vha_export=args.vha_export,
     )
 
 

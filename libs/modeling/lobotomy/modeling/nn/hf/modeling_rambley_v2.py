@@ -238,7 +238,28 @@ class RambleyV2Attention(nn.Module):
         self.config = config
         q_size = cfg["n_heads"] * cfg["head_dim"]
         kv_size = cfg["n_kv_heads"] * cfg["head_dim"]
-        self.q_proj = nn.Linear(config.hidden_size, q_size, bias=False)
+        expansion = cfg.get("virtual_expansion")
+        postmix_rank = cfg.get("postmix_rank")
+        physical_heads = cfg["n_heads"] // expansion if expansion is not None else cfg["n_heads"]
+        self.q_proj = nn.Linear(config.hidden_size, physical_heads * cfg["head_dim"], bias=False)
+        self.register_parameter(
+            "premix",
+            nn.Parameter(torch.empty(expansion, cfg["head_dim"], cfg["head_dim"]))
+            if expansion is not None
+            else None,
+        )
+        self.register_parameter(
+            "postmix_a",
+            nn.Parameter(torch.empty(cfg["n_heads"], postmix_rank))
+            if postmix_rank is not None
+            else None,
+        )
+        self.register_parameter(
+            "postmix_b",
+            nn.Parameter(torch.empty(cfg["n_heads"], postmix_rank))
+            if postmix_rank is not None
+            else None,
+        )
         self.k_proj = nn.Linear(config.hidden_size, kv_size, bias=False)
         self.v_proj = nn.Linear(config.hidden_size, kv_size, bias=False)
         self.o_proj = nn.Linear(q_size, config.hidden_size, bias=False)
@@ -263,6 +284,9 @@ class RambleyV2Attention(nn.Module):
         q, k, v = self.q_proj(x), self.k_proj(x), self.v_proj(x)
         if cfg.get("clip_qkv") is not None:
             q, k, v = (value.clamp(-cfg["clip_qkv"], cfg["clip_qkv"]) for value in (q, k, v))
+        if self.premix is not None:
+            q = q.reshape(batch, length, -1, cfg["head_dim"])
+            q = torch.einsum("btid,gde->btgie", q, self.premix).reshape(batch, length, -1)
         if self.q_norm is not None and not cfg["use_head_qk_norm"]:
             assert self.k_norm is not None
             q, k = self.q_norm(q), self.k_norm(k)
@@ -387,6 +411,9 @@ class RambleyV2Attention(nn.Module):
                     .to(q.dtype)
                 )
         output = output.transpose(1, 2).contiguous()
+        if self.postmix_a is not None:
+            mixed = torch.einsum("bthd,hr->btrd", output, self.postmix_a)
+            output = output + torch.einsum("btrd,hr->bthd", mixed, self.postmix_b)
         if self.gate_proj is not None:
             gate = self.gate_proj(x)
             if cfg["gate_full_precision"]:
@@ -633,8 +660,18 @@ class RambleyV2PreTrainedModel(PreTrainedModel):
         elif isinstance(module, RambleyV2AttentionResidual):
             nn.init.zeros_(module.query)
             nn.init.ones_(module.key_scale)
-        elif isinstance(module, RambleyV2Attention) and module.sink_bias is not None:
-            nn.init.zeros_(module.sink_bias)
+        elif isinstance(module, RambleyV2Attention):
+            if module.sink_bias is not None:
+                nn.init.zeros_(module.sink_bias)
+            if module.premix is not None:
+                nn.init.normal_(module.premix, std=0.002)
+                with torch.no_grad():
+                    module.premix.add_(
+                        torch.eye(module.cfg["head_dim"], device=module.premix.device)
+                    )
+            if module.postmix_a is not None:
+                nn.init.normal_(module.postmix_a, std=0.02)
+                nn.init.zeros_(module.postmix_b)
 
 
 class RambleyV2Model(RambleyV2PreTrainedModel):

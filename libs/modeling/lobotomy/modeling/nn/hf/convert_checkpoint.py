@@ -56,6 +56,7 @@ def convert_checkpoint_to_hf(
     moe_capacity_factor: float | None = None,
     validation_device: torch.device | None = None,
     validation_sliding_window: int | None = None,
+    vha_export: str = "unfolded",
 ) -> None:
     """
     Convert an OLMo Core checkpoint to HuggingFace format.
@@ -72,6 +73,8 @@ def convert_checkpoint_to_hf(
         raise ValueError("Either model_state_dict or original_checkpoint_path must be provided")
     if max_sequence_length is not None and max_sequence_length <= 0:
         raise ValueError(f"Invalid sequence length: {max_sequence_length}")
+    if vha_export not in ("folded", "unfolded", "fold-premix", "fold-postmix"):
+        raise ValueError("vha_export must be unfolded, folded, fold-premix, or fold-postmix")
 
     if "stages" in transformer_config_dict:
         try:
@@ -253,6 +256,12 @@ def convert_checkpoint_to_hf(
         hybrid = is_olmo_hybrid_model(model)
 
         if hybrid:
+            if any(
+                isinstance(block_config.sequence_mixer, AttentionConfig)
+                and block_config.sequence_mixer.name == AttentionType.virtual
+                for _, block_config in block_entries
+            ):
+                raise NotImplementedError("VHA export is not supported for hybrid models")
             log.info("Detected hybrid model (GDN + attention layers)")
             save_hf_hybrid_model(
                 output_path,
@@ -296,6 +305,7 @@ def convert_checkpoint_to_hf(
                 vocab_size=vocab_size,
                 work_dir=work_dir,
                 save_overwrite=True,
+                vha_export=vha_export,
             )
 
         log.info(f"Successfully saved converted model to '{output_path}'")

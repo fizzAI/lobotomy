@@ -25,6 +25,8 @@ from lobotomy.modeling.nn.hf.convert import (
     convert_state_to_hf,
 )
 from lobotomy.modeling.nn.transformer.model import Transformer
+from lobotomy.modeling.nn.attention import VirtualHeadAttention
+from .vha import fold_virtual_attention
 
 try:
     from accelerate import init_empty_weights  # type: ignore
@@ -148,6 +150,7 @@ def save_hf_model(
     process_group: Optional[dist.ProcessGroup] = None,
     work_dir: Optional[PathOrStr] = None,
     save_overwrite: bool = False,
+    vha_export: str = "unfolded",
 ):
     """
     Saves an OLMo Core model state dict in Hugging Face transformers format.
@@ -160,11 +163,18 @@ def save_hf_model(
     :param work_dir: A local directory that can be used for holding temporary state. Required when
         downloading a model from a cloud directory.
     :param save_overwrite: Overwrite existing files in ``save_dir``.
+    :param vha_export: Use ``unfolded``, ``fold-premix``, ``fold-postmix``, or ``folded``.
     """
 
-    hf_config = get_hf_config(model)
+    hf_config = get_hf_config(model, vha_export=vha_export)
 
     model_state_dict = {key: get_full_tensor(state) for key, state in model_state_dict.items()}
+    if vha_export in ("folded", "fold-premix", "fold-postmix"):
+        model_state_dict = fold_virtual_attention(
+            model, model_state_dict,
+            fold_premix=vha_export in ("folded", "fold-premix"),
+            fold_postmix=vha_export in ("folded", "fold-postmix"),
+        )
     if dtype is not None:
         model_state_dict = {
             key: state.to(dtype=dtype.as_pt()) for key, state in model_state_dict.items()
@@ -233,6 +243,9 @@ def save_hf_hybrid_model(
     import json
 
     from safetensors.torch import save_file
+
+    if any(isinstance(module, VirtualHeadAttention) for module in model.modules()):
+        raise NotImplementedError("VHA export is not supported for hybrid models")
 
     layer_types = get_hybrid_layer_types(model)
     hf_config = get_hybrid_hf_config(model, layer_types, max_seq_len=max_sequence_length)

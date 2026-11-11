@@ -90,6 +90,13 @@ def _get_config_dir(checkpoint_dir: str) -> str:
     help="Max sequence length to record in the HF config.",
 )
 @click.option(
+    "--vha-export",
+    type=click.Choice(["unfolded", "fold-premix", "fold-postmix", "folded"]),
+    default="unfolded",
+    show_default=True,
+    help="Choose which VHA mixing operations to fold into projections.",
+)
+@click.option(
     "--validate/--no-validate",
     default=True,
     help="Run a validation pass that compares HF output to the original checkpoint.",
@@ -124,6 +131,7 @@ def main(
     dtype: str | None,
     tokenizer_id: str | None,
     max_sequence_length: int | None,
+    vha_export: str,
     validate: bool,
     debug: bool,
     device: str | None,
@@ -187,6 +195,7 @@ def main(
             validate=validate,
             debug=debug,
             device=torch_device,
+            vha_export=vha_export,
         )
 
     if not quiet:

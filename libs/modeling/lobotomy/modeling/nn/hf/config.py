@@ -5,7 +5,7 @@ import torch
 from transformers import Olmo2Config, PretrainedConfig
 
 from lobotomy.modeling.doc_utils import beta_feature
-from lobotomy.modeling.nn.attention import Attention
+from lobotomy.modeling.nn.attention import Attention, VirtualHeadAttention
 from lobotomy.modeling.nn.attention.recurrent import GatedDeltaNet
 from lobotomy.modeling.nn.feed_forward import BottleneckGatedFeedForward, FeedForward
 from lobotomy.modeling.nn.layer_norm import RMSNorm
@@ -42,7 +42,9 @@ def _get_portable_rope_scaling(scaling: RoPEScalingConfig | None) -> dict | None
     return parameters
 
 
-def _get_rambley_v2_hf_config(model: Transformer) -> PretrainedConfig:
+def _get_rambley_v2_hf_config(
+    model: Transformer, *, vha_export: str = "unfolded"
+) -> PretrainedConfig:
     """Build a portable dense config, rejecting features its inference code cannot reproduce."""
     from .config_rambley_v2 import RambleyV2Config
 
@@ -79,8 +81,21 @@ def _get_rambley_v2_hf_config(model: Transformer) -> PretrainedConfig:
             raise NotImplementedError("HF rambley_v2 export requires default pre-norm blocks")
         att = block.attention
         ff = block.feed_forward
-        if type(att) is not Attention or type(ff) not in (FeedForward, BottleneckGatedFeedForward):
+        if type(att) not in (Attention, VirtualHeadAttention) or type(ff) not in (
+            FeedForward, BottleneckGatedFeedForward
+        ):
             raise NotImplementedError("HF rambley_v2 export requires standard attention and SwiGLU")
+        if att.dynamic_conv_q is not None:
+            raise NotImplementedError("HF export does not support dynamic convolution")
+        if isinstance(att, VirtualHeadAttention):
+            if vha_export in ("folded", "fold-premix") and att.clip_qkv is not None:
+                raise NotImplementedError(
+                    "VHA query folding does not support QKV clipping; use fold-postmix or unfolded export"
+                )
+            if vha_export in ("folded", "fold-postmix") and att.gate is not None:
+                raise NotImplementedError(
+                    "VHA postmix folding does not support attention gating; use fold-premix or unfolded export"
+                )
         eps = (
             (att.q_norm.eps if att.q_norm is not None else gr.eps)
             if gr is not None
@@ -118,7 +133,7 @@ def _get_rambley_v2_hf_config(model: Transformer) -> PretrainedConfig:
         scaling = rope.scaling if rope is not None else None
         scaling_config = _get_portable_rope_scaling(scaling)
         is_attnres = isinstance(block, AttentionResidualTransformerBlock)
-        return {
+        result = {
             "n_heads": att.n_heads,
             "n_kv_heads": att.n_kv_heads,
             "head_dim": att.head_dim,
@@ -156,6 +171,11 @@ def _get_rambley_v2_hf_config(model: Transformer) -> PretrainedConfig:
                 block.feed_forward_residual_stream.alpha,
             ],
         }
+        if isinstance(att, VirtualHeadAttention) and vha_export in ("unfolded", "fold-postmix"):
+            result["virtual_expansion"] = att.virtual_expansion
+        if isinstance(att, VirtualHeadAttention) and vha_export in ("unfolded", "fold-premix"):
+            result["postmix_rank"] = att.postmix_rank
+        return result
 
     mtp_configs = []
     for module in model.mtp_modules.values():
@@ -266,13 +286,17 @@ def _get_flex_olmo_config(model: MoETransformer) -> PretrainedConfig:
 
 
 @beta_feature
-def get_hf_config(model: Transformer) -> PretrainedConfig:
+def get_hf_config(model: Transformer, *, vha_export: str = "unfolded") -> PretrainedConfig:
+    if vha_export not in ("folded", "unfolded", "fold-premix", "fold-postmix"):
+        raise ValueError("vha_export must be unfolded, folded, fold-premix, or fold-postmix")
     if isinstance(model, NormalizedTransformer):
         raise NotImplementedError(
             f"Building HF config not implemented for {model.__class__.__name__}"
         )
 
     if isinstance(model, MoETransformer):
+        if any(isinstance(module, VirtualHeadAttention) for module in model.modules()):
+            raise NotImplementedError("VHA export is not supported for MoE models")
         return _get_flex_olmo_config(model)
 
     blocks = list(model.blocks.values())
@@ -288,7 +312,9 @@ def get_hf_config(model: Transformer) -> PretrainedConfig:
             for block in blocks
         )
     ):
-        return _get_rambley_v2_hf_config(model)
+        return _get_rambley_v2_hf_config(model, vha_export=vha_export)
+    if any(isinstance(module, VirtualHeadAttention) for module in model.modules()):
+        raise NotImplementedError("VHA export requires Rambley v2 pre-norm blocks")
     if not isinstance(first_block, ReorderedNormTransformerBlock):
         raise NotImplementedError(
             f"Block is not a {ReorderedNormTransformerBlock.__name__}, unable to build HF config for {model.__class__.__name__}"
