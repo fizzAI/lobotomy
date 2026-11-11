@@ -79,6 +79,7 @@ class HyperConnectionConfig(Config):
     stream_affine: bool = False
     branch_norm: bool = True
     final_read: bool = False
+    combine_gate_projections: bool = True
 
     def __post_init__(self):
         if type(self.streams) is not int or self.streams < 1:
@@ -222,20 +223,23 @@ class HyperGate(nn.Module):
                 else:
                     nn.init.normal_(linear.weight, std=std, generator=generator)
 
-    def forward(self, normalized):
+    def forward(self, normalized, *, projected=None):
         if self.projection is None:
             logits = self.base
             if self.config.activation == "base_plus_tanh":
                 return logits
         else:
-            x = normalized if self.config.context == "per_stream" else normalized.flatten(-2)
-            x = x.to(self.projection.weight.dtype)
-            if self.down is not None:
-                x = self.down(x)
-                if self.config.scale_mode == "divide_streams":
-                    x = x / self.streams
-                x = F.silu(x)
-            logits = self.projection(x)
+            if projected is None:
+                x = normalized if self.config.context == "per_stream" else normalized.flatten(-2)
+                x = x.to(self.projection.weight.dtype)
+                if self.down is not None:
+                    x = self.down(x)
+                    if self.config.scale_mode == "divide_streams":
+                        x = x / self.streams
+                    x = F.silu(x)
+                logits = self.projection(x)
+            else:
+                logits = projected
             if self.down is None and self.config.scale_mode == "divide_streams":
                 logits = logits / self.streams
             if self.config.context == "all_streams":
@@ -315,30 +319,73 @@ class HyperConnection(nn.Module):
     def forward(self, residual):
         n = self.config.streams
         state = residual.unflatten(-1, (n, self.d_model))
-        if self.config.gate_norm == "per_stream_layer_norm":
+        needs_gate_input = (
+            self.read.projection is not None
+            or (self.write_gate is not None and self.write_gate.projection is not None)
+            or self.mixer_projection is not None
+        )
+        normalized = None
+        if needs_gate_input and self.config.gate_norm == "per_stream_layer_norm":
             normalized = self.gate_layer_norm(state.to(self.gate_layer_norm.weight.dtype))
-        elif self.config.gate_norm == "per_stream_rms":
+        elif needs_gate_input and self.config.gate_norm == "per_stream_rms":
             normalized = F.rms_norm(state.float(), (self.d_model,), eps=self.config.eps)
-        else:
+        elif needs_gate_input:
             normalized = F.rms_norm(
                 residual.float(), (n * self.d_model,), eps=self.config.eps
             ).unflatten(-1, (n, self.d_model))
         if self.stream_weight is not None:
+            if normalized is None:
+                normalized = F.rms_norm(state.float(), (self.d_model,), eps=self.config.eps)
             normalized = (
                 (normalized.flatten(-2) * (1 + self.stream_weight.float()))
                 .to(self.stream_weight.dtype)
                 .unflatten(-1, (n, self.d_model))
             )
-        values = (
-            normalized if self.stream_weight is not None
-            else F.rms_norm(state.float(), (self.d_model,), eps=self.config.eps).to(state.dtype)
-            if self.config.read_norm == "per_stream_rms" else state
-        )
-        gate = self.read(normalized)
+        if self.stream_weight is not None:
+            values = normalized
+        elif self.config.read_norm == "per_stream_rms":
+            if normalized is not None and self.config.gate_norm == "per_stream_rms":
+                values = normalized.to(state.dtype)
+            else:
+                values = F.rms_norm(state.float(), (self.d_model,), eps=self.config.eps).to(state.dtype)
+        else:
+            values = state
+
+        read_projection = self.read.projection
+        write_projection = self.write_gate.projection if self.write_gate is not None else None
+        if (
+            self.config.combine_gate_projections
+            and isinstance(read_projection, nn.Linear)
+            and isinstance(write_projection, nn.Linear)
+            and self.read.down is None
+            and self.write_gate.down is None
+            and self.read.config.context == self.write_gate.config.context
+            and read_projection.weight.dtype == write_projection.weight.dtype
+            and not read_projection._forward_hooks
+            and not read_projection._forward_pre_hooks
+            and not read_projection._backward_hooks
+            and not write_projection._forward_hooks
+            and not write_projection._forward_pre_hooks
+            and not write_projection._backward_hooks
+            and not nn.modules.module._global_forward_hooks
+            and not nn.modules.module._global_forward_pre_hooks
+            and not nn.modules.module._global_backward_hooks
+        ):
+            gate_input = normalized if self.read.config.context == "per_stream" else normalized.flatten(-2)
+            gate_input = gate_input.to(read_projection.weight.dtype)
+            weights = torch.cat((read_projection.weight, write_projection.weight), dim=0)
+            projections = F.linear(gate_input, weights)
+            read_logits, write_logits = projections.split(
+                (read_projection.out_features, write_projection.out_features), dim=-1
+            )
+            gate = self.read(normalized, projected=read_logits)
+            write = self.write_gate(normalized, projected=write_logits)
+        else:
+            gate = self.read(normalized)
+            write = self.write_gate(normalized) if self.write_gate is not None else None
         mixed = (gate * values).sum(-2)
         if self.config.read_reduction == "mean":
             mixed = mixed / n
-        write = self.write_gate(normalized) if self.write_gate is not None else None
         matrix = self.mixer_base
         if self.mixer_projection is not None:
             x = normalized if self.config.mixer.context == "per_stream" else normalized.flatten(-2)

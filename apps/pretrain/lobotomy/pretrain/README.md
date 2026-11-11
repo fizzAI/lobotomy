@@ -1005,6 +1005,12 @@ returns its learned base. `stream_affine`, `branch_norm`, and `final_read`
 control the stream normalization and branch/final reads used by the gated
 residual preset.
 
+Compatible linear read and write projections share one matrix multiplication by
+default. Set `--model.hyper_connection.combine_gate_projections=false` to use
+separate projections for comparison or when that is faster on your hardware.
+Both modes retain the same parameter names and checkpoint format; floating-point
+rounding can differ, particularly in BF16 gradients.
+
 The mixer uses `kind=identity` or `unconstrained`, with `generator=static` or
 `linear` and `context=per_stream` or `all_streams`. Dynamic unconstrained
 mixing adds a scaled tanh projection to a learned identity-initialized matrix.

@@ -154,3 +154,64 @@ def test_autocast_preserves_residual_dtype_with_mixing():
         mixed, write, matrix = hc(x)
         result = hc.update(x, torch.randn_like(mixed), write, matrix)
     assert result.dtype == x.dtype
+
+
+@pytest.mark.parametrize("context", ["per_stream", "all_streams"])
+@pytest.mark.parametrize("autocast", [False, True])
+@pytest.mark.parametrize("read_granularity,write_granularity", [("scalar", "scalar"), ("elementwise", "scalar")])
+def test_combined_projection_matches_separate_forward_and_backward(
+    context, autocast, read_granularity, write_granularity
+):
+    config = HyperConnectionConfig(
+        streams=3,
+        read=HyperGateConfig(granularity=read_granularity, context=context),
+        write=HyperGateConfig(
+            granularity=write_granularity, context=context, activation="sigmoid_x2"
+        ),
+    )
+    actual = HyperConnection(8, config)
+    with torch.no_grad():
+        actual.read.projection.weight.normal_(std=0.3)
+        actual.write_gate.projection.weight.normal_(std=0.3)
+        actual.read.scale.fill_(0.7)
+        actual.write_gate.scale.fill_(0.7)
+        actual.read.base.normal_(std=0.2)
+        actual.write_gate.base.normal_(std=0.2)
+    reference = deepcopy(actual)
+    hooks = []
+    reference.read.projection.register_forward_hook(lambda *args: hooks.append("read"))
+    reference.write_gate.projection.register_forward_hook(lambda *args: hooks.append("write"))
+    x = torch.randn(2, 5, 24, requires_grad=True)
+    reference_x = x.detach().clone().requires_grad_()
+    output = torch.randn(2, 5, 8, requires_grad=True)
+    reference_output = output.detach().clone().requires_grad_()
+
+    with torch.autocast("cpu", dtype=torch.bfloat16, enabled=autocast):
+        mixed, write, matrix = actual(x)
+        mixed_ref, write_ref, matrix_ref = reference(reference_x)
+        updated = actual.update(x, output, write, matrix)
+        updated_ref = reference.update(reference_x, reference_output, write_ref, matrix_ref)
+        (mixed.float().square().mean() + updated.float().square().mean()).backward()
+        (mixed_ref.float().square().mean() + updated_ref.float().square().mean()).backward()
+
+    tolerance = {"rtol": 0.03, "atol": 0.001} if autocast else {"rtol": 1e-5, "atol": 1e-6}
+    torch.testing.assert_close(mixed, mixed_ref, **tolerance)
+    torch.testing.assert_close(write, write_ref, **tolerance)
+    torch.testing.assert_close(updated, updated_ref, **tolerance)
+    torch.testing.assert_close(x.grad, reference_x.grad, **tolerance)
+    torch.testing.assert_close(output.grad, reference_output.grad, **tolerance)
+    for parameter, reference_parameter in zip(actual.parameters(), reference.parameters()):
+        torch.testing.assert_close(parameter.grad, reference_parameter.grad, **tolerance)
+    assert hooks == ["read", "write"]
+
+
+def test_static_generators_skip_gate_normalization(monkeypatch):
+    config = HyperConnectionConfig.preset("hc")
+    module = HyperConnection(8, config)
+    def unexpected_normalization(*args, **kwargs):
+        raise AssertionError("Static gates do not use normalized inputs")
+    monkeypatch.setattr(F, "rms_norm", unexpected_normalization)
+    mixed, write, matrix = module(torch.randn(2, 5, 32))
+    assert mixed.shape == (2, 5, 8)
+    assert write.shape == (4, 1)
+    assert matrix.shape == (4, 4)

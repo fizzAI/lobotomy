@@ -58,6 +58,7 @@ def _get_rambley_v2_hf_config(
         expected.streams = model.hyper_connection.streams
         expected.read.rank = model.hyper_connection.read.rank
         expected.eps = model.hyper_connection.eps
+        expected.combine_gate_projections = model.hyper_connection.combine_gate_projections
         if model.hyper_connection.as_dict() != expected.as_dict():
             raise NotImplementedError("HF export supports only the gated_residual hyperconnection preset")
     if (
