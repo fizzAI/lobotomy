@@ -315,6 +315,15 @@ class AttentionBackend(nn.Module):
         self.cp_enabled = True
 
 
+@lru_cache(maxsize=16)
+def _use_small_flex_mask_blocks(device: torch.device) -> bool:
+    return (
+        device.type == "cuda"
+        and Version(torch.__version__.split("+")[0]) >= Version("2.14")
+        and torch.cuda.get_device_capability(device)[0] == 12
+    )
+
+
 @torch.compiler.disable()
 @lru_cache(maxsize=32)
 def _get_flex_block_mask(
@@ -582,6 +591,12 @@ class FlexAttentionBackend(AttentionBackend):
         _get_flex_block_mask(max_seq_len, self.window_size, device, self._mask_block_size(device))
 
     def _mask_block_size(self, device: torch.device) -> tuple[int, int]:
+        if (
+            63 <= self.window_size[0] < 128
+            and self.head_dim <= 64
+            and _use_small_flex_mask_blocks(device)
+        ):
+            return (64, 64)
         return (128, 128)
 
     def forward(

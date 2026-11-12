@@ -2,7 +2,7 @@ import logging
 import math
 import warnings
 from dataclasses import dataclass
-from typing import List, Optional, TYPE_CHECKING, Tuple, Union
+from typing import List, Literal, Optional, TYPE_CHECKING, Tuple, Union
 
 import torch
 import torch.nn as nn
@@ -228,6 +228,8 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
     """Number of virtual heads produced per physical query head; defaults to the KV head count."""
     postmix_rank: Optional[int] = None
     """Postmix bottleneck rank; defaults to half the physical query head count, at least one."""
+    virtual_kernel_backend: Literal["auto", "torch"] = "auto"
+    """Select automatic Triton dispatch or PyTorch for virtual-head mixing."""
     dynamic_conv: Optional[DynamicConvConfig] = None
 
     def _virtual_dimensions(self) -> tuple[int, int, int]:
@@ -345,7 +347,10 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
         kwargs = self.as_dict(exclude_none=True, recurse=False)
         kwargs.pop("name")
 
+        if self.virtual_kernel_backend not in ("auto", "torch"):
+            raise OLMoConfigurationError("Invalid virtual attention kernel backend")
         if self.name != AttentionType.virtual:
+            kwargs.pop("virtual_kernel_backend", None)
             if self.virtual_expansion is not None or self.postmix_rank is not None:
                 raise OLMoConfigurationError("virtual attention options require name='virtual'")
             kwargs.pop("virtual_expansion", None)
@@ -1012,8 +1017,11 @@ class VirtualHeadAttention(Attention):
         *,
         virtual_expansion: Optional[int] = None,
         postmix_rank: Optional[int] = None,
+        virtual_kernel_backend: Literal["auto", "torch"] = "auto",
         **kwargs,
     ):
+        if virtual_kernel_backend not in ("auto", "torch"):
+            raise OLMoConfigurationError("Invalid virtual attention kernel backend")
         n_heads = kwargs["n_heads"]
         kv_heads = kwargs.get("n_kv_heads")
         config = AttentionConfig(
@@ -1028,6 +1036,7 @@ class VirtualHeadAttention(Attention):
         self.virtual_expansion = expansion
         self.n_physical_heads = physical_heads
         self.postmix_rank = rank
+        self.virtual_kernel_backend = virtual_kernel_backend
         self.premix = nn.Parameter(
             torch.empty(
                 expansion,
@@ -1079,9 +1088,42 @@ class VirtualHeadAttention(Attention):
 
     def _expand_queries(self, q: torch.Tensor, batch_size: int, seq_len: int) -> torch.Tensor:
         q = q.reshape(batch_size, seq_len, self.n_physical_heads, self.head_dim)
+        if (
+            self.virtual_kernel_backend == "auto"
+            and q.is_cuda and q.is_contiguous() and q.dtype in (torch.bfloat16, torch.float16)
+            and self.premix.is_contiguous() and 16 <= self.head_dim <= 128
+            and ((not torch.is_autocast_enabled("cuda") and q.dtype == self.premix.dtype) or (
+                torch.is_autocast_enabled("cuda") and q.dtype == torch.get_autocast_dtype("cuda")
+            ))
+        ):
+            try:
+                from ...kernels.hyper_mix import expand_queries
+            except ImportError:
+                expand_queries = None
+            if expand_queries is not None:
+                return expand_queries(q, self.premix).reshape(batch_size, seq_len, -1)
         return torch.einsum("btid,gde->btgie", q, self.premix).reshape(batch_size, seq_len, -1)
 
     def _mix_attention(self, att: torch.Tensor) -> torch.Tensor:
+        if (
+            self.virtual_kernel_backend == "auto" and att.is_cuda and att.ndim == 4
+            and att.dtype in (torch.float32, torch.bfloat16, torch.float16)
+            and att.shape[-2] * att.shape[-1] <= 4096
+            and self.postmix_a.is_contiguous() and self.postmix_b.is_contiguous()
+            and self.postmix_a.dtype == self.postmix_b.dtype
+            and ((not torch.is_autocast_enabled("cuda")
+                  and att.dtype == self.postmix_a.dtype) or (
+                torch.is_autocast_enabled("cuda")
+                and att.dtype == torch.get_autocast_dtype("cuda")
+            ))
+            and self.postmix_rank <= 8
+        ):
+            try:
+                from ...kernels.hyper_mix import postmix
+            except ImportError:
+                postmix = None
+            if postmix is not None:
+                return postmix(att, self.postmix_a, self.postmix_b)
         mixed = torch.einsum("bthd,hr->btrd", att, self.postmix_a)
         return att + torch.einsum("btrd,hr->bthd", mixed, self.postmix_b)
 

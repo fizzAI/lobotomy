@@ -39,6 +39,10 @@ class HyperGateConfig(Config):
             raise OLMoConfigurationError("base_plus_tanh requires a learned base")
 
 
+_IDENTITY_READ_GATE = HyperGateConfig()
+_IDENTITY_WRITE_GATE = HyperGateConfig(activation="sigmoid_x2")
+
+
 @dataclass
 class HyperMixerConfig(Config):
     kind: Literal["identity", "unconstrained", "doubly_stochastic"] = "identity"
@@ -80,10 +84,13 @@ class HyperConnectionConfig(Config):
     branch_norm: bool = True
     final_read: bool = False
     combine_gate_projections: bool = True
+    kernel_backend: Literal["auto", "torch"] = "auto"
 
     def __post_init__(self):
         if type(self.streams) is not int or self.streams < 1:
             raise OLMoConfigurationError("Hyperconnection streams must be positive")
+        if self.kernel_backend not in ("auto", "torch"):
+            raise OLMoConfigurationError("Invalid hyperconnection kernel backend")
         self.read.validate()
         self.write.validate()
         self.mixer.validate()
@@ -364,17 +371,52 @@ class HyperConnection(nn.Module):
             and not read_projection._forward_hooks
             and not read_projection._forward_pre_hooks
             and not read_projection._backward_hooks
+            and not read_projection._backward_pre_hooks
             and not write_projection._forward_hooks
             and not write_projection._forward_pre_hooks
             and not write_projection._backward_hooks
+            and not write_projection._backward_pre_hooks
             and not nn.modules.module._global_forward_hooks
             and not nn.modules.module._global_forward_pre_hooks
             and not nn.modules.module._global_backward_hooks
+            and not nn.modules.module._global_backward_pre_hooks
         ):
             gate_input = normalized if self.read.config.context == "per_stream" else normalized.flatten(-2)
             gate_input = gate_input.to(read_projection.weight.dtype)
             weights = torch.cat((read_projection.weight, write_projection.weight), dim=0)
             projections = F.linear(gate_input, weights)
+            if (
+                self.config.kernel_backend == "auto"
+                and residual.is_cuda and not torch.compiler.is_compiling()
+                and residual.is_contiguous() and projections.is_contiguous()
+                and type(self.read) is HyperGate and type(self.write_gate) is HyperGate
+                and "forward" not in self.read.__dict__ and "forward" not in self.write_gate.__dict__
+                and self.read.config == _IDENTITY_READ_GATE
+                and self.write_gate.config == _IDENTITY_WRITE_GATE
+                and self.config.mixer.kind == "identity"
+                and self.config.read_norm == "none" and self.config.read_reduction == "sum"
+                and self.stream_weight is None
+                and residual.dtype == self.read.base.dtype == self.write_gate.base.dtype
+                and residual.dtype == self.read.scale.dtype == self.write_gate.scale.dtype
+                and residual.dtype in (torch.float32, torch.bfloat16)
+                and (projections.dtype == residual.dtype or (
+                    residual.dtype == torch.float32 and projections.dtype == torch.bfloat16
+                ))
+                and not self.read._forward_hooks and not self.read._forward_pre_hooks
+                and not self.read._backward_hooks and not self.read._backward_pre_hooks
+                and not self.write_gate._forward_hooks and not self.write_gate._forward_pre_hooks
+                and not self.write_gate._backward_hooks and not self.write_gate._backward_pre_hooks
+            ):
+                try:
+                    from ..kernels.hyper_mix import identity_read
+                except ImportError:
+                    identity_read = None
+                if identity_read is not None:
+                    mixed, write = identity_read(
+                        residual, projections, self.read.base, self.write_gate.base,
+                        self.read.scale, self.write_gate.scale,
+                    )
+                    return mixed, write, None
             read_logits, write_logits = projections.split(
                 (read_projection.out_features, write_projection.out_features), dim=-1
             )
@@ -383,7 +425,20 @@ class HyperConnection(nn.Module):
         else:
             gate = self.read(normalized)
             write = self.write_gate(normalized) if self.write_gate is not None else None
-        mixed = (gate * values).sum(-2)
+        if (
+            self.config.kernel_backend == "auto"
+            and values.is_cuda and not torch.compiler.is_compiling()
+            and values.is_contiguous() and gate.is_contiguous()
+            and gate.shape == (*values.shape[:-1], 1)
+            and values.dtype == gate.dtype and values.dtype in (torch.float32, torch.bfloat16)
+        ):
+            try:
+                from ..kernels.hyper_mix import scalar_read
+            except ImportError:
+                scalar_read = None
+            mixed = scalar_read(values, gate) if scalar_read is not None else (gate * values).sum(-2)
+        else:
+            mixed = (gate * values).sum(-2)
         if self.config.read_reduction == "mean":
             mixed = mixed / n
         matrix = self.mixer_base
@@ -397,6 +452,22 @@ class HyperConnection(nn.Module):
 
     def update(self, residual, output, write, matrix):
         state = residual.unflatten(-1, (self.config.streams, self.d_model))
+        if (
+            self.config.kernel_backend == "auto"
+            and matrix is None and residual.is_cuda and not torch.compiler.is_compiling()
+            and residual.is_contiguous()
+            and output.is_contiguous() and write.is_contiguous()
+            and write.shape in ((*state.shape[:-1], 1), state.shape)
+            and residual.dtype in (torch.float32, torch.bfloat16)
+            and output.dtype in (torch.float32, torch.bfloat16)
+            and write.dtype in (torch.float32, torch.bfloat16)
+        ):
+            try:
+                from ..kernels.hyper_mix import stream_update
+            except ImportError:
+                stream_update = None
+            if stream_update is not None:
+                return stream_update(residual, output, write)
         if matrix is not None:
             state = torch.matmul(matrix.transpose(-1, -2).to(state.dtype), state).to(residual.dtype)
         return (state + (write * output.unsqueeze(-2)).to(state.dtype)).flatten(-2)

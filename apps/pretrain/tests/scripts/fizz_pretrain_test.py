@@ -2064,3 +2064,22 @@ def test_muon_gated_residual_groups():
         if "_hc." in name or "final_hyper_connection" in name:
             assert name in groups["matrix" if parameter.ndim == 2 else "vector"]
     assert sum(len(group) for group in groups.values()) == len(list(model.parameters()))
+
+
+def test_virtual_and_hyperconnection_kernel_backend_options():
+    config = build_config(options(
+        "--recipe.model_shape=50m-v2",
+        "--model.block.sequence_mixer.name=virtual",
+        "--model.block.sequence_mixer.virtual_kernel_backend=torch",
+        "--model.hyper_connection.preset=identity_hc",
+        "--model.hyper_connection.kernel_backend=torch",
+    ))
+    assert config.model.block.sequence_mixer.virtual_kernel_backend == "torch"
+    assert config.model.hyper_connection.kernel_backend == "torch"
+    model = config.model.build(init_device="meta")
+    block = next(iter(model.blocks.values()))
+    assert block.attention.virtual_kernel_backend == "torch"
+    assert block.attention_hc.config.kernel_backend == "torch"
+    restored = TransformerConfig.from_dict(config.model.as_config_dict())
+    assert restored.block.sequence_mixer.virtual_kernel_backend == "torch"
+    assert restored.hyper_connection.kernel_backend == "torch"

@@ -1,0 +1,705 @@
+import torch
+import triton
+import triton.language as tl
+
+
+def _higher_order_backward(function, inputs, grad_outputs):
+    with torch.enable_grad():
+        outputs = function(*inputs)
+        outputs = outputs if isinstance(outputs, tuple) else (outputs,)
+        grad_outputs = (
+            grad_outputs if isinstance(grad_outputs, tuple) else (grad_outputs,)
+        )
+        active = [
+            (output, grad)
+            for output, grad in zip(outputs, grad_outputs)
+            if output.requires_grad
+        ]
+        required = [tensor for tensor in inputs if tensor.requires_grad]
+        grads = iter(
+            torch.autograd.grad(
+                tuple(output for output, _ in active),
+                required,
+                tuple(grad for _, grad in active),
+                create_graph=True,
+                allow_unused=True,
+            )
+        )
+    return tuple(next(grads) if tensor.requires_grad else None for tensor in inputs)
+
+
+@triton.jit
+def _read(X, G, Y, D: tl.constexpr, N: tl.constexpr, B: tl.constexpr):
+    row = tl.program_id(0)
+    d = tl.arange(0, B)
+    acc = tl.full((B,), 0, tl.float32)
+    for s in range(N):
+        x = tl.load(X + row * N * D + s * D + d, d < D, 0).to(tl.float32)
+        g = tl.load(G + row * N + s).to(tl.float32)
+        product = (x * g).to(X.dtype.element_ty).to(tl.float32)
+        acc += product
+    tl.store(Y + row * D + d, acc, d < D)
+
+
+@triton.jit
+def _read_backward(X, G, DY, DX, DG, D: tl.constexpr, N: tl.constexpr, B: tl.constexpr):
+    row = tl.program_id(0)
+    s = tl.program_id(1)
+    d = tl.arange(0, B)
+    x = tl.load(X + row * N * D + s * D + d, d < D, 0).to(tl.float32)
+    g = tl.load(G + row * N + s).to(tl.float32)
+    dy = tl.load(DY + row * D + d, d < D, 0).to(tl.float32)
+    tl.store(DX + row * N * D + s * D + d, dy * g, d < D)
+    product = (x * dy).to(X.dtype.element_ty).to(tl.float32)
+    tl.store(DG + row * N + s, tl.sum(product, 0))
+
+
+class _Read(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x, gate):
+        n, d = x.shape[-2:]
+        y = torch.empty((*x.shape[:-2], d), device=x.device, dtype=x.dtype)
+        _read[(y.numel() // d,)](x, gate, y, d, n, triton.next_power_of_2(d))
+        ctx.save_for_backward(x, gate)
+        return y
+
+    @staticmethod
+    def backward(ctx, dy):
+        x, gate = ctx.saved_tensors
+        if torch.is_grad_enabled():
+            return _higher_order_backward(
+                lambda x, gate: (x * gate).sum(-2), (x, gate), dy
+            )
+        n, d = x.shape[-2:]
+        dy = dy.contiguous()
+        dx, dg = torch.empty_like(x), torch.empty_like(gate)
+        _read_backward[(dy.numel() // d, n)](
+            x, gate, dy, dx, dg, d, n, triton.next_power_of_2(d)
+        )
+        return dx, dg
+
+
+def scalar_read(x, gate):
+    return _Read.apply(x, gate)
+
+
+@triton.jit
+def _postmix(
+    X,
+    A,
+    C,
+    Y,
+    H: tl.constexpr,
+    D: tl.constexpr,
+    R: tl.constexpr,
+    T: tl.constexpr,
+    S0: tl.constexpr,
+    S1: tl.constexpr,
+    S2: tl.constexpr,
+    S3: tl.constexpr,
+    BH: tl.constexpr,
+    BD: tl.constexpr,
+):
+    row = tl.program_id(0)
+    h = tl.arange(0, BH)
+    d = tl.arange(0, BD)
+    x = tl.load(
+        X + (row // T) * S0 + (row % T) * S1 + h[:, None] * S2 + d[None, :] * S3,
+        (h[:, None] < H) & (d[None, :] < D),
+        0,
+    ).to(tl.float32)
+    result = tl.full((BH, BD), 0, tl.float32)
+    for r in range(R):
+        a = tl.load(A + h * R + r, h < H, 0).to(X.dtype.element_ty).to(tl.float32)
+        b = tl.load(C + h * R + r, h < H, 0).to(X.dtype.element_ty).to(tl.float32)
+        z = tl.sum(x * a[:, None], 0).to(X.dtype.element_ty).to(tl.float32)
+        result += b[:, None] * z[None, :]
+    result = result.to(X.dtype.element_ty).to(tl.float32) + x
+    tl.store(
+        Y + row * H * D + h[:, None] * D + d[None, :],
+        result,
+        (h[:, None] < H) & (d[None, :] < D),
+    )
+
+
+@triton.jit
+def _postmix_backward(
+    X,
+    A,
+    C,
+    DY,
+    DX,
+    PARTIAL,
+    ROWS: tl.constexpr,
+    H: tl.constexpr,
+    D: tl.constexpr,
+    R: tl.constexpr,
+    T: tl.constexpr,
+    S0: tl.constexpr,
+    S1: tl.constexpr,
+    S2: tl.constexpr,
+    S3: tl.constexpr,
+    BT: tl.constexpr,
+    BH: tl.constexpr,
+    BD: tl.constexpr,
+):
+    block = tl.program_id(0)
+    row = block * BT + tl.arange(0, BT)
+    h = tl.arange(0, BH)
+    d = tl.arange(0, BD)
+    mask = (row[:, None, None] < ROWS) & (h[None, :, None] < H) & (d[None, None, :] < D)
+    x = tl.load(
+        X
+        + (row[:, None, None] // T) * S0
+        + (row[:, None, None] % T) * S1
+        + h[None, :, None] * S2
+        + d[None, None, :] * S3,
+        mask,
+        0,
+    ).to(tl.float32)
+    dy = tl.load(
+        DY + row[:, None, None] * H * D + h[None, :, None] * D + d[None, None, :],
+        mask,
+        0,
+    ).to(tl.float32)
+    dx = tl.full((BT, BH, BD), 0, tl.float32)
+    for r in range(R):
+        a = tl.load(A + h * R + r, h < H, 0).to(X.dtype.element_ty).to(tl.float32)
+        b = tl.load(C + h * R + r, h < H, 0).to(X.dtype.element_ty).to(tl.float32)
+        z = tl.sum(x * a[None, :, None], 1).to(X.dtype.element_ty).to(tl.float32)
+        dz = tl.sum(dy * b[None, :, None], 1).to(X.dtype.element_ty).to(tl.float32)
+        dx += a[None, :, None] * dz[:, None, :]
+        da = tl.sum(tl.sum(x * dz[:, None, :], 2), 0)
+        db = tl.sum(tl.sum(dy * z[:, None, :], 2), 0)
+        tl.store(PARTIAL + block * 2 * H * R + h * R + r, da, h < H)
+        tl.store(PARTIAL + block * 2 * H * R + H * R + h * R + r, db, h < H)
+    dx = dx.to(X.dtype.element_ty).to(tl.float32) + dy
+    tl.store(
+        DX + row[:, None, None] * H * D + h[None, :, None] * D + d[None, None, :],
+        dx,
+        mask,
+    )
+
+
+class _Postmix(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x, a, b):
+        h, d = x.shape[-2:]
+        r = a.shape[-1]
+        y = torch.empty(x.shape, device=x.device, dtype=x.dtype)
+        _postmix[(x.numel() // (h * d),)](
+            x,
+            a,
+            b,
+            y,
+            h,
+            d,
+            r,
+            x.shape[1],
+            *x.stride(),
+            triton.next_power_of_2(h),
+            triton.next_power_of_2(d),
+            enable_fp_fusion=False,
+        )
+        ctx.save_for_backward(x, a, b)
+        return y
+
+    @staticmethod
+    def backward(ctx, dy):
+        x, a, b = ctx.saved_tensors
+        if torch.is_grad_enabled():
+            return _higher_order_backward(
+                lambda x, a, b: (
+                    x
+                    + torch.einsum(
+                        "btrd,hr->bthd",
+                        torch.einsum("bthd,hr->btrd", x, a.to(x.dtype)),
+                        b.to(x.dtype),
+                    )
+                ),
+                (x, a, b),
+                dy,
+            )
+        h, d = x.shape[-2:]
+        r = a.shape[-1]
+        rows = x.numel() // (h * d)
+        dx = torch.empty(x.shape, device=x.device, dtype=x.dtype)
+        block_tokens = 4 if h * d <= 1024 else 2
+        blocks = triton.cdiv(rows, block_tokens)
+        partial = torch.empty((blocks, 2, h, r), device=x.device, dtype=torch.float32)
+        _postmix_backward[(blocks,)](
+            x,
+            a,
+            b,
+            dy.contiguous(),
+            dx,
+            partial,
+            rows,
+            h,
+            d,
+            r,
+            x.shape[1],
+            *x.stride(),
+            block_tokens,
+            triton.next_power_of_2(h),
+            triton.next_power_of_2(d),
+            enable_fp_fusion=False,
+        )
+        da, db = partial.sum(0).to(x.dtype).to(a.dtype).unbind(0)
+        return dx, da, db
+
+
+def postmix(x, a, b):
+    return _Postmix.apply(x, a, b)
+
+
+@triton.jit
+def _update(
+    X,
+    O,
+    W,
+    Y,
+    D: tl.constexpr,
+    N: tl.constexpr,
+    B: tl.constexpr,
+    PRODUCT_FP32: tl.constexpr,
+    ELEMENTWISE: tl.constexpr,
+):
+    row = tl.program_id(0)
+    d = tl.arange(0, B)
+    output = tl.load(O + row * D + d, d < D, 0).to(tl.float32)
+    for s in range(N):
+        x = tl.load(X + row * N * D + s * D + d, d < D, 0).to(tl.float32)
+        if ELEMENTWISE:
+            weight = tl.load(W + row * N * D + s * D + d, d < D, 0).to(tl.float32)
+        else:
+            weight = tl.load(W + row * N + s).to(tl.float32)
+        product = weight * output
+        if not PRODUCT_FP32:
+            product = product.to(O.dtype.element_ty).to(tl.float32)
+        product = product.to(X.dtype.element_ty).to(tl.float32)
+        tl.store(Y + row * N * D + s * D + d, x + product, d < D)
+
+
+@triton.jit
+def _update_backward(
+    DY,
+    O,
+    W,
+    DO,
+    DW,
+    D: tl.constexpr,
+    N: tl.constexpr,
+    B: tl.constexpr,
+    PRODUCT_FP32: tl.constexpr,
+    ELEMENTWISE: tl.constexpr,
+):
+    row = tl.program_id(0)
+    d = tl.arange(0, B)
+    output = tl.load(O + row * D + d, d < D, 0).to(tl.float32)
+    output_grad = tl.full((B,), 0, tl.float32)
+    for s in range(N):
+        grad = tl.load(DY + row * N * D + s * D + d, d < D, 0).to(tl.float32)
+        if not PRODUCT_FP32:
+            grad = grad.to(O.dtype.element_ty).to(tl.float32)
+        if ELEMENTWISE:
+            weight = tl.load(W + row * N * D + s * D + d, d < D, 0).to(tl.float32)
+        else:
+            weight = tl.load(W + row * N + s).to(tl.float32)
+        grad_out = grad * weight
+        grad_weight = grad * output
+        if not PRODUCT_FP32:
+            grad_out = grad_out.to(O.dtype.element_ty).to(tl.float32)
+            grad_weight = grad_weight.to(O.dtype.element_ty).to(tl.float32)
+        output_grad += grad_out
+        if ELEMENTWISE:
+            tl.store(DW + row * N * D + s * D + d, grad_weight, d < D)
+        else:
+            tl.store(DW + row * N + s, tl.sum(grad_weight, 0))
+    tl.store(DO + row * D + d, output_grad, d < D)
+
+
+class _Update(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, residual, output, write):
+        n = write.shape[-2]
+        d = output.shape[-1]
+        result = torch.empty_like(residual)
+        product_fp32 = output.dtype == torch.float32 or write.dtype == torch.float32
+        _update[(output.numel() // d,)](
+            residual,
+            output,
+            write,
+            result,
+            d,
+            n,
+            triton.next_power_of_2(d),
+            product_fp32,
+            write.shape[-1] != 1,
+            enable_fp_fusion=False,
+        )
+        ctx.save_for_backward(residual, output, write)
+        ctx.product_fp32 = product_fp32
+        return result
+
+    @staticmethod
+    def backward(ctx, grad):
+        residual, output, write = ctx.saved_tensors
+        if torch.is_grad_enabled():
+            return _higher_order_backward(
+                lambda x, output, write: (
+                    x.unflatten(-1, (write.shape[-2], output.shape[-1]))
+                    + (write * output.unsqueeze(-2)).to(x.dtype)
+                ).flatten(-2),
+                (residual, output, write),
+                grad,
+            )
+        n = write.shape[-2]
+        d = output.shape[-1]
+        grad = grad.contiguous()
+        grad_output = torch.empty_like(output)
+        grad_write = torch.empty_like(write)
+        _update_backward[(output.numel() // d,)](
+            grad,
+            output,
+            write,
+            grad_output,
+            grad_write,
+            d,
+            n,
+            triton.next_power_of_2(d),
+            ctx.product_fp32,
+            write.shape[-1] != 1,
+            enable_fp_fusion=False,
+        )
+        return grad, grad_output, grad_write
+
+
+def stream_update(residual, output, write):
+    return _Update.apply(residual, output, write)
+
+
+@triton.jit
+def _identity_read(
+    X,
+    P,
+    RB,
+    WB,
+    RS,
+    WS,
+    Y,
+    W,
+    D: tl.constexpr,
+    N: tl.constexpr,
+    B: tl.constexpr,
+    LOW_PRECISION: tl.constexpr,
+):
+    row = tl.program_id(0)
+    d = tl.arange(0, B)
+    read_scale = tl.load(RS).to(tl.float32)
+    write_scale = tl.load(WS).to(tl.float32)
+    accum = tl.full((B,), 0, tl.float32)
+    for s in range(N):
+        read_logits = tl.load(P + row * 2 * N + s).to(tl.float32) * read_scale
+        write_logits = tl.load(P + row * 2 * N + N + s).to(tl.float32) * write_scale
+        if LOW_PRECISION:
+            read_logits = read_logits.to(X.dtype.element_ty).to(tl.float32)
+            write_logits = write_logits.to(X.dtype.element_ty).to(tl.float32)
+        read_logits += tl.load(RB + s).to(tl.float32)
+        write_logits += tl.load(WB + s).to(tl.float32)
+        if LOW_PRECISION:
+            read_logits = read_logits.to(X.dtype.element_ty).to(tl.float32)
+            write_logits = write_logits.to(X.dtype.element_ty).to(tl.float32)
+        read_gate = tl.sigmoid(read_logits).to(X.dtype.element_ty).to(tl.float32)
+        write_gate = tl.sigmoid(write_logits).to(X.dtype.element_ty).to(tl.float32)
+        tl.store(W + row * N + s, write_gate * 2)
+        x = tl.load(X + row * N * D + s * D + d, d < D, 0).to(tl.float32)
+        product = (x * read_gate).to(X.dtype.element_ty).to(tl.float32)
+        accum += product
+    tl.store(Y + row * D + d, accum, d < D)
+
+
+@triton.jit
+def _identity_read_backward(
+    X,
+    P,
+    RB,
+    WB,
+    RS,
+    WS,
+    DY,
+    DW,
+    DX,
+    DP,
+    PARTIAL,
+    D: tl.constexpr,
+    N: tl.constexpr,
+    B: tl.constexpr,
+    LOW_PRECISION: tl.constexpr,
+):
+    row = tl.program_id(0)
+    d = tl.arange(0, B)
+    dy = tl.load(DY + row * D + d, d < D, 0).to(tl.float32)
+    read_scale = tl.load(RS).to(tl.float32)
+    write_scale = tl.load(WS).to(tl.float32)
+    drs = tl.full((), 0, tl.float32)
+    dws = tl.full((), 0, tl.float32)
+    for s in range(N):
+        rp = tl.load(P + row * 2 * N + s).to(tl.float32)
+        wp = tl.load(P + row * 2 * N + N + s).to(tl.float32)
+        rl = rp * read_scale
+        wl = wp * write_scale
+        if LOW_PRECISION:
+            rl = rl.to(X.dtype.element_ty).to(tl.float32)
+            wl = wl.to(X.dtype.element_ty).to(tl.float32)
+        rl += tl.load(RB + s).to(tl.float32)
+        wl += tl.load(WB + s).to(tl.float32)
+        if LOW_PRECISION:
+            rl = rl.to(X.dtype.element_ty).to(tl.float32)
+            wl = wl.to(X.dtype.element_ty).to(tl.float32)
+        rg = tl.sigmoid(rl).to(X.dtype.element_ty).to(tl.float32)
+        wg = tl.sigmoid(wl).to(X.dtype.element_ty).to(tl.float32)
+        x = tl.load(X + row * N * D + s * D + d, d < D, 0).to(tl.float32)
+        tl.store(DX + row * N * D + s * D + d, dy * rg, d < D)
+        product = (dy * x).to(X.dtype.element_ty).to(tl.float32)
+        dr = tl.sum(product, 0).to(X.dtype.element_ty).to(tl.float32)
+        dw = (
+            (tl.load(DW + row * N + s).to(tl.float32) * 2)
+            .to(X.dtype.element_ty)
+            .to(tl.float32)
+        )
+        if LOW_PRECISION:
+            dr_complement = (1 - rg).to(X.dtype.element_ty).to(tl.float32)
+            dw_complement = (1 - wg).to(X.dtype.element_ty).to(tl.float32)
+            dr = (dr * dr_complement).to(X.dtype.element_ty).to(tl.float32)
+            dw = (dw * dw_complement).to(X.dtype.element_ty).to(tl.float32)
+        else:
+            dr = dr * (1 - rg)
+            dw = dw * (1 - wg)
+        dr = (dr * rg).to(X.dtype.element_ty).to(tl.float32)
+        dw = (dw * wg).to(X.dtype.element_ty).to(tl.float32)
+        tl.store(DP + row * 2 * N + s, dr * read_scale)
+        tl.store(DP + row * 2 * N + N + s, dw * write_scale)
+        tl.store(PARTIAL + row * (2 * N + 2) + s, dr)
+        tl.store(PARTIAL + row * (2 * N + 2) + N + s, dw)
+        rscale = dr * rp
+        wscale = dw * wp
+        if LOW_PRECISION:
+            rscale = rscale.to(X.dtype.element_ty).to(tl.float32)
+            wscale = wscale.to(X.dtype.element_ty).to(tl.float32)
+        drs += rscale
+        dws += wscale
+    tl.store(PARTIAL + row * (2 * N + 2) + 2 * N, drs)
+    tl.store(PARTIAL + row * (2 * N + 2) + 2 * N + 1, dws)
+
+
+class _IdentityRead(torch.autograd.Function):
+    @staticmethod
+    def forward(
+        ctx, residual, projections, read_base, write_base, read_scale, write_scale
+    ):
+        n = read_base.numel()
+        d = residual.shape[-1] // n
+        rows = residual.numel() // (n * d)
+        output = residual.new_empty((*residual.shape[:-1], d))
+        write = residual.new_empty((*residual.shape[:-1], n, 1))
+        low_precision = residual.dtype == projections.dtype == torch.bfloat16
+        _identity_read[(rows,)](
+            residual,
+            projections,
+            read_base,
+            write_base,
+            read_scale,
+            write_scale,
+            output,
+            write,
+            d,
+            n,
+            triton.next_power_of_2(d),
+            low_precision,
+            enable_fp_fusion=False,
+        )
+        ctx.save_for_backward(
+            residual, projections, read_base, write_base, read_scale, write_scale
+        )
+        ctx.low_precision = low_precision
+        return output, write
+
+    @staticmethod
+    def backward(ctx, grad_output, grad_write):
+        residual, projections, read_base, write_base, read_scale, write_scale = (
+            ctx.saved_tensors
+        )
+        if torch.is_grad_enabled():
+
+            def reference(x, projections, rb, wb, rs, ws):
+                n = rb.numel()
+                read, write = projections.split(n, -1)
+                gate = (read.unflatten(-1, (n, 1)) * rs + rb).sigmoid()
+                write = 2 * (write.unflatten(-1, (n, 1)) * ws + wb).sigmoid()
+                return (x.unflatten(-1, (n, x.shape[-1] // n)) * gate).sum(-2), write
+
+            return _higher_order_backward(
+                reference,
+                (residual, projections, read_base, write_base, read_scale, write_scale),
+                (grad_output, grad_write),
+            )
+        n = read_base.numel()
+        d = residual.shape[-1] // n
+        rows = residual.numel() // (n * d)
+        grad_residual = torch.empty_like(residual)
+        grad_projections = torch.empty_like(projections)
+        partial = torch.empty(
+            (rows, 2 * n + 2), dtype=torch.float32, device=residual.device
+        )
+        _identity_read_backward[(rows,)](
+            residual,
+            projections,
+            read_base,
+            write_base,
+            read_scale,
+            write_scale,
+            grad_output.contiguous(),
+            grad_write.contiguous(),
+            grad_residual,
+            grad_projections,
+            partial,
+            d,
+            n,
+            triton.next_power_of_2(d),
+            ctx.low_precision,
+            enable_fp_fusion=False,
+        )
+        reduced = partial.sum(0).to(read_base.dtype)
+        return (
+            grad_residual,
+            grad_projections,
+            reduced[:n].reshape_as(read_base),
+            reduced[n : 2 * n].reshape_as(write_base),
+            reduced[2 * n : 2 * n + 1],
+            reduced[2 * n + 1 : 2 * n + 2],
+        )
+
+
+def identity_read(
+    residual, projections, read_base, write_base, read_scale, write_scale
+):
+    return _IdentityRead.apply(
+        residual, projections, read_base, write_base, read_scale, write_scale
+    )
+
+
+@triton.jit
+def _expand_queries(
+    Q,
+    W,
+    Y,
+    ROWS: tl.constexpr,
+    P: tl.constexpr,
+    D: tl.constexpr,
+    G: tl.constexpr,
+    BM: tl.constexpr,
+    BD: tl.constexpr,
+):
+    m = tl.program_id(0) * BM + tl.arange(0, BM)
+    g = tl.program_id(1)
+    i = tl.arange(0, BD)
+    j = tl.arange(0, BD)
+    token = m // P
+    head = m % P
+    q = tl.load(
+        Q + m[:, None] * D + i[None, :], (m[:, None] < ROWS * P) & (i[None, :] < D), 0
+    )
+    w = tl.load(
+        W + g * D * D + i[:, None] * D + j[None, :],
+        (i[:, None] < D) & (j[None, :] < D),
+        0,
+    )
+    result = tl.dot(q, w.to(Q.dtype.element_ty))
+    tl.store(
+        Y + token[:, None] * G * P * D + g * P * D + head[:, None] * D + j[None, :],
+        result,
+        (m[:, None] < ROWS * P) & (j[None, :] < D),
+    )
+
+
+@triton.jit
+def _expand_queries_backward_q(
+    GRAD,
+    W,
+    DQ,
+    ROWS: tl.constexpr,
+    P: tl.constexpr,
+    D: tl.constexpr,
+    G: tl.constexpr,
+    BM: tl.constexpr,
+    BD: tl.constexpr,
+):
+    m = tl.program_id(0) * BM + tl.arange(0, BM)
+    i = tl.arange(0, BD)
+    j = tl.arange(0, BD)
+    token = m // P
+    head = m % P
+    acc = tl.full((BM, BD), 0, tl.float32)
+    for g in range(G):
+        grad = tl.load(
+            GRAD
+            + token[:, None] * G * P * D
+            + g * P * D
+            + head[:, None] * D
+            + i[None, :],
+            (m[:, None] < ROWS * P) & (i[None, :] < D),
+            0,
+        )
+        weight = tl.load(
+            W + g * D * D + j[None, :] * D + i[:, None],
+            (i[:, None] < D) & (j[None, :] < D),
+            0,
+        ).to(GRAD.dtype.element_ty)
+        acc = tl.dot(grad, weight, acc)
+    tl.store(
+        DQ + m[:, None] * D + j[None, :],
+        acc,
+        (m[:, None] < ROWS * P) & (j[None, :] < D),
+    )
+
+
+class _ExpandQueries(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, q, premix):
+        b, t, p, d = q.shape
+        g = premix.shape[0]
+        output = torch.empty((b, t, g, p, d), device=q.device, dtype=q.dtype)
+        _expand_queries[(triton.cdiv(b * t * p, 32), g)](
+            q, premix, output, b * t, p, d, g, 32, triton.next_power_of_2(d)
+        )
+        ctx.save_for_backward(q, premix)
+        return output
+
+    @staticmethod
+    def backward(ctx, grad):
+        q, premix = ctx.saved_tensors
+        if torch.is_grad_enabled():
+            grad_q = torch.einsum("btgie,gde->btid", grad, premix.to(q.dtype))
+        else:
+            b, t, p, d = q.shape
+            g = premix.shape[0]
+            grad = grad.contiguous()
+            grad_q = torch.empty_like(q)
+            _expand_queries_backward_q[(triton.cdiv(b * t * p, 32),)](
+                grad,
+                premix,
+                grad_q,
+                b * t,
+                p,
+                d,
+                g,
+                32,
+                triton.next_power_of_2(d),
+            )
+        grad_premix = torch.einsum("btid,btgie->gde", q, grad).to(premix.dtype)
+        return grad_q, grad_premix
+
+
+def expand_queries(q, premix):
+    return _ExpandQueries.apply(q, premix)

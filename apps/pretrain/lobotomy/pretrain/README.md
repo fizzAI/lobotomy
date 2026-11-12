@@ -1011,6 +1011,17 @@ separate projections for comparison or when that is faster on your hardware.
 Both modes retain the same parameter names and checkpoint format; floating-point
 rounding can differ, particularly in BF16 gradients.
 
+VHA and hyperconnections select their supported Triton kernels automatically on CUDA.
+The explicit settings are `--model.block.sequence_mixer.virtual_kernel_backend=auto`
+and `--model.hyper_connection.kernel_backend=auto`; set either to `torch` to use
+PyTorch for that component. Unsupported dtypes, layouts, and configurations also
+fall back to PyTorch. With compiled hyperconnections, `auto` uses Inductor because
+it was faster and used less memory in the tested training workload. VHA query
+expansion and postmix can use Triton during compiled training. The FlexAttention
+mask-block optimization is selected independently on supported GPUs and PyTorch
+versions. Triton must be installed in the training environment for these kernels;
+FLA is not required. FLA's HC kernels were benchmarked but are not selected by Fizz.
+
 The mixer uses `kind=identity` or `unconstrained`, with `generator=static` or
 `linear` and `context=per_stream` or `all_streams`. Dynamic unconstrained
 mixing adds a scaled tanh projection to a learned identity-initialized matrix.
