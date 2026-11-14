@@ -62,7 +62,10 @@ class RambleyV2Config(PretrainedConfig):
         if gated_residual is not None:
             if attention_residual_eps is not None or mtp_configs:
                 raise ValueError("Gated residuals cannot be combined with attention residuals or MTP")
-            for name in ("num_streams", "rank"):
+            if gated_residual.get("preset", "gated_residual") not in ("gated_residual", "identity_hc"):
+                raise ValueError("Unsupported hyperconnection preset")
+            names = ("num_streams", "rank") if gated_residual.get("preset", "gated_residual") == "gated_residual" else ("num_streams",)
+            for name in names:
                 value = gated_residual.get(name)
                 if type(value) is not int or value < 1:
                     raise ValueError(f"gated residual {name} must be a positive integer")

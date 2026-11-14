@@ -1037,8 +1037,8 @@ They support standard and bottleneck-gated pre-norm FFNs, patch training,
 FP8 backbone projections, activation checkpointing, compilation, and data
 parallelism. Gate projections stay in model precision under FP8. Loop models,
 MTP, Engram, embedding norms, tensor/pipeline/context/expert parallelism, and
-HF export for other hyperconnection variants are not supported. The exact
-`gated_residual` preset supports standalone Rambley V2 HF export.
+The exact `gated_residual` and `identity_hc` presets support standalone Rambley V2 HF export.
+Other hyperconnection variants are not supported.
 
 The gated residual preset follows [Qwen3.8-Flash-Next §2.2](https://arxiv.org/html/2608.30320v1#S2.SS2)
 and its [Hugging Face implementation](https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4_exp/modeling_qwen4_exp.py).

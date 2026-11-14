@@ -364,14 +364,16 @@ assert model.generate(ids, max_new_tokens=2, do_sample=False, eos_token_id=None)
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.parametrize("preset", ["gated_residual", "identity_hc"])
 @pytest.mark.parametrize("bottleneck", [False, True])
-def test_gated_residual_export_and_cached_generation(tmp_path, bottleneck):
+def test_gated_residual_export_and_cached_generation(tmp_path, bottleneck, preset):
     from lobotomy.modeling.nn.transformer import HyperConnectionConfig
 
     config = _model_config(block_size=None, gate=None)
-    config.hyper_connection = HyperConnectionConfig.preset("gated_residual")
+    config.hyper_connection = HyperConnectionConfig.preset(preset)
     config.hyper_connection.streams = 3
-    config.hyper_connection.read.rank = 7
+    if preset == "gated_residual":
+        config.hyper_connection.read.rank = 7
     config.hyper_connection.eps = 1e-5
     if bottleneck:
         config.block.feed_forward.name = "bottleneck_gated"

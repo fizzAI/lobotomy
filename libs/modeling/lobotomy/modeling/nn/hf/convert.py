@@ -853,6 +853,12 @@ def _get_rambley_v2_converter(*, from_hf: bool = False) -> StateConverter:
             for suffix in suffixes
         )
     templates.extend(
+        template(f"{module}.{gate}.{name}", f"{hf_module_name(module)}.{gate}.{name}")
+        for module in hc_modules
+        for gate in ("read", "write_gate")
+        for name in ("base", "scale")
+    )
+    templates.extend(
         template(f"{module}.sink_bias", f"{hf_module_name(module)}.sink_bias")
         for module in (f"blocks.{LAYER}.attention", f"mtp_modules.{LAYER}.block.attention")
     )

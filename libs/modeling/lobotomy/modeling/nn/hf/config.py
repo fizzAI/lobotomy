@@ -51,17 +51,26 @@ def _get_rambley_v2_hf_config(
     if model.engrams or model.embedding_norm is not None:
         raise NotImplementedError("HF rambley_v2 export does not support Engram or embedding norm")
     gr = model.final_hyper_connection
+    hc = model.hyper_connection
+    hc_preset = None
     if model.hyper_connection is not None:
         from lobotomy.modeling.nn.hyper_connection import HyperConnectionConfig
 
-        expected = HyperConnectionConfig.preset("gated_residual")
-        expected.streams = model.hyper_connection.streams
-        expected.read.rank = model.hyper_connection.read.rank
-        expected.eps = model.hyper_connection.eps
-        expected.combine_gate_projections = model.hyper_connection.combine_gate_projections
-        expected.kernel_backend = model.hyper_connection.kernel_backend
-        if model.hyper_connection.as_dict() != expected.as_dict():
-            raise NotImplementedError("HF export supports only the gated_residual hyperconnection preset")
+        for preset in ("gated_residual", "identity_hc"):
+            expected = HyperConnectionConfig.preset(preset)
+            expected.streams = hc.streams
+            expected.eps = hc.eps
+            expected.combine_gate_projections = hc.combine_gate_projections
+            expected.kernel_backend = hc.kernel_backend
+            if preset == "gated_residual":
+                expected.read.rank = hc.read.rank
+            if hc.as_dict() == expected.as_dict():
+                hc_preset = preset
+                break
+        else:
+            raise NotImplementedError(
+                "HF export supports only the gated_residual and identity_hc hyperconnection presets"
+            )
     if (
         gr is None and not isinstance(model.lm_head.norm, RMSNorm)
     ) or model.lm_head.w_out.bias is not None:
@@ -219,12 +228,13 @@ def _get_rambley_v2_hf_config(
             else None
         ),
         gated_residual=(
-            {"num_streams": gr.config.streams, "rank": gr.read.down.out_features, "eps": gr.config.eps}
-            if gr is not None
+            {"num_streams": hc.streams, "rank": gr.read.down.out_features if gr is not None else None,
+             "eps": hc.eps, "preset": hc_preset}
+            if hc is not None
             else None
         ),
         residual_dtype=str(model.residual_dtype).removeprefix("torch.")
-        if gr is not None and model.residual_dtype is not None
+        if hc is not None and model.residual_dtype is not None
         else None,
         rms_norm_eps=gr.config.eps if gr is not None else model.lm_head.norm.eps,
         tie_word_embeddings=model.tie_word_embeddings,

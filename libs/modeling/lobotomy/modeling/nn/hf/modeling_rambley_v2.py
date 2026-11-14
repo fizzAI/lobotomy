@@ -461,6 +461,18 @@ class RambleyV2MLP(nn.Module):
 
 
 def _hyper_connection_config(config):
+    if config.get("preset", "gated_residual") == "identity_hc":
+        read = SimpleNamespace(
+            granularity="scalar", generator="linear", context="all_streams",
+            activation="sigmoid", rank=None, learned_base=True, scale_mode="learned",
+        )
+        write = SimpleNamespace(**{**vars(read), "activation": "sigmoid_x2"})
+        mixer = SimpleNamespace(kind="identity", generator="linear", context="all_streams")
+        return SimpleNamespace(
+            streams=config["num_streams"], read=read, write=write, mixer=mixer, eps=config["eps"],
+            gate_norm="full_state_rms", read_norm="none", read_reduction="sum",
+            stream_affine=False, uses_shared_scale=False,
+        )
     read = SimpleNamespace(
         granularity="elementwise", generator="low_rank_mlp", context="all_streams",
         activation="sigmoid", rank=config["rank"], learned_base=False, scale_mode="divide_streams",
@@ -676,12 +688,12 @@ class RambleyV2DecoderLayer(nn.Module):
         )
         self.input_layernorm = (
             nn.Identity()
-            if config.gated_residual is not None
+            if config.gated_residual is not None and config.gated_residual.get("preset", "gated_residual") == "gated_residual"
             else RambleyV2RMSNorm(config.hidden_size, cfg["eps"])
         )
         self.post_attention_layernorm = (
             nn.Identity()
-            if config.gated_residual is not None
+            if config.gated_residual is not None and config.gated_residual.get("preset", "gated_residual") == "gated_residual"
             else RambleyV2RMSNorm(config.hidden_size, cfg["eps"])
         )
         if use_attention_residual and config.attention_residual_eps is not None:
@@ -706,7 +718,7 @@ class RambleyV2DecoderLayer(nn.Module):
         if self.attention_hc is not None:
             mixed, injection, matrix = self.attention_hc(x)
             branch, weights = self.self_attn(
-                mixed,
+                self.input_layernorm(mixed),
                 position_embeddings,
                 attention_mask,
                 is_causal,
@@ -715,7 +727,7 @@ class RambleyV2DecoderLayer(nn.Module):
             )
             x = self.attention_hc.update(x, branch * self.cfg["alphas"][0], injection, matrix)
             mixed, injection, matrix = self.feed_forward_hc(x)
-            x = self.feed_forward_hc.update(x, self.mlp(mixed) * self.cfg["alphas"][1], injection, matrix)
+            x = self.feed_forward_hc.update(x, self.mlp(self.post_attention_layernorm(mixed)) * self.cfg["alphas"][1], injection, matrix)
             return x, None, weights
         if sources is not None:
             x = self.attention_residual(sources)
@@ -846,12 +858,12 @@ class RambleyV2Model(RambleyV2PreTrainedModel):
         )
         self.final_hyper_connection = (
             HyperConnection(config.hidden_size, _hyper_connection_config(config.gated_residual), write=False)
-            if config.gated_residual is not None
+            if config.gated_residual is not None and config.gated_residual.get("preset", "gated_residual") == "gated_residual"
             else None
         )
         self.norm = (
             nn.Identity()
-            if config.gated_residual is not None
+            if config.gated_residual is not None and config.gated_residual.get("preset", "gated_residual") == "gated_residual"
             else RambleyV2RMSNorm(config.hidden_size, config.rms_norm_eps)
         )
         self.rotary_emb = nn.ModuleDict()
@@ -959,10 +971,10 @@ class RambleyV2Model(RambleyV2PreTrainedModel):
             )
             for cfg in {cfg["window"]: cfg for cfg in self.config.block_configs}.values()
         }
-        if self.final_hyper_connection is not None:
+        if self.config.gated_residual is not None:
             if self.config.residual_dtype is not None:
                 x = x.to(getattr(torch, self.config.residual_dtype))
-            x = x.repeat(1, 1, self.final_hyper_connection.config.streams)
+            x = x.repeat(1, 1, self.config.gated_residual["num_streams"])
         sources = x.unsqueeze(0) if self.final_attention_residual is not None else None
         all_hidden_states: tuple[torch.Tensor, ...] | None = () if output_hidden_states else None
         all_attentions: tuple[torch.Tensor, ...] | None = () if output_attentions else None
@@ -986,6 +998,8 @@ class RambleyV2Model(RambleyV2PreTrainedModel):
             x = self.final_attention_residual(sources)
         if self.final_hyper_connection is not None:
             x, _, _ = self.final_hyper_connection(x)
+        elif self.config.gated_residual is not None:
+            x = x.unflatten(-1, (self.config.gated_residual["num_streams"], self.config.hidden_size)).sum(-2)
         x = self.norm(x)
         if all_hidden_states is not None:
             all_hidden_states += (x,)
