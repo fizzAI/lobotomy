@@ -77,3 +77,57 @@ projection gradient input was much slower than the per-row scalar reduction
 (about 49 ms versus 5.2 ms per forward/backward/update call in the microbench).
 It was removed. The per-row kernels use four warps for both forward and
 backward; eight warps was slightly slower.
+## Precision and compile mode
+
+The FP8 path is slower than BF16 on this machine with torchao 0.15.0. The
+optional torchao C++ extensions are incompatible with the installed torch
+version, and the FP8 scaling and epilogue kernels cost more than the small
+BF16 GEMMs save at this model size. 20-step runs of the same command:
+
+| Precision | Compile mode | Median ms | Mean ms | Peak GiB | Final loss |
+| --- | --- | ---: | ---: | ---: | ---: |
+| float8-native | default | 2405.54 | 2405.77 | 63.91 | 8.5210 |
+| native (BF16) | default | 2255.52 | 2255.68 | 74.57 | 8.5596 |
+| native (BF16) | max-autotune-no-cudagraphs | 2206.49 | 2206.80 | 74.57 | 8.5570 |
+
+Relative to the original FP8 baseline at 2587.13 ms, the BF16
+`max-autotune-no-cudagraphs` run is 14.7% faster. Peak memory rises from
+67.84 GiB to 74.57 GiB, which still fits in the 95 GiB device.
+
+`max-autotune` with CUDA graphs fails with overwritten CUDAGraph tensor outputs.
+`float8-native` with `max-autotune-no-cudagraphs` fails with an illegal memory
+access. `max-autotune-no-cudagraphs` with BF16 is stable.
+
+This is a precision tradeoff, not a training-equivalence result. The loss after
+20 steps is 8.5570 for BF16 versus 8.5210 for FP8. Use BF16 when the memory
+headroom is acceptable.
+
+## Smaller kernel tuning results
+
+- FlexAttention launch options (`BLOCK_M`, `BLOCK_N`, backward block sizes,
+  warps, stages) were all within measurement noise for the full-attention
+  shape at batch 32: about 297 ms for every configuration. The default
+  autotuning was not changed.
+- Postmix backward block size 2 was about 1.9% faster than block size 4.
+  Expand-query block size 128 was within noise of 32. Update warp counts 1, 2,
+  4, and 8 were within 1% of each other. These savings are small enough that
+  the production block sizes were left unchanged.
+
+New logs on the remote:
+
+- `/workspace/lobotomy/benchmark-results/opt-native-bf16-20.log`
+- `/workspace/lobotomy/benchmark-results/opt-native-maxautotune-nocg-20.log`
+- `/workspace/lobotomy/benchmark-results/opt-native-profile.log`
+- `/workspace/lobotomy/benchmark-results/opt-fp8-maxautotune-nocg.log`
+
+## Further experiments after the first pass
+
+- Sliding-window FlexAttention mask block size 128 was slower than the SM120
+  default of 64: 2239.19 ms versus 2206.49 ms median. The default was kept.
+- `compile_mode="reduce-overhead"` fails with the same overwritten CUDAGraph
+  tensor error as `max-autotune`. Only `max-autotune-no-cudagraphs` is stable.
+- Wrapping query expansion in `torch.library.custom_op` removed a graph break
+  but slowed the step to 2403.10 ms, so it was reverted.
+- The current best synthetic configuration is BF16 native,
+  `max-autotune-no-cudagraphs`, 64 sequences per microbatch, 4 accumulation
+  steps, and the fused identity-HC kernels.

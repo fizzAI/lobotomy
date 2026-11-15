@@ -39,6 +39,7 @@ def main():
         default="mixed",
     )
     parser.add_argument("--compile", action="store_true")
+    parser.add_argument("--compile-mode", default="default")
     parser.add_argument("--ablation", action="store_true")
     parser.add_argument(
         "--hc-backend", choices=("default", "triton", "fla", "projection"), default="default"
@@ -245,7 +246,7 @@ def main():
             raise RuntimeError("No linear layers were converted to float8")
         print(f"float8 linear layers: {converted}", flush=True)
     if args.compile:
-        model.apply_compile()
+        model.apply_compile(mode=args.compile_mode)
     if args.ablation:
         from lobotomy.train.optim import MuonConfig
 
