@@ -162,6 +162,48 @@ def test_identity_read(state_dtype, projection_dtype, width, streams):
         torch.testing.assert_close(got, want, atol=tol, rtol=tol)
 
 
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+@pytest.mark.parametrize("width,streams", [(384, 4), (896, 3)])
+def test_identity_mix(dtype, width, streams):
+    import torch.nn.functional as F
+
+    from lobotomy.modeling.kernels.hyper_mix import identity_mix
+
+    torch.manual_seed(23)
+    x = torch.randn(
+        2, 7, streams * width, device="cuda", dtype=dtype, requires_grad=True
+    )
+    weights = torch.randn(
+        2 * streams, streams * width, device="cuda", dtype=dtype, requires_grad=True
+    ) * 0.02
+    rb = torch.randn(streams, device="cuda", dtype=dtype, requires_grad=True)
+    wb = torch.randn(streams, device="cuda", dtype=dtype, requires_grad=True)
+    rs = torch.full((1,), 0.3, device="cuda", dtype=dtype, requires_grad=True)
+    ws = torch.full((1,), 0.2, device="cuda", dtype=dtype, requires_grad=True)
+    eps = 1e-6
+    inputs = (x, weights, rb, wb, rs, ws, eps)
+    mixed, write = identity_mix(*inputs)
+    normalized = F.rms_norm(x.float(), (x.shape[-1],), eps=eps).to(dtype)
+    projections = F.linear(normalized, weights)
+    read_proj, write_proj = projections.split(streams, dim=-1)
+    gate = (read_proj * rs + rb).sigmoid()
+    expected_write = (2 * (write_proj * ws + wb).sigmoid()).unsqueeze(-1)
+    expected_mixed = (x.unflatten(-1, (streams, width)) * gate.unsqueeze(-1)).sum(-2)
+    grad_mixed = torch.randn_like(mixed)
+    grad_write = torch.randn_like(write)
+    actual_grads = torch.autograd.grad(
+        (mixed, write), inputs[:-1], (grad_mixed, grad_write), retain_graph=True
+    )
+    expected_grads = torch.autograd.grad(
+        (expected_mixed, expected_write), inputs[:-1], (grad_mixed, grad_write)
+    )
+    tol = 0.04 if dtype == torch.bfloat16 else 2e-5
+    for got, want in zip(
+        (mixed, write) + actual_grads, (expected_mixed, expected_write) + expected_grads
+    ):
+        torch.testing.assert_close(got, want, atol=tol, rtol=tol)
+
+
 @pytest.mark.parametrize("native", [False, True])
 def test_identity_hyperconnection_training_gradients(native, monkeypatch):
     import contextlib
@@ -463,7 +505,7 @@ def test_auto_kernel_backends_dispatch(monkeypatch):
     )
 
     calls = []
-    for name in ("expand_queries", "postmix", "identity_read", "stream_update"):
+    for name in ("expand_queries", "postmix", "identity_mix", "stream_update"):
         original = getattr(kernels, name)
 
         def record(*args, _name=name, _original=original, **kwargs):
@@ -495,4 +537,4 @@ def test_auto_kernel_backends_dispatch(monkeypatch):
     output = torch.randn(2, 4, 256, device="cuda", dtype=torch.bfloat16)
     _, write, matrix = hc(residual)
     hc.update(residual, output, write, matrix)
-    assert calls == ["expand_queries", "postmix", "identity_read", "stream_update"]
+    assert calls == ["expand_queries", "postmix", "identity_mix", "stream_update"]

@@ -323,9 +323,89 @@ class HyperConnection(nn.Module):
                     self.mixer_scale.fill_(0.01)
                     nn.init.zeros_(self.mixer_projection.weight)
 
+    def _combined_gate_ready(self, residual):
+        read_projection = self.read.projection
+        write_projection = (
+            self.write_gate.projection if self.write_gate is not None else None
+        )
+        return (
+            self.config.combine_gate_projections
+            and residual.is_cuda
+            and residual.is_contiguous()
+            and isinstance(read_projection, nn.Linear)
+            and isinstance(write_projection, nn.Linear)
+            and self.read.down is None
+            and self.write_gate.down is None
+            and self.read.config.context == self.write_gate.config.context
+            and read_projection.weight.dtype == write_projection.weight.dtype
+            and not read_projection._forward_hooks
+            and not read_projection._forward_pre_hooks
+            and not read_projection._backward_hooks
+            and not read_projection._backward_pre_hooks
+            and not write_projection._forward_hooks
+            and not write_projection._forward_pre_hooks
+            and not write_projection._backward_hooks
+            and not write_projection._backward_pre_hooks
+            and not nn.modules.module._global_forward_hooks
+            and not nn.modules.module._global_forward_pre_hooks
+            and not nn.modules.module._global_backward_hooks
+            and not nn.modules.module._global_backward_pre_hooks
+        )
+
+    def _identity_kernel_ready(self, residual):
+        return (
+            self._combined_gate_ready(residual)
+            and self.config.kernel_backend == "auto"
+            and type(self.read) is HyperGate
+            and type(self.write_gate) is HyperGate
+            and "forward" not in self.read.__dict__
+            and "forward" not in self.write_gate.__dict__
+            and self.read.config == _IDENTITY_READ_GATE
+            and self.write_gate.config == _IDENTITY_WRITE_GATE
+            and self.config.mixer.kind == "identity"
+            and self.config.read_norm == "none"
+            and self.config.read_reduction == "sum"
+            and self.stream_weight is None
+            and residual.dtype in (torch.float32, torch.bfloat16)
+            and residual.dtype == self.read.base.dtype == self.write_gate.base.dtype
+            and residual.dtype == self.read.scale.dtype == self.write_gate.scale.dtype
+            and not self.read._forward_hooks and not self.read._forward_pre_hooks
+            and not self.read._backward_hooks and not self.read._backward_pre_hooks
+            and not self.write_gate._forward_hooks
+            and not self.write_gate._forward_pre_hooks
+            and not self.write_gate._backward_hooks
+            and not self.write_gate._backward_pre_hooks
+        )
+
     def forward(self, residual):
         n = self.config.streams
         state = residual.unflatten(-1, (n, self.d_model))
+        read_projection = self.read.projection
+        write_projection = (
+            self.write_gate.projection if self.write_gate is not None else None
+        )
+        if (
+            self._identity_kernel_ready(residual)
+            and residual.dtype == read_projection.weight.dtype
+        ):
+            try:
+                from ..kernels.hyper_mix import identity_mix
+            except ImportError:
+                identity_mix = None
+            if identity_mix is not None:
+                weights = torch.cat(
+                    (read_projection.weight, write_projection.weight), dim=0
+                )
+                mixed, write = identity_mix(
+                    residual,
+                    weights,
+                    self.read.base,
+                    self.write_gate.base,
+                    self.read.scale,
+                    self.write_gate.scale,
+                    self.config.eps,
+                )
+                return mixed, write, None
         needs_gate_input = (
             self.read.projection is not None
             or (self.write_gate is not None and self.write_gate.projection is not None)
@@ -360,52 +440,22 @@ class HyperConnection(nn.Module):
 
         read_projection = self.read.projection
         write_projection = self.write_gate.projection if self.write_gate is not None else None
-        if (
-            self.config.combine_gate_projections
-            and isinstance(read_projection, nn.Linear)
-            and isinstance(write_projection, nn.Linear)
-            and self.read.down is None
-            and self.write_gate.down is None
-            and self.read.config.context == self.write_gate.config.context
-            and read_projection.weight.dtype == write_projection.weight.dtype
-            and not read_projection._forward_hooks
-            and not read_projection._forward_pre_hooks
-            and not read_projection._backward_hooks
-            and not read_projection._backward_pre_hooks
-            and not write_projection._forward_hooks
-            and not write_projection._forward_pre_hooks
-            and not write_projection._backward_hooks
-            and not write_projection._backward_pre_hooks
-            and not nn.modules.module._global_forward_hooks
-            and not nn.modules.module._global_forward_pre_hooks
-            and not nn.modules.module._global_backward_hooks
-            and not nn.modules.module._global_backward_pre_hooks
-        ):
+        if self._combined_gate_ready(residual):
             gate_input = normalized if self.read.config.context == "per_stream" else normalized.flatten(-2)
             gate_input = gate_input.to(read_projection.weight.dtype)
             weights = torch.cat((read_projection.weight, write_projection.weight), dim=0)
             projections = F.linear(gate_input, weights)
             if (
-                self.config.kernel_backend == "auto"
-                and residual.is_cuda and not torch.compiler.is_compiling()
-                and residual.is_contiguous() and projections.is_contiguous()
-                and type(self.read) is HyperGate and type(self.write_gate) is HyperGate
-                and "forward" not in self.read.__dict__ and "forward" not in self.write_gate.__dict__
-                and self.read.config == _IDENTITY_READ_GATE
-                and self.write_gate.config == _IDENTITY_WRITE_GATE
-                and self.config.mixer.kind == "identity"
-                and self.config.read_norm == "none" and self.config.read_reduction == "sum"
-                and self.stream_weight is None
-                and residual.dtype == self.read.base.dtype == self.write_gate.base.dtype
-                and residual.dtype == self.read.scale.dtype == self.write_gate.scale.dtype
-                and residual.dtype in (torch.float32, torch.bfloat16)
-                and (projections.dtype == residual.dtype or (
-                    residual.dtype == torch.float32 and projections.dtype == torch.bfloat16
-                ))
-                and not self.read._forward_hooks and not self.read._forward_pre_hooks
-                and not self.read._backward_hooks and not self.read._backward_pre_hooks
-                and not self.write_gate._forward_hooks and not self.write_gate._forward_pre_hooks
-                and not self.write_gate._backward_hooks and not self.write_gate._backward_pre_hooks
+                self._identity_kernel_ready(residual)
+                and not torch.compiler.is_compiling()
+                and projections.is_contiguous()
+                and (
+                    projections.dtype == residual.dtype
+                    or (
+                        residual.dtype == torch.float32
+                        and projections.dtype == torch.bfloat16
+                    )
+                )
             ):
                 try:
                     from ..kernels.hyper_mix import identity_read
@@ -454,7 +504,7 @@ class HyperConnection(nn.Module):
         state = residual.unflatten(-1, (self.config.streams, self.d_model))
         if (
             self.config.kernel_backend == "auto"
-            and matrix is None and residual.is_cuda and not torch.compiler.is_compiling()
+            and matrix is None and residual.is_cuda
             and residual.is_contiguous()
             and output.is_contiguous() and write.is_contiguous()
             and write.shape in ((*state.shape[:-1], 1), state.shape)

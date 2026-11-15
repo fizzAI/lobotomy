@@ -41,7 +41,7 @@ def main():
     parser.add_argument("--compile", action="store_true")
     parser.add_argument("--ablation", action="store_true")
     parser.add_argument(
-        "--hc-backend", choices=("default", "triton", "fla"), default="default"
+        "--hc-backend", choices=("default", "triton", "fla", "projection"), default="default"
     )
     parser.add_argument("--profile", action="store_true")
     parser.add_argument(
@@ -52,12 +52,21 @@ def main():
     parser.add_argument("--accumulation-steps", type=int, default=1)
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--steps", type=int, default=15)
+    parser.add_argument("--d-model", type=int)
+    parser.add_argument("--n-heads", type=int)
+    parser.add_argument("--n-kv-heads", type=int)
+    parser.add_argument("--head-dim", type=int, default=32)
+    parser.add_argument("--hidden-size", type=int)
+    parser.add_argument("--virtual-expansion", type=int)
     args = parser.parse_args()
 
     torch.manual_seed(42)
     d, heads, kv_heads = (384, 8, 2) if args.shape == "50m-v2" else (896, 28, 7)
     if args.ablation and args.shape == "50m-v2":
         heads = 32
+    d = args.d_model or d
+    heads = args.n_heads or heads
+    kv_heads = args.n_kv_heads or kv_heads
     native = args.precision in ("native", "float8-native")
     if args.hc_backend == "triton" and args.ablation and not native:
         parser.error(
@@ -78,7 +87,7 @@ def main():
         n_layers=18,
         n_heads=heads,
         n_kv_heads=kv_heads,
-        head_dim=32,
+        head_dim=args.head_dim,
         qk_norm=True,
         layer_norm_eps=1e-6,
         hidden_size_multiplier=2.46875 if d == 384 else 2.5,
@@ -153,6 +162,10 @@ def main():
     if args.hc_backend != "default":
         if args.variant not in ("hc", "both"):
             parser.error("--hc-backend requires a hyperconnection model")
+        if args.hc_backend == "projection":
+            if not native or not args.ablation:
+                parser.error("projection requires native precision and --ablation")
+            from hc_projection import project
         if args.hc_backend == "fla":
             try:
                 from fla.ops.hc import fused_hc_post, fused_hc_pre
@@ -170,11 +183,18 @@ def main():
 
         def hc_forward(self, residual):
             n, d = self.config.streams, self.d_model
-            normalized = F.rms_norm(residual.float(), (n * d,), eps=self.config.eps)
+            normalized = (
+                residual if args.hc_backend == "projection" else
+                F.rms_norm(residual.float(), (n * d,), eps=self.config.eps)
+            )
             weights = torch.cat(
                 (self.read.projection.weight, self.write_gate.projection.weight), 0
             )
-            projections = F.linear(normalized.to(weights.dtype), weights)
+            projections = (
+                project(residual, weights, self.config.eps)
+                if args.hc_backend == "projection"
+                else F.linear(normalized.to(weights.dtype), weights)
+            )
             if args.hc_backend == "triton":
                 mixed, write = mix.identity_read(
                     residual,
@@ -188,7 +208,11 @@ def main():
                 read_logits, write_logits = projections.split(n, -1)
                 read = self.read(normalized, projected=read_logits)
                 write = self.write_gate(normalized, projected=write_logits)
-                mixed = fused_hc_pre(residual.unflatten(-1, (n, d)), read.squeeze(-1))
+                mixed = (
+                    (residual.unflatten(-1, (n, d)) * read).sum(-2)
+                    if args.hc_backend == "projection"
+                    else fused_hc_pre(residual.unflatten(-1, (n, d)), read.squeeze(-1))
+                )
             return mixed, write, None
 
         def hc_update(self, residual, output, write, matrix):
@@ -201,8 +225,14 @@ def main():
             ).flatten(-2)
 
         HyperConnection.forward = hc_forward
-        HyperConnection.update = hc_update
+        if args.hc_backend != "projection":
+            HyperConnection.update = hc_update
 
+    if args.hidden_size is not None:
+        config.block.feed_forward.hidden_size = args.hidden_size
+    if args.virtual_expansion is not None:
+        config.block.sequence_mixer.virtual_expansion = args.virtual_expansion
+    print(config, flush=True)
     model = config.build(init_device="cuda")
     model.init_weights()
     model.train()

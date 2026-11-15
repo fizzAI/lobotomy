@@ -1,4 +1,5 @@
 import torch
+import torch.nn.functional as F
 import triton
 import triton.language as tl
 
@@ -586,6 +587,348 @@ def identity_read(
 ):
     return _IdentityRead.apply(
         residual, projections, read_base, write_base, read_scale, write_scale
+    )
+
+
+@triton.jit
+def _identity_mix_forward(
+    X,
+    W,
+    RB,
+    WB,
+    RS,
+    WS,
+    P,
+    R,
+    Y,
+    G,
+    D: tl.constexpr,
+    N: tl.constexpr,
+    O: tl.constexpr,
+    BD: tl.constexpr,
+    BO: tl.constexpr,
+    EPS: tl.constexpr,
+    LOW_PRECISION: tl.constexpr,
+):
+    row = tl.program_id(0)
+    d = tl.arange(0, BD)
+    o = tl.arange(0, BO)
+    squared = tl.zeros((), tl.float32)
+    for i in tl.static_range(N):
+        x = tl.load(
+            X + row * N * D + i * D + d, d < D, 0
+        ).to(tl.float32)
+        squared += tl.sum(x * x, 0)
+    inv = tl.rsqrt(squared / (N * D) + EPS)
+    tl.store(R + row, inv)
+    p = tl.zeros((BO,), tl.float32)
+    for i in tl.static_range(N):
+        x = tl.load(
+            X + row * N * D + i * D + d, d < D, 0
+        ).to(tl.float32)
+        n = (x * inv).to(X.dtype.element_ty).to(tl.float32)
+        w = tl.load(
+            W + o[:, None] * (N * D) + i * D + d[None, :],
+            (o[:, None] < O) & (d[None, :] < D),
+            0,
+        ).to(tl.float32)
+        p += tl.sum(w * n[None, :], 1)
+    p = p.to(X.dtype.element_ty).to(tl.float32)
+    tl.store(P + row * O + o, p, o < O)
+    read_scale = tl.load(RS).to(tl.float32)
+    write_scale = tl.load(WS).to(tl.float32)
+    mixed = tl.zeros((BD,), tl.float32)
+    for i in tl.static_range(N):
+        rp = tl.sum(tl.where(o == i, p, 0.0), 0)
+        wp = tl.sum(tl.where(o == N + i, p, 0.0), 0)
+        read_logits = rp * read_scale
+        write_logits = wp * write_scale
+        if LOW_PRECISION:
+            read_logits = read_logits.to(X.dtype.element_ty).to(tl.float32)
+            write_logits = write_logits.to(X.dtype.element_ty).to(tl.float32)
+        read_logits += tl.load(RB + i).to(tl.float32)
+        write_logits += tl.load(WB + i).to(tl.float32)
+        if LOW_PRECISION:
+            read_logits = read_logits.to(X.dtype.element_ty).to(tl.float32)
+            write_logits = write_logits.to(X.dtype.element_ty).to(tl.float32)
+        read_gate = tl.sigmoid(read_logits).to(X.dtype.element_ty).to(tl.float32)
+        write_gate = tl.sigmoid(write_logits).to(X.dtype.element_ty).to(tl.float32)
+        tl.store(G + row * N + i, write_gate * 2)
+        x = tl.load(
+            X + row * N * D + i * D + d, d < D, 0
+        ).to(tl.float32)
+        mixed += (x * read_gate).to(X.dtype.element_ty).to(tl.float32)
+    tl.store(Y + row * D + d, mixed, d < D)
+
+
+@triton.jit
+def _identity_mix_backward(
+    X,
+    W,
+    P,
+    RB,
+    WB,
+    RS,
+    WS,
+    R,
+    DY,
+    DG,
+    DX,
+    DP,
+    NORM,
+    PARTIAL,
+    D: tl.constexpr,
+    N: tl.constexpr,
+    O: tl.constexpr,
+    BD: tl.constexpr,
+    BO: tl.constexpr,
+    BN: tl.constexpr,
+    LOW_PRECISION: tl.constexpr,
+):
+    row = tl.program_id(0)
+    d = tl.arange(0, BD)
+    o = tl.arange(0, BO)
+    s = tl.arange(0, BN)
+    inv = tl.load(R + row).to(tl.float32)
+    dy = tl.load(DY + row * D + d, d < D, 0).to(tl.float32)
+    read_scale = tl.load(RS).to(tl.float32)
+    write_scale = tl.load(WS).to(tl.float32)
+    dp = tl.zeros((BO,), tl.float32)
+    read_gates = tl.zeros((BN,), tl.float32)
+    read_scale_grad = tl.zeros((), tl.float32)
+    write_scale_grad = tl.zeros((), tl.float32)
+    for i in tl.static_range(N):
+        xi = tl.load(
+            X + row * N * D + i * D + d, d < D, 0
+        ).to(tl.float32)
+        rp = tl.load(P + row * O + i).to(tl.float32)
+        wp = tl.load(P + row * O + N + i).to(tl.float32)
+        read_logits = rp * read_scale
+        write_logits = wp * write_scale
+        if LOW_PRECISION:
+            read_logits = read_logits.to(X.dtype.element_ty).to(tl.float32)
+            write_logits = write_logits.to(X.dtype.element_ty).to(tl.float32)
+        read_logits += tl.load(RB + i).to(tl.float32)
+        write_logits += tl.load(WB + i).to(tl.float32)
+        if LOW_PRECISION:
+            read_logits = read_logits.to(X.dtype.element_ty).to(tl.float32)
+            write_logits = write_logits.to(X.dtype.element_ty).to(tl.float32)
+        read_gate = tl.sigmoid(read_logits).to(X.dtype.element_ty).to(tl.float32)
+        write_gate = tl.sigmoid(write_logits).to(X.dtype.element_ty).to(tl.float32)
+        read_gates = tl.where(s == i, read_gate, read_gates)
+        product = (dy * xi).to(X.dtype.element_ty).to(tl.float32)
+        dr = tl.sum(product, 0).to(X.dtype.element_ty).to(tl.float32)
+        dw = (
+            (tl.load(DG + row * N + i).to(tl.float32) * 2)
+            .to(X.dtype.element_ty)
+            .to(tl.float32)
+        )
+        if LOW_PRECISION:
+            dr_complement = (1 - read_gate).to(X.dtype.element_ty).to(tl.float32)
+            dw_complement = (1 - write_gate).to(X.dtype.element_ty).to(tl.float32)
+            dr = (dr * dr_complement).to(X.dtype.element_ty).to(tl.float32)
+            dw = (dw * dw_complement).to(X.dtype.element_ty).to(tl.float32)
+        else:
+            dr = dr * (1 - read_gate)
+            dw = dw * (1 - write_gate)
+        dr = (dr * read_gate).to(X.dtype.element_ty).to(tl.float32)
+        dw = (dw * write_gate).to(X.dtype.element_ty).to(tl.float32)
+        dp_read = (dr * read_scale).to(X.dtype.element_ty).to(tl.float32)
+        dp_write = (dw * write_scale).to(X.dtype.element_ty).to(tl.float32)
+        dp = tl.where(o == i, dp_read, dp)
+        dp = tl.where(o == N + i, dp_write, dp)
+        tl.store(PARTIAL + row * (2 * N + 2) + i, dr)
+        tl.store(PARTIAL + row * (2 * N + 2) + N + i, dw)
+        read_scale_grad += (dr * rp).to(X.dtype.element_ty).to(tl.float32)
+        write_scale_grad += (dw * wp).to(X.dtype.element_ty).to(tl.float32)
+    tl.store(DP + row * O + o, dp, o < O)
+    tl.store(PARTIAL + row * (2 * N + 2) + 2 * N, read_scale_grad)
+    tl.store(PARTIAL + row * (2 * N + 2) + 2 * N + 1, write_scale_grad)
+    p = tl.load(P + row * O + o, o < O, 0).to(tl.float32)
+    dnorm_scale = inv * inv * tl.sum(dp * p, 0) / (N * D)
+    for i in tl.static_range(N):
+        xi = tl.load(
+            X + row * N * D + i * D + d, d < D, 0
+        ).to(tl.float32)
+        tl.store(
+            NORM + row * N * D + i * D + d,
+            (xi * inv).to(X.dtype.element_ty),
+            d < D,
+        )
+        dnorm = tl.zeros((BD,), tl.float32)
+        for j in tl.static_range(O):
+            dp_j = tl.sum(tl.where(o == j, dp, 0.0), 0)
+            w = tl.load(
+                W + j * (N * D) + i * D + d, d < D, 0
+            ).to(tl.float32)
+            dnorm += dp_j * w
+        rg = tl.sum(tl.where(s == i, read_gates, 0.0), 0)
+        projected = inv * dnorm - dnorm_scale * xi
+        identity = dy * rg
+        dx = (
+            identity.to(X.dtype.element_ty).to(tl.float32)
+            + projected.to(X.dtype.element_ty).to(tl.float32)
+        ).to(X.dtype.element_ty)
+        tl.store(DX + row * N * D + i * D + d, dx, d < D)
+
+
+class _IdentityMix(torch.autograd.Function):
+    @staticmethod
+    def forward(
+        ctx,
+        residual,
+        weights,
+        read_base,
+        write_base,
+        read_scale,
+        write_scale,
+        eps,
+    ):
+        n = read_base.numel()
+        o = weights.shape[0]
+        d = residual.shape[-1] // n
+        rows = residual.numel() // (n * d)
+        output = residual.new_empty((*residual.shape[:-1], d))
+        write = residual.new_empty((*residual.shape[:-1], n, 1))
+        projections = residual.new_empty((*residual.shape[:-1], o))
+        inv_rms = torch.empty(rows, device=residual.device, dtype=torch.float32)
+        low_precision = residual.dtype == weights.dtype == torch.bfloat16
+        _identity_mix_forward[(rows,)](
+            residual,
+            weights,
+            read_base,
+            write_base,
+            read_scale,
+            write_scale,
+            projections,
+            inv_rms,
+            output,
+            write,
+            d,
+            n,
+            o,
+            triton.next_power_of_2(d),
+            max(16, triton.next_power_of_2(o)),
+            eps,
+            low_precision,
+            num_warps=4,
+        )
+        ctx.save_for_backward(
+            residual,
+            weights,
+            projections,
+            read_base,
+            write_base,
+            read_scale,
+            write_scale,
+            inv_rms,
+        )
+        ctx.low_precision = low_precision
+        ctx.eps = eps
+        return output, write
+
+    @staticmethod
+    def backward(ctx, grad_output, grad_write):
+        (
+            residual,
+            weights,
+            projections,
+            read_base,
+            write_base,
+            read_scale,
+            write_scale,
+            inv_rms,
+        ) = ctx.saved_tensors
+        if torch.is_grad_enabled():
+
+            def reference(residual, weights, rb, wb, rs, ws):
+                n = rb.numel()
+                d = residual.shape[-1] // n
+                normalized = F.rms_norm(
+                    residual.float(), (residual.shape[-1],), eps=ctx.eps
+                ).to(weights.dtype)
+                projections = F.linear(normalized, weights)
+                read, write = projections.split(n, -1)
+                read_gate = (
+                    read.unflatten(-1, (n, 1)) * rs + rb
+                ).sigmoid()
+                write_gate = 2 * (
+                    write.unflatten(-1, (n, 1)) * ws + wb
+                ).sigmoid()
+                return (
+                    residual.unflatten(-1, (n, d)) * read_gate
+                ).sum(-2), write_gate
+
+            return _higher_order_backward(
+                reference,
+                (
+                    residual,
+                    weights,
+                    read_base,
+                    write_base,
+                    read_scale,
+                    write_scale,
+                ),
+                (grad_output, grad_write),
+            )
+        n = read_base.numel()
+        o = weights.shape[0]
+        d = residual.shape[-1] // n
+        rows = residual.numel() // (n * d)
+        if grad_output is None:
+            grad_output = torch.zeros_like(residual[..., :d])
+        if grad_write is None:
+            grad_write = torch.zeros(
+                (rows, n), device=residual.device, dtype=residual.dtype
+            )
+        grad_residual = torch.empty_like(residual)
+        grad_projections = torch.empty((rows, o), device=residual.device, dtype=residual.dtype)
+        normalized = torch.empty_like(residual)
+        partial = torch.empty(
+            (rows, 2 * n + 2), dtype=torch.float32, device=residual.device
+        )
+        _identity_mix_backward[(rows,)](
+            residual,
+            weights,
+            projections,
+            read_base,
+            write_base,
+            read_scale,
+            write_scale,
+            inv_rms,
+            grad_output.contiguous(),
+            grad_write.contiguous(),
+            grad_residual,
+            grad_projections,
+            normalized,
+            partial,
+            d,
+            n,
+            o,
+            triton.next_power_of_2(d),
+            max(16, triton.next_power_of_2(o)),
+            triton.next_power_of_2(n),
+            ctx.low_precision,
+            num_warps=4,
+        )
+        grad_weights = grad_projections.t() @ normalized.view(rows, n * d)
+        reduced = partial.sum(0).to(read_base.dtype)
+        return (
+            grad_residual,
+            grad_weights,
+            reduced[:n].reshape_as(read_base),
+            reduced[n : 2 * n].reshape_as(write_base),
+            reduced[2 * n : 2 * n + 1],
+            reduced[2 * n + 1 : 2 * n + 2],
+            None,
+        )
+
+
+def identity_mix(
+    residual, weights, read_base, write_base, read_scale, write_scale, eps
+):
+    return _IdentityMix.apply(
+        residual, weights, read_base, write_base, read_scale, write_scale, eps
     )
 
 
