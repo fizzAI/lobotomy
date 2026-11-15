@@ -49,27 +49,19 @@ hf = { workspace = true }
 members = ["apps/*", "libs/*"]
 
 [tool.pytest.ini_options]
-testpaths = [
-    "tests",
-    "libs/utils/tests",
-    "libs/io/tests",
-    "libs/config/tests",
-    "libs/modeling/tests",
-    "libs/runtime/tests",
-    "libs/data/tests",
-    "libs/eval/tests",
-    "libs/train/tests",
-    "libs/cli/tests",
-    "libs/experiments/tests",
-    "apps/pretrain/tests",
-    "apps/hf/tests",
-    "apps/embedding/tests",
-    "apps/tokenize/tests",
-]
+# Only the repository-level suite. Each package's tests must run in their own pytest
+# process, because several suites define ``tests/conftest.py`` and helper modules with the
+# same names, so one shared session cannot import them all. Use
+# ``uv run python tools/run_tests.py`` to run the workspace.
+testpaths = ["tests"]
 python_classes = ["Test*", "*Test"]
 log_format = "%(asctime)s - %(levelname)s - %(name)s - %(message)s"
 log_level = "DEBUG"
 log_cli = false
 log_cli_level = "DEBUG"
-markers = ["gpu", "slow: full evaluation metric integration tests"]
+markers = [
+    "gpu: requires a GPU device, CUDA or Apple MPS alike",
+    "slow: full evaluation metric integration tests",
+    "network: reaches S3, GCS, or Hugging Face and needs credentials; applied automatically to tests using a cloud fixture",
+]
 addopts = "-p no:cacheprovider"

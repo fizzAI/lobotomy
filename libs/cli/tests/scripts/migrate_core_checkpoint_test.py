@@ -115,7 +115,7 @@ def test_missing_storage_and_collision(tmp_path):
 
 def test_failure_removes_partial_output(tmp_path, monkeypatch):
     source = _checkpoint(tmp_path)
-    from scripts import migrate_core_checkpoint as migration
+    from lobotomy.cli.scripts import migrate_core_checkpoint as migration
 
     def fail(*args):
         raise OSError("interrupted")

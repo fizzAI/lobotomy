@@ -1,4 +1,3 @@
-from .attention_test import BF16_ATOL, BF16_RTOL
 from typing import Any, Dict
 
 import pytest
@@ -14,7 +13,12 @@ from lobotomy.runtime.distributed import get_full_tensor, get_rank, get_world_si
 from lobotomy.modeling.nn.attention import AttentionConfig, GatedDeltaNetConfig
 from lobotomy.modeling.nn.attention.recurrent import GatedDeltaNet
 from lobotomy.modeling.nn.attention.ring import UlyssesContextParallelStyle
-from lobotomy.modeling.testing import requires_gpu, run_distributed_test
+from lobotomy.modeling.testing import (
+    BF16_ATOL,
+    BF16_RTOL,
+    requires_gpu,
+    run_distributed_test,
+)
 from lobotomy.modeling.testing.utils import requires_fla, requires_multi_gpu
 from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.random import seed_all

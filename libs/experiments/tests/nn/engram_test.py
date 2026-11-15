@@ -1,5 +1,4 @@
 from dataclasses import replace
-from lobotomy.modeling.testing import tiny_engram_config as tiny_config
 
 import numpy as np
 import pytest
@@ -15,6 +14,7 @@ from lobotomy.experiments.nn.engram import (
     build_engram_token_id_map,
 )
 from lobotomy.experiments.nn.tensorized_engram import TensorizedEngram
+from lobotomy.experiments.testing import tiny_engram_config as tiny_config
 from lobotomy.modeling.nn.transformer import TransformerConfig, TransformerType
 
 

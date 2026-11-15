@@ -286,8 +286,9 @@ def main(input_path: str, output_path: str, num_processes: int, skip_optimizer_s
     else:
         log.info(f"Launching {num_processes} worker processes on port {primary_port}...")
 
-        # Launch worker processes using torch.multiprocessing
-        # Use 'fork' start method for Gloo backend (CPU operations)
+        # 'spawn' rather than 'fork': this process already has threads (the tokenizer and
+        # torch's intra-op pool), and forking a threaded process crashes the child. It also
+        # means workers get a clean interpreter instead of inherited allocator state.
         mp.start_processes(
             _worker_process,
             args=(
@@ -299,7 +300,7 @@ def main(input_path: str, output_path: str, num_processes: int, skip_optimizer_s
                 skip_optimizer_state,
             ),
             nprocs=num_processes,
-            start_method="fork",
+            start_method="spawn",
         )
 
 

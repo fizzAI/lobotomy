@@ -174,7 +174,13 @@ def requires_quack(func):
     return func
 
 
-MPS_MARKS = (pytest.mark.skipif(not has_mps, reason="Requires MPS"),)
+# MPS is a GPU, and tests parametrized over it are as slow and as memory-hungry as the
+# CUDA ones. Marking them ``gpu`` is what makes ``-m "not gpu"`` a CPU-only lane on Apple
+# Silicon rather than a filter that quietly leaves most of the device work in.
+MPS_MARKS = (
+    pytest.mark.gpu,
+    pytest.mark.skipif(not has_mps, reason="Requires MPS"),
+)
 
 
 def requires_mps(func):

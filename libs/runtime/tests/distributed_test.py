@@ -1,11 +1,24 @@
 from functools import partial
 
 import pytest
+import torch
 import torch.distributed as dist
 
 import lobotomy.runtime.distributed as dist_utils
+from lobotomy.runtime.testing import run_distributed_test
 
-from .distributed_harness import BACKENDS, run_distributed_test
+_MULTI_GPU_MARKS = (
+    pytest.mark.gpu,
+    pytest.mark.skipif(
+        not (torch.cuda.is_available() and torch.cuda.device_count() > 1),
+        reason="Requires multiple GPUs",
+    ),
+)
+
+BACKENDS = [
+    pytest.param("gloo", id="backend=GLOO"),
+    pytest.param("cuda:nccl,cpu:gloo", id="backend=NCCL", marks=_MULTI_GPU_MARKS),
+]
 
 
 def broadcast_object():

@@ -32,6 +32,8 @@ from lobotomy.modeling.nn.layer_norm import LayerNormConfig
 from lobotomy.modeling.nn.rope import RoPEConfig, RoPEType
 from lobotomy.modeling.testing import (
     BACKENDS,
+    BF16_ATOL,
+    BF16_RTOL,
     DEVICES,
     FLASH_2_MARKS,
     FLASH_3_MARKS,
@@ -46,9 +48,6 @@ from lobotomy.modeling.testing import (
 from lobotomy.modeling.testing.utils import requires_compute_capability
 from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.random import seed_all
-
-BF16_RTOL = 1e-5
-BF16_ATOL = 5e-3
 
 
 @pytest.mark.parametrize(
@@ -102,47 +101,47 @@ def test_attention_backend(
     torch.testing.assert_close(att, att_reference)
 
 
-@pytest.mark.parametrize("attention_cls", [Attention, NormalizedAttention])
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize(
-    "dtype",
-    [
-        pytest.param(torch.bfloat16, id="bf16", marks=GPU_MARKS),
-        pytest.param(torch.float32, id="fp32"),
-    ],
-)
-@pytest.mark.parametrize(
-    "n_kv_heads",
-    [pytest.param(None, id="MHA"), pytest.param(1, id="MQA"), pytest.param(2, id="GQA")],
-)
-@pytest.mark.parametrize(
-    "backend",
-    [
-        pytest.param("flash_2", id="flash-attn-2", marks=FLASH_2_MARKS),
-        pytest.param("flash_3", id="flash-attn-3", marks=FLASH_3_MARKS),
-        pytest.param("flash_4", id="flash-attn-4", marks=FLASH_4_MARKS),
-        pytest.param("torch", id="torch-SDPA"),
-        pytest.param("te", id="te-attn", marks=TE_MARKS),
-    ],
-)
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        pytest.param({"clip_qkv": 8.0}, id="QKV-clip"),
-        pytest.param({"rope": RoPEConfig()}, id="rope"),
-        pytest.param({"rope": RoPEConfig(name=RoPEType.complex)}, id="complex-rope"),
-        pytest.param({"qk_norm": LayerNormConfig()}, id="qk-norm"),
-        pytest.param({"qk_norm": LayerNormConfig(), "use_head_qk_norm": True}, id="head-qk-norm"),
-    ],
-)
-def test_attention(
+#: Axes shared by the two batch-consistency tests below. A module built from one set of
+#: weights must give every item in a batch the same result it gives that item alone, so
+#: each axis is a feature that could break that and nothing else.
+_DTYPES = [
+    pytest.param(torch.bfloat16, id="bf16", marks=GPU_MARKS),
+    pytest.param(torch.float32, id="fp32"),
+]
+
+_N_KV_HEADS = [
+    pytest.param(None, id="MHA"),
+    pytest.param(1, id="MQA"),
+    pytest.param(2, id="GQA"),
+]
+
+_ATTENTION_BACKENDS = [
+    pytest.param("flash_2", id="flash-attn-2", marks=FLASH_2_MARKS),
+    pytest.param("flash_3", id="flash-attn-3", marks=FLASH_3_MARKS),
+    pytest.param("flash_4", id="flash-attn-4", marks=FLASH_4_MARKS),
+    pytest.param("torch", id="torch-SDPA"),
+    pytest.param("te", id="te-attn", marks=TE_MARKS),
+]
+
+_ATTENTION_FEATURES = [
+    pytest.param({"clip_qkv": 8.0}, id="QKV-clip"),
+    pytest.param({"rope": RoPEConfig()}, id="rope"),
+    pytest.param({"rope": RoPEConfig(name=RoPEType.complex)}, id="complex-rope"),
+    pytest.param({"qk_norm": LayerNormConfig()}, id="qk-norm"),
+    pytest.param({"qk_norm": LayerNormConfig(), "use_head_qk_norm": True}, id="head-qk-norm"),
+]
+
+
+def _check_batch_consistency(
     attention_cls,
-    dtype: torch.dtype,
     device: torch.device,
+    dtype: torch.dtype,
     n_kv_heads: Optional[int],
     backend: str,
     kwargs: Dict[str, Any],
 ):
+    # These conditions depend on two axes at once, so they cannot be attached to a single
+    # parameter.
     if backend in ("flash_2", "flash_3", "flash_4") and dtype == torch.float32:
         pytest.skip("flash-attn requires a low precision dtype")
     if dtype == torch.bfloat16 and device.type == "cpu":
@@ -183,6 +182,38 @@ def test_attention(
 
     torch.testing.assert_close(y[0:1, :, :], y1)
     torch.testing.assert_close(y[1:, :, :], y2)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("dtype", _DTYPES)
+@pytest.mark.parametrize("n_kv_heads", _N_KV_HEADS)
+@pytest.mark.parametrize("backend", _ATTENTION_BACKENDS)
+@pytest.mark.parametrize("kwargs", _ATTENTION_FEATURES)
+def test_attention_batch_consistency(
+    device: torch.device,
+    dtype: torch.dtype,
+    n_kv_heads: Optional[int],
+    backend: str,
+    kwargs: Dict[str, Any],
+):
+    """Batched output of :class:`Attention` matches the output for each item alone."""
+    _check_batch_consistency(Attention, device, dtype, n_kv_heads, backend, kwargs)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("dtype", _DTYPES)
+@pytest.mark.parametrize("n_kv_heads", _N_KV_HEADS)
+@pytest.mark.parametrize("backend", _ATTENTION_BACKENDS)
+@pytest.mark.parametrize("kwargs", _ATTENTION_FEATURES)
+def test_normalized_attention_batch_consistency(
+    device: torch.device,
+    dtype: torch.dtype,
+    n_kv_heads: Optional[int],
+    backend: str,
+    kwargs: Dict[str, Any],
+):
+    """Batched output of :class:`NormalizedAttention` matches the output for each item alone."""
+    _check_batch_consistency(NormalizedAttention, device, dtype, n_kv_heads, backend, kwargs)
 
 
 @pytest.mark.parametrize("device", DEVICES)

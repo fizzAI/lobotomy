@@ -1,6 +1,15 @@
-"""Minimal multi-process test harness for exercising real process groups.
+"""Multi-process test harness for exercising real torch.distributed process groups.
 
-Kept free of modeling test helpers so the runtime suite can run on its own.
+This lives in :mod:`lobotomy.runtime` because it is the lowest layer that can host it:
+it needs :func:`lobotomy.runtime.distributed.init_distributed` but must not import
+``lobotomy.modeling``, which depends on this package. ``lobotomy.modeling.testing``
+re-exports :func:`run_distributed_test` from here.
+
+Child processes are always started with the ``spawn`` method. ``fork`` is unsafe here:
+the harness is used from a pytest process that already has threads from earlier tests
+(torch's OpenMP pool, tensor-parallel bookkeeping threads), and forking a threaded
+process deadlocks or crashes the child. Which tests happened to run earlier would
+change whether a distributed test passed.
 """
 
 import datetime
@@ -12,12 +21,10 @@ import sys
 from collections import deque
 from typing import Any, Callable, Dict, Optional, Tuple
 
-import pytest
-import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
 
-from lobotomy.runtime.distributed import (
+from .distributed import (
     OLMO_LOCAL_RANK_ENV_VAR,
     OLMO_LOCAL_WORLD_SIZE_ENV_VAR,
     OLMO_NUM_NODES_ENV_VAR,
@@ -26,34 +33,11 @@ from lobotomy.runtime.distributed import (
 
 log = logging.getLogger(__name__)
 
-_GPU_MARKS = (pytest.mark.gpu, pytest.mark.skipif(not torch.cuda.is_available(), reason="Requires a GPU"))
-_MULTI_GPU_MARKS = (
-    pytest.mark.gpu,
-    pytest.mark.skipif(
-        not (torch.cuda.is_available() and torch.cuda.device_count() > 1),
-        reason="Requires multiple GPUs",
-    ),
-)
-
-
-def _has_multiple_gpus() -> bool:
-    return torch.cuda.is_available() and torch.cuda.device_count() > 1
-
-
-BACKENDS = [
-    pytest.param("gloo", id="backend=GLOO"),
-    pytest.param(
-        "cuda:nccl,cpu:gloo",
-        id="backend=NCCL",
-        marks=_MULTI_GPU_MARKS,
-    ),
-]
-
 _PORT_MIN = 29500
 _PORT_MAX = 30000
 
 
-def _initialize_ports() -> deque[int]:
+def _initialize_ports() -> deque:
     ports = list(range(_PORT_MIN, _PORT_MAX))
     random.Random().shuffle(ports)
     return deque(ports)
@@ -142,18 +126,27 @@ def run_distributed_test(
     world_size: int = 2,
     log_from_all_ranks: bool = False,
     backend: str = "gloo",
-    start_method: Optional[str] = None,
+    start_method: str = "spawn",
     func_args: Optional[Tuple[Any, ...]] = None,
     func_kwargs: Optional[Dict[str, Any]] = None,
     primary_addr: str = "127.0.0.1",
     primary_port: Optional[int] = None,
 ):
     """
-    This runs the `func` in a simulated distributed environment.
-    """
-    if start_method is None:
-        start_method = "fork" if backend == "gloo" else "spawn"
+    Run `func` in a simulated distributed environment.
 
+    :param func: the function to run in every process. It must be importable by name
+        (module-level), since it is pickled and sent to each child.
+    :param world_size: number of processes to start.
+    :param log_from_all_ranks: if ``False`` only rank 0 configures logging.
+    :param backend: passed through to :func:`~lobotomy.runtime.distributed.init_distributed`.
+    :param start_method: multiprocessing start method. Defaults to ``"spawn"``, which is
+        the only safe choice from a threaded pytest process.
+    :param func_args: positional arguments for ``func``. Must be picklable.
+    :param func_kwargs: keyword arguments for ``func``. Must be picklable.
+    :param primary_addr: address of the rendezvous host.
+    :param primary_port: rendezvous port. Chosen automatically when not given.
+    """
     if primary_port is None:
         primary_port = _find_open_port(host=primary_addr)
 

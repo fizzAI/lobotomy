@@ -118,9 +118,12 @@ for a complete example. Both commands are also available as Python modules:
 | [`apps/tokenize`](apps/tokenize) | `lobotomy.tokenize` | Streaming Hugging Face dataset tokenization and shard publication |
 | [`apps/pretrain`](apps/pretrain) | `lobotomy.pretrain` | The Fizz pretraining application |
 | [`apps/hf`](apps/hf) | `lobotomy.hf` | Hugging Face checkpoint import/export, merging, and Hub upload (`lobotomy-export-hf`) |
+| [`tools/`](tools) | not a package | Repository scripts. `tools/run_tests.py` runs every suite in its own process |
 
 `utils`, `io`, and `config` form the dependency base. `runtime` adds execution-time
-primitives on top of `config`. `modeling` depends on all four. `data` depends on
+primitives on top of `config`, including `lobotomy.runtime.testing`, the multi-process
+harness that distributed tests in every package share. `modeling` depends on all four.
+`data` depends on
 `modeling`; `train` depends on both; `cli` adds the trainer and callbacks on top. `experiments`
 depends on `cli` (experimental architectures and trainers, plus benchmarks and debug
 scripts); `pretrain` is the application that brings everything together.
@@ -164,27 +167,68 @@ paths; no automatic fallback resolution is performed.
 
 ## Tests
 
-Run each package's suite separately from the repository root. The suites share
-module names and should not be collected in a single pytest session.
+Run the whole workspace with one command:
 
 ```bash
-uv run pytest libs/utils/tests
-uv run pytest libs/io/tests
-uv run pytest libs/config/tests
-uv run pytest libs/runtime/tests
-uv run pytest libs/modeling/tests
-uv run pytest libs/data/tests
-uv run pytest libs/eval/tests -m "not slow"
-uv run pytest libs/train/tests
-uv run pytest libs/cli/tests
-uv run pytest libs/experiments/tests
-uv run pytest apps/pretrain/tests
+uv run python tools/run_tests.py
 ```
 
-Use `-m "not gpu"` to exclude GPU-marked tests. Depending on the suite, tests may
-also require optional dependencies, distributed execution, or authenticated
-access to S3, GCS, or Hugging Face. Some cloud fixtures create and delete remote
-objects; excluding GPU tests does not exclude those fixtures.
+That runs the default fast lane: it starts a separate pytest process per package and
+excludes the `gpu`, `slow`, and `network` markers, so it needs no device, no credentials,
+and no optional dependencies beyond the base install. Useful options:
+
+```bash
+uv run python tools/run_tests.py --list                 # show the suites it would run
+uv run python tools/run_tests.py --suite modeling       # only suites whose path matches
+uv run python tools/run_tests.py -m "not slow"          # include GPU and network tests
+uv run python tools/run_tests.py -n 4 --empty-cache     # 4 xdist workers per suite
+uv run python tools/run_tests.py -x                     # stop at the first failing suite
+uv run python tools/run_tests.py -- --lf                # after '--', args go to pytest
+```
+
+A process per package is required, not a preference. Several suites define
+`tests/conftest.py` and helper modules with the same names, so collecting them into one
+session fails during import before any test runs. Fresh processes also release the memory
+these tests consume, and keep a fault in one native kernel from ending the whole run.
+
+The suites are small enough to run directly when you are working on one package:
+
+```bash
+uv run pytest libs/modeling/tests -m "not gpu and not slow and not network"
+```
+
+### Markers
+
+| Marker | Meaning |
+| --- | --- |
+| `gpu` | Requires a GPU device. Covers Apple MPS as well as CUDA, so `-m "not gpu"` is a CPU-only lane on any machine. |
+| `slow` | Full evaluation metric integration tests. |
+| `network` | Reaches S3, GCS, or Hugging Face and needs credentials. Applied automatically to any test using a cloud fixture (`s3_checkpoint_dir`, `gcs_checkpoint_dir`, `hf_checkpoint_dir`, and the bucket-name fixtures); mark a test by hand when it fetches a URL directly. |
+
+Tests for an attention backend that is not installed are skipped by their own `skipif`
+condition, independently of these markers, so a base install still runs every torch-backend
+test.
+
+### Memory and disk
+
+`libs/modeling/tests` collects about 2,500 cases, most of them parametrized over device,
+dtype, backend, and model features; the `gpu` marker deselects roughly two thirds of them.
+Per test the cases are small, but a single long-lived process never gives the memory back,
+which is what exhausts a laptop. `tools/run_tests.py` avoids that by using one process per
+suite, and `--empty-cache` additionally asks the caching allocator to return freed blocks
+after each test.
+
+Disk is a harder limit than memory. The checkpoint and conversion suites write real model
+files under `tmp_path`, and pytest keeps the three most recent runs, so a full run wants
+several gigabytes free. `tools/run_tests.py` checks and refuses to start otherwise, since
+running out of space fails tests in ways that look like code bugs. To reclaim scratch:
+
+```bash
+rm -rf "${TMPDIR:-/tmp}/pytest-of-$USER"
+```
+
+Depending on the suite, tests may also require optional dependencies or distributed
+execution.
 
 ### Embedding training
 
