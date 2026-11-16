@@ -60,11 +60,65 @@ def embed(model, batch):
     return F.normalize(hidden.float(), dim=-1)
 
 
-def contrastive_loss(queries, documents, temperature, hard_negatives=None):
+def contrast_logits(queries, documents, temperature, hard_negatives=None):
+    """Similarity of each query to its positive document and to every candidate negative."""
     if hard_negatives is not None:
         documents = torch.cat((documents, hard_negatives), dim=0)
-    logits = queries @ documents.T / temperature
-    return F.cross_entropy(logits, torch.arange(len(queries), device=queries.device))
+    return queries @ documents.T / temperature
+
+
+def negative_contrasts(logits):
+    """Each query's negative scores minus its positive score.
+
+    Row ``i`` holds query ``i``, whose positive document is column ``i`` and whose
+    remaining columns are negatives. The positive column is removed from the row
+    because its contrast is zero by construction.
+    """
+    positives = logits.diagonal().unsqueeze(-1)
+    diagonal = torch.eye(*logits.shape, dtype=torch.bool, device=logits.device)
+    return logits.masked_fill(diagonal, -torch.inf) - positives
+
+
+def log_contrast_sum(logits):
+    """Log total exponential weight assigned to each query's negatives.
+
+    Subtracting the positive score inside the exponent keeps the large, nearly equal
+    positive terms of ``logits`` out of the result, instead of cancelling them after
+    the fact as ``F.cross_entropy`` does.
+    """
+    return torch.logsumexp(negative_contrasts(logits), dim=-1)
+
+
+def info_nce_loss(logits):
+    """Cross-entropy of each query against its positive and its negatives."""
+    return F.softplus(log_contrast_sum(logits)).mean()
+
+
+def flat_nce_loss(logits):
+    """FlatNCE (Chen et al., 2021), InfoNCE without the positive sample in the normalizer.
+
+    The paper writes the objective as ``exp(clogits - detach(clogits))``, which is always
+    one and whose gradient is exactly that of ``clogits``. Returning ``clogits`` gives the
+    same gradients while keeping a value that tracks training progress.
+    """
+    return log_contrast_sum(logits).mean()
+
+
+def effective_sample_size(logits):
+    """How evenly a query's negatives share the gradient, in ``[1 / negatives, 1]``.
+
+    Weights are the softmax over negative contrasts, so the value approaches
+    ``1 / negatives`` when one negative dominates and one when all are weighted equally.
+    """
+    weights = torch.softmax(negative_contrasts(logits), dim=-1)
+    negatives = logits.shape[-1] - 1  # every row masks out its own positive
+    return (1 / (negatives * weights.square().sum(dim=-1))).mean()
+
+
+CONTRASTIVE_LOSSES = {
+    "infonce": ("InfoNCE", info_nce_loss),
+    "flatnce": ("FlatNCE", flat_nce_loss),
+}
 
 
 
@@ -113,7 +167,7 @@ def source_groups(sources, batch_size, accumulation_steps, seed, collate):
                 break
             size = batch[0]["input_ids"].shape[0]
             if size < 2:
-                log.info("Skipping final unpaired example in split %s; InfoNCE requires at least two pairs", name)
+                log.info("Skipping final unpaired example in split %s; contrastive training needs a negative", name)
                 continue
             group.append(batch)
         if group:
@@ -156,17 +210,18 @@ def cuda_memory_metrics(device):
     }
 
 class MetricsLogger:
-    def __init__(self, args, config, total_steps=None):
+    def __init__(self, args, config, total_steps=None, loss="infonce"):
         from lobotomy.cli.callbacks.console_logger import ConsoleLoggerCallback
         from lobotomy.cli.callbacks.wandb import WandBCallback
 
+        self.loss_name = f"train/{CONTRASTIVE_LOSSES[loss][0]} loss"
         self.trainer = SimpleNamespace(
             work_dir=Path(args.output), max_steps=f"~{total_steps}" if total_steps is not None else args.steps, epoch=1,
             training_progress=SimpleNamespace(time_remaining=None), hard_stop=False,
         )
         self.console = ConsoleLoggerCallback(
             metrics_log_interval=args.log_interval,
-            metrics=["train/InfoNCE loss", "optim/LR", "gpu_memory/*"],
+            metrics=[self.loss_name, "train/ESS", "optim/LR", "gpu_memory/*"],
         )
         self.console.trainer = self.trainer
         self.wandb = WandBCallback(
@@ -178,8 +233,14 @@ class MetricsLogger:
     def start(self):
         self.wandb.pre_train()
 
-    def log(self, step, loss, lr, memory=None):
-        metrics = {"train/InfoNCE loss": float(loss), "optim/LR": lr, **(memory or {})}
+    def log(self, step, values, lr, memory=None):
+        """Log loss and negative-weight effective sample size for one optimizer step."""
+        metrics = {
+            self.loss_name: float(values["loss"]),
+            "train/ESS": float(values["ess"]),
+            "optim/LR": lr,
+            **(memory or {}),
+        }
         self.console.log_metrics(step, metrics)
         self.wandb.log_metrics(step, metrics)
 
@@ -241,6 +302,7 @@ def main():
     parser.add_argument("--pad-to-multiple-of", type=int, default=64, help="Round padded microbatch lengths up to this multiple (default: 64; use 1 to disable)")
     parser.add_argument("--learning-rate", type=float, default=2e-5)
     parser.add_argument("--temperature", type=float, default=0.05)
+    parser.add_argument("--loss", choices=tuple(CONTRASTIVE_LOSSES), default="flatnce", help="Contrastive objective (default: flatnce)")
     parser.add_argument("--shuffle-buffer", type=int, default=10000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", default=None)
@@ -346,9 +408,10 @@ def main():
 
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
+    loss_fn = CONTRASTIVE_LOSSES[args.loss][1]
     model.train()
     completed = 0
-    metrics = MetricsLogger(args, {"model": config["model"], "dataset": config["dataset"], "training": vars(args), "estimated_total_steps": total_steps}, total_steps)
+    metrics = MetricsLogger(args, {"model": config["model"], "dataset": config["dataset"], "training": vars(args), "estimated_total_steps": total_steps}, total_steps, args.loss)
     metrics.start()
     phase = "loading data"
     batch_shapes = None
@@ -361,7 +424,7 @@ def main():
         for group in groups:
             optimizer.zero_grad(set_to_none=True)
             pair_count = sum(batch[0]["input_ids"].shape[0] for batch in group)
-            step_loss = None
+            step_metrics = {}
             for batch in group:
                 query, document = batch[:2]
                 negative = batch[2] if len(batch) > 2 else None
@@ -380,11 +443,17 @@ def main():
                     query_embeddings = embed(model, query)
                     document_embeddings = embed(model, document)
                     negative_embeddings = embed(model, negative) if negative is not None else None
-                    loss = contrastive_loss(query_embeddings, document_embeddings, args.temperature, negative_embeddings)
-                weighted_loss = loss * (size / pair_count)
+                # Scores stay outside the autocast block: bfloat16 logits lose the
+                # negative contrasts that carry the learning signal.
+                logits = contrast_logits(query_embeddings, document_embeddings, args.temperature, negative_embeddings)
+                loss = loss_fn(logits)
+                batch_metrics = {"loss": loss.detach(), "ess": effective_sample_size(logits).detach()}
+                weight = size / pair_count
+                weighted_loss = loss * weight
                 phase = "backward"
                 weighted_loss.backward()
-                step_loss = weighted_loss.detach() if step_loss is None else step_loss + weighted_loss.detach()
+                for name, value in batch_metrics.items():
+                    step_metrics[name] = step_metrics.get(name, 0) + value * weight
             phase = "optimizer step"
             optimizer.step()
             completed += 1
@@ -396,7 +465,7 @@ def main():
                 save_checkpoint(join_path(checkpoint_dir, Checkpointer.checkpoint_dirname(completed)), model, config)
             if args.wandb or completed == 1 or completed % args.log_interval == 0:
                 memory = cuda_memory_metrics(device)
-                metrics.log(completed, step_loss, optimizer.param_groups[0]["lr"], memory)
+                metrics.log(completed, step_metrics, optimizer.param_groups[0]["lr"], memory)
                 if device.type == "cuda":
                     torch.cuda.reset_peak_memory_stats(device)
             phase = "loading data"

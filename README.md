@@ -257,8 +257,8 @@ and each split's shuffle. `--shuffle-buffer` is divided across the selected spli
 (with at least one row per split), bounding the total shuffle buffer approximately.
 Progress uses published split row counts to estimate total steps; filtering invalid
 pairs can reduce the actual total. The final batch from each split is trained if it
-contains at least two pairs; a lone final pair is skipped because in-batch InfoNCE
-needs a negative.
+contains at least two pairs; a lone final pair is skipped because both objectives
+need an in-batch negative.
 
 To train on [Nomic's supervised dataset](https://huggingface.co/datasets/nomic-ai/nomic-embed-supervised-data), select it explicitly:
 
@@ -285,17 +285,23 @@ variable-length data, at the cost of extra padding and computation. Use
 
 Use `--gradient-accumulation-steps 4` to accumulate four microbatches before
 an optimizer update. `--batch-size` is the number of pairs per microbatch, so
-this example processes up to four times that many pairs per update. InfoNCE
-negatives remain within each microbatch; accumulation does not enlarge the
-negative pool. Partial accumulation groups are weighted by pair count and still
+this example processes up to four times that many pairs per update. Negatives
+remain within each microbatch; accumulation does not enlarge the negative pool. Partial accumulation groups are weighted by pair count and still
 produce an update. `--steps`, the estimated total, metrics, and checkpoint
 intervals all count optimizer updates.
 
 The checkpoint must contain `config.json` and `model_and_optim`, including the
 original tokenizer configuration. The trainer appends EOS after truncation and
 pools its final hidden state after the language model head's normalization. It
-normalizes the embedding and uses query-to-document InfoNCE with in-batch
-negatives. The saved native checkpoint retains the language model head; use the
+normalizes the embedding, divides query-to-document cosine similarity by
+`--temperature`, and trains with FlatNCE by default. FlatNCE
+([Chen et al., 2021](https://arxiv.org/abs/2107.01152)) is InfoNCE with the
+positive sample left out of the normalizing sum. InfoNCE's gradient shrinks toward
+zero once its batch estimate saturates at `log K`, where `K` counts the positive
+and its negatives; FlatNCE does not have that ceiling, so small batches keep
+producing a useful gradient. Pass `--loss infonce` for the standard cross-entropy
+objective. Both objectives score the same candidates, so nothing else about the
+run changes. The saved native checkpoint retains the language model head; use the
 same EOS pooling and normalization for embedding inference. This trainer runs on
 one device and saves model weights, not optimizer or data stream state. Use
 `--help` for training options.
@@ -316,7 +322,12 @@ trainer, optimizer and scheduler options are not used by this single-device app.
 
 Training logs use the Fizz console and W&B callbacks. Console metrics are reported
 on step 1 and every 10 steps by default (`--log-interval` changes the interval).
-To enable W&B and log InfoNCE loss and learning rate on every step:
+Each report holds the selected objective's loss and `train/ESS`, the effective
+sample size of the negative weights. ESS is 1 when a query's negatives share the
+gradient evenly and falls toward `1 / K` when a single negative dominates it; a low
+value means few negatives drive the update, which is the state InfoNCE reaches once
+it saturates.
+To enable W&B and log the loss, effective sample size, and learning rate on every step:
 
 ```sh
 uv run --package embedding --extra wandb lobotomy-train-embeddings CHECKPOINT_DIR OUTPUT_DIR \

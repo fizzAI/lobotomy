@@ -57,17 +57,34 @@ def test_metrics_use_fizz_callbacks_and_finish_on_error(monkeypatch, tmp_path, c
     logger = MetricsLogger(args, {"training": {"steps": 5}})
     with caplog.at_level(logging.INFO, logger="lobotomy.cli.callbacks.console_logger"):
         logger.start()
-        logger.log(1, 1.5, 0.001)
-        logger.log(2, 1.0, 0.001)
-        logger.log(3, 0.5, 0.001)
+        logger.log(1, {"loss": 1.5, "ess": 0.25}, 0.001)
+        logger.log(2, {"loss": 1.0, "ess": 0.5}, 0.001)
+        logger.log(3, {"loss": 0.5, "ess": 0.75}, 0.001)
         logger.close(RuntimeError("failed"))
     assert calls[0][1]["config"] == {"training": {"steps": 5}}
     assert [call[1] for call in calls if call[0] == "log"] == [1, 2, 3]
-    assert calls[1][2] == {"train/InfoNCE loss": 1.5, "optim/LR": 0.001}
+    assert calls[1][2] == {"train/InfoNCE loss": 1.5, "train/ESS": 0.25, "optim/LR": 0.001}
     assert calls[-1] == ("finish", 1)
     assert "[step=1/5" in caplog.text
     assert "[step=2/5" not in caplog.text
     assert "[step=3/5" in caplog.text
+
+
+def test_flatnce_metrics_use_the_objective_name(tmp_path, caplog):
+    import logging
+    from types import SimpleNamespace
+
+    from lobotomy.embedding.train import MetricsLogger
+
+    args = SimpleNamespace(
+        output=str(tmp_path), steps=1, log_interval=1, wandb=False,
+        wandb_name=None, wandb_project=None, wandb_entity=None, wandb_group=None,
+    )
+    logger = MetricsLogger(args, {}, loss="flatnce")
+    with caplog.at_level(logging.INFO, logger="lobotomy.cli.callbacks.console_logger"):
+        logger.log(1, {"loss": 2.0, "ess": 0.5}, 1e-5)
+    assert "train/FlatNCE loss=2.000" in caplog.text
+    assert "train/ESS=0.5000" in caplog.text
 
 
 def test_load_pairs_prepares_all_splits_or_selected_split(monkeypatch, tmp_path):
@@ -199,7 +216,8 @@ def test_checkpoint_remote_uploads_config(monkeypatch, tmp_path):
     ]
 
 
-def test_accumulation_updates_match_weighted_microbatch_losses(monkeypatch, tmp_path):
+@pytest.mark.parametrize("objective", ["infonce", "flatnce"])
+def test_accumulation_updates_match_weighted_microbatch_losses(monkeypatch, tmp_path, objective):
     import json
     import sys
 
@@ -223,9 +241,10 @@ def test_accumulation_updates_match_weighted_microbatch_losses(monkeypatch, tmp_
     rows = [{"query": str(i), "document": "doc" + str(i)} for i in range(8)]
     monkeypatch.setattr(train, "load_pairs", lambda *args: {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))})
     monkeypatch.setattr(train, "estimated_steps", lambda *args: 1)
-    monkeypatch.setattr(sys, "argv", ["embedding", str(source), str(output), "--batch-size", "3", "--gradient-accumulation-steps", "4", "--checkpoint-interval", "1", "--steps", "1", "--device", "cpu"])
+    monkeypatch.setattr(sys, "argv", ["embedding", str(source), str(output), "--batch-size", "3", "--gradient-accumulation-steps", "4", "--checkpoint-interval", "1", "--steps", "1", "--loss", objective, "--device", "cpu"])
     train.main()
 
+    loss_fn = train.CONTRASTIVE_LOSSES[objective][1]
     optimizer = torch.optim.AdamW(model.parameters(), lr=2e-5)
     model.train()
     optimizer.zero_grad(set_to_none=True)
@@ -233,8 +252,8 @@ def test_accumulation_updates_match_weighted_microbatch_losses(monkeypatch, tmp_
         batch = rows[start:start + 3]
         q = train.tokenize_texts(tokenizer, tok_config, [row["query"] for row in batch], 512, 64)
         d = train.tokenize_texts(tokenizer, tok_config, [row["document"] for row in batch], 512, 64)
-        loss = train.contrastive_loss(train.embed(model, q), train.embed(model, d), 0.05)
-        (loss * len(batch) / len(rows)).backward()
+        logits = train.contrast_logits(train.embed(model, q), train.embed(model, d), 0.05)
+        (loss_fn(logits) * len(batch) / len(rows)).backward()
     optimizer.step()
 
     restored = config.build(init_device="meta")
@@ -324,20 +343,75 @@ def test_padding_buckets_preserve_eos_embeddings():
     torch.testing.assert_close(embed(model, plain), embed(model, bucketed), atol=1e-6, rtol=1e-5)
 
 
-def test_hard_negatives_contribute_to_infonce_and_receive_gradients():
+def test_hard_negatives_are_scored_by_every_objective():
     import torch
     import torch.nn.functional as F
-    from lobotomy.embedding.train import contrastive_loss
+    from lobotomy.embedding.train import CONTRASTIVE_LOSSES, contrast_logits
 
     queries = torch.tensor([[1., 0.], [0., 1.]], requires_grad=True)
     positives = torch.tensor([[1., 0.], [0., 1.]], requires_grad=True)
     negatives = torch.tensor([[0.9, 0.1], [-0.5, 0.5]], requires_grad=True)
-    loss = contrastive_loss(queries, positives, 0.5, negatives)
     expected = F.cross_entropy(queries @ torch.cat([positives, negatives]).T / 0.5, torch.arange(2))
-    torch.testing.assert_close(loss, expected)
-    assert loss > contrastive_loss(queries, positives, 0.5)
-    loss.backward()
-    assert negatives.grad is not None and negatives.grad.abs().sum() > 0
+    loss = CONTRASTIVE_LOSSES["infonce"][1](contrast_logits(queries, positives, 0.5, negatives))
+    assert float(loss.detach()) == pytest.approx(float(expected.detach()), rel=1e-6)
+    for _, loss_fn in CONTRASTIVE_LOSSES.values():
+        loss = loss_fn(contrast_logits(queries, positives, 0.5, negatives))
+        without_hard_negatives = loss_fn(contrast_logits(queries, positives, 0.5))
+        assert float(loss.detach()) > float(without_hard_negatives.detach())
+        gradient, = torch.autograd.grad(loss, negatives)
+        assert gradient.abs().sum() > 0
+
+
+def test_flat_nce_gradient_matches_the_paper_objective():
+    import torch
+    from lobotomy.embedding.train import contrast_logits, flat_nce_loss, log_contrast_sum
+
+    torch.manual_seed(0)
+    queries = torch.nn.functional.normalize(torch.randn(5, 8), dim=-1).requires_grad_()
+    documents = torch.nn.functional.normalize(torch.randn(5, 8), dim=-1).requires_grad_()
+    negatives = torch.nn.functional.normalize(torch.randn(3, 8), dim=-1).requires_grad_()
+    logits = contrast_logits(queries, documents, 0.5, negatives)
+    clogits = log_contrast_sum(logits)
+    paper_objective = torch.exp(clogits - clogits.detach()).mean()
+    assert float(paper_objective.detach()) == 1.0
+    paper_gradient, = torch.autograd.grad(paper_objective, queries, retain_graph=True)
+    flat_gradient, = torch.autograd.grad(flat_nce_loss(logits), queries)
+    torch.testing.assert_close(flat_gradient, paper_gradient)
+
+
+def test_flat_nce_keeps_learning_after_info_nce_saturates():
+    import torch
+    from lobotomy.embedding.train import contrast_logits, flat_nce_loss, info_nce_loss
+
+    generator = torch.Generator().manual_seed(0)
+    queries = torch.nn.functional.normalize(torch.randn(8, 16, generator=generator), dim=-1).requires_grad_()
+    documents = torch.nn.functional.normalize(queries.detach() + 0.01 * torch.randn(8, 16, generator=generator), dim=-1)
+    logits = contrast_logits(queries, documents, 0.05)
+    info_gradient = torch.autograd.grad(info_nce_loss(logits), queries, retain_graph=True)[0].norm()
+    flat_gradient = torch.autograd.grad(flat_nce_loss(logits), queries)[0].norm()
+    assert info_gradient > 0 and flat_gradient > 0
+    assert info_gradient < flat_gradient / 1000
+
+
+def test_effective_sample_size_ranges_from_uniform_to_dominated():
+    import torch
+    from lobotomy.embedding.train import effective_sample_size
+
+    uniform = torch.eye(4)
+    dominated = torch.eye(4)
+    dominated[:, 1] += 20
+    assert float(effective_sample_size(uniform)) == pytest.approx(1.0)
+    assert 1 / 3 < float(effective_sample_size(dominated)) < 1
+
+
+def test_contrasts_ignore_row_baselines_and_the_positive_column():
+    import torch
+    from lobotomy.embedding.train import negative_contrasts
+
+    logits = torch.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+    expected = torch.tensor([[-torch.inf, 1.0, 2.0], [-1.0, -torch.inf, 1.0]])
+    torch.testing.assert_close(negative_contrasts(logits), expected)
+    torch.testing.assert_close(negative_contrasts(logits + torch.tensor([[10.0], [3.0]])), expected)
 
 
 @pytest.mark.parametrize(("count", "expected"), [("2", 3), ("all", 4)])
@@ -367,11 +441,11 @@ def test_supervised_trainer_streams_and_uses_hard_negatives(monkeypatch, tmp_pat
         return {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))}
     monkeypatch.setattr(train, "load_pairs", load)
     monkeypatch.setattr(train, "estimated_steps", lambda *args: 1)
-    original_loss = train.contrastive_loss
-    def record_loss(queries, documents, temperature, hard_negatives=None):
+    original_logits = train.contrast_logits
+    def record_logits(queries, documents, temperature, hard_negatives=None):
         calls.append((queries.shape[0], hard_negatives.shape[0], hard_negatives.requires_grad))
-        return original_loss(queries, documents, temperature, hard_negatives)
-    monkeypatch.setattr(train, "contrastive_loss", record_loss)
+        return original_logits(queries, documents, temperature, hard_negatives)
+    monkeypatch.setattr(train, "contrast_logits", record_logits)
     monkeypatch.setattr(sys, "argv", ["embedding", str(source), str(tmp_path / "out"), "--dataset", "supervised", "--hard-negatives", count, "--batch-size", "3", "--device", "cpu"])
     train.main()
     assert calls == ["supervised", (3, expected, True)]
