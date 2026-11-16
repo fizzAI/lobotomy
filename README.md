@@ -306,6 +306,16 @@ same EOS pooling and normalization for embedding inference. This trainer runs on
 one device and saves model weights, not optimizer or data stream state. Use
 `--help` for training options.
 
+The learning rate is constant by default. `--lr-schedule cosine` instead warms up
+linearly over `--warmup-steps` and decays to zero across the step budget passed to
+`--steps`, which is why the cosine schedule requires it. The horizon is that
+budget, not the estimated length of the dataset, so set `--steps` to the number of
+optimizer updates you intend to run rather than the number the data could supply:
+a few thousand steps decays within the run, a million does not. Stopping before
+the budget, for instance because the data runs out, leaves the rate mid-schedule.
+Each run starts a fresh optimizer, so a run resumed from a checkpoint restarts the
+schedule.
+
 Execution settings can be overridden using the same `--model.field=value` syntax
 as Fizz. For example, `--model.block.sequence_mixer.backend=torch` changes the
 attention backend (the exact path depends on the checkpoint's block layout).
@@ -322,13 +332,18 @@ trainer, optimizer and scheduler options are not used by this single-device app.
 
 Training logs use the Fizz console and W&B callbacks. Console metrics are reported
 on step 1 and every 10 steps by default (`--log-interval` changes the interval).
-Each report holds the selected objective's loss, `train/ESS`, and
-`optim/total grad norm`. ESS is the effective sample size of the negative weights:
-1 when a query's negatives share the gradient evenly, falling toward `1 / K` when a
-single negative dominates it and the update becomes high variance. The gradient
-norm is the other half of that picture. A saturated batch keeps reporting a falling
-loss while its gradient norm collapses, and that collapse is the real reason to
-stop trusting the loss.
+Each report holds the selected objective's loss, `train/ESS`,
+`train/mean cosine similarity`, and `optim/total grad norm`. ESS is the effective
+sample size of the negative weights: 1 when a query's negatives share the gradient
+evenly, falling toward `1 / K` when a single negative dominates it and the update
+becomes high variance. The gradient norm is the other half of that picture. A
+saturated batch keeps reporting a falling loss while its gradient norm collapses,
+and that collapse is the real reason to stop trusting the loss. Mean cosine
+similarity is the anisotropy measure, averaged over the batch's distinct
+embeddings: values near zero mean unrelated texts land in unrelated directions,
+and a climb toward one means the space is collapsing into a narrow cone. That
+collapse preserves pairwise ordering, which is what STS-B scores, while hurting
+retrieval across a corpus, so read it next to `eval/nanoBEIR` rather than alone.
 
 Pass `--eval-interval 500` to score the current weights on the STS-B test split
 every 500 optimizer steps. The score is the Spearman correlation between the

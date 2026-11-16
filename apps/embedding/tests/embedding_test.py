@@ -57,13 +57,13 @@ def test_metrics_use_fizz_callbacks_and_finish_on_error(monkeypatch, tmp_path, c
     logger = MetricsLogger(args, {"training": {"steps": 5}})
     with caplog.at_level(logging.INFO, logger="lobotomy.cli.callbacks.console_logger"):
         logger.start()
-        logger.log(1, {"loss": 1.5, "ess": 0.25, "grad_norm": 0.5}, 0.001)
-        logger.log(2, {"loss": 1.0, "ess": 0.5, "grad_norm": 0.4}, 0.001)
-        logger.log(3, {"loss": 0.5, "ess": 0.75, "grad_norm": 0.3}, 0.001)
+        logger.log(1, {"loss": 1.5, "ess": 0.25, "cosine": 0.1, "grad_norm": 0.5}, 0.001)
+        logger.log(2, {"loss": 1.0, "ess": 0.5, "cosine": 0.2, "grad_norm": 0.4}, 0.001)
+        logger.log(3, {"loss": 0.5, "ess": 0.75, "cosine": 0.3, "grad_norm": 0.3}, 0.001)
         logger.close(RuntimeError("failed"))
     assert calls[0][1]["config"] == {"training": {"steps": 5}}
     assert [call[1] for call in calls if call[0] == "log"] == [1, 2, 3]
-    assert calls[1][2] == {"train/InfoNCE loss": 1.5, "train/ESS": 0.25, "optim/total grad norm": 0.5, "optim/LR": 0.001}
+    assert calls[1][2] == {"train/InfoNCE loss": 1.5, "train/ESS": 0.25, "train/mean cosine similarity": 0.1, "optim/total grad norm": 0.5, "optim/LR": 0.001}
     assert calls[-1] == ("finish", 1)
     assert "[step=1/5" in caplog.text
     assert "[step=2/5" not in caplog.text
@@ -82,9 +82,10 @@ def test_flatnce_metrics_use_the_objective_name(tmp_path, caplog):
     )
     logger = MetricsLogger(args, {}, loss="flatnce")
     with caplog.at_level(logging.INFO, logger="lobotomy.cli.callbacks.console_logger"):
-        logger.log(1, {"loss": 2.0, "ess": 0.5, "grad_norm": 1.5}, 1e-5, None, {"eval/STS-B spearman": 0.71})
+        logger.log(1, {"loss": 2.0, "ess": 0.5, "cosine": 0.25, "grad_norm": 1.5}, 1e-5, None, {"eval/STS-B spearman": 0.71})
     assert "train/FlatNCE loss=2.000" in caplog.text
     assert "train/ESS=0.5000" in caplog.text
+    assert "train/mean cosine similarity=0.2500" in caplog.text
     assert "optim/total grad norm=1.500" in caplog.text
     assert "eval/STS-B spearman=0.7100" in caplog.text
 
@@ -263,6 +264,26 @@ def test_accumulation_updates_match_weighted_microbatch_losses(monkeypatch, tmp_
     load_model_and_optim_state(str(output / "model_and_optim"), restored, work_dir=str(tmp_path))
     torch.testing.assert_close(restored.embeddings.weight, model.embeddings.weight)
     assert (output / "checkpoints" / "step1" / "model_and_optim" / ".metadata").exists()
+
+
+def test_scheduled_learning_rate_warms_up_then_decays():
+    from lobotomy.embedding.train import scheduled_learning_rate
+
+    assert scheduled_learning_rate(1, 1.0, 4, 20) == pytest.approx(0.25)
+    assert scheduled_learning_rate(4, 1.0, 4, 20) == pytest.approx(1.0)
+    assert scheduled_learning_rate(12, 1.0, 4, 20) == pytest.approx(0.5)
+    assert scheduled_learning_rate(20, 1.0, 4, 20) == pytest.approx(0.0)
+    assert scheduled_learning_rate(30, 1.0, 4, 20) == pytest.approx(0.0)
+    assert scheduled_learning_rate(1, 1.0, 0, 4) == pytest.approx(0.8535533905932737)
+
+
+def test_mean_cosine_similarity_measures_anisotropy():
+    import torch
+    from lobotomy.embedding.train import mean_cosine_similarity
+
+    assert float(mean_cosine_similarity(torch.tensor([[1.0, 0.0], [2.0, 0.0]]))) == pytest.approx(1.0)
+    assert float(mean_cosine_similarity(torch.tensor([[1.0, 0.0], [0.0, 1.0]]))) == pytest.approx(0.0)
+    assert float(mean_cosine_similarity(torch.tensor([[1.0, 0.0], [-1.0, 0.0]]))) == pytest.approx(-1.0)
 
 
 def test_grad_norm_combines_every_parameter_gradient():
@@ -633,6 +654,43 @@ def test_evaluation_scores_are_logged_on_the_configured_interval(monkeypatch, tm
         (2, {"eval/STS-B spearman": 0.5}),
         (3, {"eval/nanoBEIR mean nDCG@10": 0.5, "eval/nanoBEIR NanoSciFact nDCG@10": 0.4, "eval/nanoBEIR NanoNQ nDCG@10": 0.6}),
     ]
+
+
+def test_cosine_schedule_sets_the_learning_rate_of_each_step(monkeypatch, tmp_path):
+    import json
+    import sys
+
+    import datasets
+    import torch
+    from lobotomy.embedding import train
+    from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
+
+    config = TransformerConfig.llama_like(
+        d_model=16, vocab_size=260, n_layers=2, n_heads=2,
+        feed_forward=FeedForwardConfig(hidden_size=32, bias=False),
+    )
+    source = tmp_path / "source"
+    source.mkdir()
+    model = config.build(init_device="meta")
+    model.init_weights(device=torch.device("cpu"))
+    save_model_and_optim_state(str(source / "model_and_optim"), model)
+    (source / "config.json").write_text(json.dumps({"model": config.as_config_dict(), "dataset": {"tokenizer": TokenizerConfig.bytes().as_config_dict()}}))
+    rows = [{"query": str(index), "document": f"doc{index}"} for index in range(8)]
+    monkeypatch.setattr(train, "load_pairs", lambda *args: {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))})
+    monkeypatch.setattr(train, "estimated_steps", lambda *args: 4)
+    logged = []
+
+    def record_log(self, step, values, lr, memory=None, evaluation=None):
+        logged.append((step, lr))
+
+    monkeypatch.setattr(train.MetricsLogger, "log", record_log)
+    monkeypatch.setattr(sys, "argv", [
+        "embedding", str(source), str(tmp_path / "out"), "--batch-size", "2", "--steps", "4",
+        "--lr-schedule", "cosine", "--warmup-steps", "2", "--learning-rate", "2e-5",
+        "--log-interval", "1", "--device", "cpu",
+    ])
+    train.main()
+    assert [lr for _, lr in logged] == pytest.approx([1e-5, 2e-5, 1e-5, 0.0])
 
 
 def test_source_groups_keep_each_update_in_one_split_and_cover_data():

@@ -3,6 +3,7 @@ from contextlib import nullcontext
 import itertools
 import json
 import logging
+import math
 import random
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -106,6 +107,7 @@ def flat_nce_loss(logits):
     return log_contrast_sum(logits).mean()
 
 
+@torch.no_grad()
 def effective_sample_size(logits):
     """How evenly a query's negatives share the gradient, in ``[1 / negatives, 1]``.
 
@@ -222,6 +224,27 @@ def grad_norm(parameters):
     return torch.linalg.vector_norm(torch.stack(norms)) if norms else torch.zeros(())
 
 
+@torch.no_grad()
+def mean_cosine_similarity(embeddings):
+    """Average cosine similarity between distinct embeddings, the anisotropy measure.
+
+    Values near zero mean unrelated texts land in unrelated directions; a value that
+    climbs toward one means the space is collapsing into a narrow cone, which keeps
+    pairwise ordering (as scored by STS-B) while hurting corpus-wide retrieval.
+    """
+    embeddings = F.normalize(embeddings, dim=-1)
+    similarity = embeddings @ embeddings.T
+    return (similarity.sum() - similarity.diagonal().sum()) / (len(embeddings) * (len(embeddings) - 1))
+
+
+def scheduled_learning_rate(step, peak, warmup_steps, total_steps):
+    """Learning rate at a 1-based step: linear warmup, then cosine decay to zero."""
+    if step <= warmup_steps:
+        return peak * step / warmup_steps
+    progress = (step - warmup_steps) / (total_steps - warmup_steps)
+    return peak * 0.5 * (1 + math.cos(math.pi * min(progress, 1.0)))
+
+
 class MetricsLogger:
     def __init__(self, args, config, total_steps=None, loss="infonce"):
         from lobotomy.cli.callbacks.console_logger import ConsoleLoggerCallback
@@ -236,7 +259,7 @@ class MetricsLogger:
         )
         self.console = ConsoleLoggerCallback(
             metrics_log_interval=args.log_interval,
-            metrics=[self.loss_name, "train/ESS", "optim/*", "eval/*", "gpu_memory/*"],
+            metrics=["train/*", "optim/*", "eval/*", "gpu_memory/*"],
         )
         self.console.trainer = self.trainer
         self.wandb = WandBCallback(
@@ -253,6 +276,7 @@ class MetricsLogger:
         metrics = {
             self.loss_name: float(values["loss"]),
             "train/ESS": float(values["ess"]),
+            "train/mean cosine similarity": float(values["cosine"]),
             self.grad_norm_name: float(values["grad_norm"]),
             "optim/LR": lr,
             **(evaluation or {}),
@@ -318,6 +342,8 @@ def main():
     parser.add_argument("--max-length", type=int, default=512)
     parser.add_argument("--pad-to-multiple-of", type=int, default=64, help="Round padded microbatch lengths up to this multiple (default: 64; use 1 to disable)")
     parser.add_argument("--learning-rate", type=float, default=2e-5)
+    parser.add_argument("--lr-schedule", choices=("constant", "cosine"), default="constant", help="Learning rate over --steps (default: constant)")
+    parser.add_argument("--warmup-steps", type=int, default=0, help="Linear warmup steps for the cosine schedule (default: 0)")
     parser.add_argument("--temperature", type=float, default=0.05)
     parser.add_argument("--loss", choices=tuple(CONTRASTIVE_LOSSES), default="flatnce", help="Contrastive objective (default: flatnce)")
     parser.add_argument("--shuffle-buffer", type=int, default=10000)
@@ -369,6 +395,12 @@ def main():
         parser.error("retrieval interval must be positive")
     if args.eval_batch_size < 1:
         parser.error("eval batch size must be positive")
+    if args.warmup_steps < 0:
+        parser.error("warmup steps must be nonnegative")
+    if args.lr_schedule == "cosine" and args.steps is None:
+        parser.error("the cosine schedule decays over --steps, so it needs an explicit step budget")
+    if args.lr_schedule == "cosine" and args.warmup_steps >= args.steps:
+        parser.error("warmup steps must be fewer than --steps")
     try:
         retrieval_tasks = selected_tasks(args.retrieval_tasks)
     except ValueError as exc:
@@ -457,6 +489,13 @@ def main():
 
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
+
+    def learning_rate(step):
+        """Learning rate for a 1-based step, honoring ``--lr-schedule``."""
+        if args.lr_schedule == "constant":
+            return args.learning_rate
+        return scheduled_learning_rate(step, args.learning_rate, args.warmup_steps, args.steps)
+
     loss_fn = CONTRASTIVE_LOSSES[args.loss][1]
     model.train()
     completed = 0
@@ -472,6 +511,8 @@ def main():
             groups = itertools.islice(groups, args.steps)
         for group in groups:
             optimizer.zero_grad(set_to_none=True)
+            for parameter_group in optimizer.param_groups:
+                parameter_group["lr"] = learning_rate(completed + 1)
             pair_count = sum(batch[0]["input_ids"].shape[0] for batch in group)
             step_metrics = {}
             for batch in group:
@@ -496,7 +537,11 @@ def main():
                 # negative contrasts that carry the learning signal.
                 logits = contrast_logits(query_embeddings, document_embeddings, args.temperature, negative_embeddings)
                 loss = loss_fn(logits)
-                batch_metrics = {"loss": loss.detach(), "ess": effective_sample_size(logits).detach()}
+                batch_metrics = {
+                    "loss": loss.detach(),
+                    "ess": effective_sample_size(logits),
+                    "cosine": mean_cosine_similarity(torch.cat((query_embeddings, document_embeddings))),
+                }
                 weight = size / pair_count
                 weighted_loss = loss * weight
                 phase = "backward"
