@@ -4,7 +4,9 @@ import itertools
 import json
 import logging
 import math
+import os
 import random
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -126,7 +128,33 @@ CONTRASTIVE_LOSSES = {
 
 
 
+def default_work_dir():
+    """Stable per-user directory for the downloaded corpus and the held-out data.
+
+    It must not be derived from ``--output``: the corpus is hundreds of gigabytes, so
+    tying it to the output directory means every new run downloads and prepares it
+    again.
+    """
+    cache_home = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+    return str(Path(cache_home) / "lobotomy" / "embeddings")
+
+
+def parquet_splits(dataset_dir):
+    """Split name to parquet files, from the ``<split>-<shard>-of-<count>.parquet`` file names."""
+    splits = {}
+    for path in sorted(Path(dataset_dir).rglob("*.parquet")):
+        shard = re.match(r"(?P<split>.+)-\d{5}-of-\d{5}$", path.stem)
+        splits.setdefault(shard.group("split") if shard else path.stem, []).append(str(path))
+    return splits
+
+
 def load_pairs(split, seed, shuffle_buffer, dataset_type="unsupervised", work_dir=None, download_workers=16):
+    """Query and document streams for training.
+
+    The corpus is read as parquet directly. Converting it to Arrow, which is what
+    ``load_dataset`` does without ``streaming=True``, copies hundreds of gigabytes and
+    costs far more than it saves.
+    """
     from datasets import load_dataset
     from huggingface_hub import snapshot_download
 
@@ -135,16 +163,18 @@ def load_pairs(split, seed, shuffle_buffer, dataset_type="unsupervised", work_di
         repo_id=name, repo_type="dataset", local_dir=str(Path(work_dir) / dataset_type),
         max_workers=download_workers,
     )
+    files = parquet_splits(dataset_dir)
+    log.info("Found %d parquet files across %d splits in %s", sum(map(len, files.values())), len(files), dataset_dir)
     columns = ["query", "document"] + (["negative"] if dataset_type == "supervised" else [])
-    if split is None:
-        splits = load_dataset(dataset_dir, cache_dir=str(Path(work_dir) / "cache"))
-    else:
-        splits = {split: load_dataset(dataset_dir, split=split, cache_dir=str(Path(work_dir) / "cache"))}
+    splits = load_dataset("parquet", data_files=files, streaming=True)
+    if split is not None:
+        if split not in splits:
+            raise ValueError(f"Unknown split {split!r}; choices: {', '.join(sorted(splits))}")
+        splits = {split: splits[split]}
     per_source_buffer = max(1, shuffle_buffer // len(splits))
     sources = {}
     for index, (name, dataset) in enumerate(splits.items()):
-        dataset = dataset.select_columns(columns).to_iterable_dataset()
-        dataset = dataset.shuffle(seed=seed + index, buffer_size=per_source_buffer)
+        dataset = dataset.select_columns(columns).shuffle(seed=seed + index, buffer_size=per_source_buffer)
         sources[name] = dataset.filter(lambda row: isinstance(row["query"], str) and bool(row["query"].strip()) and isinstance(row["document"], str) and bool(row["document"].strip()))
     return sources
 
@@ -334,7 +364,7 @@ def main():
     parser.add_argument("--dataset", choices=("unsupervised", "supervised"), default="unsupervised")
     parser.add_argument("--hard-negatives", type=hard_negative_count, default=1, metavar="N|all", help="Hard negatives per query, or all (default: 1)")
     parser.add_argument("--split", default=None, help="Dataset split (default: all splits)")
-    parser.add_argument("--work-dir", help="Local directory for downloaded dataset cache (default: OUTPUT, or /tmp/olmo-core/dataset-cache for remote output)")
+    parser.add_argument("--work-dir", help="Local directory for the downloaded corpus and evaluation data (default: $XDG_CACHE_HOME/lobotomy/embeddings)")
     parser.add_argument("--download-workers", type=int, default=16, help="Parallel dataset download workers (default: 16)")
     parser.add_argument("--steps", type=int, default=None, help="Maximum steps (default: one pass through the data)")
     parser.add_argument("--batch-size", type=int, default=32, help="Pairs per microbatch")
@@ -417,7 +447,7 @@ def main():
 
     from lobotomy.runtime.environment import prepare_cli_environment
 
-    work_dir = args.work_dir or ("/tmp/olmo-core/dataset-cache" if is_url(args.output) else args.output)
+    work_dir = args.work_dir or default_work_dir()
     if is_url(work_dir):
         parser.error("--work-dir must be a local path")
     prepare_cli_environment()
@@ -431,8 +461,8 @@ def main():
     config["model"] = model_config.as_config_dict()
     model = model_config.build(init_device="meta")
     model.to_empty(device=device)
-    with TemporaryDirectory() as work_dir:
-        load_model_and_optim_state(join_path(args.checkpoint, "model_and_optim"), model, work_dir=work_dir)
+    with TemporaryDirectory() as staging:
+        load_model_and_optim_state(join_path(args.checkpoint, "model_and_optim"), model, work_dir=staging)
     if model.tie_word_embeddings:
         if not torch.equal(model.embeddings.weight, model.lm_head.w_out.weight):
             log.warning("Checkpoint input and output embeddings differ; using trained input embeddings for tied weights")
@@ -451,7 +481,7 @@ def main():
     total_steps = estimated_steps(args.split, args.batch_size, args.steps, args.gradient_accumulation_steps, args.dataset)
     log.info("Estimated total steps: %s (before filtering invalid pairs)", total_steps if total_steps is not None else "unknown")
     log.info("Preparing dataset in %s", work_dir)
-    dataset = load_pairs(args.split, args.seed, args.shuffle_buffer, args.dataset, str(Path(work_dir) / "data"), args.download_workers)
+    dataset = load_pairs(args.split, args.seed, args.shuffle_buffer, args.dataset, work_dir, args.download_workers)
     sts_pairs = None
     if args.eval_interval:
         log.info("Loading held-out STS-B pairs")

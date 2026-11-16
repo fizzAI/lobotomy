@@ -239,12 +239,22 @@ Train a native lobotomy transformer checkpoint on query/document pairs from
 uv run --package embedding lobotomy-train-embeddings CHECKPOINT_DIR OUTPUT_DIR
 ```
 
-Before training, the dataset is downloaded and prepared in `OUTPUT_DIR/data` and
-reused on later runs. Use `--work-dir PATH` to choose a local cache directory
-(`PATH/data`). For remote outputs, the default work directory is
-`/tmp/olmo-core/dataset-cache`. Downloads use 16 parallel workers by default;
-change this with `--download-workers`. Dataset preparation downloads all splits
-even when `--split` selects one for training and can require substantial disk space.
+The corpus is downloaded once to `$XDG_CACHE_HOME/lobotomy/embeddings` (or
+`~/.cache/lobotomy/embeddings`), outside `OUTPUT_DIR`, and reused by every later
+run regardless of which output directory it writes to. Use `--work-dir PATH` to
+put it somewhere else, such as a larger disk. The unsupervised corpus is about
+243 GiB across 981 parquet files, so keep it where you have room and do not delete
+it between runs. The corpus sits in `PATH/unsupervised` or `PATH/supervised`, and
+the held-out evaluation data in `PATH/sts` and `PATH/nanobeir`. Downloads use 16
+parallel workers by default; change this with `--download-workers`.
+
+Training streams those parquet files directly and never converts them into the
+Arrow format. The conversion that `datasets` performs by default copies the whole
+corpus into a cache directory, which for this dataset takes longer than a day of
+training and doubles the disk it occupies. Startup therefore costs a short check
+that the downloaded files are current, and the held-out evaluation data is cached
+in the same work directory. Set `HF_HUB_OFFLINE=1` to skip even that check when the
+corpus is already present.
 
 By default, training reads every split once and runs until exhaustion; use
 `--split reddit_title_body` to select a split or `--steps 1000` to limit the run.

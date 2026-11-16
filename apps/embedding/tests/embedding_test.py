@@ -90,23 +90,22 @@ def test_flatnce_metrics_use_the_objective_name(tmp_path, caplog):
     assert "eval/STS-B spearman=0.7100" in caplog.text
 
 
-def test_load_pairs_prepares_all_splits_or_selected_split(monkeypatch, tmp_path):
-    import datasets
+def test_load_pairs_streams_parquet_splits_without_converting(monkeypatch, tmp_path):
     import huggingface_hub
+    import pyarrow as pa
+    import pyarrow.parquet as pq
     from lobotomy.embedding.train import load_pairs
 
-    rows = {
-        "first": [{"query": "a", "document": "A", "extra": 1}, {"query": "", "document": "empty", "extra": 2}],
-        "second": [{"query": "b", "document": "B", "extra": 3}],
-    }
+    def write(name, rows):
+        directory = tmp_path / "unsupervised" / "data"
+        directory.mkdir(parents=True, exist_ok=True)
+        pq.write_table(pa.table({key: [row[key] for row in rows] for key in rows[0]}), directory / name)
 
-    def local_dataset(name):
-        return datasets.Dataset.from_list(rows[name])
-
-    def load_dataset(name, split=None, cache_dir=None):
-        assert name == str(tmp_path / "unsupervised")
-        assert cache_dir == str(tmp_path / "cache")
-        return local_dataset(split) if split else {key: local_dataset(key) for key in rows}
+    write("first-00000-of-00001.parquet", [
+        {"query": "a", "document": "A", "extra": 1},
+        {"query": "", "document": "empty", "extra": 2},
+    ])
+    write("second-00000-of-00001.parquet", [{"query": "b", "document": "B", "extra": 3}])
 
     def download(repo_id, repo_type, local_dir, max_workers):
         assert repo_id == "nomic-ai/nomic-embed-unsupervised-data"
@@ -116,29 +115,35 @@ def test_load_pairs_prepares_all_splits_or_selected_split(monkeypatch, tmp_path)
         return local_dir
 
     monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
-    monkeypatch.setattr(datasets, "load_dataset", load_dataset)
-    assert sorted(row["query"] for source in load_pairs(None, 42, 10, work_dir=str(tmp_path), download_workers=4).values() for row in source) == ["a", "b"]
+    sources = load_pairs(None, 42, 10, work_dir=str(tmp_path), download_workers=4)
+    assert sorted(row["query"] for source in sources.values() for row in source) == ["a", "b"]
     assert [row["query"] for row in load_pairs("second", 42, 10, work_dir=str(tmp_path), download_workers=4)["second"]] == ["b"]
+    assert not (tmp_path / "cache").exists()
 
 
-def test_load_pairs_reads_prepared_data_after_source_disappears(monkeypatch, tmp_path):
-    import datasets
-    import huggingface_hub
-    from lobotomy.embedding.train import load_pairs
+def test_parquet_splits_groups_shards_by_split_name(tmp_path):
+    from lobotomy.embedding.train import parquet_splits
 
-    source = tmp_path / "pairs.jsonl"
-    source.write_text('{"query": "a", "document": "A"}\n{"query": "b", "document": "B"}\n')
-    original_load = datasets.load_dataset
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda **kwargs: kwargs["local_dir"])
-    monkeypatch.setattr(
-        datasets, "load_dataset",
-        lambda name, split=None, cache_dir=None: original_load(
-            "json", data_files={"train": str(source)}, split=split, cache_dir=cache_dir
-        ),
-    )
-    pairs = load_pairs("train", 42, 10, work_dir=str(tmp_path / "cache"))
-    source.unlink()
-    assert sorted(row["query"] for row in pairs["train"]) == ["a", "b"]
+    data = tmp_path / "data"
+    data.mkdir()
+    for name in ("alpha-00000-of-00002.parquet", "alpha-00001-of-00002.parquet", "beta_beta-00000-of-00001.parquet", "loose.parquet"):
+        (data / name).touch()
+    assert parquet_splits(tmp_path) == {
+        "alpha": [str(data / "alpha-00000-of-00002.parquet"), str(data / "alpha-00001-of-00002.parquet")],
+        "beta_beta": [str(data / "beta_beta-00000-of-00001.parquet")],
+        "loose": [str(data / "loose.parquet")],
+    }
+
+
+def test_default_work_dir_is_a_stable_cache_location(monkeypatch, tmp_path):
+    import pathlib
+
+    from lobotomy.embedding.train import default_work_dir
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    assert default_work_dir() == str(tmp_path / "lobotomy" / "embeddings")
+    monkeypatch.delenv("XDG_CACHE_HOME")
+    assert default_work_dir() == str(pathlib.Path.home() / ".cache" / "lobotomy" / "embeddings")
 
 
 def test_estimated_steps_uses_metadata_and_caps(monkeypatch):
@@ -165,9 +170,8 @@ def test_periodic_checkpoint_is_loadable(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
     import datasets
-    import huggingface_hub
     import torch
-    from lobotomy.embedding.train import main
+    from lobotomy.embedding import train
     from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state, save_model_and_optim_state
 
     config = TransformerConfig.llama_like(
@@ -184,14 +188,13 @@ def test_periodic_checkpoint_is_loadable(monkeypatch, tmp_path):
         "model": config.as_config_dict(), "dataset": {"tokenizer": tokenizer.as_config_dict()},
     }))
     rows = [{"query": "a", "document": "A"}, {"query": "b", "document": "B"}]
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda **kwargs: kwargs["local_dir"])
-    monkeypatch.setattr(datasets, "load_dataset", lambda *args, **kwargs: datasets.Dataset.from_list(rows))
+    monkeypatch.setattr(train, "load_pairs", lambda *args: {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))})
     monkeypatch.setattr(datasets, "load_dataset_builder", lambda *args: SimpleNamespace(info=SimpleNamespace(splits={"test": SimpleNamespace(num_examples=2)})))
     monkeypatch.setattr(sys, "argv", [
         "embedding", str(source), str(output), "--split", "test", "--batch-size", "2",
         "--checkpoint-interval", "1", "--checkpoint-dir", str(periodic), "--device", "cpu",
     ])
-    main()
+    train.main()
     saved = periodic / "step1"
     saved_config = json.loads((saved / "config.json").read_text())
     restored = TransformerConfig.from_dict(saved_config["model"]).build(init_device="meta")
@@ -654,6 +657,42 @@ def test_evaluation_scores_are_logged_on_the_configured_interval(monkeypatch, tm
         (2, {"eval/STS-B spearman": 0.5}),
         (3, {"eval/nanoBEIR mean nDCG@10": 0.5, "eval/nanoBEIR NanoSciFact nDCG@10": 0.4, "eval/nanoBEIR NanoNQ nDCG@10": 0.6}),
     ]
+
+
+def test_training_downloads_the_corpus_into_the_work_dir(monkeypatch, tmp_path):
+    import json
+    import sys
+
+    import datasets
+    import torch
+    from lobotomy.embedding import train
+    from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
+
+    config = TransformerConfig.llama_like(
+        d_model=16, vocab_size=260, n_layers=2, n_heads=2,
+        feed_forward=FeedForwardConfig(hidden_size=32, bias=False),
+    )
+    source = tmp_path / "source"
+    source.mkdir()
+    model = config.build(init_device="meta")
+    model.init_weights(device=torch.device("cpu"))
+    save_model_and_optim_state(str(source / "model_and_optim"), model)
+    (source / "config.json").write_text(json.dumps({"model": config.as_config_dict(), "dataset": {"tokenizer": TokenizerConfig.bytes().as_config_dict()}}))
+    rows = [{"query": "a", "document": "A"}, {"query": "b", "document": "B"}]
+    work_dirs = []
+
+    def load_pairs(split, seed, buffer, kind, work_dir, download_workers):
+        work_dirs.append(work_dir)
+        return {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))}
+
+    monkeypatch.setattr(train, "load_pairs", load_pairs)
+    monkeypatch.setattr(train, "estimated_steps", lambda *args: 1)
+    monkeypatch.setattr(sys, "argv", [
+        "embedding", str(source), str(tmp_path / "out"), "--batch-size", "2",
+        "--work-dir", str(tmp_path / "corpus"), "--device", "cpu",
+    ])
+    train.main()
+    assert work_dirs == [str(tmp_path / "corpus")]
 
 
 def test_cosine_schedule_sets_the_learning_rate_of_each_step(monkeypatch, tmp_path):
