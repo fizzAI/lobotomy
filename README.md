@@ -339,6 +339,20 @@ happens to be logged. The 1,379 pairs are downloaded once per `--work-dir` (into
 encoding batch and defaults to 32. Each evaluation is one forward pass over 2,758
 short sentences, which does not touch the optimizer or the data stream, but pick
 an interval that still leaves you several points across a run.
+
+For retrieval, pass `--retrieval-interval 1000` to score
+[NanoBEIR](https://huggingface.co/collections/zeta-alpha-ai/nanobeir) every 1,000
+steps. NanoBEIR tasks are small BEIR subsets that ship their own corpus, queries,
+and relevance judgements, so no held-out data is needed. The score is nDCG@10,
+logged as `eval/nanoBEIR mean nDCG@10` and per task as
+`eval/nanoBEIR TASK nDCG@10`. `--retrieval-tasks` takes a comma-separated list or
+`all`, which is the default and covers 13 tasks. Cost grows with the selected
+corpora: all of them encode about 57,000 texts per evaluation, and the trainer
+logs that count at startup. Use a shorter task list or a longer interval when
+that is too slow, because each evaluation runs inline and blocks training. The
+retrieval and STS-B intervals are independent, and both use `--eval-batch-size`.
+Small corpora make these scores easier than full BEIR ones, so read them as a
+relative signal across checkpoints rather than as a benchmark figure.
 To enable W&B and log every step:
 
 ```sh

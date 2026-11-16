@@ -492,6 +492,71 @@ def test_sts_spearman_ranks_pairs_by_cosine_similarity():
     assert sts_spearman(encode, sentences_a, sentences_b, [0.0, 3.0, 5.0], batch_size=2) == pytest.approx(-1.0)
 
 
+def test_ndcg_rewards_putting_relevant_documents_first():
+    import math
+
+    from lobotomy.embedding.evaluation import ndcg
+
+    relevance = {"a": 1.0, "c": 1.0}
+    assert ndcg(["a", "c", "b"], relevance, k=3) == pytest.approx(1.0)
+    assert ndcg(["a", "b", "c"], relevance, k=3) == pytest.approx(1.5 / (1 + 1 / math.log2(3)))
+    assert ndcg(["b", "c", "a"], relevance, k=3) == pytest.approx((1 / math.log2(3) + 0.5) / (1 + 1 / math.log2(3)))
+    assert ndcg(["b", "d"], relevance, k=3) == 0.0
+
+
+def test_retrieval_ndcg_scores_a_task_end_to_end():
+    import torch
+    from lobotomy.embedding.evaluation import RetrievalTask, retrieval_ndcg
+
+    vectors = {"q1": [1.0, 0.0], "q2": [0.0, 1.0], "d1": [1.0, 0.0], "d2": [0.0, 1.0], "d3": [-1.0, 0.0], "d4": [0.0, -1.0]}
+
+    def encode(texts):
+        return 10 * torch.tensor([vectors[text] for text in texts])
+
+    task = RetrievalTask(
+        corpus_ids=["d1", "d2", "d3", "d4"],
+        corpus_texts=["d1", "d2", "d3", "d4"],
+        query_ids=["q1", "q2"],
+        query_texts=["q1", "q2"],
+        qrels=[("q1", "d1", 1.0), ("q2", "d2", 1.0)],
+    )
+    assert retrieval_ndcg(encode, task, batch_size=3) == pytest.approx(1.0)
+    assert retrieval_ndcg(encode, task, batch_size=3, k=1) == pytest.approx(1.0)
+    mismatched = task._replace(qrels=[("q1", "d4", 1.0), ("q2", "d3", 1.0)])
+    assert retrieval_ndcg(encode, mismatched, batch_size=3, k=1) == pytest.approx(0.0)
+
+
+def test_selected_tasks_accepts_all_or_a_list_and_rejects_unknown_names():
+    from lobotomy.embedding.evaluation import NANOBEIR_TASKS, selected_tasks
+
+    assert selected_tasks("all") == list(NANOBEIR_TASKS)
+    assert selected_tasks(" NanoSciFact , NanoNQ ") == ["NanoSciFact", "NanoNQ"]
+    with pytest.raises(ValueError, match="unknown NanoBEIR tasks: NanoNope"):
+        selected_tasks("NanoSciFact,NanoNope")
+
+
+def test_load_retrieval_task_reads_corpus_queries_and_judgements(monkeypatch, tmp_path):
+    import datasets
+    from lobotomy.embedding.evaluation import load_retrieval_task
+
+    rows = {
+        "corpus": [{"_id": "d1", "text": "first"}, {"_id": "d2", "text": "second"}],
+        "queries": [{"_id": "q1", "text": "question"}],
+        "qrels": [{"query-id": "q1", "corpus-id": "d2"}],
+    }
+
+    def load_dataset(name, config=None, split=None, cache_dir=None):
+        assert name == "zeta-alpha-ai/NanoSciFact"
+        assert split == "train"
+        assert cache_dir == str(tmp_path)
+        return datasets.Dataset.from_list(rows[config])
+
+    monkeypatch.setattr(datasets, "load_dataset", load_dataset)
+    assert load_retrieval_task("NanoSciFact", cache_dir=str(tmp_path)) == (
+        ["d1", "d2"], ["first", "second"], ["q1"], ["question"], [("q1", "d2", 1.0)],
+    )
+
+
 def test_load_sts_pairs_reads_the_requested_split(monkeypatch, tmp_path):
     import datasets
     from lobotomy.embedding.evaluation import load_sts_pairs
@@ -516,6 +581,7 @@ def test_evaluation_scores_are_logged_on_the_configured_interval(monkeypatch, tm
     import datasets
     import torch
     from lobotomy.embedding import train
+    from lobotomy.embedding.evaluation import RetrievalTask
     from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
 
     config = TransformerConfig.llama_like(
@@ -528,9 +594,9 @@ def test_evaluation_scores_are_logged_on_the_configured_interval(monkeypatch, tm
     model.init_weights(device=torch.device("cpu"))
     save_model_and_optim_state(str(source / "model_and_optim"), model)
     (source / "config.json").write_text(json.dumps({"model": config.as_config_dict(), "dataset": {"tokenizer": TokenizerConfig.bytes().as_config_dict()}}))
-    rows = [{"query": str(index), "document": f"doc{index}"} for index in range(4)]
+    rows = [{"query": str(index), "document": f"doc{index}"} for index in range(6)]
     monkeypatch.setattr(train, "load_pairs", lambda *args: {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))})
-    monkeypatch.setattr(train, "estimated_steps", lambda *args: 2)
+    monkeypatch.setattr(train, "estimated_steps", lambda *args: 3)
     monkeypatch.setattr(train, "load_sts_pairs", lambda cache_dir: (["a"], ["b"], [3.0]))
     scored = []
 
@@ -540,6 +606,14 @@ def test_evaluation_scores_are_logged_on_the_configured_interval(monkeypatch, tm
         return 0.5
 
     monkeypatch.setattr(train, "sts_spearman", score)
+    loaded = []
+
+    def load_task(name, cache_dir):
+        loaded.append(name)
+        return RetrievalTask(corpus_ids=[], corpus_texts=["document"], query_ids=[], query_texts=[], qrels=[])
+
+    monkeypatch.setattr(train, "load_retrieval_task", load_task)
+    monkeypatch.setattr(train, "nanobeir_ndcg", lambda encode, tasks, batch_size: {"NanoSciFact": 0.4, "NanoNQ": 0.6})
     logged = []
 
     def record_log(self, step, values, lr, memory=None, evaluation=None):
@@ -547,12 +621,18 @@ def test_evaluation_scores_are_logged_on_the_configured_interval(monkeypatch, tm
 
     monkeypatch.setattr(train.MetricsLogger, "log", record_log)
     monkeypatch.setattr(sys, "argv", [
-        "embedding", str(source), str(tmp_path / "out"), "--batch-size", "2", "--steps", "2",
-        "--eval-interval", "2", "--device", "cpu",
+        "embedding", str(source), str(tmp_path / "out"), "--batch-size", "2", "--steps", "3",
+        "--eval-interval", "2", "--retrieval-interval", "3", "--retrieval-tasks", "NanoSciFact,NanoNQ",
+        "--device", "cpu",
     ])
     train.main()
+    assert loaded == ["NanoSciFact", "NanoNQ"]
     assert scored == [(["a"], ["b"], [3.0], 32)]
-    assert logged == [(1, None), (2, {"eval/STS-B spearman": 0.5})]
+    assert logged == [
+        (1, {}),
+        (2, {"eval/STS-B spearman": 0.5}),
+        (3, {"eval/nanoBEIR mean nDCG@10": 0.5, "eval/nanoBEIR NanoSciFact nDCG@10": 0.4, "eval/nanoBEIR NanoNQ nDCG@10": 0.6}),
+    ]
 
 
 def test_source_groups_keep_each_update_in_one_split_and_cover_data():

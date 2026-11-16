@@ -12,7 +12,7 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
-from lobotomy.embedding.evaluation import load_sts_pairs, sts_spearman
+from lobotomy.embedding.evaluation import load_retrieval_task, load_sts_pairs, nanobeir_ndcg, selected_tasks, sts_spearman
 
 
 log = logging.getLogger(__name__)
@@ -331,7 +331,9 @@ def main():
     parser.add_argument("--autocast", choices=("bfloat16",))
     parser.add_argument("--log-interval", type=int, default=10)
     parser.add_argument("--eval-interval", type=int, help="Score held-out STS-B pairs every N steps")
-    parser.add_argument("--eval-batch-size", type=int, default=32, help="Sentence pairs per evaluation batch (default: 32)")
+    parser.add_argument("--retrieval-interval", type=int, help="Score NanoBEIR retrieval nDCG@10 every N steps")
+    parser.add_argument("--retrieval-tasks", default="all", help="Comma-separated NanoBEIR tasks, or all (default: all)")
+    parser.add_argument("--eval-batch-size", type=int, default=32, help="Texts per evaluation batch (default: 32)")
     parser.add_argument("--checkpoint-interval", type=int, help="Save model weights every N steps")
     parser.add_argument("--checkpoint-dir", help="Local path or URL for periodic checkpoints (default: OUTPUT/checkpoints)")
     parser.add_argument("--wandb", action="store_true", help="Enable W&B logging (requires the wandb extra)")
@@ -363,8 +365,14 @@ def main():
         parser.error("budget activation checkpointing requires --compile-model")
     if args.eval_interval is not None and args.eval_interval < 1:
         parser.error("eval interval must be positive")
+    if args.retrieval_interval is not None and args.retrieval_interval < 1:
+        parser.error("retrieval interval must be positive")
     if args.eval_batch_size < 1:
         parser.error("eval batch size must be positive")
+    try:
+        retrieval_tasks = selected_tasks(args.retrieval_tasks)
+    except ValueError as exc:
+        parser.error(str(exc))
     if (args.steps is not None and args.steps < 1) or args.batch_size < 2 or args.max_length < 2 or args.temperature <= 0 or args.shuffle_buffer < 1 or args.learning_rate <= 0:
         parser.error("steps, learning rate, temperature and shuffle buffer must be positive; batch size and max length must be at least 2")
 
@@ -416,6 +424,14 @@ def main():
     if args.eval_interval:
         log.info("Loading held-out STS-B pairs")
         sts_pairs = load_sts_pairs(cache_dir=str(Path(work_dir) / "sts"))
+    retrieval_data = {}
+    if args.retrieval_interval:
+        log.info("Loading NanoBEIR tasks: %s", ", ".join(retrieval_tasks))
+        retrieval_data = {task: load_retrieval_task(task, cache_dir=str(Path(work_dir) / "nanobeir")) for task in retrieval_tasks}
+        log.info(
+            "Each NanoBEIR evaluation encodes %d texts",
+            sum(len(task.corpus_texts) + len(task.query_texts) for task in retrieval_data.values()),
+        )
 
     negative_rng = random.Random(args.seed)
 
@@ -492,11 +508,18 @@ def main():
             phase = "optimizer step"
             optimizer.step()
             completed += 1
-            evaluation = None
-            if args.eval_interval and completed % args.eval_interval == 0:
+            evaluation = {}
+            sts_due = bool(args.eval_interval) and completed % args.eval_interval == 0
+            retrieval_due = bool(args.retrieval_interval) and completed % args.retrieval_interval == 0
+            if sts_due or retrieval_due:
                 phase = "evaluation"
                 model.eval()
-                evaluation = {"eval/STS-B spearman": sts_spearman(encode, *sts_pairs, args.eval_batch_size)}
+                if sts_due:
+                    evaluation["eval/STS-B spearman"] = sts_spearman(encode, *sts_pairs, args.eval_batch_size)
+                if retrieval_due:
+                    retrieval = nanobeir_ndcg(encode, retrieval_data, args.eval_batch_size)
+                    evaluation["eval/nanoBEIR mean nDCG@10"] = sum(retrieval.values()) / len(retrieval)
+                    evaluation.update({f"eval/nanoBEIR {task} nDCG@10": value for task, value in retrieval.items()})
                 model.train()
             if args.checkpoint_interval and completed % args.checkpoint_interval == 0:
                 from lobotomy.cli.checkpoint import Checkpointer
