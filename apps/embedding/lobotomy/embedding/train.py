@@ -68,15 +68,20 @@ def contrastive_loss(queries, documents, temperature, hard_negatives=None):
 
 
 
-def load_pairs(split, seed, shuffle_buffer, dataset_type="unsupervised", work_dir=None):
+def load_pairs(split, seed, shuffle_buffer, dataset_type="unsupervised", work_dir=None, download_workers=16):
     from datasets import load_dataset
+    from huggingface_hub import snapshot_download
 
     name = f"nomic-ai/nomic-embed-{dataset_type}-data"
+    dataset_dir = snapshot_download(
+        repo_id=name, repo_type="dataset", local_dir=str(Path(work_dir) / dataset_type),
+        max_workers=download_workers,
+    )
     columns = ["query", "document"] + (["negative"] if dataset_type == "supervised" else [])
     if split is None:
-        splits = load_dataset(name, cache_dir=work_dir)
+        splits = load_dataset(dataset_dir, cache_dir=str(Path(work_dir) / "cache"))
     else:
-        splits = {split: load_dataset(name, split=split, cache_dir=work_dir)}
+        splits = {split: load_dataset(dataset_dir, split=split, cache_dir=str(Path(work_dir) / "cache"))}
     per_source_buffer = max(1, shuffle_buffer // len(splits))
     sources = {}
     for index, (name, dataset) in enumerate(splits.items()):
@@ -228,6 +233,7 @@ def main():
     parser.add_argument("--hard-negatives", type=hard_negative_count, default=1, metavar="N|all", help="Hard negatives per query, or all (default: 1)")
     parser.add_argument("--split", default=None, help="Dataset split (default: all splits)")
     parser.add_argument("--work-dir", help="Local directory for downloaded dataset cache (default: OUTPUT, or /tmp/olmo-core/dataset-cache for remote output)")
+    parser.add_argument("--download-workers", type=int, default=16, help="Parallel dataset download workers (default: 16)")
     parser.add_argument("--steps", type=int, default=None, help="Maximum steps (default: one pass through the data)")
     parser.add_argument("--batch-size", type=int, default=32, help="Pairs per microbatch")
     parser.add_argument("--gradient-accumulation-steps", type=int, default=1, help="Microbatches per optimizer step")
@@ -266,6 +272,8 @@ def main():
         parser.error("--checkpoint-dir requires --checkpoint-interval")
     if args.pad_to_multiple_of < 1:
         parser.error("pad-to-multiple-of must be positive")
+    if args.download_workers < 1:
+        parser.error("download-workers must be positive")
     if args.gradient_accumulation_steps < 1:
         parser.error("gradient accumulation steps must be positive")
     if args.log_interval < 1:
@@ -318,7 +326,7 @@ def main():
     total_steps = estimated_steps(args.split, args.batch_size, args.steps, args.gradient_accumulation_steps, args.dataset)
     log.info("Estimated total steps: %s (before filtering invalid pairs)", total_steps if total_steps is not None else "unknown")
     log.info("Preparing dataset in %s", work_dir)
-    dataset = load_pairs(args.split, args.seed, args.shuffle_buffer, args.dataset, str(Path(work_dir) / "data"))
+    dataset = load_pairs(args.split, args.seed, args.shuffle_buffer, args.dataset, str(Path(work_dir) / "data"), args.download_workers)
 
     negative_rng = random.Random(args.seed)
 

@@ -72,6 +72,7 @@ def test_metrics_use_fizz_callbacks_and_finish_on_error(monkeypatch, tmp_path, c
 
 def test_load_pairs_prepares_all_splits_or_selected_split(monkeypatch, tmp_path):
     import datasets
+    import huggingface_hub
     from lobotomy.embedding.train import load_pairs
 
     rows = {
@@ -83,21 +84,32 @@ def test_load_pairs_prepares_all_splits_or_selected_split(monkeypatch, tmp_path)
         return datasets.Dataset.from_list(rows[name])
 
     def load_dataset(name, split=None, cache_dir=None):
-        assert cache_dir == str(tmp_path)
+        assert name == str(tmp_path / "unsupervised")
+        assert cache_dir == str(tmp_path / "cache")
         return local_dataset(split) if split else {key: local_dataset(key) for key in rows}
 
+    def download(repo_id, repo_type, local_dir, max_workers):
+        assert repo_id == "nomic-ai/nomic-embed-unsupervised-data"
+        assert repo_type == "dataset"
+        assert local_dir == str(tmp_path / "unsupervised")
+        assert max_workers == 4
+        return local_dir
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
     monkeypatch.setattr(datasets, "load_dataset", load_dataset)
-    assert sorted(row["query"] for source in load_pairs(None, 42, 10, work_dir=str(tmp_path)).values() for row in source) == ["a", "b"]
-    assert [row["query"] for row in load_pairs("second", 42, 10, work_dir=str(tmp_path))["second"]] == ["b"]
+    assert sorted(row["query"] for source in load_pairs(None, 42, 10, work_dir=str(tmp_path), download_workers=4).values() for row in source) == ["a", "b"]
+    assert [row["query"] for row in load_pairs("second", 42, 10, work_dir=str(tmp_path), download_workers=4)["second"]] == ["b"]
 
 
 def test_load_pairs_reads_prepared_data_after_source_disappears(monkeypatch, tmp_path):
     import datasets
+    import huggingface_hub
     from lobotomy.embedding.train import load_pairs
 
     source = tmp_path / "pairs.jsonl"
     source.write_text('{"query": "a", "document": "A"}\n{"query": "b", "document": "B"}\n')
     original_load = datasets.load_dataset
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda **kwargs: kwargs["local_dir"])
     monkeypatch.setattr(
         datasets, "load_dataset",
         lambda name, split=None, cache_dir=None: original_load(
@@ -133,6 +145,7 @@ def test_periodic_checkpoint_is_loadable(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
     import datasets
+    import huggingface_hub
     import torch
     from lobotomy.embedding.train import main
     from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state, save_model_and_optim_state
@@ -151,6 +164,7 @@ def test_periodic_checkpoint_is_loadable(monkeypatch, tmp_path):
         "model": config.as_config_dict(), "dataset": {"tokenizer": tokenizer.as_config_dict()},
     }))
     rows = [{"query": "a", "document": "A"}, {"query": "b", "document": "B"}]
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda **kwargs: kwargs["local_dir"])
     monkeypatch.setattr(datasets, "load_dataset", lambda *args, **kwargs: datasets.Dataset.from_list(rows))
     monkeypatch.setattr(datasets, "load_dataset_builder", lambda *args: SimpleNamespace(info=SimpleNamespace(splits={"test": SimpleNamespace(num_examples=2)})))
     monkeypatch.setattr(sys, "argv", [
@@ -348,7 +362,7 @@ def test_supervised_trainer_streams_and_uses_hard_negatives(monkeypatch, tmp_pat
         {"query": "three", "document": "third", "negative": []},
     ]
     calls = []
-    def load(split, seed, buffer, kind, work_dir):
+    def load(split, seed, buffer, kind, work_dir, download_workers):
         calls.append(kind)
         return {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))}
     monkeypatch.setattr(train, "load_pairs", load)

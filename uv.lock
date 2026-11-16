@@ -1103,6 +1103,7 @@ source = { editable = "apps/embedding" }
 dependencies = [
     { name = "cli" },
     { name = "datasets" },
+    { name = "huggingface-hub" },
     { name = "io" },
     { name = "modeling" },
     { name = "runtime" },
@@ -1123,6 +1124,7 @@ wandb = [
 requires-dist = [
     { name = "cli", editable = "libs/cli" },
     { name = "datasets", specifier = ">=5.1.0" },
+    { name = "huggingface-hub", specifier = ">=1.30.0" },
     { name = "io", editable = "libs/io" },
     { name = "modeling", editable = "libs/modeling" },
     { name = "runtime", editable = "libs/runtime" },

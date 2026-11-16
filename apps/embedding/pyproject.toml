@@ -10,6 +10,7 @@ dependencies = [
     "modeling",
     "runtime",
     "datasets>=5.1.0",
+    "huggingface-hub>=1.30.0",
     "torch>=2.6.0",
     "transformers>=5.21.0",
 ]

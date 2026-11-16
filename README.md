@@ -242,8 +242,9 @@ uv run --package embedding lobotomy-train-embeddings CHECKPOINT_DIR OUTPUT_DIR
 Before training, the dataset is downloaded and prepared in `OUTPUT_DIR/data` and
 reused on later runs. Use `--work-dir PATH` to choose a local cache directory
 (`PATH/data`). For remote outputs, the default work directory is
-`/tmp/olmo-core/dataset-cache`. Dataset preparation can require substantial disk
-space and may download all splits even when `--split` selects one for training.
+`/tmp/olmo-core/dataset-cache`. Downloads use 16 parallel workers by default;
+change this with `--download-workers`. Dataset preparation downloads all splits
+even when `--split` selects one for training and can require substantial disk space.
 
 By default, training reads every split once and runs until exhaustion; use
 `--split reddit_title_body` to select a split or `--steps 1000` to limit the run.
