@@ -316,6 +316,26 @@ same EOS pooling and normalization for embedding inference. This trainer runs on
 one device and saves model weights, not optimizer or data stream state. Use
 `--help` for training options.
 
+`--vicreg-weight W` adds the variance and covariance terms of
+[VICReg](https://arxiv.org/abs/2105.04906) on top of either contrastive objective.
+The variance term is a hinge that keeps the standard deviation of every embedding
+dimension from shrinking, which is a floor against collapse; the covariance term
+penalizes correlations between dimensions, which is the decorrelation that fights
+the narrow cone `train/mean cosine similarity` reports. Both act on a
+four-times-wider expander head, as in the paper, because its batch normalization
+holds the output scale fixed: without it the hinge could be satisfied by rescaling
+a layer instead of by changing the embeddings. The expander is discarded and never
+saved, so exported embeddings are still the pooled backbone output. VICReg's third
+term, invariance, is left out: the contrastive loss already pulls each pair
+together, and that term's magnitude grows with the expander width, so at the
+paper's coefficient it would dominate the contrastive gradient at any weight that
+still leaves the other two terms useful. Weights from 1 to 10 are where the
+regularizer contributes a few percent of the encoder's gradient without taking
+over; watch `train/VICReg variance`, which should stay well below 1, and
+`train/VICReg covariance`, which should fall. The term is off by default, costs
+nothing when it is off, and prefers a microbatch of at least a couple dozen pairs
+because of the batch normalization.
+
 The learning rate is constant by default. `--lr-schedule cosine` instead warms up
 linearly over `--warmup-steps` and decays to zero across the step budget passed to
 `--steps`, which is why the cosine schedule requires it. The horizon is that

@@ -126,6 +126,18 @@ CONTRASTIVE_LOSSES = {
     "flatnce": ("FlatNCE", flat_nce_loss),
 }
 
+VICREG_STD = 1.0
+VICREG_VARIANCE_WEIGHT = 25.0
+VICREG_COVARIANCE_WEIGHT = 1.0
+
+DIAGNOSTIC_METRICS = {
+    "ess": "train/ESS",
+    "cosine": "train/mean cosine similarity",
+    "vicreg": "train/VICReg loss",
+    "variance": "train/VICReg variance",
+    "covariance": "train/VICReg covariance",
+}
+
 
 
 def default_work_dir():
@@ -248,7 +260,9 @@ def grad_norm(parameters):
     """L2 norm of every parameter gradient in one number.
 
     Contrastive saturation shows up here before it shows up in the loss: the gradient
-    of a saturated InfoNCE batch shrinks while the loss still looks healthy.
+    of a saturated InfoNCE batch shrinks while the loss still looks healthy. Pass only
+    the model, not the VICReg expander, whose gradients are far larger and would hide
+    the backbone's.
     """
     norms = [parameter.grad.detach().float().norm() for parameter in parameters if parameter.grad is not None]
     return torch.linalg.vector_norm(torch.stack(norms)) if norms else torch.zeros(())
@@ -273,6 +287,76 @@ def scheduled_learning_rate(step, peak, warmup_steps, total_steps):
         return peak * step / warmup_steps
     progress = (step - warmup_steps) / (total_steps - warmup_steps)
     return peak * 0.5 * (1 + math.cos(math.pi * min(progress, 1.0)))
+
+
+def vicreg_expander(d_model, device=None):
+    """VICReg's expander, the head its loss is computed in and which is never exported.
+
+    Batch normalization holds the output scale fixed, so the variance term cannot be
+    satisfied by rescaling the last layer alone, which is why the paper keeps it.
+    """
+    hidden = 4 * d_model
+    return torch.nn.Sequential(
+        torch.nn.Linear(d_model, hidden), torch.nn.BatchNorm1d(hidden), torch.nn.ReLU(),
+        torch.nn.Linear(hidden, hidden), torch.nn.BatchNorm1d(hidden), torch.nn.ReLU(),
+        torch.nn.Linear(hidden, hidden),
+    ).to(device)
+
+
+def variance_term(embeddings, std=VICREG_STD, epsilon=1e-4):
+    """Hinge on the standard deviation of each embedding dimension across the batch."""
+    deviation = torch.sqrt(embeddings.var(dim=0) + epsilon)
+    return F.relu(std - deviation).mean()
+
+
+def covariance_term(embeddings):
+    """Sum of squared off-diagonal covariances, divided by the dimension."""
+    centered = embeddings - embeddings.mean(dim=0)
+    covariance = centered.T @ centered / (len(embeddings) - 1)
+    return (covariance.square().sum() - covariance.diagonal().square().sum()) / len(covariance)
+
+
+def vicreg_loss(queries, documents, expander):
+    """VICReg's variance and covariance terms (Bardes et al., 2021) on both sides of a pair.
+
+    The paper's third term, invariance, is what the contrastive loss already optimizes,
+    and its magnitude grows with the expander width, so at the paper's coefficient of 25
+    it overwhelms the contrastive gradient at any weight that still leaves the other two
+    terms useful. What is left here are the two terms the contrastive objective says
+    nothing about, at the paper's coefficients for them: a hinge keeping every dimension
+    of the embeddings from shrinking, and a penalty on their pairwise correlations.
+    """
+    left = expander(queries)
+    right = expander(documents)
+    variance = variance_term(left) + variance_term(right)
+    covariance = covariance_term(left) + covariance_term(right)
+    total = VICREG_VARIANCE_WEIGHT * variance + VICREG_COVARIANCE_WEIGHT * covariance
+    return total, {"variance": variance.detach(), "covariance": covariance.detach()}
+
+
+def build_objective(name, temperature=None, expander=None, vicreg_weight=0.0):
+    """Training objective: embeddings of queries, documents and negatives to a loss and metrics.
+
+    The returned loss is what backpropagation sees, so it includes the weighted VICReg
+    term. Its metrics report the contrastive loss on its own under ``loss``, keeping that
+    curve comparable with runs that do not regularize, and the VICReg sum under
+    ``vicreg``.
+    """
+    main_loss = CONTRASTIVE_LOSSES[name][1]
+
+    def objective(queries, documents, hard_negatives):
+        logits = contrast_logits(queries, documents, temperature, hard_negatives)
+        loss = main_loss(logits)
+        metrics = {"loss": loss.detach(), "ess": effective_sample_size(logits)}
+        if expander is not None:
+            auxiliary, terms = vicreg_loss(queries, documents, expander)
+            weighted = vicreg_weight * auxiliary
+            loss = loss + weighted
+            metrics.update(terms)
+            metrics["vicreg"] = weighted.detach()
+        return loss, metrics
+
+    return objective
 
 
 class MetricsLogger:
@@ -305,10 +389,9 @@ class MetricsLogger:
         """Log one optimizer step, including held-out evaluation scores when they are available."""
         metrics = {
             self.loss_name: float(values["loss"]),
-            "train/ESS": float(values["ess"]),
-            "train/mean cosine similarity": float(values["cosine"]),
             self.grad_norm_name: float(values["grad_norm"]),
             "optim/LR": lr,
+            **{DIAGNOSTIC_METRICS[name]: float(value) for name, value in values.items() if name in DIAGNOSTIC_METRICS},
             **(evaluation or {}),
             **(memory or {}),
         }
@@ -376,6 +459,7 @@ def main():
     parser.add_argument("--warmup-steps", type=int, default=0, help="Linear warmup steps for the cosine schedule (default: 0)")
     parser.add_argument("--temperature", type=float, default=0.05)
     parser.add_argument("--loss", choices=tuple(CONTRASTIVE_LOSSES), default="flatnce", help="Contrastive objective (default: flatnce)")
+    parser.add_argument("--vicreg-weight", type=float, default=0.0, help="Weight of the VICReg variance and covariance terms added to the contrastive loss, 0 to disable (default: 0)")
     parser.add_argument("--shuffle-buffer", type=int, default=10000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", default=None)
@@ -427,6 +511,8 @@ def main():
         parser.error("eval batch size must be positive")
     if args.warmup_steps < 0:
         parser.error("warmup steps must be nonnegative")
+    if args.vicreg_weight < 0:
+        parser.error("vicreg weight must be nonnegative")
     if args.lr_schedule == "cosine" and args.steps is None:
         parser.error("the cosine schedule decays over --steps, so it needs an explicit step budget")
     if args.lr_schedule == "cosine" and args.warmup_steps >= args.steps:
@@ -518,7 +604,11 @@ def main():
             return embed(model, {key: value.to(device) for key, value in batch.items()})
 
 
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
+    expander = vicreg_expander(model_config.d_model, device) if args.vicreg_weight > 0 else None
+    if expander is not None:
+        log.info("Regularizing with VICReg at weight %s through a %d-dimensional expander, which is not saved", args.vicreg_weight, 4 * model_config.d_model)
+    parameters = list(model.parameters()) + ([] if expander is None else list(expander.parameters()))
+    optimizer = torch.optim.AdamW(parameters, lr=args.learning_rate)
 
     def learning_rate(step):
         """Learning rate for a 1-based step, honoring ``--lr-schedule``."""
@@ -526,7 +616,7 @@ def main():
             return args.learning_rate
         return scheduled_learning_rate(step, args.learning_rate, args.warmup_steps, args.steps)
 
-    loss_fn = CONTRASTIVE_LOSSES[args.loss][1]
+    objective = build_objective(args.loss, args.temperature, expander, args.vicreg_weight)
     model.train()
     completed = 0
     metrics = MetricsLogger(args, {"model": config["model"], "dataset": config["dataset"], "training": vars(args), "estimated_total_steps": total_steps}, total_steps, args.loss)
@@ -565,13 +655,8 @@ def main():
                     negative_embeddings = embed(model, negative) if negative is not None else None
                 # Scores stay outside the autocast block: bfloat16 logits lose the
                 # negative contrasts that carry the learning signal.
-                logits = contrast_logits(query_embeddings, document_embeddings, args.temperature, negative_embeddings)
-                loss = loss_fn(logits)
-                batch_metrics = {
-                    "loss": loss.detach(),
-                    "ess": effective_sample_size(logits),
-                    "cosine": mean_cosine_similarity(torch.cat((query_embeddings, document_embeddings))),
-                }
+                loss, batch_metrics = objective(query_embeddings, document_embeddings, negative_embeddings)
+                batch_metrics["cosine"] = mean_cosine_similarity(torch.cat((query_embeddings, document_embeddings)))
                 weight = size / pair_count
                 weighted_loss = loss * weight
                 phase = "backward"
