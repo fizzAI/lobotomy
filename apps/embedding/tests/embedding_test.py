@@ -57,13 +57,13 @@ def test_metrics_use_fizz_callbacks_and_finish_on_error(monkeypatch, tmp_path, c
     logger = MetricsLogger(args, {"training": {"steps": 5}})
     with caplog.at_level(logging.INFO, logger="lobotomy.cli.callbacks.console_logger"):
         logger.start()
-        logger.log(1, {"loss": 1.5, "ess": 0.25}, 0.001)
-        logger.log(2, {"loss": 1.0, "ess": 0.5}, 0.001)
-        logger.log(3, {"loss": 0.5, "ess": 0.75}, 0.001)
+        logger.log(1, {"loss": 1.5, "ess": 0.25, "grad_norm": 0.5}, 0.001)
+        logger.log(2, {"loss": 1.0, "ess": 0.5, "grad_norm": 0.4}, 0.001)
+        logger.log(3, {"loss": 0.5, "ess": 0.75, "grad_norm": 0.3}, 0.001)
         logger.close(RuntimeError("failed"))
     assert calls[0][1]["config"] == {"training": {"steps": 5}}
     assert [call[1] for call in calls if call[0] == "log"] == [1, 2, 3]
-    assert calls[1][2] == {"train/InfoNCE loss": 1.5, "train/ESS": 0.25, "optim/LR": 0.001}
+    assert calls[1][2] == {"train/InfoNCE loss": 1.5, "train/ESS": 0.25, "optim/total grad norm": 0.5, "optim/LR": 0.001}
     assert calls[-1] == ("finish", 1)
     assert "[step=1/5" in caplog.text
     assert "[step=2/5" not in caplog.text
@@ -82,9 +82,11 @@ def test_flatnce_metrics_use_the_objective_name(tmp_path, caplog):
     )
     logger = MetricsLogger(args, {}, loss="flatnce")
     with caplog.at_level(logging.INFO, logger="lobotomy.cli.callbacks.console_logger"):
-        logger.log(1, {"loss": 2.0, "ess": 0.5}, 1e-5)
+        logger.log(1, {"loss": 2.0, "ess": 0.5, "grad_norm": 1.5}, 1e-5, None, {"eval/STS-B spearman": 0.71})
     assert "train/FlatNCE loss=2.000" in caplog.text
     assert "train/ESS=0.5000" in caplog.text
+    assert "optim/total grad norm=1.500" in caplog.text
+    assert "eval/STS-B spearman=0.7100" in caplog.text
 
 
 def test_load_pairs_prepares_all_splits_or_selected_split(monkeypatch, tmp_path):
@@ -261,6 +263,18 @@ def test_accumulation_updates_match_weighted_microbatch_losses(monkeypatch, tmp_
     load_model_and_optim_state(str(output / "model_and_optim"), restored, work_dir=str(tmp_path))
     torch.testing.assert_close(restored.embeddings.weight, model.embeddings.weight)
     assert (output / "checkpoints" / "step1" / "model_and_optim" / ".metadata").exists()
+
+
+def test_grad_norm_combines_every_parameter_gradient():
+    import torch
+    from lobotomy.embedding.train import grad_norm
+
+    first = torch.nn.Parameter(torch.zeros(2))
+    second = torch.nn.Parameter(torch.zeros(3))
+    unused = torch.nn.Parameter(torch.zeros(2))
+    first.grad = torch.tensor([3.0, 0.0])
+    second.grad = torch.tensor([0.0, 4.0, 0.0])
+    assert float(grad_norm([first, second, unused])) == 5.0
 
 
 def test_cuda_memory_metrics_distinguishes_live_and_reserved(monkeypatch):
@@ -449,6 +463,96 @@ def test_supervised_trainer_streams_and_uses_hard_negatives(monkeypatch, tmp_pat
     monkeypatch.setattr(sys, "argv", ["embedding", str(source), str(tmp_path / "out"), "--dataset", "supervised", "--hard-negatives", count, "--batch-size", "3", "--device", "cpu"])
     train.main()
     assert calls == ["supervised", (3, expected, True)]
+
+
+def test_spearman_averages_the_ranks_of_tied_scores():
+    import torch
+    from lobotomy.embedding.evaluation import average_ranks, spearman
+
+    torch.testing.assert_close(
+        average_ranks(torch.tensor([1.0, 2.0, 2.0, 3.0])), torch.tensor([0.0, 1.5, 1.5, 3.0], dtype=torch.float64)
+    )
+    assert spearman(torch.tensor([1.0, 2.0, 3.0, 4.0]), torch.tensor([1.0, 2.0, 3.0, 4.0])) == pytest.approx(1.0)
+    assert spearman(torch.tensor([1.0, 2.0, 3.0, 4.0]), torch.tensor([4.0, 3.0, 2.0, 1.0])) == pytest.approx(-1.0)
+    assert spearman(torch.tensor([1.0, 2.0, 2.0, 3.0]), torch.tensor([1.0, 2.0, 3.0, 4.0])) == pytest.approx(0.9486832980505138)
+
+
+def test_sts_spearman_ranks_pairs_by_cosine_similarity():
+    import torch
+    from lobotomy.embedding.evaluation import sts_spearman
+
+    vectors = {"a": [1.0, 0.0], "b": [1.0, 1.0], "c": [0.0, 1.0], "d": [1.0, -1.0]}
+
+    def encode(texts):
+        return 10 * torch.tensor([vectors[text] for text in texts])
+
+    sentences_a = ["a", "a", "c"]
+    sentences_b = ["a", "b", "d"]
+    assert sts_spearman(encode, sentences_a, sentences_b, [5.0, 3.0, 0.0], batch_size=2) == pytest.approx(1.0)
+    assert sts_spearman(encode, sentences_a, sentences_b, [0.0, 3.0, 5.0], batch_size=2) == pytest.approx(-1.0)
+
+
+def test_load_sts_pairs_reads_the_requested_split(monkeypatch, tmp_path):
+    import datasets
+    from lobotomy.embedding.evaluation import load_sts_pairs
+
+    def load_dataset(name, split=None, cache_dir=None):
+        assert name == "mteb/stsbenchmark-sts"
+        assert split == "validation"
+        assert cache_dir == str(tmp_path)
+        return datasets.Dataset.from_list([
+            {"sentence1": "a", "sentence2": "b", "score": 2.5, "genre": "news"},
+            {"sentence1": "c", "sentence2": "d", "score": 4.0, "genre": "news"},
+        ])
+
+    monkeypatch.setattr(datasets, "load_dataset", load_dataset)
+    assert load_sts_pairs(split="validation", cache_dir=str(tmp_path)) == (["a", "c"], ["b", "d"], [2.5, 4.0])
+
+
+def test_evaluation_scores_are_logged_on_the_configured_interval(monkeypatch, tmp_path):
+    import json
+    import sys
+
+    import datasets
+    import torch
+    from lobotomy.embedding import train
+    from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
+
+    config = TransformerConfig.llama_like(
+        d_model=16, vocab_size=260, n_layers=2, n_heads=2,
+        feed_forward=FeedForwardConfig(hidden_size=32, bias=False),
+    )
+    source = tmp_path / "source"
+    source.mkdir()
+    model = config.build(init_device="meta")
+    model.init_weights(device=torch.device("cpu"))
+    save_model_and_optim_state(str(source / "model_and_optim"), model)
+    (source / "config.json").write_text(json.dumps({"model": config.as_config_dict(), "dataset": {"tokenizer": TokenizerConfig.bytes().as_config_dict()}}))
+    rows = [{"query": str(index), "document": f"doc{index}"} for index in range(4)]
+    monkeypatch.setattr(train, "load_pairs", lambda *args: {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))})
+    monkeypatch.setattr(train, "estimated_steps", lambda *args: 2)
+    monkeypatch.setattr(train, "load_sts_pairs", lambda cache_dir: (["a"], ["b"], [3.0]))
+    scored = []
+
+    def score(encode, sentences_a, sentences_b, scores, batch_size):
+        assert encode(["a"]).shape == (1, 16)
+        scored.append((sentences_a, sentences_b, scores, batch_size))
+        return 0.5
+
+    monkeypatch.setattr(train, "sts_spearman", score)
+    logged = []
+
+    def record_log(self, step, values, lr, memory=None, evaluation=None):
+        logged.append((step, evaluation))
+
+    monkeypatch.setattr(train.MetricsLogger, "log", record_log)
+    monkeypatch.setattr(sys, "argv", [
+        "embedding", str(source), str(tmp_path / "out"), "--batch-size", "2", "--steps", "2",
+        "--eval-interval", "2", "--device", "cpu",
+    ])
+    train.main()
+    assert scored == [(["a"], ["b"], [3.0], 32)]
+    assert logged == [(1, None), (2, {"eval/STS-B spearman": 0.5})]
 
 
 def test_source_groups_keep_each_update_in_one_split_and_cover_data():

@@ -322,12 +322,24 @@ trainer, optimizer and scheduler options are not used by this single-device app.
 
 Training logs use the Fizz console and W&B callbacks. Console metrics are reported
 on step 1 and every 10 steps by default (`--log-interval` changes the interval).
-Each report holds the selected objective's loss and `train/ESS`, the effective
-sample size of the negative weights. ESS is 1 when a query's negatives share the
-gradient evenly and falls toward `1 / K` when a single negative dominates it; a low
-value means few negatives drive the update, which is the state InfoNCE reaches once
-it saturates.
-To enable W&B and log the loss, effective sample size, and learning rate on every step:
+Each report holds the selected objective's loss, `train/ESS`, and
+`optim/total grad norm`. ESS is the effective sample size of the negative weights:
+1 when a query's negatives share the gradient evenly, falling toward `1 / K` when a
+single negative dominates it and the update becomes high variance. The gradient
+norm is the other half of that picture. A saturated batch keeps reporting a falling
+loss while its gradient norm collapses, and that collapse is the real reason to
+stop trusting the loss.
+
+Pass `--eval-interval 500` to score the current weights on the STS-B test split
+every 500 optimizer steps. The score is the Spearman correlation between the
+cosine similarity of each pair's embeddings and the human similarity labels,
+logged as `eval/STS-B spearman` on the interval steps and at any other step that
+happens to be logged. The 1,379 pairs are downloaded once per `--work-dir` (into
+`sts/`) and require no separate evaluation data. `--eval-batch-size` sets the
+encoding batch and defaults to 32. Each evaluation is one forward pass over 2,758
+short sentences, which does not touch the optimizer or the data stream, but pick
+an interval that still leaves you several points across a run.
+To enable W&B and log every step:
 
 ```sh
 uv run --package embedding --extra wandb lobotomy-train-embeddings CHECKPOINT_DIR OUTPUT_DIR \

@@ -12,6 +12,8 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
+from lobotomy.embedding.evaluation import load_sts_pairs, sts_spearman
+
 
 log = logging.getLogger(__name__)
 
@@ -209,11 +211,24 @@ def cuda_memory_metrics(device):
         "gpu_memory/OOMs": stats.get("num_ooms", 0),
     }
 
+
+def grad_norm(parameters):
+    """L2 norm of every parameter gradient in one number.
+
+    Contrastive saturation shows up here before it shows up in the loss: the gradient
+    of a saturated InfoNCE batch shrinks while the loss still looks healthy.
+    """
+    norms = [parameter.grad.detach().float().norm() for parameter in parameters if parameter.grad is not None]
+    return torch.linalg.vector_norm(torch.stack(norms)) if norms else torch.zeros(())
+
+
 class MetricsLogger:
     def __init__(self, args, config, total_steps=None, loss="infonce"):
         from lobotomy.cli.callbacks.console_logger import ConsoleLoggerCallback
         from lobotomy.cli.callbacks.wandb import WandBCallback
+        from lobotomy.cli.common import OPTIM_GRAD_NORM_METRIC
 
+        self.grad_norm_name = OPTIM_GRAD_NORM_METRIC
         self.loss_name = f"train/{CONTRASTIVE_LOSSES[loss][0]} loss"
         self.trainer = SimpleNamespace(
             work_dir=Path(args.output), max_steps=f"~{total_steps}" if total_steps is not None else args.steps, epoch=1,
@@ -221,7 +236,7 @@ class MetricsLogger:
         )
         self.console = ConsoleLoggerCallback(
             metrics_log_interval=args.log_interval,
-            metrics=[self.loss_name, "train/ESS", "optim/LR", "gpu_memory/*"],
+            metrics=[self.loss_name, "train/ESS", "optim/*", "eval/*", "gpu_memory/*"],
         )
         self.console.trainer = self.trainer
         self.wandb = WandBCallback(
@@ -233,12 +248,14 @@ class MetricsLogger:
     def start(self):
         self.wandb.pre_train()
 
-    def log(self, step, values, lr, memory=None):
-        """Log loss and negative-weight effective sample size for one optimizer step."""
+    def log(self, step, values, lr, memory=None, evaluation=None):
+        """Log one optimizer step, including held-out evaluation scores when they are available."""
         metrics = {
             self.loss_name: float(values["loss"]),
             "train/ESS": float(values["ess"]),
+            self.grad_norm_name: float(values["grad_norm"]),
             "optim/LR": lr,
+            **(evaluation or {}),
             **(memory or {}),
         }
         self.console.log_metrics(step, metrics)
@@ -313,6 +330,8 @@ def main():
     parser.add_argument("--activation-memory-budget", type=float)
     parser.add_argument("--autocast", choices=("bfloat16",))
     parser.add_argument("--log-interval", type=int, default=10)
+    parser.add_argument("--eval-interval", type=int, help="Score held-out STS-B pairs every N steps")
+    parser.add_argument("--eval-batch-size", type=int, default=32, help="Sentence pairs per evaluation batch (default: 32)")
     parser.add_argument("--checkpoint-interval", type=int, help="Save model weights every N steps")
     parser.add_argument("--checkpoint-dir", help="Local path or URL for periodic checkpoints (default: OUTPUT/checkpoints)")
     parser.add_argument("--wandb", action="store_true", help="Enable W&B logging (requires the wandb extra)")
@@ -342,6 +361,10 @@ def main():
         parser.error("log interval must be positive")
     if args.activation_checkpointing == "budget" and not args.compile_model:
         parser.error("budget activation checkpointing requires --compile-model")
+    if args.eval_interval is not None and args.eval_interval < 1:
+        parser.error("eval interval must be positive")
+    if args.eval_batch_size < 1:
+        parser.error("eval batch size must be positive")
     if (args.steps is not None and args.steps < 1) or args.batch_size < 2 or args.max_length < 2 or args.temperature <= 0 or args.shuffle_buffer < 1 or args.learning_rate <= 0:
         parser.error("steps, learning rate, temperature and shuffle buffer must be positive; batch size and max length must be at least 2")
 
@@ -389,6 +412,10 @@ def main():
     log.info("Estimated total steps: %s (before filtering invalid pairs)", total_steps if total_steps is not None else "unknown")
     log.info("Preparing dataset in %s", work_dir)
     dataset = load_pairs(args.split, args.seed, args.shuffle_buffer, args.dataset, str(Path(work_dir) / "data"), args.download_workers)
+    sts_pairs = None
+    if args.eval_interval:
+        log.info("Loading held-out STS-B pairs")
+        sts_pairs = load_sts_pairs(cache_dir=str(Path(work_dir) / "sts"))
 
     negative_rng = random.Random(args.seed)
 
@@ -405,6 +432,12 @@ def main():
             if negatives:
                 batches.append(tokenize_texts(tokenizer, tokenizer_config, negatives, args.max_length, args.pad_to_multiple_of))
         return tuple(batches)
+
+
+    def encode(texts):
+        with torch.no_grad():
+            batch = tokenize_texts(tokenizer, tokenizer_config, texts, args.max_length, args.pad_to_multiple_of)
+            return embed(model, {key: value.to(device) for key, value in batch.items()})
 
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
@@ -454,18 +487,26 @@ def main():
                 weighted_loss.backward()
                 for name, value in batch_metrics.items():
                     step_metrics[name] = step_metrics.get(name, 0) + value * weight
+            phase = "gradient norm"
+            step_metrics["grad_norm"] = grad_norm(model.parameters()).detach()
             phase = "optimizer step"
             optimizer.step()
             completed += 1
+            evaluation = None
+            if args.eval_interval and completed % args.eval_interval == 0:
+                phase = "evaluation"
+                model.eval()
+                evaluation = {"eval/STS-B spearman": sts_spearman(encode, *sts_pairs, args.eval_batch_size)}
+                model.train()
             if args.checkpoint_interval and completed % args.checkpoint_interval == 0:
                 from lobotomy.cli.checkpoint import Checkpointer
 
                 checkpoint_dir = args.checkpoint_dir or join_path(args.output, "checkpoints")
                 phase = "checkpoint save"
                 save_checkpoint(join_path(checkpoint_dir, Checkpointer.checkpoint_dirname(completed)), model, config)
-            if args.wandb or completed == 1 or completed % args.log_interval == 0:
+            if evaluation or args.wandb or completed == 1 or completed % args.log_interval == 0:
                 memory = cuda_memory_metrics(device)
-                metrics.log(completed, step_metrics, optimizer.param_groups[0]["lr"], memory)
+                metrics.log(completed, step_metrics, optimizer.param_groups[0]["lr"], memory, evaluation)
                 if device.type == "cuda":
                     torch.cuda.reset_peak_memory_stats(device)
             phase = "loading data"
