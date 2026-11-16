@@ -281,6 +281,7 @@ class RambleyV2Attention(nn.Module):
     ):
         """Apply attention and append compact, unreplicated K/V tensors to the cache."""
         cfg = self.cfg
+        x = x.to(self.q_proj.weight.dtype)
         batch, length, _ = x.shape
         q, k, v = self.q_proj(x), self.k_proj(x), self.v_proj(x)
         if cfg.get("clip_qkv") is not None:
@@ -449,6 +450,7 @@ class RambleyV2MLP(nn.Module):
 
     def forward(self, x):
         """Apply SwiGLU, optionally clamping its two branches, with the optional bottleneck gate."""
+        x = x.to(self.gate_proj.weight.dtype)
         gate, linear = self.gate_proj(x), self.up_proj(x)
         if self.limit is not None:
             gate = gate.clamp(max=self.limit)
@@ -1091,7 +1093,7 @@ class RambleyV2ForCausalLM(RambleyV2PreTrainedModel, GenerationMixin):
         indices = (
             slice(-logits_to_keep, None) if isinstance(logits_to_keep, int) else logits_to_keep
         )
-        hidden_states = outputs.last_hidden_state
+        hidden_states = outputs.last_hidden_state.to(self.lm_head.weight.dtype)
         loss = None
         if labels is not None:
             full_logits = self.lm_head(hidden_states)

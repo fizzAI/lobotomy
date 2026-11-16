@@ -424,6 +424,27 @@ def test_bf16_sdpa_sink_bias_matches_query_dtype_and_eager():
     torch.testing.assert_close(actual, expected, rtol=3e-2, atol=3e-3)
 
 
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32, torch.float64])
+@pytest.mark.parametrize("preset", ["identity_hc", "gated_residual"])
+@pytest.mark.parametrize("residual_dtype", ["bfloat16", "float32"])
+def test_hyper_connection_inference_with_mixed_residual_dtype(dtype, preset, residual_dtype):
+    config = _config(
+        gated_residual={"preset": preset, "num_streams": 2, "rank": 4, "eps": 1e-6},
+        residual_dtype=residual_dtype,
+    )
+    for cfg in config.block_configs:
+        cfg.update(virtual_expansion=2, postmix_rank=2, use_attention_sink=True)
+    model = RambleyV2ForCausalLM(config).to(dtype).eval()
+    ids = torch.tensor([[2, 3, 4, 5]])
+    with torch.no_grad():
+        full = model(ids, use_cache=False).logits
+        prefix = model(ids[:, :-1], use_cache=True)
+        last = model(ids[:, -1:], past_key_values=prefix.past_key_values, use_cache=True).logits
+    assert full.dtype == dtype
+    assert torch.isfinite(full).all()
+    torch.testing.assert_close(last, full[:, -1:], rtol=3e-2, atol=3e-3)
+
+
 def test_bottleneck_mlp_matches_core_module():
     """The HF bottleneck gate reproduces BottleneckGatedFeedForward exactly."""
     from lobotomy.modeling.nn.feed_forward import BottleneckGatedFeedForward
