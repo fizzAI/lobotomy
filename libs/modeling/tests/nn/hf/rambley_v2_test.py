@@ -33,6 +33,29 @@ def _config(**kwargs):
     )
 
 
+def test_post_norm_matches_olmo3():
+    from transformers import Olmo3Config, Olmo3ForCausalLM
+
+    reference = Olmo3ForCausalLM(Olmo3Config(
+        vocab_size=31, hidden_size=32, intermediate_size=64, num_hidden_layers=3,
+        num_attention_heads=4, num_key_value_heads=2, rms_norm_eps=1e-6,
+        layer_types=["full_attention"] * 3, max_position_embeddings=16,
+        rope_parameters={"full_attention": {"rope_type": "default", "rope_theta": 10000.0}},
+        eos_token_id=None,
+        attn_implementation="eager",
+    )).eval()
+    config = _config(attn_implementation="eager")
+    for cfg in config.block_configs:
+        cfg["post_norm"] = True
+    model = RambleyV2ForCausalLM(config).eval()
+    model.load_state_dict(reference.state_dict(), strict=True)
+    ids = torch.tensor([[2, 3, 4, 5]])
+    with torch.no_grad():
+        actual = model(ids, use_cache=False).logits
+        expected = reference(ids, use_cache=False).logits
+    torch.testing.assert_close(actual, expected, atol=1e-6, rtol=1e-5)
+
+
 @pytest.mark.parametrize("tie_embeddings", [False, True])
 def test_backbone_interfaces_and_remote_loading(tmp_path, tie_embeddings):
     """Both auto classes load the same portable weights and expose standard outputs."""

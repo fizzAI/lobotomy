@@ -232,18 +232,24 @@ execution.
 
 ### Embedding training
 
-Train a native lobotomy transformer checkpoint on streamed query/document pairs from
+Train a native lobotomy transformer checkpoint on query/document pairs from
 [Nomic's unsupervised dataset](https://huggingface.co/datasets/nomic-ai/nomic-embed-unsupervised-data):
 
 ```sh
 uv run --package embedding lobotomy-train-embeddings CHECKPOINT_DIR OUTPUT_DIR
 ```
 
-By default, training streams every split once and runs until exhaustion; use
+Before training, the dataset is downloaded and prepared in `OUTPUT_DIR/data` and
+reused on later runs. Use `--work-dir PATH` to choose a local cache directory
+(`PATH/data`). For remote outputs, the default work directory is
+`/tmp/olmo-core/dataset-cache`. Dataset preparation can require substantial disk
+space and may download all splits even when `--split` selects one for training.
+
+By default, training reads every split once and runs until exhaustion; use
 `--split reddit_title_body` to select a split or `--steps 1000` to limit the run.
 At each optimizer update the trainer chooses uniformly among the source splits
 that still have data. Every microbatch in that update comes from that split,
-including when gradient accumulation is enabled. Splits are streamed until
+including when gradient accumulation is enabled. Splits are read until
 exhausted; no source is restarted. Smaller splits can run out earlier, leaving
 only larger splits near the end. `--seed` controls both source selection
 and each split's shuffle. `--shuffle-buffer` is divided across the selected splits

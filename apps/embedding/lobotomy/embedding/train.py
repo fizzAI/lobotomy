@@ -68,19 +68,19 @@ def contrastive_loss(queries, documents, temperature, hard_negatives=None):
 
 
 
-def load_pairs(split, seed, shuffle_buffer, dataset_type="unsupervised"):
+def load_pairs(split, seed, shuffle_buffer, dataset_type="unsupervised", work_dir=None):
     from datasets import load_dataset
 
     name = f"nomic-ai/nomic-embed-{dataset_type}-data"
     columns = ["query", "document"] + (["negative"] if dataset_type == "supervised" else [])
     if split is None:
-        splits = load_dataset(name, streaming=True)
+        splits = load_dataset(name, cache_dir=work_dir)
     else:
-        splits = {split: load_dataset(name, split=split, streaming=True)}
+        splits = {split: load_dataset(name, split=split, cache_dir=work_dir)}
     per_source_buffer = max(1, shuffle_buffer // len(splits))
     sources = {}
     for index, (name, dataset) in enumerate(splits.items()):
-        dataset = dataset.select_columns(columns)
+        dataset = dataset.select_columns(columns).to_iterable_dataset()
         dataset = dataset.shuffle(seed=seed + index, buffer_size=per_source_buffer)
         sources[name] = dataset.filter(lambda row: isinstance(row["query"], str) and bool(row["query"].strip()) and isinstance(row["document"], str) and bool(row["document"].strip()))
     return sources
@@ -227,6 +227,7 @@ def main():
     parser.add_argument("--dataset", choices=("unsupervised", "supervised"), default="unsupervised")
     parser.add_argument("--hard-negatives", type=hard_negative_count, default=1, metavar="N|all", help="Hard negatives per query, or all (default: 1)")
     parser.add_argument("--split", default=None, help="Dataset split (default: all splits)")
+    parser.add_argument("--work-dir", help="Local directory for downloaded dataset cache (default: OUTPUT, or /tmp/olmo-core/dataset-cache for remote output)")
     parser.add_argument("--steps", type=int, default=None, help="Maximum steps (default: one pass through the data)")
     parser.add_argument("--batch-size", type=int, default=32, help="Pairs per microbatch")
     parser.add_argument("--gradient-accumulation-steps", type=int, default=1, help="Microbatches per optimizer step")
@@ -275,7 +276,7 @@ def main():
         parser.error("steps, learning rate, temperature and shuffle buffer must be positive; batch size and max length must be at least 2")
 
     from transformers import AutoTokenizer
-    from lobotomy.io import join_path
+    from lobotomy.io import is_url, join_path
     from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state
     from lobotomy.modeling.nn.hf.convert_checkpoint import load_config
     from lobotomy.modeling.nn.transformer.config import TransformerConfig
@@ -283,6 +284,9 @@ def main():
 
     from lobotomy.runtime.environment import prepare_cli_environment
 
+    work_dir = args.work_dir or ("/tmp/olmo-core/dataset-cache" if is_url(args.output) else args.output)
+    if is_url(work_dir):
+        parser.error("--work-dir must be a local path")
     prepare_cli_environment()
     torch.manual_seed(args.seed)
     device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"))
@@ -313,7 +317,8 @@ def main():
         model.apply_compile(mode=args.compile_mode)
     total_steps = estimated_steps(args.split, args.batch_size, args.steps, args.gradient_accumulation_steps, args.dataset)
     log.info("Estimated total steps: %s (before filtering invalid pairs)", total_steps if total_steps is not None else "unknown")
-    dataset = load_pairs(args.split, args.seed, args.shuffle_buffer, args.dataset)
+    log.info("Preparing dataset in %s", work_dir)
+    dataset = load_pairs(args.split, args.seed, args.shuffle_buffer, args.dataset, str(Path(work_dir) / "data"))
 
     negative_rng = random.Random(args.seed)
 

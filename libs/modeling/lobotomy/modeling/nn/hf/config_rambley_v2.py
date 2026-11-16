@@ -54,6 +54,7 @@ class RambleyV2Config(PretrainedConfig):
         self.num_key_value_heads = num_key_value_heads
         self.head_dim = head_dim if head_dim is not None else hidden_size // num_attention_heads
         self.intermediate_size = intermediate_size
+        self.max_position_embeddings = max_position_embeddings
         self.rope_theta = rope_theta
         self.rope_scaling = deepcopy(rope_scaling)
         self.hope_training_sequence_length = hope_training_sequence_length
@@ -76,7 +77,6 @@ class RambleyV2Config(PretrainedConfig):
         self.attention_residual_eps = attention_residual_eps
         self.mtp_configs = deepcopy(mtp_configs) if mtp_configs is not None else []
         self.embed_scale = embed_scale
-        self.max_position_embeddings = max_position_embeddings
         self.rms_norm_eps = rms_norm_eps
         self.initializer_range = initializer_range
         self.use_cache = use_cache
@@ -129,6 +129,8 @@ class RambleyV2Config(PretrainedConfig):
                 raise ValueError("window must be -1 (full attention) or non-negative")
             if cfg.get("reordered_norm", False):
                 raise ValueError("rambley_v2 requires default pre-norm blocks")
+            if cfg.get("post_norm", False) and (gated_residual is not None or attention_residual_eps is not None):
+                raise ValueError("Post-norm blocks cannot use gated or attention residuals")
         # Transformers validates serialized rope_parameters during its initializer,
         # so all dimensions used by that validation must already be available.
         super().__init__(**kwargs)

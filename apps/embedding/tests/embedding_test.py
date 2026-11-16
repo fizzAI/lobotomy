@@ -70,7 +70,7 @@ def test_metrics_use_fizz_callbacks_and_finish_on_error(monkeypatch, tmp_path, c
     assert "[step=3/5" in caplog.text
 
 
-def test_load_pairs_streams_all_splits_or_selected_split(monkeypatch):
+def test_load_pairs_prepares_all_splits_or_selected_split(monkeypatch, tmp_path):
     import datasets
     from lobotomy.embedding.train import load_pairs
 
@@ -79,16 +79,34 @@ def test_load_pairs_streams_all_splits_or_selected_split(monkeypatch):
         "second": [{"query": "b", "document": "B", "extra": 3}],
     }
 
-    def stream(name):
-        return datasets.IterableDataset.from_generator(lambda: iter(rows[name]))
+    def local_dataset(name):
+        return datasets.Dataset.from_list(rows[name])
 
-    def load_dataset(name, split=None, streaming=False):
-        assert streaming
-        return stream(split) if split else {key: stream(key) for key in rows}
+    def load_dataset(name, split=None, cache_dir=None):
+        assert cache_dir == str(tmp_path)
+        return local_dataset(split) if split else {key: local_dataset(key) for key in rows}
 
     monkeypatch.setattr(datasets, "load_dataset", load_dataset)
-    assert sorted(row["query"] for source in load_pairs(None, 42, 10).values() for row in source) == ["a", "b"]
-    assert [row["query"] for row in load_pairs("second", 42, 10)["second"]] == ["b"]
+    assert sorted(row["query"] for source in load_pairs(None, 42, 10, work_dir=str(tmp_path)).values() for row in source) == ["a", "b"]
+    assert [row["query"] for row in load_pairs("second", 42, 10, work_dir=str(tmp_path))["second"]] == ["b"]
+
+
+def test_load_pairs_reads_prepared_data_after_source_disappears(monkeypatch, tmp_path):
+    import datasets
+    from lobotomy.embedding.train import load_pairs
+
+    source = tmp_path / "pairs.jsonl"
+    source.write_text('{"query": "a", "document": "A"}\n{"query": "b", "document": "B"}\n')
+    original_load = datasets.load_dataset
+    monkeypatch.setattr(
+        datasets, "load_dataset",
+        lambda name, split=None, cache_dir=None: original_load(
+            "json", data_files={"train": str(source)}, split=split, cache_dir=cache_dir
+        ),
+    )
+    pairs = load_pairs("train", 42, 10, work_dir=str(tmp_path / "cache"))
+    source.unlink()
+    assert sorted(row["query"] for row in pairs["train"]) == ["a", "b"]
 
 
 def test_estimated_steps_uses_metadata_and_caps(monkeypatch):
@@ -133,7 +151,7 @@ def test_periodic_checkpoint_is_loadable(monkeypatch, tmp_path):
         "model": config.as_config_dict(), "dataset": {"tokenizer": tokenizer.as_config_dict()},
     }))
     rows = [{"query": "a", "document": "A"}, {"query": "b", "document": "B"}]
-    monkeypatch.setattr(datasets, "load_dataset", lambda *args, **kwargs: datasets.IterableDataset.from_generator(lambda: iter(rows)))
+    monkeypatch.setattr(datasets, "load_dataset", lambda *args, **kwargs: datasets.Dataset.from_list(rows))
     monkeypatch.setattr(datasets, "load_dataset_builder", lambda *args: SimpleNamespace(info=SimpleNamespace(splits={"test": SimpleNamespace(num_examples=2)})))
     monkeypatch.setattr(sys, "argv", [
         "embedding", str(source), str(output), "--split", "test", "--batch-size", "2",
@@ -330,7 +348,7 @@ def test_supervised_trainer_streams_and_uses_hard_negatives(monkeypatch, tmp_pat
         {"query": "three", "document": "third", "negative": []},
     ]
     calls = []
-    def load(split, seed, buffer, kind):
+    def load(split, seed, buffer, kind, work_dir):
         calls.append(kind)
         return {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))}
     monkeypatch.setattr(train, "load_pairs", load)

@@ -678,6 +678,7 @@ class RambleyV2DecoderLayer(nn.Module):
         self.cfg = cfg
         self.self_attn = RambleyV2Attention(config, cfg, layer_idx)
         self.mlp = RambleyV2MLP(config, cfg)
+        self.post_norm = cfg.get("post_norm", False)
         self.attention_hc = (
             HyperConnection(config.hidden_size, _hyper_connection_config(config.gated_residual))
             if config.gated_residual is not None
@@ -690,7 +691,7 @@ class RambleyV2DecoderLayer(nn.Module):
         )
         self.input_layernorm = (
             nn.Identity()
-            if config.gated_residual is not None and config.gated_residual.get("preset", "gated_residual") == "gated_residual"
+            if self.post_norm or config.gated_residual is not None and config.gated_residual.get("preset", "gated_residual") == "gated_residual"
             else RambleyV2RMSNorm(config.hidden_size, cfg["eps"])
         )
         self.post_attention_layernorm = (
@@ -698,6 +699,8 @@ class RambleyV2DecoderLayer(nn.Module):
             if config.gated_residual is not None and config.gated_residual.get("preset", "gated_residual") == "gated_residual"
             else RambleyV2RMSNorm(config.hidden_size, cfg["eps"])
         )
+        if self.post_norm:
+            self.post_feedforward_layernorm = RambleyV2RMSNorm(config.hidden_size, cfg["eps"])
         if use_attention_residual and config.attention_residual_eps is not None:
             self.attention_residual = RambleyV2AttentionResidual(
                 config.hidden_size, config.attention_residual_eps
@@ -717,6 +720,13 @@ class RambleyV2DecoderLayer(nn.Module):
         output_attentions=False,
     ):
         """Apply attention and MLP branches and update the depth residual sources."""
+        if self.post_norm:
+            branch, weights = self.self_attn(
+                x, position_embeddings, attention_mask, is_causal, cache, output_attentions
+            )
+            x = x + self.post_attention_layernorm(branch)
+            x = x + self.post_feedforward_layernorm(self.mlp(x))
+            return x, None, weights
         if self.attention_hc is not None:
             mixed, injection, matrix = self.attention_hc(x)
             branch, weights = self.self_attn(
