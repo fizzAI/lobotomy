@@ -310,7 +310,7 @@ def test_vicreg_expander_maps_to_four_times_the_embedding_width():
     import torch
     from lobotomy.embedding.train import vicreg_expander
 
-    expander = vicreg_expander(16)
+    expander = vicreg_expander(16, 64)
     assert expander(torch.randn(4, 16)).shape == (4, 64)
     assert any(isinstance(layer, torch.nn.BatchNorm1d) for layer in expander)
 
@@ -322,7 +322,7 @@ def test_objective_adds_weighted_vicreg_on_top_of_the_contrastive_loss():
     torch.manual_seed(0)
     queries = torch.nn.functional.normalize(torch.randn(8, 16), dim=-1)
     documents = torch.nn.functional.normalize(torch.randn(8, 16), dim=-1)
-    expander = vicreg_expander(16)
+    expander = vicreg_expander(16, 64)
     plain, plain_metrics = build_objective("flatnce", 0.05)(queries, documents, None)
     assert sorted(plain_metrics) == ["ess", "loss"]
     assert float(plain_metrics["loss"]) == pytest.approx(float(plain))

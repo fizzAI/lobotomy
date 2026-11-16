@@ -289,17 +289,19 @@ def scheduled_learning_rate(step, peak, warmup_steps, total_steps):
     return peak * 0.5 * (1 + math.cos(math.pi * min(progress, 1.0)))
 
 
-def vicreg_expander(d_model, device=None):
+def vicreg_expander(d_model, width, device=None):
     """VICReg's expander, the head its loss is computed in and which is never exported.
 
     Batch normalization holds the output scale fixed, so the variance term cannot be
-    satisfied by rescaling the last layer alone, which is why the paper keeps it.
+    satisfied by rescaling the last layer alone, which is why the paper keeps it. The
+    width wants to stay near the batch size: the batch spans at most ``batch - 1``
+    directions, and a head much wider than that leaves the covariance term with a floor
+    it can never reach.
     """
-    hidden = 4 * d_model
     return torch.nn.Sequential(
-        torch.nn.Linear(d_model, hidden), torch.nn.BatchNorm1d(hidden), torch.nn.ReLU(),
-        torch.nn.Linear(hidden, hidden), torch.nn.BatchNorm1d(hidden), torch.nn.ReLU(),
-        torch.nn.Linear(hidden, hidden),
+        torch.nn.Linear(d_model, width), torch.nn.BatchNorm1d(width), torch.nn.ReLU(),
+        torch.nn.Linear(width, width), torch.nn.BatchNorm1d(width), torch.nn.ReLU(),
+        torch.nn.Linear(width, width),
     ).to(device)
 
 
@@ -460,6 +462,8 @@ def main():
     parser.add_argument("--temperature", type=float, default=0.05)
     parser.add_argument("--loss", choices=tuple(CONTRASTIVE_LOSSES), default="flatnce", help="Contrastive objective (default: flatnce)")
     parser.add_argument("--vicreg-weight", type=float, default=0.0, help="Weight of the VICReg variance and covariance terms added to the contrastive loss, 0 to disable (default: 0)")
+    parser.add_argument("--vicreg-dim", type=int, default=1024, help="Width of the VICReg expander (default: 1024)")
+    parser.add_argument("--vicreg-lr", type=float, default=1e-3, help="Learning rate for the VICReg expander, which is randomly initialized (default: 1e-3)")
     parser.add_argument("--shuffle-buffer", type=int, default=10000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", default=None)
@@ -513,6 +517,10 @@ def main():
         parser.error("warmup steps must be nonnegative")
     if args.vicreg_weight < 0:
         parser.error("vicreg weight must be nonnegative")
+    if args.vicreg_dim < 1:
+        parser.error("vicreg dim must be positive")
+    if args.vicreg_lr <= 0:
+        parser.error("vicreg learning rate must be positive")
     if args.lr_schedule == "cosine" and args.steps is None:
         parser.error("the cosine schedule decays over --steps, so it needs an explicit step budget")
     if args.lr_schedule == "cosine" and args.warmup_steps >= args.steps:
@@ -604,17 +612,24 @@ def main():
             return embed(model, {key: value.to(device) for key, value in batch.items()})
 
 
-    expander = vicreg_expander(model_config.d_model, device) if args.vicreg_weight > 0 else None
+    expander = vicreg_expander(model_config.d_model, args.vicreg_dim, device) if args.vicreg_weight > 0 else None
     if expander is not None:
-        log.info("Regularizing with VICReg at weight %s through a %d-dimensional expander, which is not saved", args.vicreg_weight, 4 * model_config.d_model)
-    parameters = list(model.parameters()) + ([] if expander is None else list(expander.parameters()))
-    optimizer = torch.optim.AdamW(parameters, lr=args.learning_rate)
+        log.info(
+            "Regularizing with VICReg at weight %s through a %d-wide expander, which is not saved and trains at its own rate %s",
+            args.vicreg_weight, args.vicreg_dim, args.vicreg_lr,
+        )
+    parameter_groups = [{"params": list(model.parameters()), "lr": args.learning_rate}]
+    base_learning_rates = [args.learning_rate]
+    if expander is not None:
+        parameter_groups.append({"params": list(expander.parameters()), "lr": args.vicreg_lr})
+        base_learning_rates.append(args.vicreg_lr)
+    optimizer = torch.optim.AdamW(parameter_groups, lr=args.learning_rate)
 
-    def learning_rate(step):
-        """Learning rate for a 1-based step, honoring ``--lr-schedule``."""
+    def schedule_factor(step):
+        """Fraction of each parameter group's base rate at a 1-based step, honoring ``--lr-schedule``."""
         if args.lr_schedule == "constant":
-            return args.learning_rate
-        return scheduled_learning_rate(step, args.learning_rate, args.warmup_steps, args.steps)
+            return 1.0
+        return scheduled_learning_rate(step, 1.0, args.warmup_steps, args.steps)
 
     objective = build_objective(args.loss, args.temperature, expander, args.vicreg_weight)
     model.train()
@@ -631,8 +646,9 @@ def main():
             groups = itertools.islice(groups, args.steps)
         for group in groups:
             optimizer.zero_grad(set_to_none=True)
-            for parameter_group in optimizer.param_groups:
-                parameter_group["lr"] = learning_rate(completed + 1)
+            factor = schedule_factor(completed + 1)
+            for parameter_group, base_learning_rate in zip(optimizer.param_groups, base_learning_rates):
+                parameter_group["lr"] = base_learning_rate * factor
             pair_count = sum(batch[0]["input_ids"].shape[0] for batch in group)
             step_metrics = {}
             for batch in group:

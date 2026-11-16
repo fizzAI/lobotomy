@@ -321,20 +321,28 @@ one device and saves model weights, not optimizer or data stream state. Use
 The variance term is a hinge that keeps the standard deviation of every embedding
 dimension from shrinking, which is a floor against collapse; the covariance term
 penalizes correlations between dimensions, which is the decorrelation that fights
-the narrow cone `train/mean cosine similarity` reports. Both act on a
-four-times-wider expander head, as in the paper, because its batch normalization
-holds the output scale fixed: without it the hinge could be satisfied by rescaling
-a layer instead of by changing the embeddings. The expander is discarded and never
-saved, so exported embeddings are still the pooled backbone output. VICReg's third
-term, invariance, is left out: the contrastive loss already pulls each pair
+the narrow cone `train/mean cosine similarity` reports. Both act on an
+expander head, as in the paper, because its batch normalization holds the output
+scale fixed: without it the hinge could be satisfied by rescaling a layer instead of
+by changing the embeddings. The expander is discarded and never saved, so exported
+embeddings are still the pooled backbone output. It trains at its own learning rate,
+`--vicreg-lr` and 1e-3 by default, because a randomly initialized head given the
+backbone's 2e-5 barely moves and the two terms then sit at their starting values no
+matter how the weight is set. `--vicreg-dim` sets its width, 1024 by default, and it
+should stay near the number of pairs in a microbatch: a batch spans at most
+`batch - 1` directions, so a head much wider than that leaves the covariance term
+with a floor it can never reach, and widening it further only dilutes the gradient.
+VICReg's third term, invariance, is left out: the contrastive loss already pulls each pair
 together, and that term's magnitude grows with the expander width, so at the
 paper's coefficient it would dominate the contrastive gradient at any weight that
-still leaves the other two terms useful. Weights from 1 to 10 are where the
-regularizer contributes a few percent of the encoder's gradient without taking
-over; watch `train/VICReg variance`, which should stay well below 1, and
-`train/VICReg covariance`, which should fall. The term is off by default, costs
-nothing when it is off, and prefers a microbatch of at least a couple dozen pairs
-because of the batch normalization.
+still leaves the other two terms useful. Weights from 1 to 10 put the regularizer
+somewhere between a few percent and the same size as the encoder's gradient. Once
+the head is actually training, watch `train/VICReg variance` fall toward 0 and
+`train/VICReg covariance` stay low: the two trade against each other, and the 25:1
+weighting from the paper favors variance, so covariance climbing while variance
+falls means the head is buying spread at the cost of decorrelation. The term is off
+by default, costs nothing when it is off, and needs a microbatch of at least a
+couple dozen pairs for the batch normalization to mean anything.
 
 The learning rate is constant by default. `--lr-schedule cosine` instead warms up
 linearly over `--warmup-steps` and decays to zero across the step budget passed to
