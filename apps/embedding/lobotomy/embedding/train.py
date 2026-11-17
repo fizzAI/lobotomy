@@ -126,6 +126,28 @@ CONTRASTIVE_LOSSES = {
     "flatnce": ("FlatNCE", flat_nce_loss),
 }
 
+DIAGNOSTIC_METRICS = {
+    "ess": "train/ESS",
+    "cosine": "train/mean cosine similarity",
+}
+
+
+def build_objective(name, temperature):
+    """Training objective: embeddings of queries, documents and negatives to a loss and metrics.
+
+    Objectives that score the embeddings themselves, rather than the pairwise logits the
+    contrastive ones share, plug in here without the training loop having to learn about
+    them. ``loss`` is the value to report for the step and the rest of the metrics are
+    diagnostics, named through :data:`DIAGNOSTIC_METRICS`.
+    """
+    loss_fn = CONTRASTIVE_LOSSES[name][1]
+
+    def objective(queries, documents, hard_negatives):
+        logits = contrast_logits(queries, documents, temperature, hard_negatives)
+        loss = loss_fn(logits)
+        return loss, {"loss": loss.detach(), "ess": effective_sample_size(logits)}
+
+    return objective
 
 
 def default_work_dir():
@@ -305,10 +327,9 @@ class MetricsLogger:
         """Log one optimizer step, including held-out evaluation scores when they are available."""
         metrics = {
             self.loss_name: float(values["loss"]),
-            "train/ESS": float(values["ess"]),
-            "train/mean cosine similarity": float(values["cosine"]),
             self.grad_norm_name: float(values["grad_norm"]),
             "optim/LR": lr,
+            **{DIAGNOSTIC_METRICS[name]: float(value) for name, value in values.items() if name in DIAGNOSTIC_METRICS},
             **(evaluation or {}),
             **(memory or {}),
         }
@@ -526,7 +547,7 @@ def main():
             return args.learning_rate
         return scheduled_learning_rate(step, args.learning_rate, args.warmup_steps, args.steps)
 
-    loss_fn = CONTRASTIVE_LOSSES[args.loss][1]
+    objective = build_objective(args.loss, args.temperature)
     model.train()
     completed = 0
     metrics = MetricsLogger(args, {"model": config["model"], "dataset": config["dataset"], "training": vars(args), "estimated_total_steps": total_steps}, total_steps, args.loss)
@@ -565,13 +586,8 @@ def main():
                     negative_embeddings = embed(model, negative) if negative is not None else None
                 # Scores stay outside the autocast block: bfloat16 logits lose the
                 # negative contrasts that carry the learning signal.
-                logits = contrast_logits(query_embeddings, document_embeddings, args.temperature, negative_embeddings)
-                loss = loss_fn(logits)
-                batch_metrics = {
-                    "loss": loss.detach(),
-                    "ess": effective_sample_size(logits),
-                    "cosine": mean_cosine_similarity(torch.cat((query_embeddings, document_embeddings))),
-                }
+                loss, batch_metrics = objective(query_embeddings, document_embeddings, negative_embeddings)
+                batch_metrics["cosine"] = mean_cosine_similarity(torch.cat((query_embeddings, document_embeddings)))
                 weight = size / pair_count
                 weighted_loss = loss * weight
                 phase = "backward"

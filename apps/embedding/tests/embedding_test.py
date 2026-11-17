@@ -269,6 +269,24 @@ def test_accumulation_updates_match_weighted_microbatch_losses(monkeypatch, tmp_
     assert (output / "checkpoints" / "step1" / "model_and_optim" / ".metadata").exists()
 
 
+def test_objective_returns_the_contrastive_loss_and_its_diagnostics():
+    import torch
+    from lobotomy.embedding.train import (
+        build_objective, contrast_logits, effective_sample_size, flat_nce_loss,
+    )
+
+    torch.manual_seed(0)
+    queries = torch.nn.functional.normalize(torch.randn(6, 8), dim=-1)
+    documents = torch.nn.functional.normalize(torch.randn(6, 8), dim=-1)
+    negatives = torch.nn.functional.normalize(torch.randn(2, 8), dim=-1)
+    loss, metrics = build_objective("flatnce", 0.05)(queries, documents, negatives)
+    logits = contrast_logits(queries, documents, 0.05, negatives)
+    assert float(loss.detach()) == pytest.approx(float(flat_nce_loss(logits)))
+    assert sorted(metrics) == ["ess", "loss"]
+    assert float(metrics["loss"]) == pytest.approx(float(flat_nce_loss(logits)))
+    assert float(metrics["ess"]) == pytest.approx(float(effective_sample_size(logits)))
+
+
 def test_scheduled_learning_rate_warms_up_then_decays():
     from lobotomy.embedding.train import scheduled_learning_rate
 
