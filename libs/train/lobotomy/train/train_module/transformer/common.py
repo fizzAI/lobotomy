@@ -73,6 +73,33 @@ def state_dict_to_load(
     return state_dict
 
 
+class CheckpointStateMixin:
+    """Checkpoint state methods shared by the ordinary and pipeline train modules.
+
+    Implementers provide ``state_dict_save_opts``, ``state_dict_load_opts``,
+    ``_get_state_dict``, and ``load_key_mapping``.
+    """
+
+    def state_dict(self, *, optim: Optional[bool] = None) -> Dict[str, Any]:
+        if optim is None:
+            optim = True
+        return self._get_state_dict(self.state_dict_save_opts, optim=optim)
+
+    def state_dict_to_load(
+        self, metadata: Metadata, *, optim: Optional[bool] = None
+    ) -> Dict[str, Any]:
+        return state_dict_to_load(
+            metadata,
+            self.state_dict_load_opts,
+            self._get_state_dict,
+            optim=optim,
+            load_key_mapping=self.load_key_mapping,
+        )
+
+    def state_dict_to_save(self, *, optim: Optional[bool] = None) -> Dict[str, Any]:
+        return self.state_dict(optim=optim)
+
+
 def optimizer_step_metrics(optim: torch.optim.Optimizer) -> Dict[str, Any]:
     """Collect optimizer-specific metrics after a production optimizer step."""
     metrics = {}

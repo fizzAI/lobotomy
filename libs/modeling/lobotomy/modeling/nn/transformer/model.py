@@ -747,6 +747,7 @@ class Transformer(nn.Module):
         loss_div_factor: Optional[Union[torch.Tensor, float]] = None,
         return_logits: Optional[bool] = None,
         logits_to_keep: Union[int, torch.Tensor] = 0,
+        return_hidden_states: bool = False,
         compute_mtp: bool | None = None,
         num_loops: Optional[int] = None,
         **kwargs,
@@ -772,6 +773,10 @@ class Transformer(nn.Module):
         :param return_logits: Whether to return logits along with the loss when labels are provided.
         :param logits_to_keep: Number of positions to keep from the end of the sequence (if int),
             or tensor specifying which positions to keep. Default is 0 (keep all).
+        :param return_hidden_states: Return the final hidden states instead of logits or a loss,
+            with the LM head's final normalization applied when it has one. This is the
+            representation the vocabulary projection would consume. Cannot be combined with
+            ``labels`` or used with tensor parallelism.
         :param compute_mtp: Whether to add the MTP objective. Defaults to enabled during
             training with labels and an MTP config, and disabled during evaluation.
         :param num_loops: The number of iterations of the looped body to run. Only used by
@@ -782,6 +787,8 @@ class Transformer(nn.Module):
         """
         if patch_size < 1 or input_ids.shape[1] % patch_size:
             raise ValueError("Input length must be divisible by a positive patch size")
+        if return_hidden_states and labels is not None:
+            raise ValueError("'return_hidden_states' cannot be combined with 'labels'")
         raw_patch_ids = None
         if patch_size > 1:
             if (
@@ -953,6 +960,12 @@ class Transformer(nn.Module):
             else:
                 h = h.unflatten(-1, (self.hyper_connection.streams, self.d_model))
                 h = h.sum(-2) if self.hyper_connection.read_reduction == "sum" else h.mean(-2)
+
+        if return_hidden_states:
+            # The LM head owns the final normalization, so apply it here to return the
+            # representation its vocabulary projection would consume.
+            norm = getattr(self.lm_head, "norm", None) if self.lm_head is not None else None
+            return h if norm is None else norm(h)
 
         # Get final logits but again pass-through in case of pipeline parallelism.
         if self.lm_head is not None:

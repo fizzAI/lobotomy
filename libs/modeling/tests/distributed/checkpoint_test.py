@@ -493,3 +493,22 @@ def test_merge_state_dicts():
     }
     merge_state_dicts(state_dict, {"model": {"e": 3}})
     assert state_dict["model"]["e"] == 3
+
+
+def test_resolve_checkpoint_dir_finds_the_metadata_directory(tmp_path):
+    from lobotomy.modeling.distributed.checkpoint import resolve_checkpoint_dir
+
+    step = tmp_path / "step1000"
+    nested = step / "model_and_optim"
+    nested.mkdir(parents=True)
+    (nested / ".metadata").write_text("{}")
+
+    assert resolve_checkpoint_dir(str(step)) == str(nested)
+    assert resolve_checkpoint_dir(str(nested)) == str(nested)
+    assert resolve_checkpoint_dir(str(step) + "/") == str(nested)
+
+
+def test_resolve_checkpoint_dir_leaves_an_unknown_path_alone(tmp_path):
+    from lobotomy.modeling.distributed.checkpoint import resolve_checkpoint_dir
+
+    assert resolve_checkpoint_dir(str(tmp_path)) == str(tmp_path).rstrip("/")

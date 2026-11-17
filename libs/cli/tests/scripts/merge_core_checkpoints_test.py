@@ -644,3 +644,42 @@ def test_multiple_model_flags(tmp_path):
     )
     assert result.exit_code == 0
     assert (output / "model_and_optim").exists()
+
+
+def test_merge_restores_dtypes_and_keeps_non_floating_state(tmp_path):
+    from lobotomy.modeling.distributed.checkpoint import load_state_dict, save_state_dict
+
+    sources = []
+    for index, (weight, count) in enumerate(((1.0, 3), (3.0, 7))):
+        checkpoint = tmp_path / f"checkpoint{index}"
+        save_state_dict(
+            str(checkpoint / "model_and_optim"),
+            {
+                "model.weight": torch.full((2,), weight, dtype=torch.bfloat16),
+                "model.count": torch.tensor(count, dtype=torch.int64),
+                "model.flag": torch.tensor(True),
+            },
+            save_overwrite=True,
+        )
+        sources.append(str(checkpoint))
+
+    output = tmp_path / "merged"
+    result = run_merge_cli(sources, str(output))
+    assert result.exit_code == 0, result.output
+
+    checkpoint = output / "model_and_optim"
+    metadata = get_checkpoint_metadata(checkpoint)
+    state = {
+        key: torch.empty(meta.size, dtype=meta.properties.dtype)
+        for key, meta in metadata.state_dict_metadata.items()
+    }
+    load_state_dict(str(checkpoint), state)
+
+    assert state["model.weight"].dtype == torch.bfloat16
+    torch.testing.assert_close(
+        state["model.weight"], torch.full((2,), 2.0, dtype=torch.bfloat16)
+    )
+    assert state["model.count"].dtype == torch.int64
+    assert state["model.count"].item() == 3
+    assert state["model.flag"].dtype == torch.bool
+    assert state["model.flag"].item() is True

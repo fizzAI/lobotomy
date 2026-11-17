@@ -179,7 +179,7 @@ def test_existing_datamix_factory_uses_native_resolution(tmp_path, monkeypatch):
 
     monkeypatch.setattr(DataMix, "build", resolve)
     config = RandomPrefixDataLoaderConfig.from_data_mix(
-        DataMix.OLMo_mix_0625_150Bsample,
+        DataMix.rambley_16k_pretrain_v1,
         tokenizer=TokenizerConfig(
             vocab_size=32, eos_token_id=1, pad_token_id=0, identifier="test-tokenizer"
         ),
@@ -192,7 +192,7 @@ def test_existing_datamix_factory_uses_native_resolution(tmp_path, monkeypatch):
         dtype=NumpyDatasetDType.uint16,
     )
     loader = config.build(work_dir=tmp_path / "loader")
-    assert calls == [(DataMix.OLMo_mix_0625_150Bsample, str(tmp_path), "test-tokenizer", True)]
+    assert calls == [(DataMix.rambley_16k_pretrain_v1, str(tmp_path), "test-tokenizer", True)]
     loader.reshuffle(1)
     prompts = [p for batch in loader for p in batch["prompts"]]
     assert {p["metadata"]["label"] for p in prompts} == {"first", "second"}

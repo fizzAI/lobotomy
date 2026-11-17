@@ -42,7 +42,7 @@ from torch.distributed.checkpoint.metadata import Metadata, TensorStorageMetadat
 
 from lobotomy.io.aliases import PathOrStr
 from lobotomy.config import StrEnum
-from lobotomy.io import clear_directory, dir_is_empty, is_url, normalize_path
+from lobotomy.io import clear_directory, dir_is_empty, file_exists, is_url, join_path, normalize_path
 from lobotomy.runtime.concurrency import wait_for
 from lobotomy.runtime.device import gc_cuda
 from lobotomy.runtime.tensor import get_element_size
@@ -61,6 +61,7 @@ __all__ = [
     "unshard_checkpoint",
     "load_keys",
     "get_checkpoint_metadata",
+    "resolve_checkpoint_dir",
     "UnshardStrategy",
     "UnshardStrategyType",
     "swap_param_keys",
@@ -655,6 +656,26 @@ def load_keys(
     state_dict = _load_unsharded_keys(dir, keys, pre_download=pre_download, work_dir=work_dir)
     for key in keys:
         yield _get_key(state_dict, key, pop=True)
+
+
+def resolve_checkpoint_dir(dir: PathOrStr) -> str:
+    """
+    Resolve a user-supplied checkpoint path to the directory holding ``.metadata``.
+
+    Accepts either the step directory (``step1000``) or its ``model_and_optim`` subdirectory.
+    If neither contains checkpoint metadata the normalized input is returned unchanged, so
+    the eventual load fails with the error for the path the user actually provided.
+
+    :param dir: The path/URL to a checkpoint step directory or its ``model_and_optim`` subdirectory.
+    """
+    dir = normalize_path(dir).rstrip("/")
+    if file_exists(join_path(dir, ".metadata")):
+        return dir
+    model_and_optim_dir = str(join_path(dir, "model_and_optim"))
+    if file_exists(join_path(model_and_optim_dir, ".metadata")):
+        log.info(f"Detected checkpoint in subdirectory, using: {model_and_optim_dir}")
+        return model_and_optim_dir
+    return dir
 
 
 def get_checkpoint_metadata(dir: PathOrStr) -> Metadata:

@@ -10,7 +10,6 @@ import torch.distributed as dist
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 import torch.nn as nn
 from prejac import ScheduleFreePlusOptimizer
-from torch.distributed.checkpoint.metadata import Metadata
 from torch.distributed.pipelining import PipelineStage
 from torch.distributed.tensor import DTensor
 from torch.optim import Optimizer
@@ -61,14 +60,14 @@ from lobotomy.modeling.nn.transformer.parallel import (
     parallelize_model,
 )
 
-from .common import optimizer_step_metrics, state_dict_to_load
+from .common import CheckpointStateMixin, optimizer_step_metrics
 from .config import TransformerPipelineParallelConfig
 
 log = logging.getLogger(__name__)
 
 
 @beta_feature
-class TransformerPipelineTrainModule(TrainModule):
+class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
     """
     A pipeline-parallel :class:`TrainModule` for most :class:`~lobotomy.modeling.nn.transformer.Transformer` model
     implementation provided by this library.
@@ -286,27 +285,6 @@ class TransformerPipelineTrainModule(TrainModule):
             loss_fn=self.loss_fn,
             num_microbatches=num_microbatches,
         )
-
-    def state_dict(self, *, optim: Optional[bool] = None) -> Dict[str, Any]:
-        if optim is None:
-            optim = True
-        return self._get_state_dict(self.state_dict_save_opts, optim=optim)
-
-    def state_dict_to_load(
-        self, metadata: Metadata, *, optim: Optional[bool] = None
-    ) -> Dict[str, Any]:
-        return state_dict_to_load(
-            metadata,
-            self.state_dict_load_opts,
-            self._get_state_dict,
-            optim=optim,
-            load_key_mapping=self.load_key_mapping,
-        )
-
-    def state_dict_to_save(self, *, optim: Optional[bool] = None) -> Dict[str, Any]:
-        if optim is None:
-            optim = True
-        return self._get_state_dict(self.state_dict_save_opts, optim=optim)
 
     def load_state_dict(self, state_dict: Dict[str, Any]) -> None:
         load_optim = "optim" in state_dict

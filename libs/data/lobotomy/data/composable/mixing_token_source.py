@@ -1,15 +1,12 @@
 import dataclasses
-import functools as ft
-import hashlib
 import logging
-import typing
 from dataclasses import dataclass
-from typing import ClassVar, List, Optional, Tuple, Type
+from typing import ClassVar, List, Optional, Type
 
 from lobotomy.io.aliases import PathOrStr
 from lobotomy.config import Config
-from lobotomy.config.exceptions import OLMoConfigurationError
 
+from .mixing_source import MixingSourceBase, MixingSpecValidation
 from .sampling_token_source import SamplingTokenSource
 from .token_source import (
     ConcatenatedTokenSource,
@@ -17,30 +14,19 @@ from .token_source import (
     TokenSource,
     TokenSourceConfig,
 )
-from .utils import (
-    SEED_NOT_SET,
-    calculate_sample_sizes,
-    format_token_count,
-    resolve_seed,
-)
+from .utils import SEED_NOT_SET, resolve_seed
 
 log = logging.getLogger(__name__)
 
 
 @dataclass
-class MixingTokenSourceSpecConfig(Config):
+class MixingTokenSourceSpecConfig(MixingSpecValidation, Config):
     """Config for :class:`MixingTokenSourceSpec`."""
 
     source: TokenSourceConfig
     ratio: float
     max_repetition_factor: float = 1.0
     label: Optional[str] = None
-
-    def __post_init__(self):
-        if self.ratio <= 0:
-            raise OLMoConfigurationError("Ratio must be greater than 0.")
-        if self.max_repetition_factor < 1.0:
-            raise OLMoConfigurationError("Max repetition must be at least 1.0.")
 
     def build(self, work_dir: PathOrStr) -> "MixingTokenSourceSpec":
         sources = self.source.build(work_dir)
@@ -84,7 +70,7 @@ class MixingTokenSourceConfig(TokenSourceConfig):
 
 
 @dataclass
-class MixingTokenSourceSpec:
+class MixingTokenSourceSpec(MixingSpecValidation):
     """Defines a source and its associated mixing ratio for :class:`MixingTokenSource`."""
 
     Config: ClassVar[Type["MixingTokenSourceSpecConfig"]] = MixingTokenSourceSpecConfig
@@ -106,14 +92,8 @@ class MixingTokenSourceSpec:
     label: Optional[str] = None
     """An optional label for this source."""
 
-    def __post_init__(self):
-        if self.ratio <= 0:
-            raise OLMoConfigurationError("Ratio must be greater than 0.")
-        if self.max_repetition_factor < 1.0:
-            raise OLMoConfigurationError("Max repetition must be at least 1.0.")
 
-
-class MixingTokenSource(TokenSource):
+class MixingTokenSource(MixingSourceBase, TokenSource):
     """
     A token source for mixing other token sources together with arbitrary ratios.
     Sampling within each source is done using :class:`SamplingTokenSource`, which samples a consecutive
@@ -153,6 +133,10 @@ class MixingTokenSource(TokenSource):
 
     DISPLAY_ICON = "\uf074"
 
+    sampling_source_class = SamplingTokenSource
+    concatenated_source_class = ConcatenatedTokenSource
+    mixture_noun = "token"
+
     def __init__(
         self,
         *source_specs: MixingTokenSourceSpec,
@@ -161,60 +145,10 @@ class MixingTokenSource(TokenSource):
         label: Optional[str] = None,
         num_tokens: Optional[int] = None,
     ):
-        if not source_specs:
-            raise OLMoConfigurationError("At least one source spec must be provided.")
-
-        sources = [spec.source for spec in source_specs]
-
         super().__init__(work_dir=work_dir, label=label)
-
-        # Determine the number of tokens to sample from each source.
-        sample_sizes = calculate_sample_sizes(
-            [len(spec.source) for spec in source_specs],
-            [spec.ratio for spec in source_specs],
-            [spec.max_repetition_factor for spec in source_specs],
-            target_size=num_tokens,
-            labels=[
-                spec.label or spec.source.label or str(i) for i, spec in enumerate(source_specs)
-            ],
+        self._build_mixed_source(
+            source_specs, work_dir=work_dir, seed=seed, num_tokens=num_tokens
         )
-
-        # Sample tokens from each source.
-        seed = resolve_seed(seed)
-        sampled_sources: List[SamplingTokenSource] = []
-        for i, (spec, sample_size) in enumerate(zip(source_specs, sample_sizes)):
-            sampled_sources.append(
-                SamplingTokenSource(
-                    spec.source,
-                    max_tokens=int(sample_size),
-                    work_dir=work_dir,
-                    seed=None if seed is None else seed + i,
-                    label=spec.label or spec.source.label,
-                )
-            )
-        self._source = ConcatenatedTokenSource(*sampled_sources, work_dir=work_dir)
-
-        summary_lines = []
-        for i, (source, sampled_source, spec) in enumerate(
-            zip(sources, self.sampled_sources, source_specs)
-        ):
-            summary_lines.append(
-                f" ❯ {100 * len(sampled_source) / len(self):0.3f}% {spec.label or ('source ' + str(i))}, "
-                f"{format_token_count(len(sampled_source))} sampled tokens from {format_token_count(len(source))} source tokens"
-            )
-        summary_lines.append(f"Total: {format_token_count(self.num_tokens)} tokens")
-        summary = "\n".join(summary_lines)
-        log.info(f"Created token mixture consisting of:\n{summary}")
-
-    @property
-    def sampled_sources(self) -> Tuple[SamplingTokenSource, ...]:
-        return typing.cast(Tuple[SamplingTokenSource, ...], self._source.sources)
-
-    @ft.cached_property
-    def fingerprint(self) -> str:
-        sha256_hash = hashlib.sha256()
-        sha256_hash.update((f"class={self.__class__.__name__},source={self._source}").encode())
-        return sha256_hash.hexdigest()
 
     @property
     def num_tokens(self) -> int:
@@ -222,6 +156,3 @@ class MixingTokenSource(TokenSource):
 
     def get_token_range(self, start_idx: int, end_idx: int) -> TokenRange:
         return self._source.get_token_range(start_idx, end_idx)
-
-    def children(self):
-        return self.sampled_sources

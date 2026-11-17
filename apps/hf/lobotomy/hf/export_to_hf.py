@@ -13,36 +13,12 @@ import click
 import torch
 
 from lobotomy.runtime.dtypes import DType
-from lobotomy.io import file_exists, normalize_path
+from lobotomy.modeling.distributed.checkpoint import resolve_checkpoint_dir
 from lobotomy.modeling.nn.hf import convert_checkpoint_to_hf, load_config
 from lobotomy.runtime.environment import prepare_cli_environment
 from lobotomy.cli.export_utils import staged_output
 
 log = logging.getLogger(__name__)
-
-
-def _resolve_checkpoint_dir(checkpoint_dir: str) -> str:
-    """
-    Resolve the checkpoint directory, automatically appending '/model_and_optim' if needed.
-
-    This handles the common case where users provide the step directory instead of the
-    model_and_optim subdirectory.
-    """
-    checkpoint_dir = normalize_path(checkpoint_dir)
-
-    metadata_path = checkpoint_dir.rstrip("/") + "/.metadata"
-
-    if file_exists(metadata_path):
-        return checkpoint_dir
-
-    model_and_optim_dir = checkpoint_dir.rstrip("/") + "/model_and_optim"
-    model_and_optim_metadata = model_and_optim_dir + "/.metadata"
-
-    if file_exists(model_and_optim_metadata):
-        log.info(f"Detected checkpoint in subdirectory, using: {model_and_optim_dir}")
-        return model_and_optim_dir
-
-    return checkpoint_dir
 
 
 def _get_config_dir(checkpoint_dir: str) -> str:
@@ -114,6 +90,24 @@ def _get_config_dir(checkpoint_dir: str) -> str:
     help="Device to use for conversion (e.g. 'cpu', 'cuda:0'). Defaults to CPU.",
 )
 @click.option(
+    "--validation-device",
+    type=str,
+    default=None,
+    help="Device to use for validation. Defaults to --device.",
+)
+@click.option(
+    "--validation-sliding-window",
+    type=int,
+    default=None,
+    help="Override the model's sliding window size during validation.",
+)
+@click.option(
+    "--moe-capacity-factor",
+    type=float,
+    default=None,
+    help="MoE capacity factor for validation. Higher values reduce false negatives but may run out of memory.",
+)
+@click.option(
     "--overwrite",
     is_flag=True,
     default=False,
@@ -135,6 +129,9 @@ def main(
     validate: bool,
     debug: bool,
     device: str | None,
+    validation_device: str | None,
+    validation_sliding_window: int | None,
+    moe_capacity_factor: float | None,
     overwrite: bool,
     quiet: bool,
 ):
@@ -143,7 +140,7 @@ def main(
 
     CHECKPOINT_DIR is the path or URL to the sharded checkpoint directory.
     """
-    checkpoint_dir = _resolve_checkpoint_dir(checkpoint_dir)
+    checkpoint_dir = resolve_checkpoint_dir(checkpoint_dir)
     config_dir = _get_config_dir(checkpoint_dir)
 
     # Load the experiment config to get transformer and tokenizer configs.
@@ -173,6 +170,10 @@ def main(
     if device is not None:
         torch_device = torch.device(device)
 
+    torch_validation_device = None
+    if validation_device is not None:
+        torch_validation_device = torch.device(validation_device)
+
     if not quiet:
         log.info(f"Checkpoint: {checkpoint_dir}")
         log.info(f"Output directory: {output_dir}")
@@ -195,6 +196,9 @@ def main(
             validate=validate,
             debug=debug,
             device=torch_device,
+            moe_capacity_factor=moe_capacity_factor,
+            validation_device=torch_validation_device or torch_device,
+            validation_sliding_window=validation_sliding_window,
             vha_export=vha_export,
         )
 

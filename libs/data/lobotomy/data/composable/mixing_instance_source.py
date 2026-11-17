@@ -1,10 +1,7 @@
 import dataclasses
-import functools as ft
-import hashlib
 import logging
-import typing
 from dataclasses import dataclass
-from typing import ClassVar, List, Optional, Tuple, Type
+from typing import ClassVar, List, Optional, Type
 
 from lobotomy.io.aliases import PathOrStr
 from lobotomy.config import Config
@@ -16,31 +13,21 @@ from .instance_source import (
     InstanceSource,
     InstanceSourceConfig,
 )
+from .mixing_source import MixingSourceBase, MixingSpecValidation
 from .sampling_instance_source import SamplingInstanceSource
-from .utils import (
-    SEED_NOT_SET,
-    calculate_sample_sizes,
-    format_token_count,
-    resolve_seed,
-)
+from .utils import SEED_NOT_SET, format_token_count, resolve_seed
 
 log = logging.getLogger(__name__)
 
 
 @dataclass
-class MixingInstanceSourceSpecConfig(Config):
+class MixingInstanceSourceSpecConfig(MixingSpecValidation, Config):
     """Config for :class:`MixingInstanceSourceSpec`."""
 
     source: InstanceSourceConfig
     ratio: float
     max_repetition_factor: float = 1.0
     label: Optional[str] = None
-
-    def __post_init__(self):
-        if self.ratio <= 0:
-            raise OLMoConfigurationError("Ratio must be greater than 0.")
-        if self.max_repetition_factor < 1.0:
-            raise OLMoConfigurationError("Max repetition must be at least 1.0.")
 
     def build(self, work_dir: PathOrStr) -> "MixingInstanceSourceSpec":
         return MixingInstanceSourceSpec(
@@ -79,7 +66,7 @@ class MixingInstanceSourceConfig(InstanceSourceConfig):
 
 
 @dataclass
-class MixingInstanceSourceSpec:
+class MixingInstanceSourceSpec(MixingSpecValidation):
     """Defines a source and its associated mixing ratio for :class:`MixingInstanceSource`."""
 
     Config: ClassVar[Type["MixingInstanceSourceSpecConfig"]] = MixingInstanceSourceSpecConfig
@@ -101,14 +88,8 @@ class MixingInstanceSourceSpec:
     label: Optional[str] = None
     """An optional label for this source."""
 
-    def __post_init__(self):
-        if self.ratio <= 0:
-            raise OLMoConfigurationError("Ratio must be greater than 0.")
-        if self.max_repetition_factor < 1.0:
-            raise OLMoConfigurationError("Max repetition must be at least 1.0.")
 
-
-class MixingInstanceSource(InstanceSource):
+class MixingInstanceSource(MixingSourceBase, InstanceSource):
     """
     An instance source for mixing other instance sources together with arbitrary ratios.
     Sampling within each source is done using :class:`SamplingInstanceSource`, which samples
@@ -147,6 +128,10 @@ class MixingInstanceSource(InstanceSource):
 
     DISPLAY_ICON = "\uf074"
 
+    sampling_source_class = SamplingInstanceSource
+    concatenated_source_class = ConcatenatedInstanceSource
+    mixture_noun = "instance"
+
     def __init__(
         self,
         *source_specs: MixingInstanceSourceSpec,
@@ -159,19 +144,11 @@ class MixingInstanceSource(InstanceSource):
         if not source_specs:
             raise OLMoConfigurationError("At least one source spec must be provided.")
 
-        sources = [spec.source for spec in source_specs]
-        sequence_length = sources[0].sequence_length
-        max_sequence_length = sources[0].max_sequence_length
-        for source in sources:
-            if source.sequence_length != sequence_length:
-                raise OLMoConfigurationError("All sources must have the same sequence length.")
-            if source.max_sequence_length != max_sequence_length:
-                raise OLMoConfigurationError("All sources must have the same max sequence length.")
-
+        first = source_specs[0].source
         super().__init__(
             work_dir=work_dir,
-            sequence_length=sequence_length,
-            max_sequence_length=max_sequence_length,
+            sequence_length=first.sequence_length,
+            max_sequence_length=first.max_sequence_length,
             label=label,
         )
 
@@ -184,59 +161,33 @@ class MixingInstanceSource(InstanceSource):
         elif num_instances is not None:
             num_tokens = num_instances * self.sequence_length
 
-        # Determine the number of tokens to sample from each source.
-        sample_sizes = calculate_sample_sizes(
-            [spec.source.num_tokens for spec in source_specs],
-            [spec.ratio for spec in source_specs],
-            [spec.max_repetition_factor for spec in source_specs],
-            target_size=num_tokens,
-            labels=[
-                spec.label or spec.source.label or str(i) for i, spec in enumerate(source_specs)
-            ],
+        self._build_mixed_source(
+            source_specs, work_dir=work_dir, seed=seed, num_tokens=num_tokens
         )
 
-        # Sample instances from each source.
-        seed = resolve_seed(seed)
-        sampled_sources: List[SamplingInstanceSource] = []
-        for i, (spec, sample_size) in enumerate(zip(source_specs, sample_sizes)):
-            sampled_sources.append(
-                SamplingInstanceSource(
-                    spec.source,
-                    max_tokens=int(sample_size),
-                    work_dir=work_dir,
-                    seed=None if seed is None else seed + i,
-                    label=spec.label or spec.source.label,
-                )
-            )
-        self._source = ConcatenatedInstanceSource(*sampled_sources, work_dir=work_dir)
+    def _validate_sources(self, sources) -> None:
+        sequence_length = sources[0].sequence_length
+        max_sequence_length = sources[0].max_sequence_length
+        for source in sources:
+            if source.sequence_length != sequence_length:
+                raise OLMoConfigurationError("All sources must have the same sequence length.")
+            if source.max_sequence_length != max_sequence_length:
+                raise OLMoConfigurationError("All sources must have the same max sequence length.")
 
-        summary_lines = []
-        for i, (source, sampled_source, spec) in enumerate(
-            zip(sources, self.sampled_sources, source_specs)
-        ):
-            summary_lines.append(
-                f" ❯ {100 * len(sampled_source) / len(self):0.3f}% {spec.label or ('source ' + str(i))}, "
-                f"{len(sampled_source):,d} sampled instances ({format_token_count(sampled_source.num_tokens)} tokens) from "
-                f"{len(source):,d} source instances ({format_token_count(source.num_tokens)} tokens)"
-            )
-        summary_lines.append(
-            f"Total: {len(self):,d} instances ({format_token_count(self.num_tokens)} tokens)"
+    def _unit_count(self, source) -> int:
+        return source.num_tokens
+
+    def _summary_line(self, index, source, sampled_source, spec) -> str:
+        share = 100 * len(sampled_source) / len(self)
+        return (
+            f" ❯ {share:0.3f}% {spec.label or ('source ' + str(index))}, "
+            f"{len(sampled_source):,d} sampled instances "
+            f"({format_token_count(sampled_source.num_tokens)} tokens) from "
+            f"{len(source):,d} source instances ({format_token_count(source.num_tokens)} tokens)"
         )
-        summary = "\n".join(summary_lines)
-        log.info(f"Created instance mixture consisting of:\n{summary}")
 
-    @property
-    def sampled_sources(self) -> Tuple[SamplingInstanceSource, ...]:
-        return typing.cast(Tuple[SamplingInstanceSource, ...], self._source.sources)
-
-    def children(self):
-        return self.sampled_sources
-
-    @ft.cached_property
-    def fingerprint(self) -> str:
-        sha256_hash = hashlib.sha256()
-        sha256_hash.update((f"class={self.__class__.__name__},source={self._source}").encode())
-        return sha256_hash.hexdigest()
+    def _summary_total(self) -> str:
+        return f"Total: {len(self):,d} instances ({format_token_count(self.num_tokens)} tokens)"
 
     def __len__(self) -> int:
         return len(self._source)

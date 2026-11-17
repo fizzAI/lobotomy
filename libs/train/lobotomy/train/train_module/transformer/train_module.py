@@ -11,7 +11,6 @@ import torch.distributed.checkpoint.state_dict as dist_cp_sd
 import torch.nn as nn
 from prejac import ScheduleFreePlusAdamW, ScheduleFreePlusOptimizer
 from torch.distributed import DeviceMesh
-from torch.distributed.checkpoint.metadata import Metadata
 from torch.distributed.fsdp import FSDPModule
 from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
 from torch.distributed.tensor import DTensor
@@ -55,7 +54,7 @@ from ...common import ReduceType
 from ..train_module import EvalBatchSpec, TrainModule
 from lobotomy.modeling.nn.transformer.parallel import parallelize_model
 
-from .common import optimizer_step_metrics, state_dict_to_load
+from .common import CheckpointStateMixin, optimizer_step_metrics
 from lobotomy.modeling.nn.transformer.parallel import (
     TransformerActivationCheckpointingConfig,
     TransformerContextParallelConfig,
@@ -68,7 +67,7 @@ from .patch import PatchTrainingConfig
 log = logging.getLogger(__name__)
 
 
-class TransformerTrainModule(TrainModule):
+class TransformerTrainModule(CheckpointStateMixin, TrainModule):
     """
     A :class:`TrainModule` for any :class:`~lobotomy.modeling.nn.transformer.Transformer` model
     implementation provided by this library.
@@ -339,27 +338,6 @@ class TransformerTrainModule(TrainModule):
             raise OLMoConfigurationError("Patch training requires a matching PatchDataLoader")
         if loader.steps != self.trainer.global_step:
             raise OLMoConfigurationError("Patch loader progress disagrees with trainer step")
-
-    def state_dict(self, *, optim: Optional[bool] = None) -> Dict[str, Any]:
-        if optim is None:
-            optim = True
-        return self._get_state_dict(self.state_dict_save_opts, optim=optim)
-
-    def state_dict_to_load(
-        self, metadata: Metadata, *, optim: Optional[bool] = None
-    ) -> Dict[str, Any]:
-        return state_dict_to_load(
-            metadata,
-            self.state_dict_load_opts,
-            self._get_state_dict,
-            optim=optim,
-            load_key_mapping=self.load_key_mapping,
-        )
-
-    def state_dict_to_save(self, *, optim: Optional[bool] = None) -> Dict[str, Any]:
-        if optim is None:
-            optim = True
-        return self._get_state_dict(self.state_dict_save_opts, optim=optim)
 
     def load_state_dict(self, state_dict: Dict[str, Any]) -> None:
         load_optim = "optim" in state_dict

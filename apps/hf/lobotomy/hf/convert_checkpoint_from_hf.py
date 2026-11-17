@@ -16,12 +16,12 @@ import json
 import logging
 import os
 import tempfile
-from argparse import ArgumentParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Dict, Optional
 
 import rich
+import click
 import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 from cached_path import cached_path
@@ -401,131 +401,126 @@ def load_config(config_path: PathOrStr) -> Optional[dict]:
     return config_dict
 
 
-def parse_args():
-    parser = ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "-i",
-        "--checkpoint-input-path",
-        type=str,
-        required=True,
-        help="Local or remote directory containing the HF checkpoint, or the model id of a HF Hub repo.",
-    )
-    parser.add_argument(
-        "-r",
-        "--revision",
-        type=str,
-        default="main",
-        help="The revision of the HF model, if the input path is the model id of a HF Hub repo.",
-    )
+@click.command(context_settings={"help_option_names": ["-h", "--help"]})
+@click.option(
+    "-i",
+    "--checkpoint-input-path",
+    required=True,
+    help="Local or remote directory containing the HF checkpoint, or the model id of a HF Hub repo.",
+)
+@click.option(
+    "-r",
+    "--revision",
+    default="main",
+    show_default=True,
+    help="The revision of the HF model, if the input path is the model id of a HF Hub repo.",
+)
+@click.option(
+    "-c",
+    "--config-path",
+    default=None,
+    help="Path to an OLMo Core experiment config containing the model architecture and tokenizer.",
+)
+@click.option(
+    "-m",
+    "--model-arch",
+    default=None,
+    help="OLMo Core model architecture corresponding to the HF model. Required when no experiment config is provided.",
+)
+@click.option(
+    "-t",
+    "--tokenizer",
+    default="dolma2",
+    show_default=True,
+    help="OLMo Core tokenizer corresponding to the HF model. Used when no experiment config is provided.",
+)
+@click.option(
+    "-o",
+    "--output-dir",
+    required=True,
+    help="Local or remote directory where the converted checkpoint should be saved.",
+)
+@click.option(
+    "--validate/--no-validate",
+    default=True,
+    help="Compare the converted model to the original after conversion.",
+)
+@click.option("--debug", is_flag=True, default=False, help="Save debug information from validation.")
+@click.option("--device", default=None, help="Device for conversion and validation. Defaults to CPU.")
+@click.option(
+    "--validation-device", default=None, help="Device for validation. Defaults to --device."
+)
+@click.option(
+    "--validation-sliding-window",
+    type=int,
+    default=None,
+    help="Override the model's sliding window size during validation.",
+)
+@click.option("--max-sequence-length", type=int, default=None, help="Deprecated and ignored.")
+@click.option("--model-id", default=None, help="Deprecated and ignored.")
+def main(
+    checkpoint_input_path: str,
+    revision: str,
+    config_path: str | None,
+    model_arch: str | None,
+    tokenizer: str,
+    output_dir: str,
+    validate: bool,
+    debug: bool,
+    device: str | None,
+    validation_device: str | None,
+    validation_sliding_window: int | None,
+    max_sequence_length: int | None,
+    model_id: str | None,
+):
+    """Import a Hugging Face checkpoint as a native lobotomy checkpoint."""
+    del max_sequence_length, model_id
 
-    parser.add_argument(
-        "-c",
-        "--config-path",
-        type=str,
-        default=None,
-        help="Path to an OLMo Core experiment config containing information about the model architecture and tokenizer.",
-    )
-    parser.add_argument(
-        "-m",
-        "--model-arch",
-        help="OLMo Core model architecture corresponding to the HF model. New architectures should be added to ``_get_transformer_config``. This is required when an OLMo Core experiment config is not provided.",
-    )
-    parser.add_argument(
-        "-t",
-        "--tokenizer",
-        type=str,
-        default="dolma2",
-        help="OLMo Core tokenizer corresponding to the HF model. New tokenizers should be added to ``_get_tokenizer_config``. This is required when an OLMo Core experiment config is not provided.",
-    )
-
-    parser.add_argument(
-        "-o",
-        "--output-dir",
-        type=Path,
-        required=True,
-        help="Local or remote directory where the converted checkpoint should be saved.",
-    )
-    parser.add_argument(
-        "-s",
-        "--max-sequence-length",
-        type=int,
-        help="Deprecated, do not use. Max sequence length supported by the model.",
-    )
-    parser.add_argument(
-        "--model-id",
-        help="Deprecated, model-specific mappings are now determined by the model architecture, in :mod:`lobotomy.modeling.nn.hf.convert`",
-    )
-    parser.add_argument(
-        "--skip-validation",
-        dest="validate",
-        action="store_false",
-        help="If set, validation to check that the converted model matches the original model is skipped.",
-    )
-    parser.add_argument(
-        "--debug",
-        dest="debug",
-        action="store_true",
-        help="If set, debug information of validation is output.",
-    )
-    parser.add_argument(
-        "--device",
-        type=torch.device,
-        help="The device on which conversion and validation occurs. Defaults to CPU.",
-    )
-    parser.add_argument(
-        "--validation-device",
-        type=torch.device,
-        help="The device on which validation occurs. Defaults to `device`.",
-    )
-    parser.add_argument(
-        "--validation-sliding-window",
-        help="If set, overrides the model's sliding window size during validation. Useful for checking that sliding window is correctly implemented.",
-        type=int,
-    )
-    return parser.parse_args()
-
-
-def main():
-    args = parse_args()
-
-    experiment_config = load_config(args.config_path or f"{args.checkpoint_input_path}/config.json")
-    transformer_config_dict = None
+    experiment_config = load_config(config_path or f"{checkpoint_input_path}/config.json")
     if experiment_config is not None:
         transformer_config_dict = experiment_config["model"]
         tokenizer_config_dict = experiment_config.get("dataset", {}).get("tokenizer")
     else:
-        assert args.model_arch is not None
-        assert args.tokenizer is not None
-        tokenizer_config = _get_tokenizer_config(args.tokenizer)
+        if model_arch is None:
+            raise click.UsageError(
+                "--model-arch is required when no experiment config is found"
+            )
+        tokenizer_config = _get_tokenizer_config(tokenizer)
 
-        # We still need to load the HF config, to get the right sequence length.
-        with cached_path(args.config_path or f"{args.checkpoint_input_path}/config.json").open(
+        # Load the HF config for the sequence length.
+        with cached_path(config_path or f"{checkpoint_input_path}/config.json").open(
             "r", encoding="utf-8"
         ) as f:
             hf_config_dict = json.load(f)
 
         transformer_config = _get_transformer_config(
-            args.model_arch,
+            model_arch,
             tokenizer_config.padded_vocab_size(),
             hf_config_dict["max_position_embeddings"],
         )
         transformer_config_dict = transformer_config.as_config_dict()
         tokenizer_config_dict = tokenizer_config.as_config_dict()
 
-    assert transformer_config_dict is not None
-    assert tokenizer_config_dict is not None
+    if transformer_config_dict is None or tokenizer_config_dict is None:
+        raise click.ClickException(
+            "Experiment config must contain both 'model' and 'dataset.tokenizer'"
+        )
 
+    torch_device = torch.device(device) if device is not None else None
+    torch_validation_device = (
+        torch.device(validation_device) if validation_device is not None else None
+    )
     convert_checkpoint_from_hf(
-        hf_checkpoint_path=args.checkpoint_input_path,
-        hf_revision=args.revision,
-        output_path=args.output_dir,
+        hf_checkpoint_path=checkpoint_input_path,
+        hf_revision=revision,
+        output_path=output_dir,
         transformer_config_dict=transformer_config_dict,
         tokenizer_config_dict=tokenizer_config_dict,
-        validate=args.validate,
-        debug=args.debug,
-        device=args.device,
-        validation_device=args.validation_device or args.device,
-        validation_sliding_window=args.validation_sliding_window,
+        validate=validate,
+        debug=debug,
+        device=torch_device,
+        validation_device=torch_validation_device or torch_device,
+        validation_sliding_window=validation_sliding_window,
     )
 
 

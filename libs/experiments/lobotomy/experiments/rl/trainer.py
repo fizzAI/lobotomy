@@ -13,7 +13,7 @@ from lobotomy.cli import Duration, DurationUnit, Trainer, TrainerConfig
 from lobotomy.cli.callbacks import ConsoleLoggerCallback
 from lobotomy.train.train_module import TrainModule
 from lobotomy.cli.trainer import TrainerStateDict
-from lobotomy.cli.utils import EnvRngStates
+from lobotomy.runtime.random import EnvRngStates
 
 from .loss import RLAlgorithm
 from .rollout import RolloutBatch

@@ -58,6 +58,7 @@ def merge_checkpoints(
                 raise ValueError(error_msg)
 
     merged_state_dict: Dict[str, Any] = {}
+    original_dtypes: Dict[str, torch.dtype] = {}
     for i, (path, metadata) in enumerate(zip(checkpoint_paths, checkpoint_metadata)):
         # Separate non-tensor and tensor keys upfront
         non_tensor_keys = []
@@ -96,22 +97,30 @@ def merge_checkpoints(
         start_time = time.time()
 
         for batch in chunked(tensor_keys, 128):
-            # Initialize tensors in merged_state_dict
-            for key, meta in batch:
-                if key not in merged_state_dict:
-                    merged_state_dict[key] = torch.zeros(meta.size)
-
-            # Build batch dict with temporary tensors
-            tensor_batch_dict = {}
-            for key, meta in batch:
-                tensor_batch_dict[key] = torch.empty_like(merged_state_dict[key])
-
-            # Load all tensors in one call
+            # New tensors take the checkpoint's dtype and shape. Existing tensors keep the
+            # accumulated float32 buffer, so a shape mismatch fails during the load.
+            tensor_batch_dict: Dict[str, Any] = {
+                key: (
+                    torch.empty(meta.size, dtype=meta.properties.dtype)
+                    if key not in merged_state_dict
+                    else torch.empty_like(merged_state_dict[key])
+                )
+                for key, meta in batch
+            }
             load_state_dict(path, tensor_batch_dict)
 
-            # Add to merged_state_dict
-            for key, meta in batch:
-                merged_state_dict[key].add_(tensor_batch_dict[key], alpha=1 / len(checkpoint_paths))
+            for key, _ in batch:
+                tensor = tensor_batch_dict[key]
+                if key not in merged_state_dict:
+                    if tensor.is_floating_point():
+                        # Accumulate in float32 and restore the checkpoint dtype afterwards.
+                        merged_state_dict[key] = tensor.float() / len(checkpoint_paths)
+                        original_dtypes[key] = tensor.dtype
+                    else:
+                        # Integer and boolean state, such as step counters, cannot be averaged.
+                        merged_state_dict[key] = tensor.clone()
+                elif tensor.is_floating_point():
+                    merged_state_dict[key].add_(tensor, alpha=1 / len(checkpoint_paths))
 
             # Update progress and log
             keys_processed += len(batch)
@@ -127,6 +136,9 @@ def merge_checkpoints(
                 )
 
         gc.collect()
+
+    for key, dtype in original_dtypes.items():
+        merged_state_dict[key] = merged_state_dict[key].to(dtype)
 
     # Our state dicts are saved with this format:
     #
@@ -202,12 +214,12 @@ def main(model_paths: tuple, output_path: str, skip_optimizer_state: bool):
     """
     Merge OLMo-core model checkpoints by averaging their weights.
 
-    Weights are accumulated in float32 for numerical stability, then converted
-    back to the original dtype of the checkpoints.
+    Floating-point model and optimizer state is accumulated in float32 for
+    numerical stability, then converted back to the dtype of the first
+    checkpoint. Non-floating-point state, such as step counters, and non-tensor
+    state is taken from the first checkpoint instead of being averaged.
 
-    Optimizer state is taken from the first model in the list, unless
-    --skip-optimizer-state is specified, in which case optimizer state
-    is excluded from the merged checkpoint.
+    Pass --skip-optimizer-state to merge only model weights.
 
     Examples:
 

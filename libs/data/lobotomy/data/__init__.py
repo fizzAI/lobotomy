@@ -1,5 +1,5 @@
 """
-Dataset, data loaders, and config builders for use with the :class:`~olmo_core.train.Trainer`.
+Dataset, data loaders, and config builders for use with the :class:`~lobotomy.cli.trainer.Trainer`.
 
 Overview
 --------
@@ -10,7 +10,7 @@ Then configure and build your dataset and data loader using either the :mod:`lob
 :class:`~lobotomy.data.numpy_dataset.NumpyDatasetConfigBase` builders
 (e.g. :class:`~lobotomy.data.numpy_dataset.NumpyFSLDatasetConfig`) with the
 :class:`~lobotomy.data.data_loader.NumpyDataLoaderConfig`
-builder. Data loaders can be passed to :meth:`TrainerConfig.build() <olmo_core.train.TrainerConfig.build>`.
+builder. Data loaders can be passed to :meth:`TrainerConfig.build() <lobotomy.cli.trainer.TrainerConfig.build>`.
 """
 
 from . import composable

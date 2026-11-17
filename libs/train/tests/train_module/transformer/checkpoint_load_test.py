@@ -34,3 +34,33 @@ def test_missing_optimizer_state_and_non_strict_pruning():
     assert set(loaded["model"]) == {"weight"}
     with pytest.raises(RuntimeError, match="does not contain optimizer"):
         state_dict_to_load(metadata, options, get_state, optim=True)
+
+
+@pytest.mark.parametrize(
+    "module_class", ["TransformerTrainModule", "TransformerPipelineTrainModule"]
+)
+def test_checkpoint_state_methods_share_the_module_options(module_class):
+    from lobotomy.train.train_module.transformer import (
+        TransformerPipelineTrainModule,
+        TransformerTrainModule,
+    )
+
+    cls = {
+        "TransformerTrainModule": TransformerTrainModule,
+        "TransformerPipelineTrainModule": TransformerPipelineTrainModule,
+    }[module_class]
+    module = object.__new__(cls)
+    module.state_dict_save_opts = StateDictOptions()
+    module.state_dict_load_opts = StateDictOptions()
+    module.load_key_mapping = None
+    module._get_state_dict = Mock(return_value={"model": {}})
+
+    assert module.state_dict() == {"model": {}}
+    module._get_state_dict.assert_called_once_with(module.state_dict_save_opts, optim=True)
+
+    assert module.state_dict_to_save(optim=False) == {"model": {}}
+    module._get_state_dict.assert_called_with(module.state_dict_save_opts, optim=False)
+
+    metadata = Metadata(state_dict_metadata={"model.weight": None})
+    assert module.state_dict_to_load(metadata) == {"model": {}}
+    module._get_state_dict.assert_called_with(module.state_dict_load_opts, optim=False)

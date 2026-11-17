@@ -1,5 +1,5 @@
 """
-Distributed, deterministic, stateful data loaders used by the :class:`~olmo_core.train.Trainer`.
+Distributed, deterministic, stateful data loaders used by the :class:`~lobotomy.cli.trainer.Trainer`.
 
 """
 import functools
@@ -55,10 +55,10 @@ log = logging.getLogger(__name__)
 
 class DataLoaderBase(ABC):
     """
-    An abstract base class for data loaders used by the :class:`~olmo_core.train.Trainer`.
+    An abstract base class for data loaders used by the :class:`~lobotomy.cli.trainer.Trainer`.
 
     .. warning::
-        When using a :class:`DataLoaderBase` directly (outside of the :class:`~olmo_core.train.Trainer`),
+        When using a :class:`DataLoaderBase` directly (outside of the :class:`~lobotomy.cli.trainer.Trainer`),
         you must call :meth:`reshuffle()` *before* starting a new epoch
         (i.e. before calling :meth:`__iter__`) and you must call :meth:`reset()` *after* each
         epoch (i.e. after the iterator returned from :meth:`__iter__` has been exhausted).

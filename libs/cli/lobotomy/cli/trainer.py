@@ -77,7 +77,7 @@ from .common import (
 )
 from lobotomy.train.train_module import TrainModule
 from lobotomy.runtime.random import EnvRngStates
-from .utils import check_metrics_consistent, move_metrics, reduce_metrics
+from .metric_reduction import check_metrics_consistent, move_metrics, reduce_metrics
 
 log = logging.getLogger(__name__)
 

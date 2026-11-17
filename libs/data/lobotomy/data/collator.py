@@ -20,6 +20,17 @@ class PaddingDirection(StrEnum):
     right = "right"
 
 
+def _value(item: Any, key: str) -> Any:
+    return item.get(key) if isinstance(item, dict) else None
+
+
+def _pad(value: Any, pad_shape: tuple[int, ...], *, dtype: Optional[torch.dtype] = None, pad_value: Any):
+    tensor = value if isinstance(value, torch.Tensor) else torch.tensor(value)
+    if dtype is not None:
+        tensor = tensor.to(dtype=dtype)
+    return F.pad(tensor, pad_shape, value=pad_value)
+
+
 @dataclass
 class DataCollator:
     """
@@ -46,106 +57,73 @@ class DataCollator:
         Create a batch from a sequence of instances.
         """
         assert items
-        max_len = max((len(x["input_ids"] if isinstance(x, dict) else x) for x in items))
-        all_input_ids = []
-        all_attention_mask = []
-        all_attention_bias = []
-        all_label_mask = []
-        all_indices = []
-        all_metadata = []
-        all_instance_mask = []
-        all_doc_lens = []
-        all_max_doc_lens = []
+        max_len = max(len(item["input_ids"] if isinstance(item, dict) else item) for item in items)
         max_docs = max(
-            (len(x["doc_lens"]) if isinstance(x, dict) and "doc_lens" in x else 0 for x in items)
+            (len(item["doc_lens"]) if isinstance(item, dict) and "doc_lens" in item else 0 for item in items)
         )
 
-        for x in items:
-            input_ids = x["input_ids"] if isinstance(x, dict) else x
-            if not isinstance(input_ids, torch.Tensor):
-                input_ids = torch.tensor(input_ids)
+        input_ids = []
+        # Each optional field keeps its declaration order so the collated dict has a
+        # stable key order regardless of which fields the instances provide.
+        optional: Dict[str, list[Any]] = {
+            "attention_mask": [],
+            "attention_bias": [],
+            "label_mask": [],
+            "index": [],
+            "instance_mask": [],
+            "doc_lens": [],
+        }
+        max_doc_lens = []
+        metadata = []
 
+        for item in items:
+            tokens = item["input_ids"] if isinstance(item, dict) else item
             pad_shape = (
-                (max_len - len(input_ids), 0)
+                (max_len - len(tokens), 0)
                 if self.pad_direction == PaddingDirection.left
-                else (0, max_len - len(input_ids))
+                else (0, max_len - len(tokens))
             )
+            input_ids.append(_pad(tokens, pad_shape, dtype=torch.long, pad_value=self.pad_token_id))
 
-            # Pad input IDs.
-            all_input_ids.append(
-                F.pad(
-                    input_ids.to(dtype=torch.long),
-                    pad_shape,
-                    value=self.pad_token_id,
-                )
-            )
-
-            # Pad attention mask.
-            attention_mask = x.get("attention_mask") if isinstance(x, dict) else None
+            attention_mask = _value(item, "attention_mask")
             if attention_mask is not None:
-                if not isinstance(attention_mask, torch.Tensor):
-                    attention_mask = torch.tensor(attention_mask)
-                all_attention_mask.append(
-                    F.pad(
-                        attention_mask.to(dtype=torch.float),
-                        pad_shape,
-                        value=0.0,
-                    )
+                optional["attention_mask"].append(
+                    _pad(attention_mask, pad_shape, dtype=torch.float, pad_value=0.0)
                 )
 
-            # Pad attention bias.
-            attention_bias = x.get("attention_bias") if isinstance(x, dict) else None
+            attention_bias = _value(item, "attention_bias")
             if attention_bias is not None:
-                if not isinstance(attention_bias, torch.Tensor):
-                    attention_bias = torch.tensor(attention_bias)
-                # Reshape to `(1, seq_len, seq_len)`
-                while len(attention_bias.shape) < 3:
-                    attention_bias = attention_bias.unsqueeze(0)
-                pad_value = False if attention_bias.dtype == torch.bool else float("-inf")
-                all_attention_bias.append(
-                    F.pad(
-                        attention_bias,
-                        pad_shape + pad_shape,
-                        value=pad_value,
-                    )
+                tensor = attention_bias if isinstance(attention_bias, torch.Tensor) else torch.tensor(attention_bias)
+                while tensor.ndim < 3:
+                    tensor = tensor.unsqueeze(0)
+                pad_value = False if tensor.dtype == torch.bool else float("-inf")
+                optional["attention_bias"].append(
+                    F.pad(tensor, pad_shape + pad_shape, value=pad_value)
                 )
 
-            # Pad label mask.
-            label_mask = x.get("label_mask") if isinstance(x, dict) else None
+            label_mask = _value(item, "label_mask")
             if label_mask is not None:
-                if not isinstance(label_mask, torch.Tensor):
-                    label_mask = torch.tensor(label_mask)
-                all_label_mask.append(
-                    F.pad(
-                        label_mask.to(dtype=torch.bool),
-                        pad_shape,
-                        value=False,
-                    )
+                optional["label_mask"].append(
+                    _pad(label_mask, pad_shape, dtype=torch.bool, pad_value=False)
                 )
 
-            # Indices.
-            index = x.get("index") if isinstance(x, dict) else None
-            if index is not None:
-                all_indices.append(torch.tensor(index))
+            for name in ("index", "instance_mask"):
+                value = _value(item, name)
+                if value is not None:
+                    optional[name].append(torch.tensor(value))
 
-            # Instance mask.
-            instance_mask = x.get("instance_mask") if isinstance(x, dict) else None
-            if instance_mask is not None:
-                all_instance_mask.append(torch.tensor(instance_mask))
-
-            # Document lengths.
-            doc_lens = x.get("doc_lens") if isinstance(x, dict) else None
+            doc_lens = _value(item, "doc_lens")
             if doc_lens is not None:
-                doc_pad_shape = (0, max_docs - len(doc_lens))
-                all_doc_lens.append(F.pad(doc_lens, doc_pad_shape, value=0))
-                all_max_doc_lens.append(int(doc_lens.max()))
+                optional["doc_lens"].append(
+                    _pad(doc_lens, (0, max_docs - len(doc_lens)), pad_value=0)
+                )
+                max_doc_lens.append(int(doc_lens.max()))
 
-            # Metadata.
-            metadata = x.get("metadata") if isinstance(x, dict) else None
-            if metadata is not None:
-                all_metadata.append(metadata)
+            item_metadata = _value(item, "metadata")
+            if item_metadata is not None:
+                metadata.append(item_metadata)
 
-        out: Dict[str, Any] = {"input_ids": torch.stack(all_input_ids)}
+        out: Dict[str, Any] = {"input_ids": torch.stack(input_ids)}
 
         if self.vocab_size is not None:
             input_ids_batch = out["input_ids"]
@@ -158,21 +136,12 @@ class DataCollator:
                     f"Found at (batch_idx, pos): {positions[:10]}"
                 )
 
-        if all_attention_mask:
-            out["attention_mask"] = torch.stack(all_attention_mask)
-        if all_attention_bias:
-            out["attention_bias"] = torch.stack(all_attention_bias)
-        if all_label_mask:
-            out["label_mask"] = torch.stack(all_label_mask)
-        if all_indices:
-            out["index"] = torch.stack(all_indices)
-        if all_instance_mask:
-            out["instance_mask"] = torch.stack(all_instance_mask)
-        if all_doc_lens:
-            out["doc_lens"] = torch.stack(all_doc_lens)
-        if all_max_doc_lens:
-            out["max_doc_lens"] = all_max_doc_lens
-        if all_metadata:
-            out["metadata"] = all_metadata
+        for name, values in optional.items():
+            if values:
+                out[name] = torch.stack(values)
+        if max_doc_lens:
+            out["max_doc_lens"] = max_doc_lens
+        if metadata:
+            out["metadata"] = metadata
 
         return out

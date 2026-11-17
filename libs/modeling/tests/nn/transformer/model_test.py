@@ -888,3 +888,23 @@ def test_fsdp_tied_word_embeddings():
         backend="nccl",
         start_method="spawn",
     )
+
+
+def test_return_hidden_states_matches_the_lm_head_input():
+    config = TransformerConfig.llama_like(
+        d_model=16,
+        vocab_size=64,
+        n_layers=2,
+        n_heads=2,
+        feed_forward=FeedForwardConfig(hidden_size=32, bias=False),
+    )
+    model = config.build(init_device="cpu")
+    model.init_weights(device=torch.device("cpu"))
+    input_ids = torch.randint(0, config.vocab_size, (2, 8))
+
+    hidden = model(input_ids, return_hidden_states=True)
+    assert hidden.shape == (2, 8, config.d_model)
+    torch.testing.assert_close(model.lm_head.w_out(hidden), model(input_ids))
+
+    with pytest.raises(ValueError, match="return_hidden_states"):
+        model(input_ids, labels=input_ids, return_hidden_states=True)

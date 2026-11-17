@@ -1,7 +1,7 @@
-import argparse
 import math
 import os
-import sys
+
+import click
 
 from huggingface_hub import HfApi, login
 from tqdm import tqdm
@@ -44,33 +44,33 @@ def upload_to_branch(local_checkpoint_dir: str, repo_id: str, step: int, token: 
             print(f"Error uploading {repo_path}: {e}")
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Upload checkpoint to Hugging Face Hub")
-    parser.add_argument(
-        "--local_checkpoint_dir",
-        type=str,
-        required=True,
-        help="Local directory containing checkpoint files",
-    )
-    parser.add_argument(
-        "--repo_id",
-        type=str,
-        required=True,
-        help='Hugging Face repo ID (e.g., "allenai/OLMo-2-0325-32B")',
-    )
-    parser.add_argument("--step", type=int, required=True, help="Step number")
-    parser.add_argument("--token", type=str, required=True, help="Hugging Face API token")
-    args = parser.parse_args()
-
+@click.command(context_settings={"help_option_names": ["-h", "--help"]})
+@click.option(
+    "--local_checkpoint_dir",
+    "--local-checkpoint-dir",
+    required=True,
+    type=click.Path(exists=True, file_okay=False),
+    help="Local directory containing checkpoint files.",
+)
+@click.option(
+    "--repo_id",
+    "--repo-id",
+    required=True,
+    help='Hugging Face repo ID (e.g., "allenai/OLMo-2-0325-32B").',
+)
+@click.option("--step", type=int, required=True, help="Step number.")
+@click.option("--token", required=True, envvar="HF_TOKEN", help="Hugging Face API token.")
+def main(local_checkpoint_dir: str, repo_id: str, step: int, token: str):
+    """Upload a checkpoint directory to a Hugging Face Hub branch."""
     print("Starting upload process...")
-    if not os.path.exists(args.local_checkpoint_dir):
-        print("Error: Directory not found!")
-        sys.exit(1)
-    else:
-        print(f"Found directory. Contents: {os.listdir(args.local_checkpoint_dir)}")
-        upload_to_branch(
-            local_checkpoint_dir=args.local_checkpoint_dir,
-            repo_id=args.repo_id,
-            step=args.step,
-            token=args.token,
-        )
+    print(f"Found directory. Contents: {os.listdir(local_checkpoint_dir)}")
+    upload_to_branch(
+        local_checkpoint_dir=local_checkpoint_dir,
+        repo_id=repo_id,
+        step=step,
+        token=token,
+    )
+
+
+if __name__ == "__main__":
+    main()
