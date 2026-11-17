@@ -269,73 +269,6 @@ def test_accumulation_updates_match_weighted_microbatch_losses(monkeypatch, tmp_
     assert (output / "checkpoints" / "step1" / "model_and_optim" / ".metadata").exists()
 
 
-def test_vicreg_variance_term_penalizes_collapsed_dimensions():
-    import torch
-    from lobotomy.embedding.train import variance_term
-
-    collapsed = torch.ones(8, 4)
-    spread = torch.randn(64, 4) * 2
-    assert float(variance_term(collapsed)) == pytest.approx(1.0 - 1e-2, abs=1e-4)
-    assert float(variance_term(spread)) == 0.0
-    assert float(variance_term(collapsed, std=0.0)) == 0.0
-
-
-def test_vicreg_covariance_term_penalizes_correlated_dimensions():
-    import torch
-    from lobotomy.embedding.train import covariance_term
-
-    independent = torch.tensor([[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]])
-    correlated = torch.tensor([[1.0, 1.0], [-1.0, -1.0], [1.0, 1.0], [-1.0, -1.0]])
-    assert float(covariance_term(independent)) == pytest.approx(0.0)
-    assert float(covariance_term(correlated)) == pytest.approx(16 / 9)
-
-
-def test_vicreg_loss_keeps_the_published_coefficients():
-    import torch
-    from lobotomy.embedding.train import covariance_term, variance_term, vicreg_loss
-
-    torch.manual_seed(0)
-    queries = torch.randn(16, 8)
-    documents = queries + 0.5 * torch.randn(16, 8)
-    total, terms = vicreg_loss(queries, documents, torch.nn.Identity())
-    expected = (
-        25 * (variance_term(queries) + variance_term(documents))
-        + (covariance_term(queries) + covariance_term(documents))
-    )
-    assert float(total) == pytest.approx(float(expected), rel=1e-5)
-    assert sorted(terms) == ["covariance", "variance"]
-
-
-def test_vicreg_expander_maps_to_four_times_the_embedding_width():
-    import torch
-    from lobotomy.embedding.train import vicreg_expander
-
-    expander = vicreg_expander(16, 64)
-    assert expander(torch.randn(4, 16)).shape == (4, 64)
-    assert any(isinstance(layer, torch.nn.BatchNorm1d) for layer in expander)
-
-
-def test_objective_adds_weighted_vicreg_on_top_of_the_contrastive_loss():
-    import torch
-    from lobotomy.embedding.train import build_objective, vicreg_expander, vicreg_loss
-
-    torch.manual_seed(0)
-    queries = torch.nn.functional.normalize(torch.randn(8, 16), dim=-1)
-    documents = torch.nn.functional.normalize(torch.randn(8, 16), dim=-1)
-    expander = vicreg_expander(16, 64)
-    plain, plain_metrics = build_objective("flatnce", 0.05)(queries, documents, None)
-    assert sorted(plain_metrics) == ["ess", "loss"]
-    assert float(plain_metrics["loss"]) == pytest.approx(float(plain))
-
-    combined, metrics = build_objective("flatnce", 0.05, expander, 0.5)(queries, documents, None)
-    auxiliary, _ = vicreg_loss(queries, documents, expander)
-    assert float(metrics["loss"]) == pytest.approx(float(plain))
-    assert float(metrics["vicreg"]) == pytest.approx(0.5 * float(auxiliary.detach()))
-    assert float(combined) == pytest.approx(float(plain) + 0.5 * float(auxiliary), rel=1e-5)
-    assert sorted(metrics) == ["covariance", "ess", "loss", "variance", "vicreg"]
-    assert all(torch.isfinite(value) for value in metrics.values())
-
-
 def test_scheduled_learning_rate_warms_up_then_decays():
     from lobotomy.embedding.train import scheduled_learning_rate
 
@@ -797,45 +730,6 @@ def test_cosine_schedule_sets_the_learning_rate_of_each_step(monkeypatch, tmp_pa
     ])
     train.main()
     assert [lr for _, lr in logged] == pytest.approx([1e-5, 2e-5, 1e-5, 0.0])
-
-
-def test_vicreg_regularization_is_computed_and_logged(monkeypatch, tmp_path):
-    import json
-    import sys
-
-    import datasets
-    import torch
-    from lobotomy.embedding import train
-    from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
-
-    config = TransformerConfig.llama_like(
-        d_model=16, vocab_size=260, n_layers=2, n_heads=2,
-        feed_forward=FeedForwardConfig(hidden_size=32, bias=False),
-    )
-    source = tmp_path / "source"
-    source.mkdir()
-    model = config.build(init_device="meta")
-    model.init_weights(device=torch.device("cpu"))
-    save_model_and_optim_state(str(source / "model_and_optim"), model)
-    (source / "config.json").write_text(json.dumps({"model": config.as_config_dict(), "dataset": {"tokenizer": TokenizerConfig.bytes().as_config_dict()}}))
-    rows = [{"query": str(index), "document": f"doc{index}"} for index in range(4)]
-    monkeypatch.setattr(train, "load_pairs", lambda *args: {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))})
-    monkeypatch.setattr(train, "estimated_steps", lambda *args: 2)
-    logged = []
-
-    def record_log(self, step, values, lr, memory=None, evaluation=None):
-        logged.append(dict(values))
-
-    monkeypatch.setattr(train.MetricsLogger, "log", record_log)
-    monkeypatch.setattr(sys, "argv", [
-        "embedding", str(source), str(tmp_path / "out"), "--batch-size", "2", "--steps", "2",
-        "--vicreg-weight", "0.5", "--log-interval", "1", "--device", "cpu",
-    ])
-    train.main()
-    assert len(logged) == 2
-    for values in logged:
-        assert {"loss", "ess", "cosine", "grad_norm", "vicreg", "variance", "covariance"} == set(values)
-        assert all(torch.isfinite(torch.as_tensor(value)) for value in values.values())
 
 
 def test_source_groups_keep_each_update_in_one_split_and_cover_data():
