@@ -615,9 +615,10 @@ def main():
                 "directions to hold up, at most %d, and --svr-leakage above 0",
                 model_config.d_model, rows, rows,
             )
+        touched = min(args.svr_directions or model_config.d_model, rows, model_config.d_model)
         log.info(
-            "Regularizing the batch spectrum at weight %s over %s directions with leakage %s",
-            args.svr_weight, args.svr_directions or "all", args.svr_leakage,
+            "Regularizing the batch spectrum at weight %s: %d of %d singular values, leakage %s",
+            args.svr_weight, touched, rows, args.svr_leakage,
         )
     objective = build_objective(args.loss, args.temperature, args.svr_weight, args.svr_directions, args.svr_leakage)
     model.train()
