@@ -269,6 +269,58 @@ def test_accumulation_updates_match_weighted_microbatch_losses(monkeypatch, tmp_
     assert (output / "checkpoints" / "step1" / "model_and_optim" / ".metadata").exists()
 
 
+def test_singular_value_loss_hinges_weak_directions_up_to_the_margin():
+    import torch
+    from lobotomy.embedding.train import singular_value_loss
+
+    flat = torch.tensor([1.0, 1.0, 1.0, 1.0])
+    collapsed = torch.tensor([2.0, 0.0, 0.0, 0.0])
+    assert float(singular_value_loss(flat, rows=4, width=4, directions=4)) == 0.0
+    assert float(singular_value_loss(collapsed, rows=4, width=4, directions=4)) == pytest.approx(0.75)
+    assert float(singular_value_loss(collapsed, rows=4, width=4, directions=2)) == pytest.approx(1.0)
+    assert float(singular_value_loss(collapsed, rows=4, width=4, directions=4, leakage=0.5)) == pytest.approx(0.375)
+
+
+def test_singular_value_loss_is_inert_below_the_paper_regime():
+    import torch
+    from lobotomy.embedding.train import singular_value_loss
+
+    singular = torch.tensor([1.0, 1.0])
+    whole_width = float(singular_value_loss(singular, rows=2, width=512))
+    top_two = float(singular_value_loss(singular, rows=2, width=512, directions=2))
+    assert whole_width < 0.01
+    assert top_two == pytest.approx(0.0)
+
+
+def test_effective_dimensionality_counts_the_active_directions():
+    import torch
+    from lobotomy.embedding.train import effective_dimensionality
+
+    assert effective_dimensionality(torch.tensor([2.0, 0.0, 0.0, 0.0])) == pytest.approx(1.0)
+    assert effective_dimensionality(torch.tensor([1.0, 1.0, 0.0, 0.0])) == pytest.approx(2.0)
+    assert effective_dimensionality(torch.tensor([1.0, 1.0, 1.0, 1.0])) == pytest.approx(4.0)
+
+
+def test_objective_adds_weighted_singular_value_regularization():
+    import torch
+    from lobotomy.embedding.train import build_objective, singular_value_loss
+
+    torch.manual_seed(0)
+    queries = torch.nn.functional.normalize(torch.randn(8, 16), dim=-1).requires_grad_()
+    documents = torch.nn.functional.normalize(torch.randn(8, 16), dim=-1)
+    plain, _ = build_objective("flatnce", 0.05)(queries, documents, None)
+    loss, metrics = build_objective("flatnce", 0.05, svr_weight=80.0, svr_directions=16)(queries, documents, None)
+    pairs = torch.cat((queries.detach(), documents))
+    singular = torch.linalg.svdvals(torch.nn.functional.normalize(pairs, dim=-1))
+    expected = 80.0 * float(singular_value_loss(singular, len(pairs), pairs.shape[-1], 0.0, 16))
+    assert float(metrics["loss"]) == pytest.approx(float(plain.detach()))
+    assert float(metrics["svr"]) == pytest.approx(expected)
+    assert float(loss.detach()) == pytest.approx(float(plain.detach()) + expected, rel=1e-5)
+    assert sorted(metrics) == ["dimensionality", "ess", "loss", "svr"]
+    gradient, = torch.autograd.grad(loss, queries)
+    assert gradient.abs().sum() > 0
+
+
 def test_objective_returns_the_contrastive_loss_and_its_diagnostics():
     import torch
     from lobotomy.embedding.train import (
@@ -748,6 +800,47 @@ def test_cosine_schedule_sets_the_learning_rate_of_each_step(monkeypatch, tmp_pa
     ])
     train.main()
     assert [lr for _, lr in logged] == pytest.approx([1e-5, 2e-5, 1e-5, 0.0])
+
+
+def test_svr_flags_reach_the_objective_and_its_metrics(monkeypatch, tmp_path):
+    import json
+    import sys
+
+    import datasets
+    import torch
+    from lobotomy.embedding import train
+    from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
+
+    config = TransformerConfig.llama_like(
+        d_model=16, vocab_size=260, n_layers=2, n_heads=2,
+        feed_forward=FeedForwardConfig(hidden_size=32, bias=False),
+    )
+    source = tmp_path / "source"
+    source.mkdir()
+    model = config.build(init_device="meta")
+    model.init_weights(device=torch.device("cpu"))
+    save_model_and_optim_state(str(source / "model_and_optim"), model)
+    (source / "config.json").write_text(json.dumps({"model": config.as_config_dict(), "dataset": {"tokenizer": TokenizerConfig.bytes().as_config_dict()}}))
+    rows = [{"query": str(index), "document": f"doc{index}"} for index in range(4)]
+    monkeypatch.setattr(train, "load_pairs", lambda *args: {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))})
+    monkeypatch.setattr(train, "estimated_steps", lambda *args: 2)
+    logged = []
+
+    def record_log(self, step, values, lr, memory=None, evaluation=None):
+        logged.append(dict(values))
+
+    monkeypatch.setattr(train.MetricsLogger, "log", record_log)
+    monkeypatch.setattr(sys, "argv", [
+        "embedding", str(source), str(tmp_path / "out"), "--batch-size", "2", "--steps", "2",
+        "--svr-weight", "80", "--svr-directions", "4", "--svr-leakage", "0.2",
+        "--log-interval", "1", "--device", "cpu",
+    ])
+    train.main()
+    assert len(logged) == 2
+    for values in logged:
+        assert {"loss", "ess", "cosine", "grad_norm", "svr", "dimensionality"} == set(values)
+        assert float(values["dimensionality"]) >= 1.0
+        assert torch.isfinite(torch.as_tensor(values["svr"]))
 
 
 def test_source_groups_keep_each_update_in_one_split_and_cover_data():

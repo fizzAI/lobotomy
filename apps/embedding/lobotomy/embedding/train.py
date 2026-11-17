@@ -129,23 +129,73 @@ CONTRASTIVE_LOSSES = {
 DIAGNOSTIC_METRICS = {
     "ess": "train/ESS",
     "cosine": "train/mean cosine similarity",
+    "svr": "train/SVR loss",
+    "dimensionality": "train/effective dimensionality",
 }
 
 
-def build_objective(name, temperature):
+def effective_dimensionality(singular):
+    """How many directions the batch's spectrum actually spreads over.
+
+    The exponential of the entropy of the squared singular values, which is one when a
+    single direction carries everything and rises toward the number of singular values
+    as the spectrum flattens.
+    """
+    weights = singular.square()
+    weights = weights / weights.sum()
+    entropy = -(weights * weights.clamp_min(1e-12).log()).sum()
+    return float(entropy.exp())
+
+
+def singular_value_loss(singular, rows, width, leakage=0.0, directions=0):
+    """Hinge the batch's singular values up to a floor, SVR from Li et al., 2026.
+
+    Rows of the batch matrix are normalized, so its squared singular values always sum to
+    ``rows`` and the spectrum can only be redistributed, never grown. The floor is the
+    share of that mass left once ``leakage`` may stay concentrated, divided over
+    ``directions``, or over the embedding ``width`` when it is left at zero. Values above
+    the floor are untouched, so weak directions are pushed up without flattening strong
+    ones.
+
+    The paper assumes more rows than embedding dimensions, which is what puts the margin
+    well below the spectrum. Below that only ``min(rows, width)`` singular values exist,
+    so the top-N form is the one with teeth, and a full-spectrum margin becomes small
+    enough to leave every derivative at zero.
+    """
+    if directions:
+        active = min(directions, len(singular))
+        margin = math.sqrt(rows * (1 - leakage) / active)
+        return F.relu(margin - singular[:active]).square().mean()
+    margin = math.sqrt(rows * (1 - leakage) / width)
+    spectrum = torch.cat((singular, singular.new_zeros(width - len(singular))))
+    return F.relu(margin - spectrum).square().mean()
+
+
+def build_objective(name, temperature, svr_weight=0.0, svr_directions=0, svr_leakage=0.0):
     """Training objective: embeddings of queries, documents and negatives to a loss and metrics.
 
     Objectives that score the embeddings themselves, rather than the pairwise logits the
     contrastive ones share, plug in here without the training loop having to learn about
     them. ``loss`` is the value to report for the step and the rest of the metrics are
     diagnostics, named through :data:`DIAGNOSTIC_METRICS`.
+
+    SVR rides along as an auxiliary term on the spectral geometry of the batch matrix,
+    which holds both sides of every pair and no hard negatives.
     """
     loss_fn = CONTRASTIVE_LOSSES[name][1]
 
     def objective(queries, documents, hard_negatives):
         logits = contrast_logits(queries, documents, temperature, hard_negatives)
         loss = loss_fn(logits)
-        return loss, {"loss": loss.detach(), "ess": effective_sample_size(logits)}
+        metrics = {"loss": loss.detach(), "ess": effective_sample_size(logits)}
+        if svr_weight > 0:
+            pairs = torch.cat((queries, documents)).float()
+            singular = torch.linalg.svdvals(F.normalize(pairs, dim=-1))
+            weighted = svr_weight * singular_value_loss(singular, len(pairs), pairs.shape[-1], svr_leakage, svr_directions)
+            loss = loss + weighted
+            metrics["svr"] = weighted.detach()
+            metrics["dimensionality"] = effective_dimensionality(singular)
+        return loss, metrics
 
     return objective
 
@@ -397,6 +447,9 @@ def main():
     parser.add_argument("--warmup-steps", type=int, default=0, help="Linear warmup steps for the cosine schedule (default: 0)")
     parser.add_argument("--temperature", type=float, default=0.05)
     parser.add_argument("--loss", choices=tuple(CONTRASTIVE_LOSSES), default="flatnce", help="Contrastive objective (default: flatnce)")
+    parser.add_argument("--svr-weight", type=float, default=0.0, help="Weight of the singular value regularization added to the contrastive loss, 0 to disable (default: 0)")
+    parser.add_argument("--svr-directions", type=int, default=0, help="Directions the SVR floor covers, 0 for the whole embedding width (default: 0)")
+    parser.add_argument("--svr-leakage", type=float, default=0.0, help="Share of spectral mass SVR lets stay concentrated, in [0, 1) (default: 0)")
     parser.add_argument("--shuffle-buffer", type=int, default=10000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", default=None)
@@ -448,6 +501,12 @@ def main():
         parser.error("eval batch size must be positive")
     if args.warmup_steps < 0:
         parser.error("warmup steps must be nonnegative")
+    if args.svr_weight < 0:
+        parser.error("svr weight must be nonnegative")
+    if args.svr_directions < 0:
+        parser.error("svr directions must be nonnegative")
+    if not 0 <= args.svr_leakage < 1:
+        parser.error("svr leakage must be in [0, 1)")
     if args.lr_schedule == "cosine" and args.steps is None:
         parser.error("the cosine schedule decays over --steps, so it needs an explicit step budget")
     if args.lr_schedule == "cosine" and args.warmup_steps >= args.steps:
@@ -547,7 +606,20 @@ def main():
             return args.learning_rate
         return scheduled_learning_rate(step, args.learning_rate, args.warmup_steps, args.steps)
 
-    objective = build_objective(args.loss, args.temperature)
+    if args.svr_weight > 0:
+        rows = 2 * args.batch_size
+        if args.svr_directions == 0 and rows < model_config.d_model:
+            log.warning(
+                "SVR over the whole %d-wide embedding with %d rows per microbatch leaves every margin "
+                "below the spectrum, so nothing is regularized; set --svr-directions to the number of "
+                "directions to hold up, at most %d, and --svr-leakage above 0",
+                model_config.d_model, rows, rows,
+            )
+        log.info(
+            "Regularizing the batch spectrum at weight %s over %s directions with leakage %s",
+            args.svr_weight, args.svr_directions or "all", args.svr_leakage,
+        )
+    objective = build_objective(args.loss, args.temperature, args.svr_weight, args.svr_directions, args.svr_leakage)
     model.train()
     completed = 0
     metrics = MetricsLogger(args, {"model": config["model"], "dataset": config["dataset"], "training": vars(args), "estimated_total_steps": total_steps}, total_steps, args.loss)

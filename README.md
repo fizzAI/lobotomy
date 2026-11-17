@@ -316,6 +316,32 @@ same EOS pooling and normalization for embedding inference. This trainer runs on
 one device and saves model weights, not optimizer or data stream state. Use
 `--help` for training options.
 
+`--svr-weight W` adds singular value regularization
+([Li et al., 2026](https://aclanthology.org/2026.emnlp-main.682/)) on top of either
+contrastive objective. Each microbatch's embeddings, both sides of every pair and no
+hard negatives, form a matrix with unit-norm rows, whose singular values are hinged
+up to a floor: `m = sqrt(b (1 - a) / N)` for `b` rows and `N` regularized
+directions. Because the rows are normalized the squared singular values sum to `b`,
+so the spectrum can only be redistributed, never grown, and values already above the
+floor are untouched. That makes it a floor against spectral concentration rather
+than a pressure to enlarge the space. `--svr-leakage a` is the share of spectral
+mass allowed to stay concentrated and `--svr-directions N` is how many directions
+the floor covers, or the whole embedding width when left at zero. The paper's best
+setting is `a = 0`, `N = 384`, `W = 80`, with a large weight on purpose: the
+regularizer is meant to carry real optimization signal, not just nudge.
+
+The regime matters. The paper computes the spectrum over an accumulated batch of
+1,024 pairs against 768-dimensional embeddings, so `b > d` and the floor sits well
+below the spectrum. With a microbatch smaller than your embedding width only
+`min(b, d)` singular values exist, the whole-width margin lands below all of them and
+the term does nothing; the trainer warns when that combination is configured. In
+that regime use `--svr-directions` at most equal to the number of rows, in practice
+a little less so the batch can still hold similarity structure, and `--svr-leakage`
+above zero so dominant directions stay available for it. `train/effective
+dimensionality` reports how many directions the batch spectrum actually spreads
+over, which is the quantity the term is trying to raise, and `train/SVR loss` is the
+weighted contribution. The term is off by default and costs nothing when off.
+
 The learning rate is constant by default. `--lr-schedule cosine` instead warms up
 linearly over `--warmup-steps` and decays to zero across the step budget passed to
 `--steps`, which is why the cosine schedule requires it. The horizon is that
