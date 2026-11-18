@@ -1,8 +1,10 @@
+import json
 from pathlib import Path
 
 import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
-from transformers import AutoModelForCausalLM, Olmo2Config
+from tokenizers import Tokenizer, models, pre_tokenizers
+from transformers import AutoModelForCausalLM, Olmo2Config, PreTrainedTokenizerFast
 
 from lobotomy.modeling.nn.hf.checkpoint import load_hf_model, save_hf_model
 from lobotomy.modeling.nn.transformer.config import TransformerConfig
@@ -49,6 +51,33 @@ def test_load_hf_model(tmp_path: Path):
     assert hf_logits.shape[-1] == vocab_size
     assert logits.shape[-1] == padded_vocab_size
     torch.testing.assert_close(hf_logits, logits[..., :vocab_size])
+
+
+def test_save_hf_model_uses_tokenizer_special_token_ids(tmp_path: Path):
+    raw = Tokenizer(models.WordLevel({"[PAD]": 0, "[EOS]": 1, "[UNK]": 2}, unk_token="[UNK]"))
+    raw.pre_tokenizer = pre_tokenizers.Whitespace()
+    tokenizer = PreTrainedTokenizerFast(
+        tokenizer_object=raw, unk_token="[UNK]", pad_token="[PAD]", eos_token="[EOS]"
+    )
+
+    model_config = TransformerConfig.olmo2_190M(256)
+    model = model_config.build()
+
+    state_dict_options = dist_cp_sd.StateDictOptions(
+        flatten_optimizer_state_dict=True, cpu_offload=True
+    )
+    model_state_dict = dist_cp_sd.get_model_state_dict(model, options=state_dict_options)
+    save_hf_model(
+        tmp_path / "hf",
+        model_state_dict,
+        model,
+        huggingface_tokenizer=tokenizer,
+        vocab_size=200,
+    )
+
+    generation_config = json.loads((tmp_path / "hf" / "generation_config.json").read_text())
+    assert generation_config["eos_token_id"] == tokenizer.eos_token_id
+    assert generation_config["pad_token_id"] == tokenizer.pad_token_id
 
 
 def test_save_hf_model(tmp_path: Path):

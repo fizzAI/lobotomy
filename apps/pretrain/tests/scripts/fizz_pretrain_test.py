@@ -1018,6 +1018,33 @@ def test_50m_v3_resolved_dimensions():
     assert (cfg.num_params, cfg.num_non_embedding_params) == (53_051_840, 45_711_808)
 
 
+def test_350m_v3_resolved_dimensions():
+    """The preset resolves to the head geometry and parameter counts it documents."""
+    cfg = build_config(
+        options("--recipe.model_shape=350m-v3", "--recipe.data.mix=rambley_16k_pretrain_v2")
+    ).model
+    mixer = cfg.block.sequence_mixer
+    assert (mixer.n_heads, mixer.n_kv_heads, mixer.head_dim) == (16, 2, 128)
+    assert cfg.block.feed_forward.hidden_size == 2560
+    assert (cfg.num_params, cfg.num_non_embedding_params) == (369_221_632, 352_444_416)
+
+
+def test_350m_v3_trained_size_with_vha_and_hyper_connections():
+    """The trained VHA expansion 2 and 4-stream hyper-connection model stays under 350M."""
+    cfg = build_config(
+        options(
+            "--recipe.model_shape=350m-v3",
+            "--recipe.data.mix=rambley_16k_pretrain_v2",
+            "--model.block.sequence_mixer.name=virtual",
+            "--model.block.sequence_mixer.virtual_expansion=2",
+            "--model.hyper_connection.preset=identity_hc",
+        )
+    ).model
+    mixer = cfg.block.sequence_mixer
+    assert (mixer.n_heads // mixer.virtual_expansion, mixer.n_kv_heads) == (8, 2)
+    assert (cfg.num_params, cfg.num_non_embedding_params) == (342_618_160, 325_840_944)
+
+
 @pytest.mark.parametrize(
     "name,total,non_embedding,budget",
     [

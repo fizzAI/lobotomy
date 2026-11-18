@@ -40,7 +40,7 @@ reported folded VHA parameter count is a hypothetical estimate for this combinat
 
 | Choice | Configuration |
 | --- | --- |
-| Model shape | `recipe.model_shape=10m` (also `10m-v2`, `10m-v3`, `50m`, `50m-v2`, `50m-v3`, `150m-mha`, `350m`, `500m`, `baseline`, `monad_like`) |
+| Model shape | `recipe.model_shape=10m` (also `10m-v2`, `10m-v3`, `50m`, `50m-v2`, `50m-v3`, `150m-mha`, `350m`, `350m-v3`, `500m`, `baseline`, `monad_like`) |
 | Sliding windows | `recipe.attention=default_swa` or `default_noswa` |
 | Learned attention sinks | `model.block.sequence_mixer.use_attention_sink=true` |
 | Attention residuals | `model.attention_residual.block_size=4` (1 for Full AttnRes) |
@@ -197,6 +197,29 @@ The `350m` preset uses the same model defaults as `500m`, with 18 layers, width 
 16k embedding, it has **348,131,392 total parameters** (333,451,328 excluding the
 embedding), below 350 million. Use `--recipe.model_shape=350m` in the command above;
 the dry run prints total and non-embedding parameter counts.
+
+The `350m-v3` preset follows `50m-v3`: width 1,024, 28 layers, 16 virtual query heads and
+2 KV heads at head_dim 128, and a SwiGLU hidden size of 2,560 (2.5x the width). The virtual
+query width is 2,048 and the KV width is 256. With the tied Rambley 16k embedding it has
+**369,221,632 parameters** (352,444,416 excluding the embedding). It is sized for the trained
+configuration, which adds VHA and 4-stream identity hyper-connections:
+
+```bash
+python -m lobotomy.pretrain.pretrain \
+  --recipe.model_shape=350m-v3 \
+  --recipe.data.mix=fizzmaxxing_v3 \
+  --model.block.sequence_mixer.name=virtual \
+  --model.block.sequence_mixer.virtual_expansion=2 \
+  --model.hyper_connection.preset=identity_hc \
+  --trainer.save_folder=./checkpoints/350m-v3 \
+  --recipe.eval.ppl=false \
+  --dry-run
+```
+
+That configuration has **342,618,160 parameters** (325,840,944 excluding the embedding), with
+8 physical query heads over 1,024 query columns. The trained count is the one to budget
+against when exporting these weights. The dry run's VHA-folded estimate (371,057,200 here)
+is a hypothetical GQA equivalent, not the trained model.
 
 Other tokenizers or architecture overrides can change the parameter count.
 
