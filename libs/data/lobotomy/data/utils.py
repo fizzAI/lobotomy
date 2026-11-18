@@ -1,5 +1,6 @@
 import functools as ft
 import gzip
+import logging
 import math
 import os
 import random
@@ -30,19 +31,82 @@ import torch.nn.functional as F
 from lobotomy.io.aliases import PathOrStr
 from lobotomy.io import (
     add_cached_path_clients,
+    deterministic_glob_directory,
+    file_exists,
     get_bytes_range,
     get_file_size,
     is_url,
     resource_path,
 )
 from lobotomy.modeling.utils import capped_powers_of_2
-from lobotomy.modeling.batch import (
+from lobotomy.modeling.batch import (  # noqa: F401 - re-exported for data and attention callers
     attention_mask_to_cache_leftpad,
     get_cumulative_document_lengths,
 )
 
 
 from .types import LongDocStrategy
+
+log = logging.getLogger(__name__)
+
+#: Appended to "path not found" errors for the OLMo-mix-0625 sources, whose later shards
+#: were never published. Without it the failure looks like a mistyped path.
+_MIX_0625_HINT = (
+    "\n\nNOTE: Some files in OLMo-mix-0625 are not available. "
+    "If you are resuming training from a checkpoint that used mix-0625, you will need to "
+    "switch to a newer mix such as OLMo-mix-0925. To continue training with a different "
+    "dataset mix, set 'ignore_fingerprint_mismatch=True' in your NumpyDataLoaderConfig "
+    "to bypass the fingerprint mismatch error! This will probably result in a different data order!"
+)
+
+
+def _not_found(pattern: str, *, is_glob: bool) -> FileNotFoundError:
+    if is_glob:
+        message = f"Pattern '{pattern}' did not match any files"
+    else:
+        message = f"Path '{pattern}' does not exist"
+    if "0625" in pattern:
+        message += _MIX_0625_HINT
+    return FileNotFoundError(message)
+
+
+def expand_source_paths(patterns: Sequence[PathOrStr], *, log_matches: bool = False) -> List[str]:
+    """Expand glob patterns and check that every path matches at least one file.
+
+    :param patterns: Source paths or glob patterns.
+    :param log_matches: Log the files each pattern expands to.
+    :raises FileNotFoundError: If a pattern matches nothing or a plain path does not exist.
+    """
+    expanded: List[str] = []
+    for pattern in patterns:
+        pattern = str(pattern)
+        is_glob = any(char in pattern for char in "*?[")
+        if not is_glob:
+            if file_exists(pattern):
+                expanded.append(pattern)
+                continue
+            raise FileNotFoundError(_not_found(pattern, is_glob=False))
+
+        if log_matches:
+            log.info("Expanding '%s'...", pattern)
+        matches = deterministic_glob_directory(pattern)
+        if not matches:
+            raise FileNotFoundError(_not_found(pattern, is_glob=True))
+        if log_matches:
+            for match in matches:
+                log.info(" - '%s'", match)
+        expanded.extend(matches)
+    return expanded
+
+
+def format_fname_from_fields(prefix: str, **fields) -> str:
+    """Build ``prefix_key1value1_key2value2``, skipping ``None`` values in sorted key order."""
+    parts = [prefix]
+    for key in sorted(fields):
+        value = fields[key]
+        if value is not None:
+            parts.append(f"{key}{value}")
+    return "_".join(parts)
 
 
 def split_batch(batch: Dict[str, Any], num_microbatch_instances: int) -> List[Dict[str, Any]]:

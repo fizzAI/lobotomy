@@ -48,6 +48,19 @@ hf = { workspace = true }
 [tool.uv.workspace]
 members = ["apps/*", "libs/*"]
 
+[tool.ruff]
+# One configuration for the whole workspace, so a change in one package is held to the
+# same standard as a change in another.
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# Undefined names, unreachable/duplicate branches, and other rules with no current hits.
+# Style rules (``E4``/``E7``, including module-import placement and lambda assignments) and
+# unused-import checks (``F401``) still have known hits, mostly deliberate re-exports in
+# package ``__init__`` modules, so they stay off until those are cleaned up.
+select = ["E9", "F63", "F7", "F82"]
+
 [tool.pytest.ini_options]
 # Only the repository-level suite. Each package's tests must run in their own pytest
 # process, because several suites define ``tests/conftest.py`` and helper modules with the

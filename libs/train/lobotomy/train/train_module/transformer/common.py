@@ -1,11 +1,14 @@
 import logging
+import math
 from dataclasses import replace
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Iterable, Optional, Sequence
 
 import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
+import torch.nn as nn
 from prejac import MechanicOptimizer, ScheduleFreePlusOptimizer
 from torch.distributed.checkpoint.metadata import Metadata
+from torch.distributed.tensor import DTensor
 
 from lobotomy.modeling.distributed.checkpoint import prune_state_dict, swap_param_keys
 from lobotomy.train.optim import SkipStepOptimizer
@@ -110,3 +113,78 @@ def optimizer_step_metrics(optim: torch.optim.Optimizer) -> Dict[str, Any]:
     if isinstance(optim, ScheduleFreePlusOptimizer):
         metrics.update(optim.polyak_metrics())
     return metrics
+
+
+def total_grad_norm(
+    parameters: Iterable[torch.nn.Parameter],
+    norm_type: float = 2.0,
+    foreach: Optional[bool] = None,
+) -> torch.Tensor:
+    """The norm of every gradient in ``parameters``, as a local tensor.
+
+    Adapted from https://github.com/pytorch/torchtitan/blob/2a4437014e66bcf88a3f0419b816266e6326d539/torchtitan/utils.py#L348
+    """
+    grads = [p.grad for p in parameters if p.grad is not None]
+    norm = nn.utils.get_total_norm(grads, norm_type=norm_type, error_if_nonfinite=False, foreach=foreach)
+
+    # A DTensor norm carries `_NormPartial` placements, so collecting it reduces it within
+    # its own process group and returns a local tensor whose value is already the group's.
+    if isinstance(norm, DTensor):
+        norm = norm.full_tensor()
+    return norm
+
+
+def clip_grads_with_norm_(
+    parameters: Iterable[torch.nn.Parameter],
+    max_grad_norm: float,
+    total_norm: torch.Tensor,
+    foreach: Optional[bool] = None,
+) -> None:
+    """Scale gradients down so that ``total_norm`` fits within ``max_grad_norm``."""
+    torch.nn.utils.clip_grads_with_norm_(
+        list(parameters), max_grad_norm, total_norm, foreach=foreach
+    )
+
+
+def record_grad_norm(
+    trainer,
+    optimizers: Sequence[torch.optim.Optimizer],
+    grad_norm: torch.Tensor,
+    max_grad_norm: float,
+) -> None:
+    """Report the gradient norm and hand it to the optimizers that adapt their step to it."""
+    # NOTE: grad norm is already reduced over ranks, so we set `reduce_type` to `None`.
+    trainer.record_metric("total grad norm", grad_norm, reduce_type=None, namespace="optim")
+    grad_norm_value: Optional[float] = None
+    for optim in optimizers:
+        if isinstance(optim, SkipStepOptimizer):
+            if grad_norm_value is None:
+                grad_norm_value = float(grad_norm)
+            optim.latest_grad_norm = grad_norm_value
+            if isinstance(optim, ScheduleFreePlusOptimizer) and math.isfinite(grad_norm_value):
+                optim.latest_gradient_scale = min(1.0, max_grad_norm / (grad_norm_value + 1e-6))
+
+
+def apply_scheduler(
+    trainer,
+    optimizers: Sequence[torch.optim.Optimizer],
+    scheduler,
+    *,
+    scheduler_view=None,
+    merge_strategy=None,
+) -> None:
+    """Set and report the learning rate for every parameter group of every optimizer.
+
+    ``scheduler_view`` points the scheduler at a rebased view of the trainer (the patch
+    phase rebases the step counters it reads) while metrics still go to the real trainer.
+    """
+    view = trainer if scheduler_view is None else scheduler_view
+    for optim in optimizers:
+        for group_idx, group in enumerate(optim.param_groups):
+            new_lr = scheduler.set_lr(group, view)
+            trainer.record_metric(
+                f"LR (group {group_idx})",
+                new_lr,
+                namespace="optim",
+                merge_strategy=merge_strategy,
+            )

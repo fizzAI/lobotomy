@@ -28,7 +28,7 @@ from lobotomy.train.train_module import (
     TransformerActivationCheckpointingMode,
 )
 from lobotomy.train.train_module.transformer.patch import PatchTrainingConfig
-from lobotomy.tokenize.cli import CliArgs, assignments, merge
+from lobotomy.config.command_line import CliArgs, assignments, merge
 
 from .data import (
     DATA_MIXES,
@@ -78,30 +78,87 @@ def _derived(config, values, path, value):
 def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfig:
     """Resolve recipe defaults, native overrides, and dependent values before any downloads."""
     values = assignments([*args.overrides, *(overrides or [])])
-    recipe_values = {k[7:]: v for k, v in values.items() if k.startswith("recipe.")}
-    recipe_base = Recipe()
-    if recipe_base.loop is None and any(k.startswith("loop.") for k in recipe_values):
-        recipe_base.loop = LoopRecipe()
-    recipe = merge(recipe_base, recipe_values)
+    recipe = _resolve_recipe(values)
     values = {k: v for k, v in values.items() if not k.startswith("recipe.")}
     if recipe.architecture == "hnet":
         from .hnet import build_hnet_experiment
 
         return build_hnet_experiment(recipe, values)
+
+    _validate_recipe(recipe)
+    tokenizer = _resolve_tokenizer(recipe)
+    save_folder, work_dir = _resolve_locations(values)
+    data_root, eval_root = _resolve_data_roots(recipe, work_dir)
+    optimizer = values.pop("train_module.optim.type", DEFAULT_OPTIMIZER)
+
+    config = FizzConfig(
+        recipe=recipe,
+        model=build_model(recipe, tokenizer),
+        dataset=build_dataset(recipe, tokenizer, data_root, DEFAULT_SEQUENCE_LENGTH, work_dir),
+        data_loader=build_data_loader(),
+        train_module=build_train_module(recipe, DEFAULT_SEQUENCE_LENGTH, optimizer),
+        trainer=build_trainer(
+            recipe, tokenizer, eval_root, DEFAULT_SEQUENCE_LENGTH, save_folder, work_dir
+        ),
+    )
+    _apply_scheduler(config, values, optimizer)
+    _apply_optional_model_parts(config, values)
+    _apply_activation_checkpointing(config, values)
+    config.trainer = config.trainer.with_callback(
+        "runtime_report",
+        RuntimeReportCallback(
+            expected_parameter_dtype=str(precision_dtypes(recipe.precision)[0].as_pt())
+        ),
+    )
+
+    config = _merge_overrides(config, values)
+    work_dir = _apply_work_dir(config, values, work_dir)
+    seq_len = _validate_dataset(config, values)
+    _apply_block_sequence_lengths(config, recipe, values, seq_len)
+    _configure_context_scaling(config, seq_len)
+    _apply_vocab_size(config, values)
+    _apply_engram_defaults(config, values)
+    configure_engram(recipe, config.model, config.dataset.tokenizer)
+    _configure_optimizer_groups(config, values)
+    _apply_eval_callback_defaults(config, values, seq_len, work_dir)
+    _apply_load_strategy(config, values, recipe)
+    _validate_schedule_free(config, values, optimizer)
+    _configure_patch(config, values)
+
+    validate_runtime(config, recipe)
+    config.dataset.validate()
+    _validate_downloads(config, data_root, eval_root)
+    return config
+
+
+def _resolve_recipe(values: dict[str, str]) -> Recipe:
+    """Merge the ``recipe.*`` assignments onto the recipe defaults."""
+    recipe_values = {k[7:]: v for k, v in values.items() if k.startswith("recipe.")}
+    recipe_base = Recipe()
+    if recipe_base.loop is None and any(k.startswith("loop.") for k in recipe_values):
+        recipe_base.loop = LoopRecipe()
+    return merge(recipe_base, recipe_values)
+
+
+def _validate_recipe(recipe: Recipe) -> None:
     if recipe.data.mix not in DATA_MIXES:
         raise ValueError(f"Unknown recipe.data.mix: {recipe.data.mix}")
     if recipe.loop is not None and recipe.engram.token_id_map_path:
         raise ValueError("Looped models do not support Engram")
-    tokenizer = (
-        TokenizerConfig.rambley_v1_16k()
-        if DATA_MIXES[recipe.data.mix].requires_rambley_tokenizer
-        else TokenizerConfig.dolma2()
-    )
 
+
+def _resolve_tokenizer(recipe: Recipe) -> TokenizerConfig:
     if recipe.tokenizer == "bytes":
-        tokenizer = TokenizerConfig.bytes()
         if recipe.download.train or recipe.download.eval:
             raise ValueError("Byte recipes use explicit shard paths, not BPE downloads")
+        return TokenizerConfig.bytes()
+    if DATA_MIXES[recipe.data.mix].requires_rambley_tokenizer:
+        return TokenizerConfig.rambley_v1_16k()
+    return TokenizerConfig.dolma2()
+
+
+def _resolve_locations(values: dict[str, str]) -> tuple[str, str]:
+    """The save folder and the work directory, decoded through ``Config``."""
 
     # Decode path values through Config, including quoted strings and null values.
     @dataclass
@@ -122,6 +179,10 @@ def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfi
     work_dir = locations.work_dir or (
         "/tmp/olmo-core/dataset-cache" if is_url(locations.save_folder) else locations.save_folder
     )
+    return locations.save_folder, work_dir
+
+
+def _resolve_data_roots(recipe: Recipe, work_dir: str) -> tuple[str, str]:
     data_root = (
         recipe.download.directory or os.path.join(work_dir, "data")
         if recipe.download.train
@@ -132,26 +193,24 @@ def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfi
         if recipe.download.eval and lm_eval_enabled(recipe)
         else get_eval_data_root(recipe.data.mix, recipe.data.root, recipe.data.eval_root)
     )
-    optimizer = values.pop("train_module.optim.type", DEFAULT_OPTIMIZER)
-    config = FizzConfig(
-        recipe=recipe,
-        model=build_model(recipe, tokenizer),
-        dataset=build_dataset(recipe, tokenizer, data_root, DEFAULT_SEQUENCE_LENGTH, work_dir),
-        data_loader=build_data_loader(),
-        train_module=build_train_module(recipe, DEFAULT_SEQUENCE_LENGTH, optimizer),
-        trainer=build_trainer(
-            recipe, tokenizer, eval_root, DEFAULT_SEQUENCE_LENGTH, locations.save_folder, work_dir
-        ),
-    )
+    return data_root, eval_root
+
+
+def _apply_scheduler(config: FizzConfig, values: dict[str, str], optimizer: str) -> None:
     scheduler = values.pop("train_module.scheduler.type", None)
-    if scheduler is not None:
-        if optimizer.startswith("schedule_free"):
-            raise ValueError("Schedule-free optimizers manage their own schedule")
-        scheduler_class = Scheduler.get_registered_class(scheduler)
-        defaults = {"type": scheduler}
-        if "warmup" in {f.name for f in fields(scheduler_class)}:
-            defaults["warmup"] = DEFAULT_WARMUP_STEPS
-        config.train_module.scheduler = Scheduler.from_dict(defaults)
+    if scheduler is None:
+        return
+    if optimizer.startswith("schedule_free"):
+        raise ValueError("Schedule-free optimizers manage their own schedule")
+    scheduler_class = Scheduler.get_registered_class(scheduler)
+    defaults = {"type": scheduler}
+    if "warmup" in {f.name for f in fields(scheduler_class)}:
+        defaults["warmup"] = DEFAULT_WARMUP_STEPS
+    config.train_module.scheduler = Scheduler.from_dict(defaults)
+
+
+def _apply_optional_model_parts(config: FizzConfig, values: dict[str, str]) -> None:
+    """Enable the model parts whose presence is implied by their overrides."""
     hyper_preset = values.pop("model.hyper_connection.preset", None)
     if hyper_preset is not None:
         config.model.hyper_connection = HyperConnectionConfig.preset(hyper_preset)
@@ -165,6 +224,7 @@ def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfi
         config.model.attention_residual = AttentionResidualConfig()
     if config.model.mtp is None and any(k.startswith("model.mtp.") for k in values):
         config.model.mtp = MTPConfig()
+
     gate_type = values.pop("model.loop.residual_gate.type", None)
     if gate_type is not None:
         if config.model.loop is None:
@@ -172,9 +232,10 @@ def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfi
         config.model.loop.residual_gate = build_residual_gate(gate_type)
     if config.model.loop is None and any(k.startswith("model.loop.") for k in values):
         raise ValueError("model.loop overrides require recipe.loop")
+
     if any(k.startswith("model.engram.") for k in values):
         config.model.engram = EngramConfig(
-            dtype=config.model.dtype, padding_token_id=tokenizer.pad_token_id
+            dtype=config.model.dtype, padding_token_id=config.dataset.tokenizer.pad_token_id
         )
     if config.model.loop is not None and (
         config.model.engram is not None or config.model.attention_residual is not None
@@ -189,16 +250,16 @@ def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfi
             "Set recipe.loop.residual_gate or model.loop.residual_gate.type before "
             "overriding residual gate parameters"
         )
+
+
+def _apply_activation_checkpointing(config: FizzConfig, values: dict[str, str]) -> None:
     if any(k.startswith("train_module.ac_config.") for k in values):
         config.train_module.ac_config = TransformerActivationCheckpointingConfig(
             mode=TransformerActivationCheckpointingMode.budget
         )
-    config.trainer = config.trainer.with_callback(
-        "runtime_report",
-        RuntimeReportCallback(
-            expected_parameter_dtype=str(precision_dtypes(recipe.precision)[0].as_pt())
-        ),
-    )
+
+
+def _merge_overrides(config: FizzConfig, values: dict[str, str]) -> FizzConfig:
     # Resolve the backbone first so a custom MTP block inherits its final dimensions,
     # precision, backend, and positional encoding before applying its own overrides.
     mtp_block_values = {k: v for k, v in values.items() if k.startswith("model.mtp.block.")}
@@ -208,10 +269,18 @@ def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfi
         if config.model.mtp.block is None:
             config.model.mtp.block = deepcopy(config.model.resolved_block_configs[-1])
         config = merge(config, mtp_block_values)
+    return config
+
+
+def _apply_work_dir(config: FizzConfig, values: dict[str, str], work_dir: str) -> str:
     if config.trainer.work_dir is None:
         config.trainer.work_dir = work_dir
     work_dir = str(config.trainer.work_dir)
     _derived(config, values, "dataset.work_dir", work_dir)
+    return work_dir
+
+
+def _validate_dataset(config: FizzConfig, values: dict[str, str]) -> int:
     if not isinstance(
         config.dataset,
         (NumpyFSLDatasetConfig, NumpyPaddedFSLDatasetConfig, NumpyPackedFSLDatasetConfig),
@@ -221,6 +290,13 @@ def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfi
     _derived(config, values, "train_module.max_sequence_length", seq_len)
     if isinstance(config.dataset, NumpyFSLDatasetConfig):
         _derived(config, values, "dataset.max_target_sequence_length", seq_len)
+    return seq_len
+
+
+def _apply_block_sequence_lengths(
+    config: FizzConfig, recipe: Recipe, values: dict[str, str], seq_len: int
+) -> None:
+    """Derive every block's HoPE training length from the recipe or the dataset."""
     blocks = (
         [("model.block", config.model.block)]
         if not isinstance(config.model.block, dict)
@@ -246,7 +322,9 @@ def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfi
                     "HoPE training_sequence_length must be positive and no greater than "
                     "dataset.sequence_length"
                 )
-    _configure_context_scaling(config, seq_len)
+
+
+def _apply_vocab_size(config: FizzConfig, values: dict[str, str]) -> None:
     tokenizer = config.dataset.tokenizer
     if "model.vocab_size" not in values:
         config.model.vocab_size = (
@@ -254,18 +332,31 @@ def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfi
         )
     if config.model.vocab_size < tokenizer.vocab_size:
         raise ValueError("model.vocab_size must cover dataset.tokenizer.vocab_size")
-    if config.model.engram is not None:
-        if "model.engram.dtype" not in values:
-            config.model.engram.dtype = config.model.dtype
-        if "model.engram.padding_token_id" not in values:
-            config.model.engram.padding_token_id = tokenizer.pad_token_id
-    configure_engram(recipe, config.model, tokenizer)
+
+
+def _apply_engram_defaults(config: FizzConfig, values: dict[str, str]) -> None:
+    if config.model.engram is None:
+        return
+    tokenizer = config.dataset.tokenizer
+    if "model.engram.dtype" not in values:
+        config.model.engram.dtype = config.model.dtype
+    if "model.engram.padding_token_id" not in values:
+        config.model.engram.padding_token_id = tokenizer.pad_token_id
+
+
+def _configure_optimizer_groups(config: FizzConfig, values: dict[str, str]) -> None:
     if not any(k.startswith("train_module.optim.group_overrides") for k in values):
         configure_attention_residual_optimizer(config)
         configure_gated_residual_optimizer(config)
         configure_mtp_optimizer(config)
         configure_residual_gate_optimizer(config)
     configure_engram_optimizer(config)
+
+
+def _apply_eval_callback_defaults(
+    config: FizzConfig, values: dict[str, str], seq_len: int, work_dir: str
+) -> None:
+    tokenizer = config.dataset.tokenizer
     for name in ("lm_evaluator", "downstream_evaluator"):
         callback = config.trainer.callbacks.get(name)
         if callback is None:
@@ -277,20 +368,23 @@ def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfi
             _derived(config, values, prefix + ".tokenizer", tokenizer)
         else:
             _derived(config, values, f"trainer.callbacks.{name}.tokenizer", tokenizer)
-    if config.trainer.load_path:
-        _derived(config, values, "trainer.load_strategy", LoadStrategy.always)
-        _derived(config, values, "trainer.load_trainer_state", recipe.load_mode == "resume")
-        _derived(config, values, "trainer.load_optim_state", recipe.load_mode != "weights")
-    if optimizer.startswith("schedule_free"):
-        if config.train_module.scheduler is not None:
-            raise ValueError("Schedule-free optimizers manage their own schedule")
-        if "train_module.optim.c_warmup_steps" not in values:
-            config.train_module.optim.c_warmup_steps = 2 * config.train_module.optim.warmup_steps
-    _configure_patch(config, values)
-    validate_runtime(config, recipe)
-    config.dataset.validate()
-    _validate_downloads(config, data_root, eval_root)
-    return config
+
+
+def _apply_load_strategy(config: FizzConfig, values: dict[str, str], recipe: Recipe) -> None:
+    if not config.trainer.load_path:
+        return
+    _derived(config, values, "trainer.load_strategy", LoadStrategy.always)
+    _derived(config, values, "trainer.load_trainer_state", recipe.load_mode == "resume")
+    _derived(config, values, "trainer.load_optim_state", recipe.load_mode != "weights")
+
+
+def _validate_schedule_free(config: FizzConfig, values: dict[str, str], optimizer: str) -> None:
+    if not optimizer.startswith("schedule_free"):
+        return
+    if config.train_module.scheduler is not None:
+        raise ValueError("Schedule-free optimizers manage their own schedule")
+    if "train_module.optim.c_warmup_steps" not in values:
+        config.train_module.optim.c_warmup_steps = 2 * config.train_module.optim.warmup_steps
 
 
 def _configure_patch(config: FizzConfig, values) -> None:

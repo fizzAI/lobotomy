@@ -6,6 +6,7 @@ readme = "README.md"
 license = { file = "LICENSE" }
 authors = [{ name = "Allen Institute for Artificial Intelligence", email = "olmo@allenai.org" }]
 dependencies = [
+    "runtime",
     "torch",
     "torchmetrics",
     "datasets>=5.1.0",
@@ -17,6 +18,9 @@ dependencies = [
     "pyarrow>=26.0.0",
 ]
 requires-python = ">=3.12"
+
+[tool.uv.sources]
+runtime = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

@@ -39,7 +39,13 @@ from lobotomy.runtime.concurrency import threaded_generator
 from lobotomy.runtime.device import get_default_device
 from .collator import DataCollator
 from .numpy_dataset import NumpyDatasetBase, NumpyFSLDatasetBase, NumpyVSLDataset
-from .utils import get_rng, iter_batched, load_array_slice, memmap_to_write
+from .utils import (
+    format_fname_from_fields,
+    get_rng,
+    iter_batched,
+    load_array_slice,
+    memmap_to_write,
+)
 
 __all__ = [
     "DataLoaderBase",
@@ -619,15 +625,6 @@ class NumpyDataLoaderBase(TextDataLoaderBase):
         else:
             return {"input_ids": item, "index": idx}
 
-    def _format_fname_from_fields(self, prefix: str, **fields) -> str:
-        parts = [prefix]
-        for key in sorted(fields):
-            value = fields[key]
-            if value is not None:
-                parts.append(f"{key}{value}")
-        return "_".join(parts)
-
-
 class NumpyFSLDataLoader(NumpyDataLoaderBase):
     """
     A fixed sequence length :class:`DataLoaderBase` for use with a
@@ -666,7 +663,7 @@ class NumpyFSLDataLoader(NumpyDataLoaderBase):
 
     @property
     def _global_indices_file(self) -> Path:
-        global_indices_fname = self._format_fname_from_fields(
+        global_indices_fname = format_fname_from_fields(
             "global_indices",
             seed=self.seed if self.shuffle else None,
             epoch=self.epoch if self.shuffle else None,
@@ -837,7 +834,7 @@ class NumpyVSLDataLoader(NumpyDataLoaderBase):
     @property
     def _global_indices_file(self) -> Path:
         assert isinstance(self.dataset, NumpyVSLDataset)
-        global_indices_fname = self._format_fname_from_fields(
+        global_indices_fname = format_fname_from_fields(
             "global_batch_indices",
             seed=self.seed if self.shuffle else None,
             epoch=self.epoch if self.shuffle else None,
@@ -852,7 +849,7 @@ class NumpyVSLDataLoader(NumpyDataLoaderBase):
 
     def _bucket_indices_file(self, seq_len: int) -> Path:
         assert isinstance(self.dataset, NumpyVSLDataset)
-        bucket_indices_fname = self._format_fname_from_fields(
+        bucket_indices_fname = format_fname_from_fields(
             "instance_indices",
             bucket=seq_len,
             seed=self.seed if self.shuffle else None,

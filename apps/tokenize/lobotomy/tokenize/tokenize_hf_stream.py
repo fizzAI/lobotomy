@@ -67,8 +67,9 @@ from typing import Any
 
 import numpy as np
 from lobotomy.io import _hf_bucket, is_url, join_path, upload
+from lobotomy.modeling.byte_tokenizer import ByteTokenizer
 from lobotomy.modeling.tokenizer import TokenizerConfig
-from lobotomy.tokenize.cli import DottedParser, config_help
+from lobotomy.config.command_line import DottedParser, config_help
 from lobotomy.tokenize.templating import ChatTemplate, MissingTemplateTokenError
 from lobotomy.tokenize.tokenize_config import TokenizeConfig, parse_config
 
@@ -277,9 +278,6 @@ class TiktokenAdapter(TokenizerAdapter):
         yield from self._special_tokens.items()
 
 
-from lobotomy.modeling.byte_tokenizer import ByteTokenizer
-
-
 class ByteTokenizerAdapter(ByteTokenizer):
     def encode_batch(self, texts, max_bytes=TokenizeConfig.encode_batch_bytes):
         return TokenizerAdapter.encode_batch(self, texts, max_bytes)
@@ -311,8 +309,6 @@ def build_tokenizer_config(
 
     :raises RuntimeError: If no EOS token ID can be determined.
     """
-
-    from lobotomy.modeling.byte_tokenizer import ByteTokenizer
 
     if isinstance(adapter, ByteTokenizer):
         if eos_token_id not in (None, 256) or pad_token_id not in (None, 257):
@@ -1031,7 +1027,6 @@ def run_worker(
     # swallowed during generator cleanup, leaving a supposedly terminated worker alive.
     log.info("[rank %d] worker up (pid %d)", rank, os.getpid())
     if opts.tokenizer_backend == "bytes":
-        from lobotomy.modeling.byte_tokenizer import ByteTokenizer
 
         adapter = ByteTokenizerAdapter(opts.special_tokens)
     else:

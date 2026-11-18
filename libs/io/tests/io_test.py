@@ -4,7 +4,6 @@ import pytest
 
 import lobotomy.io as io
 from lobotomy.io import (
-    _s3_retry_condition,
     copy_dir,
     copy_file,
     file_exists,
@@ -15,13 +14,13 @@ from lobotomy.io import (
     remove_file,
     upload,
 )
-from lobotomy.io import fs_cache
+from lobotomy.io import fs_cache, http, s3
 
 
 def test_get_file_size_cache_can_be_bypassed(tmp_path, monkeypatch):
     monkeypatch.setenv(fs_cache.CACHE_DIR_ENV_VAR, str(tmp_path / "cache"))
     calls: list[str] = []
-    monkeypatch.setattr(io, "_http_file_size", lambda url: calls.append(url) or len(calls) * 10)
+    monkeypatch.setattr(http, "file_size", lambda url: calls.append(url) or len(calls) * 10)
     url = "http://example.invalid/data.bin"
 
     assert get_file_size(url) == 10
@@ -47,11 +46,11 @@ def test_s3_retry_condition_includes_ssl_errors():
     import botocore.exceptions as boto_errors
 
     # Transient network/SSL errors should be retried.
-    assert _s3_retry_condition(ssl.SSLError("handshake failure")) is True
-    assert _s3_retry_condition(boto_errors.ConnectionError(error="reset")) is True
+    assert s3.retry_condition(ssl.SSLError("handshake failure")) is True
+    assert s3.retry_condition(boto_errors.ConnectionError(error="reset")) is True
 
     # Non-transient errors should not be retried.
-    assert _s3_retry_condition(ValueError("not a network error")) is False
+    assert s3.retry_condition(ValueError("not a network error")) is False
 
 
 def test_local_functionality(tmp_path):

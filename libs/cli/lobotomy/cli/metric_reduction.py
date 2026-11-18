@@ -3,6 +3,7 @@
 import logging
 import math
 from collections import OrderedDict, defaultdict
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set
 
 import torch
@@ -105,6 +106,67 @@ def check_metrics_consistent(
     return True
 
 
+@dataclass
+class _MetricPartition:
+    """One step's metrics split by how they are combined across ranks."""
+
+    sum_names: List[str] = field(default_factory=list)
+    sum_values: List[torch.Tensor] = field(default_factory=list)
+    max_names: List[str] = field(default_factory=list)
+    max_values: List[torch.Tensor] = field(default_factory=list)
+    unreduced: Dict[str, float] = field(default_factory=dict)
+
+    def stacked_sum(self, device: torch.device) -> torch.Tensor:
+        return _stack_or_empty(self.sum_values, device)
+
+    def stacked_max(self, device: torch.device) -> torch.Tensor:
+        return _stack_or_empty(self.max_values, device)
+
+
+def _stack_or_empty(values: List[torch.Tensor], device: torch.device) -> torch.Tensor:
+    if values:
+        return torch.stack(values)
+    return torch.tensor([]).to(device=device, non_blocking=True)
+
+
+def _partition_by_reduce_type(
+    step_metrics: Dict[str, torch.Tensor],
+    step_reduce_type: Dict[str, Optional[ReduceType]],
+    device: torch.device,
+    *,
+    names: List[str],
+) -> _MetricPartition:
+    """Sort one step's metrics into sums, maxima, and values that are reported as they are.
+
+    A metric missing on this rank contributes nothing to a mean, sum, L2 norm, or max.
+    """
+    partition = _MetricPartition()
+    for name in names:
+        value = step_metrics.get(name)
+        reduce_type = step_reduce_type[name]
+        if reduce_type in (ReduceType.mean, ReduceType.sum):
+            partition.sum_names.append(name)
+            partition.sum_values.append(
+                move_to_device(torch.tensor(0.0), device) if value is None else value
+            )
+        elif reduce_type == ReduceType.l2_norm:
+            partition.sum_names.append(name)
+            partition.sum_values.append(
+                move_to_device(torch.tensor(0.0), device) if value is None else value.pow(2)
+            )
+        elif reduce_type == ReduceType.max:
+            partition.max_names.append(name)
+            partition.max_values.append(
+                move_to_device(torch.tensor(float("-inf")), device) if value is None else value
+            )
+        elif reduce_type is None:
+            if value is not None:
+                partition.unreduced[name] = value.item()
+        else:
+            raise NotImplementedError(f"Unsupported reduce type: {reduce_type}")
+    return partition
+
+
 @torch.no_grad()
 def reduce_metrics(
     metrics: Dict[int, Dict[str, torch.Tensor]],
@@ -148,60 +210,22 @@ def reduce_metrics(
         step_metrics_reduce_type: Dict[
             str, Optional[ReduceType]
         ] = all_steps_metrics_reduce_type.get(step, metrics_reduce_type)
-        step_sum_metric_names: List[str] = []
-        step_sum_metric_values: List[torch.Tensor] = []
-        step_max_metric_names: List[str] = []
-        step_max_metric_values: List[torch.Tensor] = []
-
-        step_metrics = metrics[step]
-
-        sorted_metric_names: List[str]
-        if not metrics_consistent:
-            sorted_metric_names = sorted(all_steps_metric_world_sizes[step].keys())
-        else:
-            sorted_metric_names = sorted(step_metrics.keys())
-
-        for name in sorted_metric_names:
-            value = step_metrics.get(name)
-            reduce_type = step_metrics_reduce_type[name]
-            if reduce_type in (ReduceType.mean, ReduceType.sum):
-                step_sum_metric_names.append(name)
-                if value is None:
-                    step_sum_metric_values.append(move_to_device(torch.tensor(0.0), device))
-                else:
-                    step_sum_metric_values.append(value)
-            elif reduce_type == ReduceType.l2_norm:
-                step_sum_metric_names.append(name)
-                if value is None:
-                    step_sum_metric_values.append(move_to_device(torch.tensor(0.0), device))
-                else:
-                    step_sum_metric_values.append(value.pow(2))
-            elif reduce_type == ReduceType.max:
-                step_max_metric_names.append(name)
-                if value is None:
-                    step_max_metric_values.append(
-                        move_to_device(torch.tensor(float("-inf")), device)
-                    )
-                else:
-                    step_max_metric_values.append(value)
-            elif reduce_type is None:
-                if value is not None:
-                    out[step][name] = value.item()
-            else:
-                raise NotImplementedError()
-
-        sum_metric_names.append(step_sum_metric_names)
-        sum_metric_values.append(
-            torch.stack(step_sum_metric_values)
-            if step_sum_metric_values
-            else torch.tensor([]).to(device=device, non_blocking=True)
+        partition = _partition_by_reduce_type(
+            metrics[step],
+            step_metrics_reduce_type,
+            device,
+            names=sorted(
+                all_steps_metric_world_sizes[step].keys()
+                if not metrics_consistent
+                else metrics[step].keys()
+            ),
         )
-        max_metric_names.append(step_max_metric_names)
-        max_metric_values.append(
-            torch.stack(step_max_metric_values)
-            if step_max_metric_values
-            else torch.tensor([]).to(device=device, non_blocking=True)
-        )
+        for name, value in partition.unreduced.items():
+            out[step][name] = value
+        sum_metric_names.append(partition.sum_names)
+        sum_metric_values.append(partition.stacked_sum(device))
+        max_metric_names.append(partition.max_names)
+        max_metric_values.append(partition.stacked_max(device))
 
     max_num_sum_metrics = max(t.numel() for t in sum_metric_values)
     max_num_max_metrics = max(t.numel() for t in max_metric_values)
@@ -217,18 +241,8 @@ def reduce_metrics(
 
     all_sum_metrics.div_(divide_factor)
 
-    dist.all_reduce(
-        all_sum_metrics,
-        #  get_global_rank(0, group=process_group),
-        op=dist.ReduceOp.SUM,
-        group=process_group,
-    )
-    dist.all_reduce(
-        all_max_metrics,
-        #  get_global_rank(0, group=process_group),
-        op=dist.ReduceOp.MAX,
-        group=process_group,
-    )
+    dist.all_reduce(all_sum_metrics, op=dist.ReduceOp.SUM, group=process_group)
+    dist.all_reduce(all_max_metrics, op=dist.ReduceOp.MAX, group=process_group)
 
     # Transfer to CPU all at once (if not already on CPU).
     all_sum_metrics = all_sum_metrics.cpu()

@@ -33,7 +33,6 @@ def distributions(tmp_path_factory):
             "--all-packages",
             "--wheel",
             "--sdist",
-            "--offline",
             "--out-dir",
             str(destination),
         ],
@@ -88,7 +87,7 @@ def test_sdists_can_build_wheels_outside_the_workspace(distributions, tmp_path):
             assert any(path.endswith("/pyproject.toml") for path in archive.getnames())
         destination = tmp_path / name
         subprocess.run(
-            ["uv", "build", str(sdist), "--wheel", "--offline", "--out-dir", str(destination)],
+            ["uv", "build", str(sdist), "--wheel", "--out-dir", str(destination)],
             cwd=tmp_path,
             check=True,
             capture_output=True,
@@ -121,7 +120,7 @@ def test_editable_installs_have_no_bundled_copies(tmp_path):
     )
     python = environment / "bin/python"
     projects = members()
-    command = ["uv", "pip", "install", "--python", str(python), "--no-deps", "--offline"]
+    command = ["uv", "pip", "install", "--python", str(python), "--no-deps"]
     for directory in projects.values():
         command.extend(["--editable", str(directory)])
     subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True)

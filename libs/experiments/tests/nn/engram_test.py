@@ -85,10 +85,18 @@ def test_original_engram_is_default_when_enabled():
     assert model.engrams["0"].conv.kernel_size == (4,)
     assert not model.engrams["0"].signed_sqrt_gate
     assert not model.engrams["0"].conv.weight.count_nonzero()
-    # Bare serialized Engram configuration also resolves to hashed, not TN-gram.
+    # A serialized Engram configuration without a "type" resolves to hashed, not TN-gram.
+    # Modeling treats the field as an opaque sub-config, so the class path has to be there.
     dictionary = config.as_config_dict()
-    dictionary["engram"] = {"table_size": 11, "num_heads": 2, "embedding_dim": 8}
-    assert isinstance(TransformerConfig.from_dict(dictionary).build().engrams["0"], Engram)
+    dictionary["engram"] = {
+        "_CLASS_": "lobotomy.experiments.nn.engram.EngramConfig",
+        "table_size": 11,
+        "num_heads": 2,
+        "embedding_dim": 8,
+    }
+    deserialized = TransformerConfig.from_dict(dictionary)
+    assert deserialized.engram.type == EngramType.hashed
+    assert isinstance(deserialized.build().engrams["0"], Engram)
 
 
 def test_hashes_match_authors_numpy_algorithm():
@@ -326,6 +334,9 @@ def test_shared_hashed_tables_checkpoint_accounting_and_gradients():
     )
     reference = copy.deepcopy(model)
     reference.engram_factors = None
+    # The extras compute shared latents from the bank when it is present; with the bank
+    # replaced by per-layer readers each reader has to retrieve from its own tables.
+    reference._extras.factors = None
     for layer in ("0", "1"):
         reader = Engram(8, 16, memory, layer_idx=int(layer))
         reader.load_state_dict({**bank.state_dict(), **model.engrams[layer].state_dict()})

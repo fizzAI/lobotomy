@@ -1,4 +1,3 @@
-import os
 from abc import abstractmethod
 from contextlib import contextmanager
 from pathlib import Path
@@ -9,6 +8,23 @@ from lobotomy.config import StrEnum
 from lobotomy.modeling.tokenizer import TokenizerName
 
 __all__ = ["DataMixBase", "DataMix"]
+
+#: Mixes whose manifests expect the Rambley v1 16k tokenized shards.
+_RAMBLEY_TOKENIZER_MIXES = frozenset(
+    {
+        "rambley_16k/pretrain_v1",
+        "rambley_16k/pretrain_v11",
+        "rambley_16k/pretrain_v12",
+        "rambley_16k/hq_pretrain_v1",
+        "rambley_16k/pretrain_v2",
+        "rambley_16k/decay_v1",
+        "rambley_16k/synth_decay_v1",
+        "rambley_16k/instruct-no-tools-v1",
+        "rambley_16k/ablation_dclm-edu_1B",
+        "rambley_16k/openwebtext2",
+        "wildai-ppl-eval",
+    }
+)
 
 
 class DataMixBase(StrEnum):
@@ -33,6 +49,11 @@ class DataMixBase(StrEnum):
 class DataMix(DataMixBase):
     """
     An enumeration of data mix names.
+
+    Each member names a manifest under ``lobotomy/data/mixes/<name>.txt``, one shard per
+    line as either ``label,path`` or ``label,data_root,path``. Blank lines and lines
+    starting with ``#`` are ignored, and ``{TOKENIZER}`` in a path is replaced with the
+    directory name of the tokenized shards.
     """
 
     rambley_16k_pretrain_v1 = "rambley_16k/pretrain_v1"
@@ -55,35 +76,7 @@ class DataMix(DataMixBase):
     @property
     def requires_rambley_tokenizer(self) -> bool:
         """Whether this mix requires the Rambley v1 16k tokenizer."""
-        return (
-            self is DataMix.rambley_16k_pretrain_v1 or
-            self is DataMix.rambley_16k_pretrain_v1_1 or
-            self is DataMix.rambley_16k_pretrain_v1_2 or
-            self is DataMix.rambley_16k_pretrain_v2 or
-            self is DataMix.rambley_16k_decay_v1 or
-            self is DataMix.rambley_16k_synth_decay_v1 or
-            self is DataMix.rambley_16k_hq_pretrain_v1 or
-            self is DataMix.rambley_16k_instruct_no_tools_v1 or
-            self is DataMix.dclm_edu_1b or
-            self is DataMix.openwebtext2 or
-            self is DataMix.wildai_ppl_eval
-        )
-
-    @classmethod
-    def _missing_(cls, value: object) -> "DataMix | None":
-        """Handle alias lookups."""
-        # Aliases mapping
-        aliases = {
-        }
-
-        # Check if the value is an alias
-        if isinstance(value, str) and value in aliases:
-            # Look up the real value and return the corresponding enum member
-            real_value = aliases[value]
-            for member in cls:
-                if member.value == real_value:
-                    return member
-        return None
+        return self.value in _RAMBLEY_TOKENIZER_MIXES
 
     def build(
         self, base_dir: str, tokenizer: str, *, override_roots: bool = False
@@ -99,7 +92,7 @@ class DataMix(DataMixBase):
         elif tokenizer == TokenizerName.gpt_neox_olmo_dolma_v1_5:
             tokenizer_id = "gpt-neox-olmo-dolma-v1_5"
         else:
-            tokenized_id = "dolma2-tokenizer"
+            tokenizer_id = "dolma2-tokenizer"
 
         paths = []
         labels = []

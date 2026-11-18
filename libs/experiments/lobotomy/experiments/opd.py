@@ -67,7 +67,7 @@ from lobotomy.experiments.rl import (
     RewardTokenizer,
     RolloutLoggerCallback,
 )
-from lobotomy.tokenize.cli import assignments, merge
+from lobotomy.config.command_line import assignments, merge
 from lobotomy.data.predownload import predownload_data
 from lobotomy.data.train_mixes import DATA_MIXES
 

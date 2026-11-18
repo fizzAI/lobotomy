@@ -744,7 +744,7 @@ def test_fsdp_rambley_batch_settings(monkeypatch, world_size, microbatch):
     args = options(
         "--recipe.parallelism=fsdp",
         "--recipe.model_shape=50m-v2",
-        "--recipe.data.mix=fizzmaxxing_v3",
+        "--recipe.data.mix=rambley_16k_pretrain_v2",
         "--recipe.download.train=true",
         "--recipe.download.eval=true",
         "--recipe.eval.ppl=true",
@@ -998,7 +998,7 @@ def test_explicit_single_rejects_multiple_processes(monkeypatch):
     [("50m", 384, 13), ("350m", 896, 18), ("500m", 1024, 20), ("baseline", 512, 16)],
 )
 def test_model_and_data_defaults_preserved(name, width, layers):
-    cfg = build_config(options(f"--recipe.model_shape={name}", "--recipe.data.mix=fizzmaxxing_v2"))
+    cfg = build_config(options(f"--recipe.model_shape={name}", "--recipe.data.mix=rambley_16k_pretrain_v2"))
     assert cfg.model.d_model == width
     assert cfg.model.n_layers == layers
     assert cfg.model.tie_word_embeddings
@@ -1018,7 +1018,7 @@ def test_rambley_parameter_budget(name, total, non_embedding, budget):
     """Keep complete Rambley 16k presets below their budgets using actual parameters."""
     from lobotomy.data import TokenizerConfig
 
-    cfg = build_config(options(f"--recipe.model_shape={name}", "--recipe.data.mix=fizzmaxxing_v3"))
+    cfg = build_config(options(f"--recipe.model_shape={name}", "--recipe.data.mix=rambley_16k_pretrain_v2"))
     assert cfg.dataset.tokenizer == TokenizerConfig.rambley_v1_16k()
     assert cfg.model.vocab_size == 16384
     assert 0.98 * budget < cfg.model.num_params < budget
@@ -1162,12 +1162,14 @@ def test_schedule_free_weight_decay_mode_cli():
     assert config.train_module.optim.weight_decay_mode == "hyperball"
 
 
-@pytest.mark.parametrize("source", ["dclm", "wildai", "fineweb", "code", "math", "finewiki"])
-def test_individual_rambley_mix_config(source):
+@pytest.mark.parametrize(
+    "mix", ["rambley_16k_pretrain_v2", "rambley_16k_instruct_no_tools_v1", "openwebtext2"]
+)
+def test_individual_rambley_mix_config(mix):
     from lobotomy.data import DataMix, TokenizerName
     from lobotomy.pretrain.data import lm_eval_enabled
 
-    opts = options(f"--recipe.data.mix=fizzmaxxing_v2_{source}", "--recipe.eval.downstream=true")
+    opts = options(f"--recipe.data.mix={mix}", "--recipe.eval.downstream=true")
     cfg = build_config(opts, [])
     assert cfg.dataset.tokenizer.identifier == TokenizerName.rambley_v1_16k
     assert cfg.dataset.tokenizer.bos_token_id is None
@@ -1190,7 +1192,7 @@ def test_wildai_eval_predownload(monkeypatch, tmp_path, source_root):
 
     module = config
     opts = options(
-        "--recipe.data.mix=fizzmaxxing_v2_wildai",
+        "--recipe.data.mix=rambley_16k_pretrain_v2",
         "--recipe.download.eval=true",
         f"--recipe.download.directory={tmp_path}",
     )
@@ -1230,8 +1232,8 @@ def test_shared_download_dir_keeps_work_dirs_separate():
 
 
 def test_predownload_groups_hf_files_and_preserves_other_schemes(monkeypatch, tmp_path):
+    from lobotomy.data import predownload
     from lobotomy.io import _hf_bucket
-    from lobotomy.pretrain import data
 
     calls = []
     others = []
@@ -1239,18 +1241,18 @@ def test_predownload_groups_hf_files_and_preserves_other_schemes(monkeypatch, tm
         _hf_bucket, "download_files", lambda files, batch_size: calls.append((files, batch_size))
     )
     monkeypatch.setattr(
-        data, "_download_file", lambda remote, local: others.append((remote, local))
+        predownload, "_download_file", lambda remote, local: others.append((remote, local))
     )
     first = ("hf://buckets/test/data/a.npy", str(tmp_path / "a.npy"))
     second = ("hf://buckets/test/data/b.npy", str(tmp_path / "b.npy"))
     other = ("https://example.com/c.npy", str(tmp_path / "c.npy"))
-    data._predownload_files([first, second, first, other], 2, batch_size=32)
+    predownload._predownload_files([first, second, first, other], 2, batch_size=32)
     assert len(calls) == 1
     assert len(calls[0][0]) == 2
     assert calls[0][1] == 32
     assert others == [other]
     with pytest.raises(ValueError, match="Different sources"):
-        data._predownload_files([first, (second[0], first[1])], 2)
+        predownload._predownload_files([first, (second[0], first[1])], 2)
 
 
 def test_predownload_batch_size_reaches_downloader(monkeypatch):
@@ -1440,7 +1442,7 @@ def test_shared_engram_cli_and_precision():
     "mode", ["default", "reduce-overhead", "max-autotune", "max-autotune-no-cudagraphs"]
 )
 def test_compile_mode_reaches_model_regions(monkeypatch, mode):
-    from lobotomy.train.train_module.transformer.common import parallelize_model
+    from lobotomy.modeling.nn.transformer.parallel import parallelize_model
 
     cfg = build_config(options(f"--train_module.compile_mode={mode}"), [])
     assert cfg.train_module.compile_mode == mode
@@ -1462,7 +1464,7 @@ def test_compile_mode_reaches_model_regions(monkeypatch, mode):
 
 
 def test_compile_mode_default_override_and_disabled(monkeypatch):
-    from lobotomy.train.train_module.transformer.common import parallelize_model
+    from lobotomy.modeling.nn.transformer.parallel import parallelize_model
 
     assert build_config(options(), []).train_module.compile_mode == "default"
     cfg = build_config(
@@ -1550,7 +1552,7 @@ def test_bf16_residual_forward_backward_and_optimizer_state():
 # Captured from the supplied command before replacing the legacy mixed CLI.
 RAMBLEY_ARGS = [
     "--recipe.model_shape=10m",
-    "--recipe.data.mix=fizzmaxxing_v3",
+    "--recipe.data.mix=rambley_16k_pretrain_v2",
     "--recipe.download.train=true",
     "--recipe.eval.ppl=false",
     "--recipe.eval.downstream=true",
@@ -1599,9 +1601,23 @@ def test_rambley_command_preserves_effective_configuration():
     expected["model"]["block"]["sequence_mixer"]["use_attention_sink"] = False
     # Newly optional fields preserve the historical behavior when unset.
     expected["train_module"]["optim"]["aux_lr"] = None
-    # Rambley uses EOS-only documents in both training and downstream evaluation.
+    expected["train_module"]["patch"] = None
+    expected["model"]["hyper_connection"] = None
+    expected["model"]["loop"] = None
+    expected["model"]["block"]["feed_forward"]["bottleneck_rank"] = None
+    expected["model"]["block"]["sequence_mixer"]["dynamic_conv"] = None
+    expected["model"]["block"]["sequence_mixer"]["postmix_rank"] = None
+    expected["model"]["block"]["sequence_mixer"]["virtual_expansion"] = None
+    expected["model"]["block"]["sequence_mixer"]["virtual_kernel_backend"] = "auto"
+    # Rambley uses EOS-only documents in both training and downstream evaluation, and the
+    # tokenizer has since moved namespaces on the Hub.
     expected["dataset"]["tokenizer"]["bos_token_id"] = None
-    expected["trainer"]["callbacks"]["downstream_evaluator"]["tokenizer"]["bos_token_id"] = None
+    expected["dataset"]["tokenizer"]["identifier"] = "glossia/Rambley-Tokenizer-v1-16k"
+    expected["dataset"]["tokenizer"]["backend"] = "hf"
+    expected["dataset"]["tokenizer"]["special_tokens"] = {}
+    expected["trainer"]["callbacks"]["downstream_evaluator"]["tokenizer"] = expected["dataset"][
+        "tokenizer"
+    ]
     config = build_config(get_parser().parse_args(RAMBLEY_ARGS))
     actual = config.as_dict(json_safe=True)
     actual.pop("recipe")
@@ -1652,7 +1668,13 @@ def test_duplicate_and_parent_overrides_rejected():
 
 
 def test_sequence_length_updates_dependents():
-    config = build_config(options("--recipe.eval.ppl=true", "--dataset.sequence_length=512"))
+    config = build_config(
+        options(
+            "--recipe.eval.ppl=true",
+            "--recipe.download.eval=true",
+            "--dataset.sequence_length=512",
+        )
+    )
     assert config.train_module.max_sequence_length == 512
     assert config.dataset.max_target_sequence_length == 512
     assert config.model.block.sequence_mixer.rope.hope.training_sequence_length == 512
@@ -1706,6 +1728,7 @@ def test_training_data_modes_configuration(mode):
             f"--recipe.data.mode={mode}",
             "--recipe.eval.ppl=true",
             "--recipe.download.train=true",
+            "--recipe.download.eval=true",
             "--dataset.sequence_length=512",
         )
     )

@@ -38,13 +38,7 @@ from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.io.aliases import PathOrStr
 from lobotomy.config import Config, StrEnum
 from lobotomy.runtime.distributed import barrier, get_fs_local_rank
-from lobotomy.io import (
-    _get_s3_client,
-    deterministic_glob_directory,
-    get_file_size,
-    is_url,
-    normalize_path,
-)
+from lobotomy.io import get_file_size, is_url, normalize_path, s3
 from .mixes import DataMix, DataMixBase
 from .source_mixture import SourceMixtureDatasetConfig
 from lobotomy.modeling.tokenizer import TokenizerConfig
@@ -54,6 +48,7 @@ from .utils import (
     chunk_array,
     chunked,
     divide_into_buckets,
+    expand_source_paths,
     find_periodic_sequences,
     get_doc_lengths_from_indices,
     get_document_lengths,
@@ -268,25 +263,7 @@ class NumpyDatasetBase(ABC):
         return self.file_sizes[path_idx]
 
     def _warmup_clients(self):
-        # Maybe create client up front to work around a threading issue in boto.
-        if any(str(p).startswith("s3://") for p in self.paths):
-            _get_s3_client("s3")
-
-        if any(str(p).startswith("r2://") for p in self.paths):
-            try:
-                _get_s3_client("r2")
-            except OLMoEnvironmentError:
-                # R2 might not be needed, so ignore this error. We will get an error
-                # later if R2 is needed.
-                pass
-
-        if any(str(p).startswith("weka://") for p in self.paths):
-            try:
-                _get_s3_client("weka")
-            except OLMoEnvironmentError:
-                # Weka might not be needed, so ignore this error. We will get an error
-                # later if Weka is needed.
-                pass
+        s3.warmup_clients(self.paths)
 
     def map(
         self,
@@ -2477,32 +2454,7 @@ class NumpyDatasetConfig(Config, ABC):
         raise ValueError("vocab size too big!")
 
     def _expand_globs(self, patterns: Sequence[str]) -> List[str]:
-        expanded: List[str] = []
-        for pattern in patterns:
-            if not any(char in pattern for char in "*?["):
-                from lobotomy.io import file_exists
-
-                if file_exists(pattern):
-                    expanded.append(pattern)
-                    continue
-            log.info(f"Expanding '{pattern}'...")
-            matches = deterministic_glob_directory(pattern)
-            if not matches:
-                error_msg = f"Pattern '{pattern}' did not match any files"
-                # Add helpful hint for mix-0625 which has unavailable files
-                if "0625" in pattern:
-                    error_msg += (
-                        "\n\nNOTE: Some files in OLMo-mix-0625 are not available. "
-                        "If you are resuming training from a checkpoint that used mix-0625, you will need to "
-                        "switch to a newer mix such as OLMo-mix-0925. To continue training with a different "
-                        "dataset mix, set 'ignore_fingerprint_mismatch=True' in your NumpyDataLoaderConfig "
-                        "to bypass the fingerprint mismatch error. This will probably result in a different data order!"
-                    )
-                raise FileNotFoundError(error_msg)
-            for match in matches:
-                log.info(f" - '{match}'")
-            expanded.extend(matches)
-        return expanded
+        return expand_source_paths(patterns, log_matches=True)
 
     def _resolve_paths_metadata(
         self,

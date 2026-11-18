@@ -1,4 +1,12 @@
-"""Convert trusted local OLMo-core checkpoints to the canonical config/key format."""
+"""Convert trusted local OLMo-core checkpoints to the canonical config/key format.
+
+Upstream ``olmo_core`` compatibility is deprecated. The field renames below still apply
+to checkpoints written by upstream releases, but class paths in the ``olmo_core``
+namespace are not rewritten: they must be importable, or migrated explicitly (see
+``lobotomy.embedding.train.checkpoint_config`` for one such migration). Every call that
+sees an ``olmo_core`` class path emits a :class:`DeprecationWarning`. New upstream
+layouts will not be supported; migrate existing checkpoints now.
+"""
 
 import argparse
 import copy
@@ -10,6 +18,7 @@ import re
 import shutil
 import tempfile
 import types
+import warnings
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -19,6 +28,9 @@ from torch.distributed.checkpoint.metadata import BytesStorageMetadata, Metadata
 
 # These are checkpoint/config migrations, not aliases accepted by runtime classes.
 FORMAT_VERSION = 1
+#: ``TransformerConfig.engram`` is an opaque sub-config, decoded from its recorded class
+#: path, so the renamed legacy field has to name the class that now holds both variants.
+_ENGRAM_CONFIG_CLASS = "lobotomy.experiments.nn.engram.EngramConfig"
 _SCHEDULERS = {
     "constant",
     "constant_with_warmup",
@@ -56,8 +68,13 @@ _MAX_METADATA_BYTES = 256 * 1024 * 1024
 
 
 def migrate_config(config: dict[str, Any]) -> dict[str, Any]:
-    """Return a migrated copy of an experiment config, rejecting conflicting aliases."""
+    """Return a migrated copy of an experiment config, rejecting conflicting aliases.
+
+    Warns with :class:`DeprecationWarning` when the config still names ``olmo_core``
+    classes, since that namespaced compatibility is deprecated and is not rewritten.
+    """
     result = copy.deepcopy(config)
+    legacy_classes: set[str] = set()
 
     def alias(value, old, new, transform=lambda x: x):
         if old not in value:
@@ -83,7 +100,10 @@ def migrate_config(config: dict[str, Any]) -> dict[str, Any]:
                     if value.get("backend") not in (None, "flash_2"):
                         raise ValueError("Conflicting use_flash and backend")
                     value["backend"] = "flash_2"
-            class_name = value.get("_CLASS_", "").rsplit(".", 1)[-1]
+            class_path = value.get("_CLASS_", "")
+            if class_path.startswith("olmo_core."):
+                legacy_classes.add(class_path)
+            class_name = class_path.rsplit(".", 1)[-1]
             if (
                 value.get("type") in _SCHEDULERS
                 or class_name in _SCHEDULER_CLASSES
@@ -96,12 +116,15 @@ def migrate_config(config: dict[str, Any]) -> dict[str, Any]:
                 ]:
                     alias(value, old, new)
             if "tensorized_engram" in value:
+                # ``tensorized_engram`` used to be its own config type; it is now one
+                # variant of the Engram config, selected by ``type``.
                 alias(
                     value,
                     "tensorized_engram",
                     "engram",
                     lambda x: {
                         **{k: v for k, v in x.items() if k != "_CLASS_"},
+                        "_CLASS_": _ENGRAM_CONFIG_CLASS,
                         "type": "tensorized",
                     },
                 )
@@ -132,6 +155,14 @@ def migrate_config(config: dict[str, Any]) -> dict[str, Any]:
                 visit(child, (*path, name))
 
     visit(result)
+    if legacy_classes:
+        warnings.warn(
+            f"{len(legacy_classes)} configuration classes still use the deprecated "
+            "'olmo_core' namespace and were left unchanged; migrate those class paths "
+            "explicitly. See 'Import path changes' in the README.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
     return result
 
 

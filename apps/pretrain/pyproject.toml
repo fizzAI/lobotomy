@@ -13,7 +13,6 @@ dependencies = [
     "train",
     "cli",
     "experiments",
-    "tokenize",
     "numpy",
     "torch>=2.6.0",
     "prejac @ git+https://code.allura.moe/fizz/prejac.git@0abaead908680ba34e28dc3262ab71b225dda949",
@@ -49,7 +48,6 @@ eval = { workspace = true }
 train = { workspace = true }
 cli = { workspace = true }
 experiments = { workspace = true }
-tokenize = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["lobotomy"]

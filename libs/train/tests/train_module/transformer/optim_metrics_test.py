@@ -50,6 +50,7 @@ def test_transformer_train_module_records_mechanic_scale(pipeline):
 def test_transformer_train_module_records_prejac_schedule_free_metrics():
     module = object.__new__(TransformerTrainModule)
     module.sfplus_diagnostics_interval = 0
+    module.patch = None
     trainer = MagicMock(max_steps=10)
     module._trainer = trainer
     optim = _schedule_free_plus_optimizer(
@@ -109,6 +110,7 @@ def test_transformer_pipeline_train_module_records_prejac_schedule_free_metrics(
 def test_transformer_train_module_reports_gradient_clip_scale_to_polyak_optimizer():
     module = object.__new__(TransformerTrainModule)
     module.sfplus_diagnostics_interval = 0
+    module.patch = None
     trainer = MagicMock(max_steps=10)
     module._trainer = trainer
     optim = _schedule_free_plus_optimizer({})

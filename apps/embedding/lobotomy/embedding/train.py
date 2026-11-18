@@ -1,5 +1,5 @@
 import argparse
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import itertools
 import json
 import logging
@@ -15,16 +15,48 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
-from lobotomy.embedding.evaluation import load_retrieval_task, load_sts_pairs, nanobeir_ndcg, selected_tasks, sts_spearman
-
+from lobotomy.cli.callbacks.console_logger import ConsoleLoggerCallback
+from lobotomy.cli.callbacks.wandb import WandBCallback
+from lobotomy.cli.checkpoint import Checkpointer
+from lobotomy.cli.common import OPTIM_GRAD_NORM_METRIC
+from lobotomy.cli.scripts.migrate_core_checkpoint import migrate_config
+from lobotomy.config.command_line import (
+    assignments,
+    float_above,
+    float_at_least,
+    float_below,
+    int_at_least,
+    merge,
+)
+from lobotomy.embedding.evaluation import (
+    load_retrieval_task,
+    load_sts_pairs,
+    nanobeir_ndcg,
+    selected_tasks,
+    sts_spearman,
+)
+from lobotomy.io import file_exists, is_url, join_path, upload
+from lobotomy.modeling.distributed.checkpoint import (
+    load_model_and_optim_state,
+    save_model_and_optim_state,
+)
+from lobotomy.modeling.nn.hf.convert_checkpoint import load_config
+from lobotomy.modeling.nn.transformer import TransformerActivationCheckpointingMode
+from lobotomy.modeling.nn.transformer.config import TransformerConfig
+from lobotomy.modeling.tokenizer import TokenizerConfig
+from lobotomy.runtime.environment import prepare_cli_environment
 
 log = logging.getLogger(__name__)
 
 
-def checkpoint_config(config):
-    from lobotomy.cli.scripts.migrate_core_checkpoint import migrate_config
+# ``datasets``, ``huggingface_hub``, and ``transformers`` are imported where they are used
+# below: they cost seconds to import and only the paths that need them should pay that.
 
-    config = migrate_config({"model": config["model"], "dataset": {"tokenizer": config["dataset"]["tokenizer"]}})
+
+def checkpoint_config(config):
+    config = migrate_config(
+        {"model": config["model"], "dataset": {"tokenizer": config["dataset"]["tokenizer"]}}
+    )
 
     def remap(value):
         if isinstance(value, list):
@@ -43,11 +75,20 @@ def checkpoint_config(config):
 
 
 def tokenize_texts(tokenizer, tokenizer_config, texts, max_length, pad_to_multiple_of=1):
-    encoded = [tokenizer.encode(text, add_special_tokens=False)[: max_length - 1] + [tokenizer_config.eos_token_id] for text in texts]
+    """One padded batch of token IDs, one EOS per text, and each text's own length."""
+    encoded = [
+        tokenizer.encode(text, add_special_tokens=False)[: max_length - 1]
+        + [tokenizer_config.eos_token_id]
+        for text in texts
+    ]
     length = max(map(len, encoded))
-    length = min(max_length, ((length + pad_to_multiple_of - 1) // pad_to_multiple_of) * pad_to_multiple_of)
+    length = min(
+        max_length, ((length + pad_to_multiple_of - 1) // pad_to_multiple_of) * pad_to_multiple_of
+    )
     return {
-        "input_ids": torch.tensor([ids + [tokenizer_config.pad_token_id] * (length - len(ids)) for ids in encoded]),
+        "input_ids": torch.tensor(
+            [ids + [tokenizer_config.pad_token_id] * (length - len(ids)) for ids in encoded]
+        ),
         "lengths": torch.tensor([len(ids) for ids in encoded]),
     }
 
@@ -184,7 +225,9 @@ def build_objective(name, temperature, svr_weight=0.0, svr_directions=0, svr_lea
         if svr_weight > 0:
             pairs = torch.cat((queries, documents)).float()
             singular = torch.linalg.svdvals(F.normalize(pairs, dim=-1))
-            weighted = svr_weight * singular_value_loss(singular, len(pairs), pairs.shape[-1], svr_leakage, svr_directions)
+            weighted = svr_weight * singular_value_loss(
+                singular, len(pairs), pairs.shape[-1], svr_leakage, svr_directions
+            )
             loss = loss + weighted
             metrics["svr"] = weighted.detach()
             metrics["dimensionality"] = effective_dimensionality(singular)
@@ -222,7 +265,19 @@ def to_device(batch, device):
     return {key: value.to(device) for key, value in batch.items()}
 
 
-def load_pairs(split, seed, shuffle_buffer, dataset_type="unsupervised", work_dir=None, download_workers=16):
+def has_text_pairs(row):
+    """Whether a corpus row holds a non-empty query and document."""
+    return all(isinstance(row[key], str) and row[key].strip() for key in ("query", "document"))
+
+
+def load_pairs(
+    split,
+    seed,
+    shuffle_buffer,
+    dataset_type="unsupervised",
+    work_dir=None,
+    download_workers=16,
+):
     """Query and document streams for training.
 
     The corpus is read as parquet directly. Converting it to Arrow, which is what
@@ -238,7 +293,12 @@ def load_pairs(split, seed, shuffle_buffer, dataset_type="unsupervised", work_di
         max_workers=download_workers,
     )
     files = parquet_splits(dataset_dir)
-    log.info("Found %d parquet files across %d splits in %s", sum(map(len, files.values())), len(files), dataset_dir)
+    log.info(
+        "Found %d parquet files across %d splits in %s",
+        sum(map(len, files.values())),
+        len(files),
+        dataset_dir,
+    )
     columns = ["query", "document"] + (["negative"] if dataset_type == "supervised" else [])
     splits = load_dataset("parquet", data_files=files, streaming=True)
     if split is not None:
@@ -248,8 +308,10 @@ def load_pairs(split, seed, shuffle_buffer, dataset_type="unsupervised", work_di
     per_source_buffer = max(1, shuffle_buffer // len(splits))
     sources = {}
     for index, (name, dataset) in enumerate(splits.items()):
-        dataset = dataset.select_columns(columns).shuffle(seed=seed + index, buffer_size=per_source_buffer)
-        sources[name] = dataset.filter(lambda row: isinstance(row["query"], str) and bool(row["query"].strip()) and isinstance(row["document"], str) and bool(row["document"].strip()))
+        dataset = dataset.select_columns(columns).shuffle(
+            seed=seed + index, buffer_size=per_source_buffer
+        )
+        sources[name] = dataset.filter(has_text_pairs)
     return sources
 
 
@@ -275,14 +337,20 @@ def source_groups(sources, batch_size, accumulation_steps, seed, collate):
                 break
             size = batch[0]["input_ids"].shape[0]
             if size < 2:
-                log.info("Skipping final unpaired example in split %s; contrastive training needs a negative", name)
+                log.info(
+                    "Skipping final unpaired example in split %s; "
+                    "contrastive training needs a negative",
+                    name,
+                )
                 continue
             group.append(batch)
         if group:
             yield group
 
 
-def estimated_steps(split, batch_size, step_limit, accumulation_steps=1, dataset_type="unsupervised"):
+def estimated_steps(
+    split, batch_size, step_limit, accumulation_steps=1, dataset_type="unsupervised"
+):
     from datasets import load_dataset_builder
 
     info = load_dataset_builder(dataset_repo(dataset_type)).info
@@ -324,7 +392,11 @@ def grad_norm(parameters):
     Contrastive saturation shows up here before it shows up in the loss: the gradient
     of a saturated InfoNCE batch shrinks while the loss still looks healthy.
     """
-    norms = [parameter.grad.detach().float().norm() for parameter in parameters if parameter.grad is not None]
+    norms = [
+        parameter.grad.detach().float().norm()
+        for parameter in parameters
+        if parameter.grad is not None
+    ]
     return torch.linalg.vector_norm(torch.stack(norms)) if norms else torch.zeros(())
 
 
@@ -338,7 +410,8 @@ def mean_cosine_similarity(embeddings):
     """
     embeddings = F.normalize(embeddings, dim=-1)
     similarity = embeddings @ embeddings.T
-    return (similarity.sum() - similarity.diagonal().sum()) / (len(embeddings) * (len(embeddings) - 1))
+    distinct_pairs = len(embeddings) * (len(embeddings) - 1)
+    return (similarity.sum() - similarity.diagonal().sum()) / distinct_pairs
 
 
 def scheduled_learning_rate(step, peak, warmup_steps, total_steps):
@@ -371,11 +444,9 @@ class StandaloneTrainerState:
 
 
 class MetricsLogger:
-    def __init__(self, args, config, total_steps=None, loss="infonce"):
-        from lobotomy.cli.callbacks.console_logger import ConsoleLoggerCallback
-        from lobotomy.cli.callbacks.wandb import WandBCallback
-        from lobotomy.cli.common import OPTIM_GRAD_NORM_METRIC
+    """Report console and W&B metrics for a run that owns its own loop."""
 
+    def __init__(self, args, config, total_steps=None, loss="infonce"):
         self.grad_norm_name = OPTIM_GRAD_NORM_METRIC
         self.loss_name = f"train/{CONTRASTIVE_LOSSES[loss][0]} loss"
         self.trainer = StandaloneTrainerState(
@@ -388,8 +459,12 @@ class MetricsLogger:
         )
         self.console.trainer = self.trainer
         self.wandb = WandBCallback(
-            enabled=args.wandb, name=args.wandb_name, project=args.wandb_project,
-            entity=args.wandb_entity, group=args.wandb_group, config=config,
+            enabled=args.wandb,
+            name=args.wandb_name,
+            project=args.wandb_project,
+            entity=args.wandb_entity,
+            group=args.wandb_group,
+            config=config,
         )
         self.wandb.trainer = self.trainer
 
@@ -402,7 +477,11 @@ class MetricsLogger:
             self.loss_name: float(values["loss"]),
             self.grad_norm_name: float(values["grad_norm"]),
             "optim/LR": lr,
-            **{DIAGNOSTIC_METRICS[name]: float(value) for name, value in values.items() if name in DIAGNOSTIC_METRICS},
+            **{
+                DIAGNOSTIC_METRICS[name]: float(value)
+                for name, value in values.items()
+                if name in DIAGNOSTIC_METRICS
+            },
             **(evaluation or {}),
             **(memory or {}),
         }
@@ -416,8 +495,6 @@ class MetricsLogger:
 
 
 def save_checkpoint(path, model, config):
-    from lobotomy.io import file_exists, is_url, join_path, upload
-    from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
 
     config_path = join_path(path, "config.json")
     if file_exists(config_path):
@@ -435,58 +512,14 @@ def save_checkpoint(path, model, config):
     log.info("Saved checkpoint to %s", path)
 
 
+_hard_negative_count = int_at_least(
+    0, "hard negatives must be a nonnegative integer or 'all'"
+)
+
+
 def hard_negative_count(value):
-    if value == "all":
-        return None
-    try:
-        count = int(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError("hard negatives must be a nonnegative integer or 'all'") from exc
-    if count < 0:
-        raise argparse.ArgumentTypeError("hard negatives must be a nonnegative integer or 'all'")
-    return count
-
-
-def positive_int(value):
-    number = int(value)
-    if number < 1:
-        raise argparse.ArgumentTypeError("must be positive")
-    return number
-
-
-def at_least_two(value):
-    number = int(value)
-    if number < 2:
-        raise argparse.ArgumentTypeError("must be at least 2")
-    return number
-
-
-def nonnegative_int(value):
-    number = int(value)
-    if number < 0:
-        raise argparse.ArgumentTypeError("must be nonnegative")
-    return number
-
-
-def positive_float(value):
-    number = float(value)
-    if number <= 0:
-        raise argparse.ArgumentTypeError("must be positive")
-    return number
-
-
-def nonnegative_float(value):
-    number = float(value)
-    if number < 0:
-        raise argparse.ArgumentTypeError("must be nonnegative")
-    return number
-
-
-def leakage_fraction(value):
-    number = float(value)
-    if not 0 <= number < 1:
-        raise argparse.ArgumentTypeError("must be in [0, 1)")
-    return number
+    """``all``, or how many hard negatives to sample per query."""
+    return None if value == "all" else _hard_negative_count(value)
 
 
 def parse_arguments(argv=None):
@@ -495,50 +528,149 @@ def parse_arguments(argv=None):
         epilog="Override native model settings with --model.field=value, as in Fizz.",
         allow_abbrev=False,
     )
-    parser.add_argument("checkpoint", help="lobotomy checkpoint directory (local path or supported URL)")
+    parser.add_argument(
+        "checkpoint", help="lobotomy checkpoint directory (local path or supported URL)"
+    )
     parser.add_argument("output", help="Directory for the trained native checkpoint")
-    parser.add_argument("--dataset", choices=("unsupervised", "supervised"), default="unsupervised")
-    parser.add_argument("--hard-negatives", type=hard_negative_count, default=1, metavar="N|all", help="Hard negatives per query, or all (default: 1)")
+    parser.add_argument(
+        "--dataset", choices=("unsupervised", "supervised"), default="unsupervised"
+    )
+    parser.add_argument(
+        "--hard-negatives",
+        type=hard_negative_count,
+        default=1,
+        metavar="N|all",
+        help="Hard negatives per query, or all (default: 1)",
+    )
     parser.add_argument("--split", default=None, help="Dataset split (default: all splits)")
-    parser.add_argument("--work-dir", help="Local directory for the downloaded corpus and evaluation data (default: $XDG_CACHE_HOME/lobotomy/embeddings)")
-    parser.add_argument("--download-workers", type=positive_int, default=16, help="Parallel dataset download workers (default: 16)")
-    parser.add_argument("--steps", type=positive_int, default=None, help="Maximum steps (default: one pass through the data)")
-    parser.add_argument("--batch-size", type=at_least_two, default=32, help="Pairs per microbatch")
-    parser.add_argument("--gradient-accumulation-steps", type=positive_int, default=1, help="Microbatches per optimizer step")
-    parser.add_argument("--max-length", type=at_least_two, default=512)
-    parser.add_argument("--pad-to-multiple-of", type=positive_int, default=64, help="Round padded microbatch lengths up to this multiple (default: 64; use 1 to disable)")
-    parser.add_argument("--learning-rate", type=positive_float, default=2e-5)
-    parser.add_argument("--lr-schedule", choices=("constant", "cosine"), default="constant", help="Learning rate over --steps (default: constant)")
-    parser.add_argument("--warmup-steps", type=nonnegative_int, default=0, help="Linear warmup steps for the cosine schedule (default: 0)")
-    parser.add_argument("--temperature", type=positive_float, default=0.05)
-    parser.add_argument("--loss", choices=tuple(CONTRASTIVE_LOSSES), default="flatnce", help="Contrastive objective (default: flatnce)")
-    parser.add_argument("--svr-weight", type=nonnegative_float, default=0.0, help="Weight of the singular value regularization added to the contrastive loss, 0 to disable (default: 0)")
-    parser.add_argument("--svr-directions", type=nonnegative_int, default=0, help="Directions the SVR floor covers, 0 for the whole embedding width (default: 0)")
-    parser.add_argument("--svr-leakage", type=leakage_fraction, default=0.0, help="Share of spectral mass SVR lets stay concentrated, in [0, 1) (default: 0)")
-    parser.add_argument("--shuffle-buffer", type=positive_int, default=10000)
+    parser.add_argument(
+        "--work-dir",
+        help="Local directory for the downloaded corpus and evaluation data "
+        "(default: $XDG_CACHE_HOME/lobotomy/embeddings)",
+    )
+    parser.add_argument(
+        "--download-workers",
+        type=int_at_least(1, "must be positive"),
+        default=16,
+        help="Parallel dataset download workers (default: 16)",
+    )
+    parser.add_argument(
+        "--steps",
+        type=int_at_least(1, "must be positive"),
+        default=None,
+        help="Maximum steps (default: one pass through the data)",
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int_at_least(2, "must be at least 2"),
+        default=32,
+        help="Pairs per microbatch",
+    )
+    parser.add_argument(
+        "--gradient-accumulation-steps",
+        type=int_at_least(1, "must be positive"),
+        default=1,
+        help="Microbatches per optimizer step",
+    )
+    parser.add_argument("--max-length", type=int_at_least(2, "must be at least 2"), default=512)
+    parser.add_argument(
+        "--pad-to-multiple-of",
+        type=int_at_least(1, "must be positive"),
+        default=64,
+        help="Round padded microbatch lengths up to this multiple (default: 64; use 1 to disable)",
+    )
+    parser.add_argument("--learning-rate", type=float_above(0.0, "must be positive"), default=2e-5)
+    parser.add_argument(
+        "--lr-schedule",
+        choices=("constant", "cosine"),
+        default="constant",
+        help="Learning rate over --steps (default: constant)",
+    )
+    parser.add_argument(
+        "--warmup-steps",
+        type=int_at_least(0, "must be nonnegative"),
+        default=0,
+        help="Linear warmup steps for the cosine schedule (default: 0)",
+    )
+    parser.add_argument("--temperature", type=float_above(0.0, "must be positive"), default=0.05)
+    parser.add_argument(
+        "--loss",
+        choices=tuple(CONTRASTIVE_LOSSES),
+        default="flatnce",
+        help="Contrastive objective (default: flatnce)",
+    )
+    parser.add_argument(
+        "--svr-weight",
+        type=float_at_least(0.0, "must be nonnegative"),
+        default=0.0,
+        help="Weight of the singular value regularization added to the contrastive loss, "
+        "0 to disable (default: 0)",
+    )
+    parser.add_argument(
+        "--svr-directions",
+        type=int_at_least(0, "must be nonnegative"),
+        default=0,
+        help="Directions the SVR floor covers, 0 for the whole embedding width (default: 0)",
+    )
+    parser.add_argument(
+        "--svr-leakage",
+        type=float_below(0.0, 1.0, "must be in [0, 1)"),
+        default=0.0,
+        help="Share of spectral mass SVR lets stay concentrated, in [0, 1) (default: 0)",
+    )
+    parser.add_argument(
+        "--shuffle-buffer", type=int_at_least(1, "must be positive"), default=10000
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", default=None)
     parser.add_argument("--compile-model", action="store_true")
     parser.add_argument("--compile-mode", default="default")
-    parser.add_argument("--activation-checkpointing", choices=("full", "selected_blocks", "selected_ops", "budget"))
+    parser.add_argument(
+        "--activation-checkpointing",
+        choices=("full", "selected_blocks", "selected_ops", "budget"),
+    )
     parser.add_argument("--checkpoint-block-interval", type=int)
     parser.add_argument("--activation-memory-budget", type=float)
     parser.add_argument("--autocast", choices=("bfloat16",))
-    parser.add_argument("--log-interval", type=positive_int, default=10)
-    parser.add_argument("--eval-interval", type=positive_int, help="Score held-out STS-B pairs every N steps")
-    parser.add_argument("--retrieval-interval", type=positive_int, help="Score NanoBEIR retrieval nDCG@10 every N steps")
-    parser.add_argument("--retrieval-tasks", default="all", help="Comma-separated NanoBEIR tasks, or all (default: all)")
-    parser.add_argument("--eval-batch-size", type=positive_int, default=32, help="Texts per evaluation batch (default: 32)")
-    parser.add_argument("--checkpoint-interval", type=positive_int, help="Save model weights every N steps")
-    parser.add_argument("--checkpoint-dir", help="Local path or URL for periodic checkpoints (default: OUTPUT/checkpoints)")
-    parser.add_argument("--wandb", action="store_true", help="Enable W&B logging (requires the wandb extra)")
+    parser.add_argument("--log-interval", type=int_at_least(1, "must be positive"), default=10)
+    parser.add_argument(
+        "--eval-interval",
+        type=int_at_least(1, "must be positive"),
+        help="Score held-out STS-B pairs every N steps",
+    )
+    parser.add_argument(
+        "--retrieval-interval",
+        type=int_at_least(1, "must be positive"),
+        help="Score NanoBEIR retrieval nDCG@10 every N steps",
+    )
+    parser.add_argument(
+        "--retrieval-tasks",
+        default="all",
+        help="Comma-separated NanoBEIR tasks, or all (default: all)",
+    )
+    parser.add_argument(
+        "--eval-batch-size",
+        type=int_at_least(1, "must be positive"),
+        default=32,
+        help="Texts per evaluation batch (default: 32)",
+    )
+    parser.add_argument(
+        "--checkpoint-interval",
+        type=int_at_least(1, "must be positive"),
+        help="Save model weights every N steps",
+    )
+    parser.add_argument(
+        "--checkpoint-dir",
+        help="Local path or URL for periodic checkpoints (default: OUTPUT/checkpoints)",
+    )
+    parser.add_argument(
+        "--wandb", action="store_true", help="Enable W&B logging (requires the wandb extra)"
+    )
     parser.add_argument("--wandb-project")
     parser.add_argument("--wandb-name")
     parser.add_argument("--wandb-entity")
     parser.add_argument("--wandb-group")
     args, overrides = parser.parse_known_args(argv)
-
-    from lobotomy.tokenize.cli import assignments
 
     try:
         values = assignments(overrides)
@@ -559,40 +691,42 @@ def parse_arguments(argv=None):
     except ValueError as exc:
         parser.error(str(exc))
 
-    from lobotomy.io import is_url
-
     if is_url(args.work_dir or default_work_dir()):
         parser.error("--work-dir must be a local path")
     return args, values, retrieval_tasks
 
 
-def prepare_model(args, values, device):
+def prepare_model(args, values, device) -> "LoadedCheckpoint":
+    """Load the checkpoint's model and tokenizer, with any ``--model.*`` overrides applied."""
     from transformers import AutoTokenizer
-    from lobotomy.io import join_path
-    from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state
-    from lobotomy.modeling.nn.hf.convert_checkpoint import load_config
-    from lobotomy.modeling.nn.transformer.config import TransformerConfig
-    from lobotomy.modeling.tokenizer import TokenizerConfig
-    from lobotomy.tokenize.cli import merge
 
     config = checkpoint_config(load_config(args.checkpoint))
     tokenizer_config = TokenizerConfig.from_dict(config["dataset"]["tokenizer"])
-    tokenizer = tokenizer_config.build() if tokenizer_config.backend == "bytes" else AutoTokenizer.from_pretrained(tokenizer_config.identifier)
+    if tokenizer_config.backend == "bytes":
+        tokenizer = tokenizer_config.build()
+    else:
+        tokenizer = AutoTokenizer.from_pretrained(tokenizer_config.identifier)
     model_config = TransformerConfig.from_dict(config["model"])
-    model_config = merge(model_config, {key.removeprefix("model."): value for key, value in values.items()})
+    model_config = merge(
+        model_config, {key.removeprefix("model."): value for key, value in values.items()}
+    )
     config["model"] = model_config.as_config_dict()
     model = model_config.build(init_device="meta")
     model.to_empty(device=device)
     with TemporaryDirectory() as staging:
-        load_model_and_optim_state(join_path(args.checkpoint, "model_and_optim"), model, work_dir=staging)
+        load_model_and_optim_state(
+            join_path(args.checkpoint, "model_and_optim"), model, work_dir=staging
+        )
     if model.tie_word_embeddings:
         if not torch.equal(model.embeddings.weight, model.lm_head.w_out.weight):
-            log.warning("Checkpoint input and output embeddings differ; using trained input embeddings for tied weights")
+            log.warning(
+                "Checkpoint input and output embeddings differ; "
+                "using trained input embeddings for tied weights"
+            )
         model._tie_weights()
     if model.lm_head is None or not hasattr(model.lm_head, "norm"):
         raise ValueError("Checkpoint must have a transformer language model head with a final norm")
     if args.activation_checkpointing:
-        from lobotomy.modeling.nn.transformer import TransformerActivationCheckpointingMode
         model.apply_activation_checkpointing(
             TransformerActivationCheckpointingMode(args.activation_checkpointing),
             block_interval=args.checkpoint_block_interval,
@@ -600,7 +734,13 @@ def prepare_model(args, values, device):
         )
     if args.compile_model:
         model.apply_compile(mode=args.compile_mode)
-    return model, model_config, config, tokenizer_config, tokenizer
+    return LoadedCheckpoint(
+        model=model,
+        model_config=model_config,
+        config=config,
+        tokenizer=tokenizer,
+        tokenizer_config=tokenizer_config,
+    )
 
 
 def prepare_evaluation_data(args, work_dir, retrieval_tasks):
@@ -611,7 +751,10 @@ def prepare_evaluation_data(args, work_dir, retrieval_tasks):
     retrieval_data = {}
     if args.retrieval_interval:
         log.info("Loading NanoBEIR tasks: %s", ", ".join(retrieval_tasks))
-        retrieval_data = {task: load_retrieval_task(task, cache_dir=str(Path(work_dir) / "nanobeir")) for task in retrieval_tasks}
+        retrieval_data = {
+            task: load_retrieval_task(task, cache_dir=str(Path(work_dir) / "nanobeir"))
+            for task in retrieval_tasks
+        }
         log.info(
             "Each NanoBEIR evaluation encodes %d texts",
             sum(len(task.corpus_texts) + len(task.query_texts) for task in retrieval_data.values()),
@@ -622,18 +765,29 @@ def prepare_evaluation_data(args, work_dir, retrieval_tasks):
 def make_collate(args, tokenizer, tokenizer_config):
     negative_rng = random.Random(args.seed)
 
+    def tokenize(texts):
+        return tokenize_texts(
+            tokenizer, tokenizer_config, texts, args.max_length, args.pad_to_multiple_of
+        )
+
     def collate(rows):
-        batches = [tokenize_texts(tokenizer, tokenizer_config, [row[key] for row in rows], args.max_length, args.pad_to_multiple_of) for key in ("query", "document")]
+        batches = [tokenize([row[key] for row in rows]) for key in ("query", "document")]
         if args.dataset == "supervised":
             negatives = []
             for row in rows:
-                candidates = [item for item in (row.get("negative") or []) if isinstance(item, str) and item.strip()]
+                candidates = [
+                    item
+                    for item in (row.get("negative") or [])
+                    if isinstance(item, str) and item.strip()
+                ]
                 if args.hard_negatives is None:
                     negatives.extend(candidates)
                 else:
-                    negatives.extend(negative_rng.sample(candidates, min(args.hard_negatives, len(candidates))))
+                    negatives.extend(
+                        negative_rng.sample(candidates, min(args.hard_negatives, len(candidates)))
+                    )
             if negatives:
-                batches.append(tokenize_texts(tokenizer, tokenizer_config, negatives, args.max_length, args.pad_to_multiple_of))
+                batches.append(tokenize(negatives))
         return tuple(batches)
 
     return collate
@@ -642,14 +796,19 @@ def make_collate(args, tokenizer, tokenizer_config):
 def make_encode(args, model, tokenizer, tokenizer_config, device):
     def encode(texts):
         with torch.no_grad():
-            batch = tokenize_texts(tokenizer, tokenizer_config, texts, args.max_length, args.pad_to_multiple_of)
+            batch = tokenize_texts(
+                tokenizer, tokenizer_config, texts, args.max_length, args.pad_to_multiple_of
+            )
             return embed(model, to_device(batch, device))
 
     return encode
 
 
 def microbatch_shapes(batch):
-    shapes = {"query": tuple(batch[0]["input_ids"].shape), "document": tuple(batch[1]["input_ids"].shape)}
+    shapes = {
+        "query": tuple(batch[0]["input_ids"].shape),
+        "document": tuple(batch[1]["input_ids"].shape),
+    }
     if len(batch) > 2:
         shapes["negative"] = tuple(batch[2]["input_ids"].shape)
     return shapes
@@ -671,23 +830,37 @@ def log_svr_configuration(args, d_model):
             "SVR over the whole %d-wide embedding with %d rows per microbatch leaves every margin "
             "below the spectrum, so nothing is regularized; set --svr-directions to the number of "
             "directions to hold up, at most %d, and --svr-leakage above 0",
-            d_model, rows, rows,
+            d_model,
+            rows,
+            rows,
         )
     touched = min(args.svr_directions or d_model, rows, d_model)
     log.info(
         "Regularizing the batch spectrum at weight %s: %d of %d singular values, leakage %s",
-        args.svr_weight, touched, rows, args.svr_leakage,
+        args.svr_weight,
+        touched,
+        rows,
+        args.svr_leakage,
     )
 
 
 @dataclass
-class TrainingSetup:
-    args: argparse.Namespace
+class LoadedCheckpoint:
+    """The checkpoint as loaded, with any ``--model.*`` overrides already applied."""
+
     model: torch.nn.Module
-    model_config: object
+    model_config: TransformerConfig
     config: dict
     tokenizer: object
-    tokenizer_config: object
+    tokenizer_config: TokenizerConfig
+
+
+@dataclass
+class TrainingSetup:
+    """Everything the training loop needs, assembled once in :func:`main`."""
+
+    args: argparse.Namespace
+    checkpoint: LoadedCheckpoint
     device: torch.device
     total_steps: int | None
     dataset: dict
@@ -695,41 +868,58 @@ class TrainingSetup:
     retrieval_data: dict
 
 
-def train(setup):
-    from lobotomy.io import join_path
+class TrainingPhase:
+    """Name what the loop is doing, so a failure can report where it happened."""
 
+    current = "startup"
+
+    @contextmanager
+    def __call__(self, name: str):
+        self.current = name
+        yield
+
+
+def train(setup: TrainingSetup):
     args = setup.args
-    model = setup.model
+    checkpoint = setup.checkpoint
+    model = checkpoint.model
     device = setup.device
-    checkpoint_dirname = None
-    if args.checkpoint_interval:
-        from lobotomy.cli.checkpoint import Checkpointer
-
-        checkpoint_dirname = Checkpointer.checkpoint_dirname
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
-    log_svr_configuration(args, setup.model_config.d_model)
-    objective = build_objective(args.loss, args.temperature, args.svr_weight, args.svr_directions, args.svr_leakage)
-    collate = make_collate(args, setup.tokenizer, setup.tokenizer_config)
-    encode = make_encode(args, model, setup.tokenizer, setup.tokenizer_config, device)
+    log_svr_configuration(args, checkpoint.model_config.d_model)
+    objective = build_objective(
+        args.loss, args.temperature, args.svr_weight, args.svr_directions, args.svr_leakage
+    )
+    collate = make_collate(args, checkpoint.tokenizer, checkpoint.tokenizer_config)
+    encode = make_encode(
+        args, model, checkpoint.tokenizer, checkpoint.tokenizer_config, device
+    )
 
     model.train()
     completed = 0
     metrics = MetricsLogger(
         args,
-        {"model": setup.config["model"], "dataset": setup.config["dataset"], "training": vars(args), "estimated_total_steps": setup.total_steps},
+        {
+            "model": checkpoint.config["model"],
+            "dataset": checkpoint.config["dataset"],
+            "training": vars(args),
+            "estimated_total_steps": setup.total_steps,
+        },
         setup.total_steps,
         args.loss,
     )
     metrics.start()
-    phase = "loading data"
+    phase = TrainingPhase()
     batch_shapes = None
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
     try:
-        groups = source_groups(setup.dataset, args.batch_size, args.gradient_accumulation_steps, args.seed, collate)
+        groups = source_groups(
+            setup.dataset, args.batch_size, args.gradient_accumulation_steps, args.seed, collate
+        )
         if args.steps is not None:
             groups = itertools.islice(groups, args.steps)
+        phase.current = "loading data"
         for group in groups:
             optimizer.zero_grad(set_to_none=True)
             for parameter_group in optimizer.param_groups:
@@ -740,99 +930,151 @@ def train(setup):
                 query, document = batch[:2]
                 negative = batch[2] if len(batch) > 2 else None
                 batch_shapes = microbatch_shapes(batch)
-                phase = "transferring batch"
-                size = query["input_ids"].shape[0]
-                query = to_device(query, device)
-                document = to_device(document, device)
-                if negative is not None:
-                    negative = to_device(negative, device)
-                context = torch.autocast(device.type, dtype=torch.bfloat16) if args.autocast else nullcontext()
-                phase = "forward"
-                with context:
+                with phase("transferring batch"):
+                    size = query["input_ids"].shape[0]
+                    query = to_device(query, device)
+                    document = to_device(document, device)
+                    if negative is not None:
+                        negative = to_device(negative, device)
+                context = (
+                    torch.autocast(device.type, dtype=torch.bfloat16)
+                    if args.autocast
+                    else nullcontext()
+                )
+                with phase("forward"), context:
                     query_embeddings = embed(model, query)
                     document_embeddings = embed(model, document)
-                    negative_embeddings = embed(model, negative) if negative is not None else None
+                    negative_embeddings = (
+                        embed(model, negative) if negative is not None else None
+                    )
                 # Scores stay outside the autocast block: bfloat16 logits lose the
                 # negative contrasts that carry the learning signal.
-                loss, batch_metrics = objective(query_embeddings, document_embeddings, negative_embeddings)
-                batch_metrics["cosine"] = mean_cosine_similarity(torch.cat((query_embeddings, document_embeddings)))
-                weight = size / pair_count
-                weighted_loss = loss * weight
-                phase = "backward"
-                weighted_loss.backward()
+                with phase("scoring"):
+                    loss, batch_metrics = objective(
+                        query_embeddings, document_embeddings, negative_embeddings
+                    )
+                    batch_metrics["cosine"] = mean_cosine_similarity(
+                        torch.cat((query_embeddings, document_embeddings))
+                    )
+                    weight = size / pair_count
+                    weighted_loss = loss * weight
+                with phase("backward"):
+                    weighted_loss.backward()
                 for name, value in batch_metrics.items():
                     step_metrics[name] = step_metrics.get(name, 0) + value * weight
-            phase = "gradient norm"
-            step_metrics["grad_norm"] = grad_norm(model.parameters()).detach()
-            phase = "optimizer step"
-            optimizer.step()
+            with phase("gradient norm"):
+                step_metrics["grad_norm"] = grad_norm(model.parameters()).detach()
+            with phase("optimizer step"):
+                optimizer.step()
             completed += 1
             evaluation = {}
             sts_due = bool(args.eval_interval) and completed % args.eval_interval == 0
-            retrieval_due = bool(args.retrieval_interval) and completed % args.retrieval_interval == 0
+            retrieval_due = (
+                bool(args.retrieval_interval) and completed % args.retrieval_interval == 0
+            )
             if sts_due or retrieval_due:
-                phase = "evaluation"
-                model.eval()
-                if sts_due:
-                    evaluation["eval/STS-B spearman"] = sts_spearman(encode, *setup.sts_pairs, args.eval_batch_size)
-                if retrieval_due:
-                    retrieval = nanobeir_ndcg(encode, setup.retrieval_data, args.eval_batch_size)
-                    evaluation["eval/nanoBEIR mean nDCG@10"] = sum(retrieval.values()) / len(retrieval)
-                    evaluation.update({f"eval/nanoBEIR {task} nDCG@10": value for task, value in retrieval.items()})
-                model.train()
+                with phase("evaluation"):
+                    evaluation = evaluate(
+                        args, setup, model, encode, sts_due=sts_due, retrieval_due=retrieval_due
+                    )
             if args.checkpoint_interval and completed % args.checkpoint_interval == 0:
-                checkpoint_dir = args.checkpoint_dir or join_path(args.output, "checkpoints")
-                phase = "checkpoint save"
-                save_checkpoint(join_path(checkpoint_dir, checkpoint_dirname(completed)), model, setup.config)
+                with phase("checkpoint save"):
+                    checkpoint_dir = args.checkpoint_dir or join_path(args.output, "checkpoints")
+                    save_checkpoint(
+                        join_path(checkpoint_dir, Checkpointer.checkpoint_dirname(completed)),
+                        model,
+                        checkpoint.config,
+                    )
             if evaluation or args.wandb or completed == 1 or completed % args.log_interval == 0:
                 memory = cuda_memory_metrics(device)
-                metrics.log(completed, step_metrics, optimizer.param_groups[0]["lr"], memory, evaluation)
+                metrics.log(
+                    completed, step_metrics, optimizer.param_groups[0]["lr"], memory, evaluation
+                )
                 if device.type == "cuda":
                     torch.cuda.reset_peak_memory_stats(device)
-            phase = "loading data"
+            phase.current = "loading data"
         if completed == 0:
             raise RuntimeError("Dataset did not provide a full batch")
-        save_checkpoint(args.output, model, setup.config)
+        save_checkpoint(args.output, model, checkpoint.config)
         if args.steps is None or completed < args.steps:
             log.info("Dataset exhausted after %d steps", completed)
     except BaseException as exc:
         log.exception("Embedding training failed at optimizer step %d", completed + 1)
         if isinstance(exc, torch.cuda.OutOfMemoryError):
-            log.error("CUDA out of memory after %d completed optimizer steps during %s; batch shapes=%s; memory=%s", completed, phase, batch_shapes, cuda_memory_metrics(device))
+            log.error(
+                "CUDA out of memory after %d completed optimizer steps during %s; "
+                "batch shapes=%s; memory=%s",
+                completed,
+                phase.current,
+                batch_shapes,
+                cuda_memory_metrics(device),
+            )
         metrics.close(exc)
         raise
     else:
         metrics.close()
 
 
+def evaluate(args, setup: TrainingSetup, model, encode, *, sts_due: bool, retrieval_due: bool):
+    """Held-out scores for the steps where their interval came due."""
+    evaluation = {}
+    model.eval()
+    try:
+        if sts_due:
+            evaluation["eval/STS-B spearman"] = sts_spearman(
+                encode, *setup.sts_pairs, args.eval_batch_size
+            )
+        if retrieval_due:
+            retrieval = nanobeir_ndcg(encode, setup.retrieval_data, args.eval_batch_size)
+            evaluation["eval/nanoBEIR mean nDCG@10"] = sum(retrieval.values()) / len(retrieval)
+            evaluation.update(
+                {f"eval/nanoBEIR {task} nDCG@10": value for task, value in retrieval.items()}
+            )
+    finally:
+        model.train()
+    return evaluation
+
+
 def main():
     args, values, retrieval_tasks = parse_arguments()
-
-    from lobotomy.runtime.environment import prepare_cli_environment
 
     work_dir = args.work_dir or default_work_dir()
     prepare_cli_environment()
     torch.manual_seed(args.seed)
-    device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"))
-    model, model_config, config, tokenizer_config, tokenizer = prepare_model(args, values, device)
-    total_steps = estimated_steps(args.split, args.batch_size, args.steps, args.gradient_accumulation_steps, args.dataset)
-    log.info("Estimated total steps: %s (before filtering invalid pairs)", total_steps if total_steps is not None else "unknown")
+    device = torch.device(
+        args.device
+        or (
+            "cuda"
+            if torch.cuda.is_available()
+            else "mps"
+            if torch.backends.mps.is_available()
+            else "cpu"
+        )
+    )
+    checkpoint = prepare_model(args, values, device)
+    total_steps = estimated_steps(
+        args.split, args.batch_size, args.steps, args.gradient_accumulation_steps, args.dataset
+    )
+    log.info(
+        "Estimated total steps: %s (before filtering invalid pairs)",
+        total_steps if total_steps is not None else "unknown",
+    )
     log.info("Preparing dataset in %s", work_dir)
-    dataset = load_pairs(args.split, args.seed, args.shuffle_buffer, args.dataset, work_dir, args.download_workers)
+    dataset = load_pairs(
+        args.split, args.seed, args.shuffle_buffer, args.dataset, work_dir, args.download_workers
+    )
     sts_pairs, retrieval_data = prepare_evaluation_data(args, work_dir, retrieval_tasks)
-    train(TrainingSetup(
-        args=args,
-        model=model,
-        model_config=model_config,
-        config=config,
-        tokenizer=tokenizer,
-        tokenizer_config=tokenizer_config,
-        device=device,
-        total_steps=total_steps,
-        dataset=dataset,
-        sts_pairs=sts_pairs,
-        retrieval_data=retrieval_data,
-    ))
+    train(
+        TrainingSetup(
+            args=args,
+            checkpoint=checkpoint,
+            device=device,
+            total_steps=total_steps,
+            dataset=dataset,
+            sts_pairs=sts_pairs,
+            retrieval_data=retrieval_data,
+        )
+    )
 
 
 if __name__ == "__main__":

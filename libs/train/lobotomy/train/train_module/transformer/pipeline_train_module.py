@@ -8,10 +8,7 @@ from typing import Any, Dict, Generator, List, Optional, Tuple, Union, cast
 import torch
 import torch.distributed as dist
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
-import torch.nn as nn
-from prejac import ScheduleFreePlusOptimizer
 from torch.distributed.pipelining import PipelineStage
-from torch.distributed.tensor import DTensor
 from torch.optim import Optimizer
 
 from lobotomy.data.utils import get_labels
@@ -60,7 +57,14 @@ from lobotomy.modeling.nn.transformer.parallel import (
     parallelize_model,
 )
 
-from .common import CheckpointStateMixin, optimizer_step_metrics
+from .common import (
+    CheckpointStateMixin,
+    apply_scheduler,
+    clip_grads_with_norm_,
+    optimizer_step_metrics,
+    record_grad_norm,
+    total_grad_norm,
+)
 from .config import TransformerPipelineParallelConfig
 
 log = logging.getLogger(__name__)
@@ -465,35 +469,16 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
         # Maybe clip gradients.
         if self.max_grad_norm is not None:
             grad_norm = self._clip_grad_norm(self.max_grad_norm)
-            # NOTE: grad norm is already reduced over ranks, so we set `reduce_type` to `None`.
-            self.trainer.record_metric(
-                "total grad norm", grad_norm, reduce_type=None, namespace="optim"
-            )
-            grad_norm_value: Optional[float] = None
-            for optim in self.optimizers:
-                if isinstance(optim, SkipStepOptimizer):
-                    if grad_norm_value is None:
-                        grad_norm_value = float(grad_norm)
-                    optim.latest_grad_norm = grad_norm_value
-                    if isinstance(optim, ScheduleFreePlusOptimizer) and math.isfinite(
-                        grad_norm_value
-                    ):
-                        optim.latest_gradient_scale = min(
-                            1.0,
-                            self.max_grad_norm / (grad_norm_value + 1e-6),
-                        )
+            record_grad_norm(self.trainer, self.optimizers, grad_norm, self.max_grad_norm)
 
         # Maybe adjust learning rate.
         if self.scheduler is not None:
-            for optim in self.optimizers:
-                for group_idx, group in enumerate(optim.param_groups):
-                    new_lr = self.scheduler.set_lr(group, self.trainer)
-                    self.trainer.record_metric(
-                        f"LR (group {group_idx})",
-                        new_lr,
-                        namespace="optim",
-                        merge_strategy=MetricMergeStrategy.latest,
-                    )
+            apply_scheduler(
+                self.trainer,
+                self.optimizers,
+                self.scheduler,
+                merge_strategy=MetricMergeStrategy.latest,
+            )
 
         # Step optimizer.
         for optim in self.optimizers:
@@ -633,26 +618,11 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
     def _clip_grad_norm(
         self, max_grad_norm: float, norm_type: float = 2.0, foreach: Optional[bool] = None
     ) -> torch.Tensor:
-        # Adapted from https://github.com/pytorch/torchtitan/blob/2a4437014e66bcf88a3f0419b816266e6326d539/torchtitan/utils.py#L348
-
         parameters = [p for m in self.model_parts for p in m.parameters()]
-        grads = [p.grad for p in parameters if p.grad is not None]
+        total_norm = total_grad_norm(parameters, norm_type=norm_type, foreach=foreach)
 
-        total_norm = nn.utils.get_total_norm(
-            grads, norm_type=norm_type, error_if_nonfinite=False, foreach=foreach
-        )
-
-        # If total_norm is a DTensor, the placements must be `torch.distributed._tensor.ops.math_ops._NormPartial`.
-        # We can simply reduce the DTensor to get the total norm in this tensor's process group
-        # and then convert it to a local tensor.
-        # NOTE: It has two purposes:
-        #       1. to make sure the total norm is computed correctly when PP is used (see below)
-        #       2. to return a reduced total_norm tensor whose .item() would return the correct value
-        if isinstance(total_norm, DTensor):
-            # Will reach here if any non-PP parallelism is used.
-            # If only using PP, total_norm will be a local tensor.
-            total_norm = total_norm.full_tensor()
-
+        # Each pipeline stage holds a different slice of the parameters, so the stages have
+        # to combine their local norms before anything is clipped.
         if math.isinf(norm_type):
             dist.all_reduce(total_norm, op=dist.ReduceOp.MAX, group=self.pp_group)
         else:
@@ -660,7 +630,7 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
             dist.all_reduce(total_norm, op=dist.ReduceOp.SUM, group=self.pp_group)
             total_norm **= 1.0 / norm_type
 
-        torch.nn.utils.clip_grads_with_norm_(parameters, max_grad_norm, total_norm, foreach=foreach)
+        clip_grads_with_norm_(parameters, max_grad_norm, total_norm, foreach=foreach)
         return total_norm
 
     def _prepare_batch(

@@ -1,104 +1,107 @@
+"""Manifest parsing for named data mixes.
+
+Each test reads a manifest that ships with the package, so nothing here needs network
+access or credentials.
+"""
+
+import contextlib
+from pathlib import Path
+
 import pytest
 
 from lobotomy.data import DataMix, TokenizerName
-from lobotomy.io import file_exists
+from lobotomy.data import mixes as mixes_module
 
 
-def test_olmoe_mix():
-    from botocore.exceptions import NoCredentialsError
-
-    paths, labels = DataMix.OLMoE_mix_0824.build("s3://ai2-llm", TokenizerName.dolma2)
-    assert len(paths) == len(labels)
-    assert (
-        paths[-1]
-        == "s3://ai2-llm/preprocessed/olmo-mix/danyh-compiled-v1_7/documents/wiki/allenai/dolma2-tokenizer/part-1-00000.npy"
+def test_three_column_manifest_joins_root_and_path():
+    paths, labels = DataMix.rambley_16k_pretrain_v2.build(
+        "hf://buckets/glossia/pretokenized-datasets/train", TokenizerName.rambley_v1_16k
     )
-
-    try:
-        assert file_exists(paths[-1])
-    except NoCredentialsError:
-        pytest.skip("Requires AWS credentials")
-
-
-def test_dolma17_mix():
-    from botocore.exceptions import NoCredentialsError
-
-    paths, labels = DataMix.dolma17.build("s3://ai2-llm", TokenizerName.gpt_neox_olmo_dolma_v1_5)
-    assert len(paths) == len(labels)
-    assert (
-        paths[-1]
-        == "s3://ai2-llm/preprocessed/olmo-mix/v1_7-dd_ngram_dp_030-qc_cc_en_bin_001/cc_en_tail/gpt-neox-olmo-dolma-v1_5/part-092-00000.npy"
+    assert len(paths) == len(labels) > 0
+    assert set(labels) > {"dclm-edu"}
+    assert all(
+        path.startswith("hf://buckets/glossia/pretokenized-datasets/train/preprocessed/")
+        for path in paths
     )
-
-    try:
-        assert file_exists(paths[-1])
-    except NoCredentialsError:
-        pytest.skip("Requires AWS credentials")
+    assert all(path.endswith(".npy") for path in paths)
+    assert all("/Rambley-Tokenizer-v1-16k/" in path for path in paths)
 
 
-def test_v3_small_ppl_validation_mix():
-    from botocore.exceptions import NoCredentialsError
-
-    paths, labels = DataMix.v3_small_ppl_validation.build("s3://ai2-llm", TokenizerName.dolma2)
-    assert len(paths) == len(labels)
-    assert (
-        paths[0]
-        == "s3://ai2-llm/eval-data/perplexity/v3_small_dolma2-tokenizer/c4_en/val/part-0-00000.npy"
-    )
-    assert labels[0] == "c4_en-validation"
-
-    try:
-        assert file_exists(paths[-1])
-    except NoCredentialsError:
-        pytest.skip("Requires AWS credentials")
+def test_two_column_manifest_uses_the_base_dir():
+    paths, labels = DataMix.wildai_ppl_eval.build("s3://ai2-llm", TokenizerName.rambley_v1_16k)
+    # The manifest names its root relative to the base dir, so ``base_dir`` is ignored here.
+    assert paths == [
+        "s3://ai2-llm/preprocessed/wildai-human/v1/Rambley-Tokenizer-v1-16k/part-00-00000.npy"
+    ]
+    assert labels == ["wildai-human-train-sample"]
 
 
-def test_code_fresh_ppl_validation_mix():
-    paths, labels = DataMix.code_fresh_ppl_validation.build(
-        "s3://ai2-llm-public", TokenizerName.dolma2
-    )
-    assert len(paths) == len(labels)
-    assert (
-        paths[0]
-        == "s3://ai2-llm-public/eval-data/perplexity/code_fresh_0825_1225_dolma2-tokenizer/blade/val/part-0-00000.npy"
-    )
-    assert labels[0] == "code_fresh_blade-validation"
+def test_base_dir_trailing_slash_is_not_doubled():
+    with_slash, _ = DataMix.openwebtext2.build("s3://ai2-llm/", TokenizerName.rambley_v1_16k)
+    without_slash, _ = DataMix.openwebtext2.build("s3://ai2-llm", TokenizerName.rambley_v1_16k)
+    assert with_slash == without_slash
 
 
-@pytest.mark.parametrize(
-    "name,label,count",
-    [
-        ("dclm", "dclm-baseline-1.0", 247),
-        ("wildai", "wildai-human", 1822),
-        ("fineweb", "ultra-fineweb-l3-qa-en", 1304),
-        ("code", "ultradata-code-l2-py", 344),
-        ("math", "ultradata-math-l2", 376),
-        ("finewiki", "finewiki", 24),
-    ],
-)
-def test_fizzmaxxing_v2_individual_sources(name, label, count):
-    mix = DataMix(f"fizzmaxxing_v2_{name}")
-    paths, labels = mix.build("/unused", TokenizerName.rambley_v1_16k)
-    assert len(paths) == len(set(paths)) == count
-    assert labels == [label] * count
-    prefix = (
-        "hf://buckets/allura-forge/tokenized_pretraining_datasets/train/"
-        f"preprocessed/{label}/v1/Rambley-Tokenizer-v1-16k/"
-    )
-    assert all(path.startswith(prefix) and path.endswith(".npy") for path in paths)
-    combined_paths, combined_labels = DataMix.fizzmaxxing_v2.build(
-        "/unused", TokenizerName.rambley_v1_16k
-    )
-    assert {p for p, source in zip(combined_paths, combined_labels) if source == label} <= set(
-        paths
-    )
-    local_paths, local_labels = mix.build(
+def test_override_roots_replaces_the_manifest_root():
+    paths, labels = DataMix.rambley_16k_pretrain_v2.build(
         "/local", TokenizerName.rambley_v1_16k, override_roots=True
     )
-    assert local_paths == [
-        path.replace(prefix, f"/local/preprocessed/{label}/v1/Rambley-Tokenizer-v1-16k/")
-        for path in paths
-    ]
-    assert local_labels == labels
+    assert all(path.startswith("/local/preprocessed/") for path in paths)
+    assert len(paths) == len(labels)
+
+
+def test_every_mix_requires_the_rambley_tokenizer():
+    for name in DataMix:
+        assert DataMix(name).requires_rambley_tokenizer
+
+
+def test_a_non_rambley_tokenizer_is_rejected():
     with pytest.raises(ValueError, match="requires the Rambley"):
-        mix.build("/unused", TokenizerName.dolma2)
+        DataMix.rambley_16k_pretrain_v1.build("s3://ai2-llm", TokenizerName.dolma2)
+
+
+def test_tokenizer_placeholder_uses_the_directory_name(monkeypatch):
+    """A non-Rambley mix substitutes the tokenizer's directory name into ``{TOKENIZER}``."""
+    content = "wildai-human-train-sample,preprocessed/wildai/v1/{TOKENIZER}/part.npy"
+    with manifest(content) as path:
+        use_manifest(monkeypatch, path)
+        monkeypatch.setattr(mixes_module, "_RAMBLEY_TOKENIZER_MIXES", frozenset())
+        paths, _ = DataMix.wildai_ppl_eval.build("s3://bucket", TokenizerName.dolma2)
+    assert paths == ["s3://bucket/preprocessed/wildai/v1/dolma2-tokenizer/part.npy"]
+
+
+def test_comments_and_blank_lines_are_ignored(monkeypatch):
+    content = "# a comment\n\nsource-a,root,part-0.npy\n\nsource-b,part-1.npy\n"
+    with manifest(content) as path:
+        use_manifest(monkeypatch, path)
+        monkeypatch.setattr(mixes_module, "_RAMBLEY_TOKENIZER_MIXES", frozenset({"wildai-ppl-eval"}))
+        paths, labels = DataMix.wildai_ppl_eval.build(
+            "s3://base", TokenizerName.rambley_v1_16k, override_roots=True
+        )
+    assert labels == ["source-a", "source-b"]
+    assert paths == ["s3://base/part-0.npy", "s3://base/part-1.npy"]
+
+
+def test_wrong_column_count_names_the_line(monkeypatch):
+    with manifest("label,root,path,extra\n") as path:
+        use_manifest(monkeypatch, path)
+        with pytest.raises(ValueError, match="line 1 .* has 4 columns"):
+            DataMix.wildai_ppl_eval.build("s3://base", TokenizerName.rambley_v1_16k)
+
+
+def use_manifest(monkeypatch, path: Path) -> None:
+    """Point :func:`DataMix.build` at a manifest file instead of the packaged ones."""
+    monkeypatch.setattr(mixes_module, "_get_data_mix_path", lambda name: contextlib.nullcontext(path))
+
+
+@contextlib.contextmanager
+def manifest(content: str):
+    import tempfile
+
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as handle:
+        handle.write(content)
+        path = Path(handle.name)
+    try:
+        yield path
+    finally:
+        path.unlink(missing_ok=True)

@@ -1,0 +1,75 @@
+{
+  "d_model": 4096,
+  "vocab_size": 100352,
+  "n_layers": 32,
+  "block": {
+    "attention": {
+      "name": "default",
+      "n_heads": 32,
+      "bias": false,
+      "rope": {
+        "name": "default",
+        "theta": 500000,
+        "full_precision": true,
+        "_CLASS_": "olmo_core.nn.rope.RoPEConfig"
+      },
+      "qk_norm": {
+        "name": "rms",
+        "eps": 1e-06,
+        "bias": false,
+        "dtype": "float32",
+        "_CLASS_": "olmo_core.nn.layer_norm.LayerNormConfig"
+      },
+      "use_flash": true,
+      "dtype": "float32",
+      "sliding_window": {
+        "pattern": [
+          4096,
+          4096,
+          4096,
+          -1
+        ],
+        "force_full_attention_on_first_layer": false,
+        "force_full_attention_on_last_layer": true,
+        "_CLASS_": "olmo_core.nn.attention.SlidingWindowAttentionConfig"
+      },
+      "_CLASS_": "olmo_core.nn.attention.AttentionConfig"
+    },
+    "layer_norm": {
+      "name": "rms",
+      "eps": 1e-06,
+      "bias": false,
+      "dtype": "float32",
+      "_CLASS_": "olmo_core.nn.layer_norm.LayerNormConfig"
+    },
+    "feed_forward": {
+      "hidden_size": 11008,
+      "name": "default",
+      "bias": false,
+      "dtype": "float32",
+      "_CLASS_": "olmo_core.nn.feed_forward.FeedForwardConfig"
+    },
+    "name": "reordered_norm",
+    "_CLASS_": "olmo_core.nn.transformer.config.TransformerBlockConfig"
+  },
+  "lm_head": {
+    "name": "default",
+    "layer_norm": {
+      "name": "rms",
+      "eps": 1e-06,
+      "bias": false,
+      "dtype": "float32",
+      "_CLASS_": "olmo_core.nn.layer_norm.LayerNormConfig"
+    },
+    "bias": false,
+    "dtype": "float32",
+    "loss_implementation": "default",
+    "_CLASS_": "olmo_core.nn.lm_head.LMHeadConfig"
+  },
+  "name": "default",
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "_CLASS_": "olmo_core.nn.transformer.config.TransformerConfig"
+}

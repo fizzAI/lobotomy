@@ -15,7 +15,9 @@ from lobotomy.io.aliases import PathOrStr
 from lobotomy.config import Config
 from lobotomy.data.types import NumpyUIntTypes
 from lobotomy.config.exceptions import OLMoConfigurationError
-from lobotomy.io import deterministic_glob_directory, file_exists, get_file_size
+from lobotomy.io import get_file_size
+
+from .utils import expand_source_paths
 
 __all__ = [
     "SourceMixtureConfig",
@@ -86,39 +88,7 @@ class SourceMixtureConfig(Config):
         if self._resolved_paths is not None:
             return self._resolved_paths
 
-        resolved: List[str] = []
-        for path in self.paths:
-            path_str = str(path)
-            if "*" in path_str:
-                matches = deterministic_glob_directory(path_str)
-                if not matches:
-                    error_msg = f"Glob pattern '{path_str}' did not match any files"
-                    # Add helpful hint for mix-0625 which has unavailable files
-                    if "0625" in path_str:
-                        error_msg += (
-                            "\n\nNOTE: Some files in OLMo-mix-0625 are not available. "
-                            "If you are resuming training from a checkpoint that used mix-0625, you will need to "
-                            "switch to a newer mix such as OLMo-mix-0925. To continue training with a different "
-                            "dataset mix, set 'ignore_fingerprint_mismatch=True' in your NumpyDataLoaderConfig "
-                            "to bypass the fingerprint mismatch error. This will probably result in a different data order!"
-                        )
-                    raise FileNotFoundError(error_msg)
-                resolved.extend(matches)
-            else:
-                if not file_exists(path_str):
-                    error_msg = f"Path '{path_str}' does not exist"
-                    # Add helpful hint for mix-0625 which has unavailable files
-                    if "0625" in path_str:
-                        error_msg += (
-                            "\n\nNOTE: Some files in OLMo-mix-0625 are not available. "
-                            "If you are resuming training from a checkpoint that used mix-0625, you will need to "
-                            "switch to a newer mix such as OLMo-mix-0925. To continue training with a different "
-                            "dataset mix, set 'ignore_fingerprint_mismatch=True' in your NumpyDataLoaderConfig "
-                            "to bypass the fingerprint mismatch error. This will probably result in a different data order!"
-                        )
-                    raise FileNotFoundError(error_msg)
-                resolved.append(path_str)
-
+        resolved = expand_source_paths(self.paths)
         self._resolved_paths = resolved
         return resolved
 
@@ -200,13 +170,14 @@ class SourceMixtureOutcome:
 
 
 @dataclass
-class SourceMixtureDataset:  # Note: "dataset" naming is a bit inconsistent with the rest of the codebase
+class SourceMixture:
     """
     A container for a fractionalized mixture of data sources. Do not construct directly,
     use :class:`SourceMixtureDatasetConfig` instead.
 
-    See also :class:`~lobotomy.data.numpy_dataset.NumpyFSLDatasetMixture`, the downstream
-    consumer of this dataset.
+    It is a plain container of per-source paths and token counts, not a
+    :class:`~torch.utils.data.Dataset`; :class:`~lobotomy.data.numpy_dataset.NumpyFSLDatasetMixture`
+    reads it to build one.
     """
 
     sources: List[SourceMixtureOutcome]
@@ -285,15 +256,32 @@ class SourceMixtureDatasetConfig(Config):
             raise OLMoConfigurationError("requested_tokens must be > 0")
         self.source_list.validate()
 
-    def build(self, *, npdtype: NumpyUIntTypes, sequence_length: int) -> SourceMixtureDataset:
+    def build(self, *, npdtype: NumpyUIntTypes, sequence_length: int) -> SourceMixture:
         self.validate()
-        available_tokens_by_source: Dict[str, int] = {}
-
         log.info("---------------------------------------------------------")
         log.info("Generating a source mixture from configurations:")
         log.info(self.source_list.sources)
 
-        # Count the number of tokens available for each source
+        details = self._select_source_tokens(npdtype)
+        paths_per_source = {
+            detail.config.source_name: self.get_paths_and_tokens_for_source(
+                source_config=detail.config, token_details=detail, npdtype=npdtype
+            )
+            for detail in details
+        }
+        self._apportion_instances(paths_per_source, sequence_length)
+
+        outcomes = [
+            SourceMixtureOutcome(name=name, path_tokens=path_tokens)
+            for name, path_tokens in paths_per_source.items()
+        ]
+        final_token_distribution = self._report_outcome(details, outcomes)
+        self._report_ratio_drift(final_token_distribution)
+        return SourceMixture(sources=outcomes)
+
+    def _select_source_tokens(self, npdtype: NumpyUIntTypes) -> List[SourceTokenDetails]:
+        """How many tokens each source contributes, after its fraction and repetition caps."""
+        available_tokens_by_source: Dict[str, int] = {}
         for source_config in self.source_list.sources:
             log.info(f"Counting tokens for source: {source_config.source_name}")
             available_tokens_by_source[source_config.source_name] = self._count_tokens_for_paths(
@@ -302,10 +290,7 @@ class SourceMixtureDatasetConfig(Config):
                 npdtype=npdtype,
             )
 
-        tokens_details_by_source: List[SourceTokenDetails] = []
-        max_tokens_cap_by_source: Dict[str, int] = {}
-
-        # Calculate the number of tokens available and to include for each source
+        details: List[SourceTokenDetails] = []
         for source_config in self.source_list.sources:
             num_for_source = available_tokens_by_source[source_config.source_name]
             needed_for_source = int(self.requested_tokens * source_config.target_ratio)
@@ -317,43 +302,46 @@ class SourceMixtureDatasetConfig(Config):
             # Ensure that the max tokens for a source meet the target ratio requirement
             if max_for_source < needed_for_source:
                 raise OLMoConfigurationError(
-                    f"Insufficient tokens for source: {source_config.source_name} @ target global ratio: {source_config.target_ratio} :: {max_for_source} < {needed_for_source}"
+                    f"Insufficient tokens for source: {source_config.source_name} @ target global "
+                    f"ratio: {source_config.target_ratio} :: "
+                    f"{max_for_source} < {needed_for_source}"
                 )
 
-            max_tokens_cap_by_source[source_config.source_name] = max_for_source
-
-            tokens_details_by_source.append(
+            details.append(
                 SourceTokenDetails(
                     config=source_config,
                     population=num_for_source,
                     num_selected=needed_for_source,
                 )
             )
+        return details
 
-        completed: List[SourceMixtureOutcome] = []
-        tokens_per_path_per_source: Dict[str, List[SourcePathTokens]] = {}
-        for source in tokens_details_by_source:
-            source_path_tokens = self.get_paths_and_tokens_for_source(
-                source_config=source.config, token_details=source, npdtype=npdtype
-            )
-            tokens_per_path_per_source[source.config.source_name] = source_path_tokens
+    def _apportion_instances(
+        self, paths_per_source: Dict[str, List[SourcePathTokens]], sequence_length: int
+    ) -> None:
+        """Round per-path token counts down to whole instances, then fill the batch remainder.
 
+        The remainder goes to the paths with the largest fractional part, so the mixture still
+        matches the requested number of training steps at the target ratios.
+        """
         # We adjust the number of tokens per path so that we can complete the desired number
         # of training steps while still retaining the target ratios.
-        training_steps = math.ceil(self.requested_tokens / self.global_batch_size)
         assert (
             self.global_batch_size % sequence_length == 0
         ), "global_batch_size must be multiple of sequence_length"
+        training_steps = math.ceil(self.requested_tokens / self.global_batch_size)
         num_instances_per_batch = self.global_batch_size // sequence_length
         requested_instances = training_steps * num_instances_per_batch
 
-        all_path_tokens: List[SourcePathTokens] = []
-        for source_path_tokens in tokens_per_path_per_source.values():
-            all_path_tokens.extend(source_path_tokens)
+        all_path_tokens: List[SourcePathTokens] = [
+            path_token
+            for source_path_tokens in paths_per_source.values()
+            for path_token in source_path_tokens
+        ]
 
         # Calculate base instances and remainders, respecting max_tokens constraint
-        int_instances = []
-        remainders = []
+        int_instances: List[int] = []
+        remainders: List[float] = []
         for path_token in all_path_tokens:
             max_instances = path_token.max_tokens // sequence_length
             desired_instances = path_token.tokens // sequence_length
@@ -405,37 +393,25 @@ class SourceMixtureDatasetConfig(Config):
                     for _, idx in candidates_with_remainders[:additional_instances_needed]:
                         int_instances[idx] += 1
 
-        final_tokens_per_path = [inst * sequence_length for inst in int_instances]
+        for path_token, instances in zip(all_path_tokens, int_instances):
+            path_token.tokens = instances * sequence_length
 
-        # Update the path_token objects with final token counts
-        idx = 0
-        for source_path_tokens in tokens_per_path_per_source.values():
-            for path_token in source_path_tokens:
-                path_token.tokens = final_tokens_per_path[idx]
-                idx += 1
-
-        final_token_distribution: Dict[str, float] = {}
-        for source_name, source_path_tokens in tokens_per_path_per_source.items():
-            completed.append(
-                SourceMixtureOutcome(
-                    name=source_name,
-                    path_tokens=source_path_tokens,
-                )
-            )
-            final_token_distribution[source_name] = sum(path.tokens for path in source_path_tokens)
-
-        total_tokens = sum(final_token_distribution.values())
-        final_token_distribution = {
-            k: v / total_tokens for k, v in final_token_distribution.items()
-        }
-
+    def _report_outcome(
+        self, details: List[SourceTokenDetails], outcomes: List[SourceMixtureOutcome]
+    ) -> Dict[str, float]:
+        """Log the selected mixture and return each source's share of the total."""
         if self.render_tables:
-            self.render_mixture_outcome_tables(tokens_details_by_source)
+            self.render_mixture_outcome_tables(details)
 
-        for outcome in completed:
+        for outcome in outcomes:
             for item in outcome.path_tokens:
                 log.info(f"Selected {item.tokens} tokens from {outcome.name} at {item.path}")
 
+        per_source_tokens = {
+            outcome.name: sum(path.tokens for path in outcome.path_tokens)
+            for outcome in outcomes
+        }
+        total_tokens = sum(per_source_tokens.values())
         token_difference = total_tokens - self.requested_tokens
         percent_difference = (token_difference / self.requested_tokens) * 100
         log.info(
@@ -443,16 +419,13 @@ class SourceMixtureDatasetConfig(Config):
             f"(requested: {self.requested_tokens}, diff: {token_difference:+} tokens, "
             f"{percent_difference:+.2f}%)"
         )
+        return {name: tokens / total_tokens for name, tokens in per_source_tokens.items()}
 
-        original_token_distribution = {
-            source_config.source_name: source_config.target_ratio
-            for source_config in self.source_list.sources
-        }
-        for source_name, ratio in original_token_distribution.items():
-            diff = np.abs(final_token_distribution.get(source_name, 0) - ratio)
-            log.info(f"{source_name}: {diff:.4f} difference from target ratio {ratio:.4f}")
-
-        return SourceMixtureDataset(sources=completed)
+    def _report_ratio_drift(self, final_token_distribution: Dict[str, float]) -> None:
+        for source_config in self.source_list.sources:
+            ratio = source_config.target_ratio
+            diff = np.abs(final_token_distribution.get(source_config.source_name, 0) - ratio)
+            log.info(f"{source_config.source_name}: {diff:.4f} difference from target ratio {ratio:.4f}")
 
     def get_paths_and_tokens_for_source(
         self,

@@ -157,7 +157,11 @@ def test_class_annotated_config_migration():
     migrated = migrate_config(raw)
     assert migrated["_CLASS_"] == "lobotomy.cli.script_utils.ExperimentConfig"
     assert "run_name" not in migrated and "backend" not in migrated
-    assert migrated["model"]["engram"] == {"type": "tensorized", "rank": 4}
+    assert migrated["model"]["engram"] == {
+        "_CLASS_": "lobotomy.experiments.nn.engram.EngramConfig",
+        "type": "tensorized",
+        "rank": 4,
+    }
     assert migrated["train_module"]["scheduler"]["schedulers"][0]["warmup"] == 10
     assert migrated["trainer"]["callbacks"] == {}
 

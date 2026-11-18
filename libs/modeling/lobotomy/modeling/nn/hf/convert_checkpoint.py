@@ -21,6 +21,7 @@ import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 from transformers import AutoConfig, AutoTokenizer
 
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.io.aliases import PathOrStr
 from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.tokenizer import TokenizerConfig

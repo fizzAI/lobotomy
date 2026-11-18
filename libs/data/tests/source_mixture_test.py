@@ -8,13 +8,13 @@ import pytest
 
 from lobotomy.data.source_mixture import (
     SourceMixtureConfig,
-    SourceMixtureDataset,
+    SourceMixture,
     SourceMixtureDatasetConfig,
     SourceMixtureList,
 )
 from lobotomy.config.exceptions import OLMoConfigurationError
 
-from .utils import mk_mmaps
+from .fixtures import mk_mmaps
 
 
 def test_source_mixture_config(tmp_path: Path, caplog, capsys):
@@ -59,7 +59,7 @@ def test_source_mixture_config(tmp_path: Path, caplog, capsys):
     with capsys.disabled(), caplog.at_level(logging.DEBUG):
         config.validate()
         mixture = config.build(npdtype=np.uint32, sequence_length=sequence_length)
-        assert isinstance(mixture, SourceMixtureDataset)
+        assert isinstance(mixture, SourceMixture)
 
         requested_instances = math.ceil(max_tokens / global_batch_size) * int(
             global_batch_size / sequence_length
@@ -168,7 +168,7 @@ def test_dataset_mixture_build(tmp_path: Path):
     )
 
     mixture = config.build(npdtype=np.uint32, sequence_length=sequence_length)
-    assert isinstance(mixture, SourceMixtureDataset)
+    assert isinstance(mixture, SourceMixture)
 
     requested_instances = math.ceil(max_tokens / global_batch_size) * int(
         global_batch_size / sequence_length
@@ -269,7 +269,7 @@ def test_dataset_mixture_build_with_repetition(tmp_path: Path):
         all_paths.extend([item for item in source.path_tokens])
 
     total_tokens = sum([item.tokens for item in all_paths])
-    assert isinstance(mixture, SourceMixtureDataset)
+    assert isinstance(mixture, SourceMixture)
 
     requested_instances = math.ceil(max_tokens / global_batch_size) * int(
         global_batch_size / sequence_length
@@ -373,7 +373,7 @@ def test_dataset_mixture_build_duplicate_paths(tmp_path: Path):
     paths = mixture.to_paths()
     assert paths == expected
     assert len(index) == 6, "Expected 6 unique paths in the index, but got {}".format(len(index))
-    assert isinstance(mixture, SourceMixtureDataset)
+    assert isinstance(mixture, SourceMixture)
     assert len(mixture.sources) == 3, "Expected 3 sources, but got {}".format(len(mixture.sources))
     requested_instances = math.ceil(max_tokens / global_batch_size) * int(
         global_batch_size / sequence_length

@@ -106,7 +106,7 @@
       "identifier": "allura-forge/Rambley-Tokenizer-v1-16k"
     },
     "paths": null,
-    "mix": "fizzmaxxing_v3",
+    "mix": "rambley_16k/pretrain_v2",
     "mix_base_dir": "./work/rambley-v2-50m/data",
     "mix_override_roots": true,
     "expand_glob": false,

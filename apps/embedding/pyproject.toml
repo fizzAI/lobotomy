@@ -5,7 +5,7 @@ description = "Train EOS-pooled embeddings from native lobotomy checkpoints."
 requires-python = ">=3.12"
 dependencies = [
     "cli",
-    "tokenize",
+    "config",
     "io",
     "modeling",
     "runtime",
@@ -29,7 +29,7 @@ build-backend = "hatchling.build"
 
 [tool.uv.sources]
 cli = { workspace = true }
-tokenize = { workspace = true }
+config = { workspace = true }
 io = { workspace = true }
 modeling = { workspace = true }
 runtime = { workspace = true }

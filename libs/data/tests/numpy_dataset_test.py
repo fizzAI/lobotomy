@@ -24,7 +24,7 @@ from lobotomy.data.source_mixture import (
 from lobotomy.data.types import NumpyDatasetDType
 from lobotomy.data.utils import get_document_indices, write_document_indices
 
-from .utils import mk_mmaps
+from .fixtures import mk_mmaps
 
 
 def test_numpy_fsl_dataset(tmp_path: Path):

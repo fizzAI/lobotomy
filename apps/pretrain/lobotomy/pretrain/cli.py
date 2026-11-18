@@ -1,6 +1,6 @@
 """Dotted configuration CLI for Fizz pretraining."""
 
-from lobotomy.tokenize.cli import DottedParser, config_help
+from lobotomy.config.command_line import DottedParser, config_help
 
 from .recipe import Recipe
 

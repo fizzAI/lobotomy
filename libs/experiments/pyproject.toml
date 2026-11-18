@@ -12,7 +12,6 @@ dependencies = [
     "data",
     "train",
     "cli",
-    "tokenize",
     "numpy",
     "torch>=2.6.0",
     "cached-path>=1.7.2",
@@ -44,7 +43,6 @@ modeling = { workspace = true }
 data = { workspace = true }
 train = { workspace = true }
 cli = { workspace = true }
-tokenize = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["lobotomy"]

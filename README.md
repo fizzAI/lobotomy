@@ -107,7 +107,7 @@ for a complete example. Both commands are also available as Python modules:
 | --- | --- | --- |
 | [`libs/utils`](libs/utils) | `lobotomy.utils` | Dependency-free shared primitives: base exceptions and environment errors |
 | [`libs/io`](libs/io) | `lobotomy.io` | Local and remote file operations, storage backends, and filesystem caching |
-| [`libs/config`](libs/config) | `lobotomy.config` | Configuration dataclasses, enums, registries, and configuration errors |
+| [`libs/config`](libs/config) | `lobotomy.config` | Configuration dataclasses, enums, registries, errors, and dotted command-line overrides |
 | [`libs/runtime`](libs/runtime) | `lobotomy.runtime` | Devices, tensors, distributed helpers, RNG state, logging, and environment setup |
 | [`libs/modeling`](libs/modeling) | `lobotomy.modeling` | Model layers, attention backends, generation, distributed primitives, and tokenizers |
 | [`libs/data`](libs/data) | `lobotomy.data` | Datasets, data loaders, packing, and data mixtures |
@@ -165,6 +165,17 @@ class paths through `_CLASS_`, and pickled objects referencing moved symbols, ar
 guaranteed to load. Newly written configuration and state use the canonical new
 paths; no automatic fallback resolution is performed.
 
+### Upstream `olmo_core` compatibility is deprecated
+
+Checkpoints and configuration written by upstream `olmo_core` receive best-effort support
+only. `lobotomy.cli.scripts.migrate_core_checkpoint` still applies the field renames it
+knows (`attention` to `sequence_mixer`, `use_flash` to `backend`, scheduler field names,
+and so on), and it emits a `DeprecationWarning` whenever a config still names an
+`olmo_core.*` class through `_CLASS_`. Those class paths are not rewritten: the named
+classes have to be importable, or the config has to be migrated explicitly, as
+`lobotomy.embedding.train.checkpoint_config` does for the embedding trainer. New upstream
+layouts will not be supported. Migrate existing checkpoints now.
+
 ## Tests
 
 Run the whole workspace with one command:
@@ -196,6 +207,23 @@ The suites are small enough to run directly when you are working on one package:
 ```bash
 uv run pytest libs/modeling/tests -m "not gpu and not slow and not network"
 ```
+
+### Linting
+
+One `ruff` configuration covers the workspace:
+
+```bash
+uv run --with ruff ruff check
+```
+
+It selects the rules that hold everywhere today: syntax-level errors, undefined names, and
+unreachable or duplicated branches. `E4`/`E7` style rules and `F401` unused-import checks
+are off because package `__init__` modules deliberately re-export names; turn them on
+package by package as those are cleaned up.
+
+Imports of other workspace packages (`lobotomy.*`) belong at the top of a module. Imports
+of optional or slow third-party packages (`datasets`, `transformers`, GPU kernels) stay
+local to the function that needs them, so importing a package does not require every extra.
 
 ### Markers
 

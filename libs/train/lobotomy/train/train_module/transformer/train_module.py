@@ -1,6 +1,5 @@
 import contextlib
 import logging
-import math
 from dataclasses import replace
 from functools import cached_property, lru_cache
 from typing import Any, Dict, Generator, List, Literal, Optional, Tuple, Union
@@ -8,12 +7,10 @@ from typing import Any, Dict, Generator, List, Literal, Optional, Tuple, Union
 import torch
 import torch.distributed as dist
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
-import torch.nn as nn
-from prejac import ScheduleFreePlusAdamW, ScheduleFreePlusOptimizer
+from prejac import ScheduleFreePlusAdamW
 from torch.distributed import DeviceMesh
 from torch.distributed.fsdp import FSDPModule
 from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
-from torch.distributed.tensor import DTensor
 from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.optim import Optimizer
 
@@ -54,7 +51,14 @@ from ...common import ReduceType
 from ..train_module import EvalBatchSpec, TrainModule
 from lobotomy.modeling.nn.transformer.parallel import parallelize_model
 
-from .common import CheckpointStateMixin, optimizer_step_metrics
+from .common import (
+    CheckpointStateMixin,
+    apply_scheduler,
+    clip_grads_with_norm_,
+    optimizer_step_metrics,
+    record_grad_norm,
+    total_grad_norm,
+)
 from lobotomy.modeling.nn.transformer.parallel import (
     TransformerActivationCheckpointingConfig,
     TransformerContextParallelConfig,
@@ -657,41 +661,16 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         # Maybe clip gradients.
         if self.max_grad_norm is not None:
             grad_norm = self._clip_grad_norm(self.max_grad_norm)
-            # NOTE: grad norm is already reduced over ranks, so we set `reduce_type` to `None`.
-            self.trainer.record_metric(
-                "total grad norm", grad_norm, reduce_type=None, namespace="optim"
-            )
-            if isinstance(self.optim, SkipStepOptimizer):
-                grad_norm_value = float(grad_norm)
-                self.optim.latest_grad_norm = grad_norm_value
-                if isinstance(self.optim, ScheduleFreePlusOptimizer) and math.isfinite(
-                    grad_norm_value
-                ):
-                    self.optim.latest_gradient_scale = min(
-                        1.0,
-                        self.max_grad_norm / (grad_norm_value + 1e-6),
-                    )
+            record_grad_norm(self.trainer, [self.optim], grad_norm, self.max_grad_norm)
 
         # Maybe adjust learning rate.
         if self.scheduler is not None:
-            for group_idx, group in enumerate(self.optim.param_groups):
-                scheduler_trainer = self.trainer
-                if self.patch is not None:
-                    from types import SimpleNamespace
-
-                    token_phase = self.trainer.global_step > self.patch.patch_steps
-                    scheduler_trainer = SimpleNamespace(
-                        global_step=self.trainer.global_step
-                        - (self.patch.patch_steps if token_phase else 0),
-                        max_steps=self.patch.token_steps if token_phase else self.patch.patch_steps,
-                        global_train_tokens_seen=self.trainer.global_train_tokens_seen
-                        - (self.patch.patch_tokens if token_phase else 0),
-                        max_tokens=self.patch.total_tokens - self.patch.patch_tokens
-                        if token_phase
-                        else self.patch.patch_tokens,
-                    )
-                new_lr = self.scheduler.set_lr(group, scheduler_trainer)
-                self.trainer.record_metric(f"LR (group {group_idx})", new_lr, namespace="optim")
+            apply_scheduler(
+                self.trainer,
+                [self.optim],
+                self.scheduler,
+                scheduler_view=self._scheduler_view(),
+            )
 
         # Instrument the actual, accumulated and clipped production gradient.
         diagnostic = self._sfplus_diagnostics if self._sample_sfplus_diagnostics() else None
@@ -714,6 +693,25 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             for name, value in prediction_metrics(probe_before, probe_after).items():
                 self.record_metric(name, value, ReduceType.mean, namespace="optim/sfplus")
         self._sfplus_probe_input = None
+
+    def _scheduler_view(self):
+        """The trainer the scheduler reads, rebased onto the token phase after patching."""
+        if self.patch is None:
+            return self.trainer
+
+        from types import SimpleNamespace
+
+        token_phase = self.trainer.global_step > self.patch.patch_steps
+        return SimpleNamespace(
+            global_step=self.trainer.global_step
+            - (self.patch.patch_steps if token_phase else 0),
+            max_steps=self.patch.token_steps if token_phase else self.patch.patch_steps,
+            global_train_tokens_seen=self.trainer.global_train_tokens_seen
+            - (self.patch.patch_tokens if token_phase else 0),
+            max_tokens=self.patch.total_tokens - self.patch.patch_tokens
+            if token_phase
+            else self.patch.patch_tokens,
+        )
 
     def _sample_sfplus_diagnostics(self) -> bool:
         return bool(
@@ -846,27 +844,9 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         if isinstance(self.model, FSDP):
             return self.model.clip_grad_norm_(max_grad_norm)
 
-        # Adapted from https://github.com/pytorch/torchtitan/blob/2a4437014e66bcf88a3f0419b816266e6326d539/torchtitan/utils.py#L348
-
-        parameters = [p for p in self.model.parameters()]
-        grads = [p.grad for p in parameters if p.grad is not None]
-
-        total_norm = nn.utils.get_total_norm(
-            grads, norm_type=norm_type, error_if_nonfinite=False, foreach=foreach
-        )
-
-        # If total_norm is a DTensor, the placements must be `torch.distributed._tensor.ops.math_ops._NormPartial`.
-        # We can simply reduce the DTensor to get the total norm in this tensor's process group
-        # and then convert it to a local tensor.
-        # NOTE: It has two purposes:
-        #       1. to make sure the total norm is computed correctly when PP is used (see below)
-        #       2. to return a reduced total_norm tensor whose .item() would return the correct value
-        if isinstance(total_norm, DTensor):
-            # Will reach here if any non-PP parallelism is used.
-            # If only using PP, total_norm will be a local tensor.
-            total_norm = total_norm.full_tensor()
-
-        torch.nn.utils.clip_grads_with_norm_(parameters, max_grad_norm, total_norm, foreach=foreach)
+        parameters = list(self.model.parameters())
+        total_norm = total_grad_norm(parameters, norm_type=norm_type, foreach=foreach)
+        clip_grads_with_norm_(parameters, max_grad_norm, total_norm, foreach=foreach)
         return total_norm
 
     def _prepare_batch(

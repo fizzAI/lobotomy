@@ -5,7 +5,7 @@ import torch
 import torch.nn.functional as F
 from torchmetrics import Metric
 
-from .util import all_gather_object
+from lobotomy.runtime.distributed import all_gather_object
 
 LOG_2_OF_E = 1.44269504089
 

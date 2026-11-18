@@ -25,19 +25,14 @@ from ..data_loader import DataLoaderConfig, TextDataLoaderBase
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from ..utils import (
     find_periodic_sequences,
+    format_fname_from_fields,
     get_document_lengths,
     get_rng,
     iter_batched,
     memmap_to_write,
 )
 from .instance_source import InstanceSource
-from .utils import (
-    SEED_NOT_SET,
-    as_tensor,
-    build_global_indices,
-    format_fname_from_fields,
-    resolve_seed,
-)
+from .utils import SEED_NOT_SET, as_tensor, build_global_indices, resolve_seed
 
 log = logging.getLogger(__name__)
 

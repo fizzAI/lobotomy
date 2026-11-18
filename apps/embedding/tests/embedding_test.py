@@ -27,9 +27,14 @@ def test_legacy_checkpoint_config_restores_model_and_tokenizer():
             )
         return value
 
-    config = legacy({"model": model.as_config_dict(), "dataset": {"tokenizer": tokenizer.as_config_dict()}})
+    config = legacy(
+        {"model": model.as_config_dict(), "dataset": {"tokenizer": tokenizer.as_config_dict()}}
+    )
     config["trainer"] = {"_CLASS_": "olmo_core.removed.MissingTrainer"}
-    resolved = checkpoint_config(config)
+    # The embedding trainer is the explicit migration that upstream compatibility asks for;
+    # the shared migration still warns that the namespace is deprecated.
+    with pytest.warns(DeprecationWarning, match="olmo_core"):
+        resolved = checkpoint_config(config)
     assert TransformerConfig.from_dict(resolved["model"]).as_config_dict() == model.as_config_dict()
     assert TokenizerConfig.from_dict(resolved["dataset"]["tokenizer"]) == tokenizer
 
@@ -206,14 +211,23 @@ def test_periodic_checkpoint_is_loadable(monkeypatch, tmp_path):
 
 def test_checkpoint_remote_uploads_config(monkeypatch, tmp_path):
     import json
-    import lobotomy.io
-    import lobotomy.modeling.distributed.checkpoint as checkpoint
+    from lobotomy.embedding import train as train_module
     from lobotomy.embedding.train import save_checkpoint
 
     calls = []
-    monkeypatch.setattr(lobotomy.io, "file_exists", lambda path: False)
-    monkeypatch.setattr(checkpoint, "save_model_and_optim_state", lambda path, model: calls.append(("weights", str(path))))
-    monkeypatch.setattr(lobotomy.io, "upload", lambda source, target: calls.append(("config", target, json.loads(source.read_text()))))
+    monkeypatch.setattr(train_module, "file_exists", lambda path: False)
+    monkeypatch.setattr(
+        train_module,
+        "save_model_and_optim_state",
+        lambda path, model: calls.append(("weights", str(path))),
+    )
+    monkeypatch.setattr(
+        train_module,
+        "upload",
+        lambda source, target: calls.append(
+            ("config", target, json.loads(source.read_text()))
+        ),
+    )
     path = "hf://buckets/org/bucket/embeddings/step2"
     save_checkpoint(path, object(), {"model": {"name": "test"}})
     assert calls == [

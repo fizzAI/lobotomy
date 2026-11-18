@@ -3,6 +3,11 @@
 Only PyTorch and Transformers are required by exported checkpoints. The backbone
 owns token embeddings, decoder layers, and final normalization; the causal LM
 adds the vocabulary projection and optional, independently usable MTP modules.
+
+The hyperconnection gates here duplicate
+:mod:`lobotomy.modeling.nn.hyper_connection` on purpose: an exported checkpoint has to
+run without the ``lobotomy`` packages installed, so it cannot import them. Keep the two in
+sync; the golden tests compare the exported model against the trained one.
 """
 
 import json

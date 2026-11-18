@@ -6,7 +6,7 @@ from lobotomy.config import Config
 from lobotomy.experiments.nn.hnet import HNetConfig, HNetStageConfig
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.cli import LoadStrategy
-from lobotomy.tokenize.cli import merge
+from lobotomy.config.command_line import merge
 from lobotomy.train.optim import OptimGroupOverride
 from lobotomy.train.optim.scheduler import Scheduler
 

@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from lobotomy.config import Config
-from lobotomy.tokenize.cli import CliArgs, assignments, merge
+from lobotomy.config.command_line import CliArgs, assignments, merge
 from lobotomy.tokenize.templating import TemplatingConfig
 
 

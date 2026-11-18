@@ -1,10 +1,27 @@
-"""Shared dotted configuration parsing for Fizz tools."""
+"""Command-line entry points for resolving dotted ``--section.field=value`` overrides.
+
+Shared by the Fizz pretraining app, the streaming tokenizer, the embedding trainer, and
+the experiment drivers, so it lives with :class:`~lobotomy.config.Config` rather than in
+any one of them. It depends only on the standard library.
+"""
 
 import argparse
 from dataclasses import dataclass, fields, is_dataclass
-from typing import Any
+from typing import Any, Callable
 
-from lobotomy.config import Config
+from .config import Config
+
+__all__ = [
+    "CliArgs",
+    "DottedParser",
+    "assignments",
+    "config_help",
+    "float_above",
+    "float_at_least",
+    "float_below",
+    "int_at_least",
+    "merge",
+]
 
 
 @dataclass
@@ -86,3 +103,55 @@ def config_help(config: Config, prefix: str) -> str:
         else:
             lines.append(f"--{path}={value!r}")
     return "\n".join(lines)
+
+
+def int_at_least(minimum: int, message: str) -> Callable[[str], int]:
+    """An ``argparse`` type for an integer no smaller than ``minimum``."""
+
+    def parse(value: str) -> int:
+        number = int(value)
+        if number < minimum:
+            raise argparse.ArgumentTypeError(message)
+        return number
+
+    parse.__name__ = "integer"
+    return parse
+
+
+def float_at_least(minimum: float, message: str) -> Callable[[str], float]:
+    """An ``argparse`` type for a number no smaller than ``minimum``."""
+
+    def parse(value: str) -> float:
+        number = float(value)
+        if number < minimum:
+            raise argparse.ArgumentTypeError(message)
+        return number
+
+    parse.__name__ = "number"
+    return parse
+
+
+def float_above(minimum: float, message: str) -> Callable[[str], float]:
+    """An ``argparse`` type for a number greater than ``minimum``."""
+
+    def parse(value: str) -> float:
+        number = float(value)
+        if number <= minimum:
+            raise argparse.ArgumentTypeError(message)
+        return number
+
+    parse.__name__ = "number"
+    return parse
+
+
+def float_below(minimum: float, maximum: float, message: str) -> Callable[[str], float]:
+    """An ``argparse`` type for a number in ``[minimum, maximum)``."""
+
+    def parse(value: str) -> float:
+        number = float(value)
+        if not minimum <= number < maximum:
+            raise argparse.ArgumentTypeError(message)
+        return number
+
+    parse.__name__ = "number"
+    return parse
