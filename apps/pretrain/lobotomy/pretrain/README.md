@@ -40,7 +40,7 @@ reported folded VHA parameter count is a hypothetical estimate for this combinat
 
 | Choice | Configuration |
 | --- | --- |
-| Model shape | `recipe.model_shape=10m` (`50m`, `350m`, `500m`, `baseline`, `monad_like` also supported) |
+| Model shape | `recipe.model_shape=10m` (also `10m-v2`, `10m-v3`, `50m`, `50m-v2`, `50m-v3`, `150m-mha`, `350m`, `500m`, `baseline`, `monad_like`) |
 | Sliding windows | `recipe.attention=default_swa` or `default_noswa` |
 | Learned attention sinks | `model.block.sequence_mixer.use_attention_sink=true` |
 | Attention residuals | `model.attention_residual.block_size=4` (1 for Full AttnRes) |

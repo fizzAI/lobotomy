@@ -36,6 +36,18 @@ MODEL_SHAPES: dict[str, dict[str, Any]] = {
         "hidden_size_multiplier": 2.46875,
         "hidden_size_multiple_of": 16,
     },
+    # Width 448, 18 layers, 16 query heads and 2 KV heads at head_dim 64, so the query
+    # projection (1024) is wider than the residual stream. 53,051,840 parameters with the
+    # tied Rambley 16k embedding (45,711,808 excluding it); 49,718,600 with virtual attention.
+    "50m-v3": {
+        "d_model": 448,
+        "n_layers": 18,
+        "n_heads": 16,
+        "n_kv_heads": 2,
+        "head_dim": 64,
+        "hidden_size_multiplier": 0.9375,  # resolves to FFN width 1120 (2.5x d_model)
+        "hidden_size_multiple_of": 16,
+    },
     # 348,131,392 parameters with the tied Rambley 16k embedding (333,451,328 excluding it).
     "350m": {"d_model": 896, "n_layers": 18, "n_heads": 28, "n_kv_heads": 7},
     # 493,946,880 parameters with the tied Rambley 16k embedding (477,169,664 excluding it).

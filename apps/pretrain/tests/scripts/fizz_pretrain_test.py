@@ -1007,6 +1007,17 @@ def test_model_and_data_defaults_preserved(name, width, layers):
     assert cfg.data_loader.global_batch_size == 1048576
 
 
+def test_50m_v3_resolved_dimensions():
+    """The width multiplier and head dimension resolve to the trained 50m-v3 dimensions."""
+    cfg = build_config(
+        options("--recipe.model_shape=50m-v3", "--recipe.data.mix=rambley_16k_pretrain_v2")
+    ).model
+    mixer = cfg.block.sequence_mixer
+    assert (mixer.n_heads, mixer.n_kv_heads, mixer.head_dim) == (16, 2, 64)
+    assert cfg.block.feed_forward.hidden_size == 1120
+    assert (cfg.num_params, cfg.num_non_embedding_params) == (53_051_840, 45_711_808)
+
+
 @pytest.mark.parametrize(
     "name,total,non_embedding,budget",
     [
