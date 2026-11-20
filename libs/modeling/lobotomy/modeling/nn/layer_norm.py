@@ -81,9 +81,9 @@ class LayerNormConfig(ModuleConfig):
         elementwise_affine = (
             self.elementwise_affine
             if self.elementwise_affine is not None
-            else self.name != LayerNormType.l2_norm
+            else self.name != LayerNormType.unit_sphere_norm
         )
-        bias = self.bias if self.bias is not None else self.name != LayerNormType.l2_norm
+        bias = self.bias if self.bias is not None else self.name != LayerNormType.unit_sphere_norm
         ln_params = 0
         if elementwise_affine:
             ln_params += size

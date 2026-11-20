@@ -2271,7 +2271,7 @@ class TransformerConfig(ModelConfig):
                 name=AttentionType.normalized,
                 n_heads=n_heads,
                 n_kv_heads=n_kv_heads,
-                qk_norm=None if not qk_norm else LayerNormConfig(name=LayerNormType.l2_norm),
+                qk_norm=None if not qk_norm else LayerNormConfig(name=LayerNormType.unit_sphere_norm),
                 rope=RoPEConfig(name=RoPEType.default, theta=rope_theta),
                 backend=attn_backend,
                 dtype=dtype,

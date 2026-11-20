@@ -215,3 +215,46 @@ def test_static_generators_skip_gate_normalization(monkeypatch):
     assert mixed.shape == (2, 5, 8)
     assert write.shape == (4, 1)
     assert matrix.shape == (4, 4)
+
+
+@pytest.mark.parametrize(
+    "preset,expected,expected_without_write",
+    [
+        ("hc", {"read.base", "write_gate.base", "mixer_base"}, {"read.base"}),
+        (
+            "identity_hc",
+            {
+                "read.base", "read.scale", "read.projection.weight",
+                "write_gate.base", "write_gate.scale", "write_gate.projection.weight",
+            },
+            {"read.base", "read.scale", "read.projection.weight"},
+        ),
+        (
+            "dhc",
+            {
+                "read.base", "read.projection.weight",
+                "write_gate.base", "write_gate.scale", "write_gate.projection.weight",
+                "mixer_base", "mixer_scale", "mixer_projection.weight",
+                "gate_layer_norm.weight", "gate_layer_norm.bias",
+            },
+            {
+                "read.base", "read.scale", "read.projection.weight",
+                "gate_layer_norm.weight", "gate_layer_norm.bias",
+            },
+        ),
+        (
+            "gated_residual",
+            {"read.down.weight", "read.projection.weight", "write_gate.projection.weight", "stream_weight"},
+            {"read.down.weight", "read.projection.weight", "stream_weight"},
+        ),
+    ],
+)
+def test_parameter_names_are_stable(preset, expected, expected_without_write):
+    """Checkpoint keys are part of the on-disk interface for these presets."""
+    config = HyperConnectionConfig.preset(preset)
+    names = {name for name, _ in HyperConnection(8, config).named_parameters()}
+    assert names == expected
+    final_read_names = {
+        name for name, _ in HyperConnection(8, config, write=False).named_parameters()
+    }
+    assert final_read_names == expected_without_write
