@@ -19,7 +19,7 @@ __all__ = [
     "QwenRMSNorm",
     "CuTeRMSNorm",
     "FusedRMSNorm",
-    "L2Norm",
+    "UnitSphereNorm",
 ]
 
 
@@ -48,9 +48,9 @@ class LayerNormType(StrEnum):
     """
     ➡️ :class:`FusedRMSNorm`
     """
-    l2_norm = "l2_norm"
+    unit_sphere_norm = "unit_sphere_norm"
     """
-    ➡️ :class:`L2Norm`
+    ➡️ :class:`UnitSphereNorm`
     """
 
 
@@ -114,8 +114,8 @@ class LayerNormConfig(ModuleConfig):
                 return CuTeRMSNorm(size=size, init_device=init_device, **kwargs)
             elif self.name == LayerNormType.fused_rms:
                 return FusedRMSNorm(size=size, init_device=init_device, **kwargs)
-            elif self.name == LayerNormType.l2_norm:
-                return L2Norm(size=size, **kwargs)
+            elif self.name == LayerNormType.unit_sphere_norm:
+                return UnitSphereNorm(**kwargs)
             else:
                 raise NotImplementedError(self.name)
         except TypeError as e:
@@ -368,20 +368,24 @@ class FusedRMSNorm(RMSNorm):
         ).to(og_dtype)
 
 
-class L2Norm(LayerNorm):
+class UnitSphereNorm(nn.Module):
     """
-    A variant of layer norm that just normalizes the last dimension of the input by its L2 norm,
-    as done in nGPT.
-
-    :param size: The size of the input along the dimension to be normalized.
+    Unit Sphere Norm, a parameter-free theoretical replacement for RMSNorm
+    that normalizes onto the unit sphere rather than the RMS.
     """
-
-    def __init__(
-        self,
-        *,
-        size: int,
-    ):
-        super().__init__(size=size, elementwise_affine=False, bias=False)
+    def __init__(self, eps: float = 1e-6, full_precision: bool = True):
+        super().__init__()
+        self.eps = eps
+        self.full_precision = full_precision
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return l2_normalize(x)
+        with torch.autocast(enabled=False, device_type=x.device.type):
+            og_dtype = x.dtype
+
+            if self.full_precision:
+                x = x.float()
+
+            norm = x.square().sum(-1, keepdim=True).sqrt()
+            x = x / norm.clamp_min(self.eps)
+
+            return x.to(og_dtype)

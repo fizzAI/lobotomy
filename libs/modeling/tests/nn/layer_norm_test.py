@@ -5,7 +5,7 @@ from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.layer_norm import (
     CuTeRMSNorm,
     FusedRMSNorm,
-    L2Norm,
+    UnitSphereNorm,
     LayerNormConfig,
     LayerNormType,
     RMSNorm,
@@ -52,8 +52,8 @@ def test_cute_rms_norm():
 
 
 def test_layer_norm_builder_config():
-    norm = LayerNormConfig(name=LayerNormType.l2_norm).build(size=1024)
-    assert isinstance(norm, L2Norm)
+    norm = LayerNormConfig(name=LayerNormType.unit_sphere_norm).build()
+    assert isinstance(norm, UnitSphereNorm)
 
     with pytest.raises(OLMoConfigurationError):
-        LayerNormConfig(name=LayerNormType.l2_norm, elementwise_affine=True).build(size=1024)
+        LayerNormConfig(name=LayerNormType.unit_sphere_norm, elementwise_affine=True).build()
