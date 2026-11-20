@@ -17,6 +17,7 @@ from .dynamic_conv import DynamicConvConfig
 __all__ = [
     "AttentionConfig",
     "AttentionType",
+    "GateActivation",
     "GateConfig",
     "GateGranularity",
     "SlidingWindowAttentionConfig",
@@ -30,10 +31,25 @@ class GateGranularity(StrEnum):
     """Element-wise gating: one gate value per output element."""
 
 
+class GateActivation(StrEnum):
+    sigmoid = "sigmoid"
+    """``sigmoid(W_g @ x)``, bounded to (0, 1) with a value of 0.5 at zero preactivation."""
+    silu = "silu"
+    """
+    Zero-centred SiLU: ``SiLU(W_g @ x + 1.15)``.
+
+    With fan-in initialisation and unit-variance inputs the preactivation has roughly zero
+    mean and unit variance, so the 1.15 offset puts the gate near 1 (identity) rather than
+    the 0.5 of a sigmoid.
+    """
+
+
 @dataclass
 class GateConfig(Config):
     granularity: GateGranularity = GateGranularity.headwise
     """The granularity of gating to use."""
+    activation: GateActivation = GateActivation.sigmoid
+    """The activation applied to the gate projection."""
     full_precision: bool = True
     """Whether to always apply gating in full precision regardless of the input data type."""
 

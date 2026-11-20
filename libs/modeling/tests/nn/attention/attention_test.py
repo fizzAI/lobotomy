@@ -18,6 +18,7 @@ from lobotomy.modeling.nn.attention import (
     AttentionConfig,
     AttentionType,
     FusedAttention,
+    GateActivation,
     GateConfig,
     GateGranularity,
     NormalizedAttention,
@@ -1077,11 +1078,13 @@ def test_sliding_window_attention_config_invalid_pattern_error():
     "gate_granularity", [GateGranularity.headwise, GateGranularity.elementwise]
 )
 @pytest.mark.parametrize("full_precision", [True, False])
+@pytest.mark.parametrize("gate_activation", [GateActivation.sigmoid, GateActivation.silu])
 def test_attention_gating(
     device: torch.device,
     dtype: torch.dtype,
     gate_granularity: GateGranularity,
     full_precision: bool,
+    gate_activation: GateActivation,
 ):
     seed_all(0)
 
@@ -1093,7 +1096,11 @@ def test_attention_gating(
     attention = Attention(
         d_model=d_model,
         n_heads=n_heads,
-        gate=GateConfig(granularity=gate_granularity, full_precision=full_precision),
+        gate=GateConfig(
+            granularity=gate_granularity,
+            activation=gate_activation,
+            full_precision=full_precision,
+        ),
         backend=AttentionBackendName.torch,
         init_device=device.type,
     )
@@ -1103,6 +1110,60 @@ def test_attention_gating(
     with torch.autocast(device.type, dtype=dtype, enabled=dtype != torch.float32):
         y = attention(x)
         y.sum().backward()
+
+
+def _capture_w_out_input(attention: Attention, x: torch.Tensor) -> torch.Tensor:
+    captured: list[torch.Tensor] = []
+    handle = attention.w_out.register_forward_pre_hook(
+        lambda _module, args: captured.append(args[0])
+    )
+    try:
+        attention(x)
+    finally:
+        handle.remove()
+    assert len(captured) == 1
+    return captured[0]
+
+
+@pytest.mark.parametrize("granularity", [GateGranularity.headwise, GateGranularity.elementwise])
+@pytest.mark.parametrize("activation", [GateActivation.sigmoid, GateActivation.silu])
+def test_attention_gate_multiplier(granularity: GateGranularity, activation: GateActivation):
+    """The gate multiplier applied to the attention output follows the configured activation."""
+    seed_all(0)
+
+    d_model, n_heads, head_dim = 16, 4, 4
+    batch_size, seq_len = 2, 5
+    attention = Attention(
+        d_model=d_model,
+        n_heads=n_heads,
+        gate=GateConfig(granularity=granularity, activation=activation),
+        backend=AttentionBackendName.torch,
+        init_device="cpu",
+    )
+    x = torch.randn(batch_size, seq_len, d_model)
+
+    gated = _capture_w_out_input(attention, x)
+
+    # Compare against the same module with gating disabled to isolate the multiplier.
+    gate_config = attention.gate
+    attention.gate = None
+    try:
+        ungated = _capture_w_out_input(attention, x)
+    finally:
+        attention.gate = gate_config
+
+    assert attention.w_g is not None
+    preactivation = attention.w_g(x).float()
+    if activation == GateActivation.sigmoid:
+        expected = torch.sigmoid(preactivation)
+    else:
+        expected = F.silu(preactivation + 1.15)
+
+    if granularity == GateGranularity.headwise:
+        expected = expected.unsqueeze(-1).expand(batch_size, seq_len, n_heads, head_dim)
+    expected = expected.reshape(batch_size, seq_len, d_model)
+
+    torch.testing.assert_close(gated, ungated * expected)
 
 
 def _run_tensor_parallel_attention(

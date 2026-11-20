@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Literal, Optional, Tuple, Union
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from torch.distributed import DeviceMesh
 from torch.distributed.tensor import DTensor, Placement, Replicate, Shard, distribute_tensor
 from torch.distributed.tensor.parallel import parallelize_module
@@ -17,7 +18,7 @@ from lobotomy.modeling.doc_utils import beta_feature
 from . import flash_attn_api
 from .backend import AttentionBackendName
 from .base import SequenceMixer
-from .config import AttentionConfig, AttentionType, GateConfig, GateGranularity
+from .config import AttentionConfig, AttentionType, GateActivation, GateConfig, GateGranularity
 from .dynamic_conv import DynamicConvConfig, DynamicShortConv
 from .kv_cache import KVCacheManager
 from .ring import (
@@ -41,6 +42,18 @@ if TYPE_CHECKING:
 __all__ = ["Attention", "FusedAttention", "NormalizedAttention", "VirtualHeadAttention"]
 
 log = logging.getLogger(__name__)
+
+_ZERO_CENTRED_SILU_OFFSET = 1.15
+"""Offset added to the gate preactivation before SiLU; see :class:`GateActivation`."""
+
+
+def _gate_values(g: torch.Tensor, activation: GateActivation) -> torch.Tensor:
+    """Map gate preactivations ``g`` to multiplicative gate values."""
+    if activation == GateActivation.sigmoid:
+        return torch.sigmoid(g)
+    if activation == GateActivation.silu:
+        return F.silu(g + _ZERO_CENTRED_SILU_OFFSET)
+    raise NotImplementedError(f"unknown gate activation '{activation}'")
 
 
 class Attention(SequenceMixer):
@@ -404,7 +417,7 @@ class Attention(SequenceMixer):
             g = self.w_g(x)
             if self.gate.full_precision:
                 g = g.float()
-            gate_values = torch.sigmoid(g).to(att.dtype)
+            gate_values = _gate_values(g, self.gate.activation).to(att.dtype)
             if self.gate.granularity == GateGranularity.headwise:
                 # head-wise gating is broadcast across head_dim
                 # shape: (batch_size, seq_len, n_heads, head_dim)

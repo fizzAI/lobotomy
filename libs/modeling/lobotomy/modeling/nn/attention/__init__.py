@@ -22,6 +22,7 @@ from .base import SequenceMixer, SequenceMixerConfig
 from .config import (
     AttentionConfig,
     AttentionType,
+    GateActivation,
     GateConfig,
     GateGranularity,
     SlidingWindowAttentionConfig,
@@ -44,6 +45,7 @@ __all__ = [
     "Mamba2",
     "Mamba2Config",
     "SlidingWindowAttentionConfig",
+    "GateActivation",
     "GateGranularity",
     "GateConfig",
     "AttentionType",
