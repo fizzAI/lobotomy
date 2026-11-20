@@ -2092,11 +2092,11 @@ def test_gated_residual_cli_training(precision, ffn, monkeypatch):
         restored.build(init_device="meta"), device=torch.device("cpu")
     )
     module._trainer = Mock(max_steps=1000, global_step=100)
-    before = module.model.final_hyper_connection.read.down.weight.detach().clone()
+    before = module.model.final_stream_read.read_gate.down.weight.detach().clone()
     module.zero_grads()
     module.train_batch({"input_ids": torch.randint(0, 32, (2, 8))})
     module.optim_step()
-    assert not torch.equal(before, module.model.final_hyper_connection.read.down.weight)
+    assert not torch.equal(before, module.model.final_stream_read.read_gate.down.weight)
     with pytest.raises(OLMoConfigurationError, match="mutually exclusive"):
         build_config(
             options(
@@ -2122,7 +2122,7 @@ def test_muon_gated_residual_groups():
     model = config.build()
     groups = MuonConfig().categorize_parameters(model)
     for name, parameter in model.named_parameters():
-        if "_hc." in name or "final_hyper_connection" in name:
+        if ".attention_residual_stream." in name or ".feed_forward_residual_stream." in name or name.startswith("final_stream_read."):
             assert name in groups["matrix" if parameter.ndim == 2 else "vector"]
     assert sum(len(group) for group in groups.values()) == len(list(model.parameters()))
 
@@ -2140,7 +2140,7 @@ def test_virtual_and_hyperconnection_kernel_backend_options():
     model = config.model.build(init_device="meta")
     block = next(iter(model.blocks.values()))
     assert block.attention.virtual_kernel_backend == "torch"
-    assert block.attention_hc.config.kernel_backend == "torch"
+    assert block.attention_residual_stream.config.kernel_backend == "torch"
     restored = TransformerConfig.from_dict(config.model.as_config_dict())
     assert restored.block.sequence_mixer.virtual_kernel_backend == "torch"
     assert restored.hyper_connection.kernel_backend == "torch"

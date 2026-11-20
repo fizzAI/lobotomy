@@ -198,10 +198,10 @@ def configure_gated_residual_optimizer(config) -> None:
     replacements = {}
     if not hc.branch_norm:
         replacements.update({
-            "*.feed_forward_norm.weight": "*.feed_forward_hc.stream_weight" if hc.stream_affine else None,
-            "*.attention_norm.weight": "*.attention_hc.stream_weight" if hc.stream_affine else None,
+            "*.feed_forward_norm.weight": "*.feed_forward_residual_stream.stream_weight" if hc.stream_affine else None,
+            "*.attention_norm.weight": "*.attention_residual_stream.stream_weight" if hc.stream_affine else None,
         })
     if hc.final_read:
-        replacements["lm_head.norm.weight"] = "final_hyper_connection.stream_weight" if hc.stream_affine else None
+        replacements["lm_head.norm.weight"] = "final_stream_read.stream_weight" if hc.stream_affine else None
     for group in optim.group_overrides or []:
         group.params = [replacement for name in group.params if (replacement := replacements.get(name, name)) is not None]

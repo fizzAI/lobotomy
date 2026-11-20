@@ -17,7 +17,11 @@ from lobotomy.io.aliases import PathOrStr
 from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.modeling.batch import attention_mask_to_cache_leftpad
-from lobotomy.modeling.distributed.checkpoint import get_checkpoint_metadata, load_state_dict
+from lobotomy.modeling.distributed.checkpoint import (
+    get_checkpoint_metadata,
+    load_state_dict,
+    swap_param_keys,
+)
 from lobotomy.modeling.distributed.parallel import build_world_mesh, get_dp_process_group
 from lobotomy.runtime.distributed import (
     broadcast_object,
@@ -34,6 +38,7 @@ from lobotomy.modeling.generate.utils import selective_log_softmax
 from lobotomy.io import is_url, join_path, normalize_path
 from lobotomy.modeling.nn.attention import Attention, AttentionBackendName
 from lobotomy.modeling.nn.transformer import Transformer, TransformerConfig
+from lobotomy.modeling.nn.transformer.legacy import legacy_key_mapping
 from lobotomy.modeling.nn.transformer.parallel import parallelize_model
 from lobotomy.modeling.nn.transformer.parallel import (
     TransformerDataParallelConfig,
@@ -102,7 +107,19 @@ class TransformerGenerationModule(GenerationModule):
             "model": dist_cp_sd.get_model_state_dict(self.model, options=self.state_dict_save_opts),
         }
 
+    def state_dict_to_load(self, metadata: Metadata) -> Dict[str, Any]:
+        state_dict = super().state_dict_to_load(metadata)
+        # Ask the distributed planner for the tensor names older checkpoints use.
+        swap_param_keys(
+            state_dict, legacy_key_mapping(state_dict.get("model", {})), metadata=metadata,
+            quiet=True,
+        )
+        return state_dict
+
     def load_state_dict(self, state_dict: Dict[str, Any]) -> None:
+        mapping = legacy_key_mapping(name for name, _ in self.model.named_parameters())
+        if mapping:
+            swap_param_keys(state_dict, mapping, reverse=True, quiet=True)
         dist_cp_sd.set_model_state_dict(
             self.model, state_dict["model"], options=self.state_dict_load_opts
         )

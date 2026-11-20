@@ -48,7 +48,7 @@ from ..attention import (
     SequenceMixer,
 )
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
-from ..hyper_connection import HyperConnection, HyperConnectionConfig
+from ..hyper_connection import HyperConnection, HyperConnectionConfig, StreamRead
 from ..buffer_cache import BufferCache
 from ..functional import l2_normalize
 from ..layer_norm import LayerNormConfig
@@ -63,6 +63,7 @@ from ..residual_stream import ResidualStream
 from ..rope import RoPEBuffers, RotaryEmbeddingBase
 from ..utils import selective_checkpointing_context_fn
 from .extras import build_transformer_extra
+from .legacy import migrate_state_dict
 from .block import (
     MoETransformerBlock,
     NormalizedTransformerBlock,
@@ -155,8 +156,8 @@ class Transformer(nn.Module):
         self.dtype = dtype
         self.residual_dtype = residual_dtype
         self.hyper_connection = hyper_connection
-        self.final_hyper_connection = (
-            HyperConnection(d_model, hyper_connection, write=False, init_device=init_device, dtype=dtype)
+        self.final_stream_read = (
+            StreamRead(d_model, hyper_connection, init_device=init_device, dtype=dtype)
             if hyper_connection is not None and hyper_connection.final_read else None
         )
         if hyper_connection is not None:
@@ -492,7 +493,7 @@ class Transformer(nn.Module):
                     att.rope.warmup_cache(max_seq_len, device)
 
         for module in self.modules():
-            if isinstance(module, HyperConnection):
+            if isinstance(module, (HyperConnection, StreamRead)):
                 module.reset_parameters(generator=generator, std=self.init_std)
 
         for module in self.mtp_modules.values():
@@ -955,8 +956,8 @@ class Transformer(nn.Module):
             h = self.final_attention_residual(residual_sources, cached_rms=residual_rms)
 
         if self.hyper_connection is not None:
-            if self.final_hyper_connection is not None:
-                h, _, _ = self.final_hyper_connection(h)
+            if self.final_stream_read is not None:
+                h, _ = self.final_stream_read.read(h)
             else:
                 h = h.unflatten(-1, (self.hyper_connection.streams, self.d_model))
                 h = h.sum(-2) if self.hyper_connection.read_reduction == "sum" else h.mean(-2)
@@ -1050,7 +1051,7 @@ class Transformer(nn.Module):
         if self.lm_head is not None:
             modules_to_ignore.add("lm_head.w_out")
         for name, module in self.named_modules():
-            if isinstance(module, HyperConnection):
+            if isinstance(module, (HyperConnection, StreamRead)):
                 modules_to_ignore.update(
                     f"{name}.{child_name}"
                     for child_name, child in module.named_modules()
@@ -1315,8 +1316,8 @@ class Transformer(nn.Module):
             module.block.apply_compile(mode=mode)
             module.compile(fullgraph=False, mode=mode)
 
-        if self.final_hyper_connection is not None:
-            self.final_hyper_connection.compile(fullgraph=False, mode=mode)
+        if self.final_stream_read is not None:
+            self.final_stream_read.compile(fullgraph=False, mode=mode)
         if self.final_attention_residual is not None:
             self.final_attention_residual.compile(fullgraph=False, mode=mode)
 
@@ -1459,6 +1460,13 @@ class Transformer(nn.Module):
     @cached_property
     def num_non_embedding_params(self) -> int:
         return self.num_params - self.embeddings.weight.numel()
+
+    def load_state_dict(
+        self, state_dict: Dict[str, torch.Tensor], strict: bool = True, assign: bool = False
+    ):
+        """Load weights, accepting checkpoints that predate the residual connection rework."""
+        migrate_state_dict(state_dict)
+        return super().load_state_dict(state_dict, strict=strict, assign=assign)
 
     def num_flops_per_token(self, seq_len: int) -> int:
         """

@@ -383,7 +383,7 @@ def test_gated_residual_export_and_cached_generation(tmp_path, bottleneck, prese
     model.eval()
     with torch.no_grad():
         for name, parameter in model.named_parameters():
-            if "_hc." in name or "final_hyper_connection" in name:
+            if ".attention_residual_stream." in name or ".feed_forward_residual_stream." in name or name.startswith("final_stream_read."):
                 parameter.normal_(mean=0.1, std=0.2)
     from lobotomy.modeling.nn.hf.config import get_hf_config
     from lobotomy.modeling.nn.hf.convert import convert_state_from_hf, convert_state_to_hf

@@ -246,7 +246,7 @@ def test_fizz_patch_forward_and_transition(optimizer, gated_ffn):
     gr_parameters = {
         name: parameter
         for name, parameter in module.model.named_parameters()
-        if "_hc." in name or name.startswith("final_hyper_connection.")
+        if ".attention_residual_stream." in name or ".feed_forward_residual_stream." in name or name.startswith("final_stream_read.")
     }
     gr_before = {name: parameter.detach().clone() for name, parameter in gr_parameters.items()}
     module.train_batch({"input_ids": ids})

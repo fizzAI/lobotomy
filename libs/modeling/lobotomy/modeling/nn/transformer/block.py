@@ -17,14 +17,14 @@ from lobotomy.modeling.ops import attach_auxiliary_loss
 from ..attention.base import SequenceMixerConfig
 from ..attention.ring import RingContextParallelStyle, UlyssesContextParallelStyle
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
-from ..hyper_connection import HyperConnection
+from ..hyper_connection import HyperConnection, HyperConnectionConfig
 from ..buffer_cache import BufferCache
 from ..feed_forward import FeedForward, FeedForwardConfig
 from ..functional import l2_normalize
 from ..layer_norm import LayerNormConfig
 from ..moe import MoEConfig, MoERouter
 from ..moe.parallel_mlp import ParallelMLPBase
-from ..residual_stream import ResidualStream
+from ..residual_stream import ResidualConnection, ResidualStream
 from .config import TransformerDataParallelWrappingStrategy
 
 if TYPE_CHECKING:
@@ -96,6 +96,41 @@ class TransformerBlockBase(nn.Module):
         raise NotImplementedError
 
 
+def build_branch_norm(
+    layer_norm: LayerNormConfig,
+    d_model: int,
+    init_device: str,
+    hyper_connection: HyperConnectionConfig | None,
+) -> nn.Module:
+    """Build the norm that precedes a branch.
+
+    A hyperconnected branch reads the gate-mixed stream, so it applies no norm of
+    its own unless the configuration asks for one.
+    """
+    if hyper_connection is not None and not hyper_connection.branch_norm:
+        return nn.Identity()
+    return layer_norm.build(d_model, init_device=init_device)
+
+
+def build_residual_connection(
+    *,
+    d_model: int,
+    hyper_connection: HyperConnectionConfig | None,
+    alpha: float,
+    dropout: float,
+    index: int,
+    init_device: str,
+    dtype: torch.dtype | None,
+) -> ResidualConnection:
+    """Build the module that carries the residual stream across one branch."""
+    if hyper_connection is None:
+        return ResidualStream(alpha=alpha, dropout=dropout)
+    return HyperConnection(
+        d_model, hyper_connection, index=index, init_device=init_device, dtype=dtype,
+        alpha=alpha, dropout=dropout,
+    )
+
+
 class TransformerBlock(TransformerBlockBase):
     """
     A typical "Llama-style" transformer block implementation.
@@ -107,6 +142,8 @@ class TransformerBlock(TransformerBlockBase):
     :param layer_norm: The layer norm config for both the attention LN and the feed forward LN.
     :param dropout: Dropout probability.
     :param init_device: The device used when initializing parameters.
+    :param hyper_connection: Replace the plain residual streams with hyperconnections, which
+        carry ``streams`` copies of the residual stream between branches.
     """
 
     def __init__(
@@ -123,6 +160,7 @@ class TransformerBlock(TransformerBlockBase):
         feed_forward_residual_alpha: float = 1.0,
         init_device: str = "cpu",
         cache: Optional[BufferCache] = None,
+        hyper_connection: HyperConnectionConfig | None = None,
     ):
         super().__init__(n_layers=n_layers)
         self.d_model = d_model
@@ -134,15 +172,34 @@ class TransformerBlock(TransformerBlockBase):
         self.attention = sequence_mixer.build(
             d_model, layer_idx=block_idx, n_layers=n_layers, init_device=init_device, cache=cache
         )
-        self.attention_norm = layer_norm.build(d_model, init_device=init_device)
-        self.attention_residual_stream = ResidualStream(
-            alpha=attention_residual_alpha, dropout=dropout
-        )
         self.feed_forward = feed_forward.build(d_model=d_model, init_device=init_device)
-        self.feed_forward_norm = layer_norm.build(d_model, init_device=init_device)
-        self.feed_forward_residual_stream = ResidualStream(
-            alpha=feed_forward_residual_alpha, dropout=dropout
+        self.attention_norm = build_branch_norm(layer_norm, d_model, init_device, hyper_connection)
+        self.feed_forward_norm = build_branch_norm(layer_norm, d_model, init_device, hyper_connection)
+        # Both a plain residual stream and a hyperconnection carry the state across a branch, so
+        # they share these attributes regardless of which one is built.
+        self.attention_residual_stream = build_residual_connection(
+            d_model=d_model,
+            hyper_connection=hyper_connection,
+            alpha=attention_residual_alpha,
+            dropout=dropout,
+            index=2 * block_idx,
+            init_device=init_device,
+            dtype=self.feed_forward.w1.weight.dtype if hyper_connection is not None else None,
         )
+        self.feed_forward_residual_stream = build_residual_connection(
+            d_model=d_model,
+            hyper_connection=hyper_connection,
+            alpha=feed_forward_residual_alpha,
+            dropout=dropout,
+            index=2 * block_idx + 1,
+            init_device=init_device,
+            dtype=self.feed_forward.w1.weight.dtype if hyper_connection is not None else None,
+        )
+
+    def _branch(self, state: torch.Tensor, residual: ResidualConnection, branch) -> torch.Tensor:
+        """Run ``branch`` between the two halves of its residual connection."""
+        branch_input, handle = residual.read(state)
+        return residual.update(state, branch(branch_input), handle)
 
     def forward(
         self,
@@ -152,8 +209,18 @@ class TransformerBlock(TransformerBlockBase):
         **kwargs,
     ) -> torch.Tensor:
         del loss_div_factor
-        h = self.attention_residual_stream(x, self.attention(self.attention_norm(x), **kwargs))
-        return self.feed_forward_residual_stream(h, self.feed_forward(self.feed_forward_norm(h)))
+        h = self._branch(
+            x,
+            self.attention_residual_stream,
+            lambda branch_input: self.attention(
+                self.attention_norm(branch_input), **kwargs
+            ),
+        )
+        return self._branch(
+            h,
+            self.feed_forward_residual_stream,
+            lambda branch_input: self.feed_forward(self.feed_forward_norm(branch_input)),
+        )
 
     def apply_tp(
         self, tp_mesh: DeviceMesh, *, input_layout: Placement, float8_enabled: bool = False
@@ -232,32 +299,6 @@ class TransformerBlock(TransformerBlockBase):
         return attn_flops + ff_flops
 
 
-class HyperConnectionTransformerBlock(TransformerBlock):
-    def __init__(self, *, hyper_connection, **kwargs):
-        super().__init__(**kwargs)
-        if not hyper_connection.branch_norm:
-            self.attention_norm = nn.Identity()
-            self.feed_forward_norm = nn.Identity()
-        self.attention_hc = HyperConnection(
-            self.d_model, hyper_connection, index=2 * self.block_idx,
-            init_device=kwargs.get("init_device", "cpu"), dtype=self.feed_forward.w1.weight.dtype,
-        )
-        self.feed_forward_hc = HyperConnection(
-            self.d_model, hyper_connection, index=2 * self.block_idx + 1,
-            init_device=kwargs.get("init_device", "cpu"), dtype=self.feed_forward.w1.weight.dtype,
-        )
-
-    def forward(self, x, *, loss_div_factor=None, **kwargs):
-        mixed, write, matrix = self.attention_hc(x)
-        stream = self.attention_residual_stream
-        output = stream.dropout(self.attention(self.attention_norm(mixed), **kwargs)) * stream.alpha
-        x = self.attention_hc.update(x, output, write, matrix)
-        mixed, write, matrix = self.feed_forward_hc(x)
-        stream = self.feed_forward_residual_stream
-        output = stream.dropout(self.feed_forward(self.feed_forward_norm(mixed))) * stream.alpha
-        return self.feed_forward_hc.update(x, output, write, matrix)
-
-
 class AttentionResidualTransformerBlock(TransformerBlock):
     """Dense block carrying AttnRes sources through checkpoint boundaries.
 
@@ -303,9 +344,7 @@ class AttentionResidualTransformerBlock(TransformerBlock):
         output = mixer(branch_input, **kwargs)
         if self.reordered_norm:
             output = norm(output)
-        if stream.dtype is not None:
-            output = output.to(stream.dtype)
-        return stream.dropout(output) * stream.alpha
+        return stream.scale_output(output)
 
     def _attention_branch(self, h, *, normalized=False, **kwargs):
         return self._residual_branch(
@@ -458,11 +497,17 @@ class LayerNormScaledTransformerBlock(TransformerBlock):
     ) -> torch.Tensor:
         del loss_div_factor
         scale = self.ln_scale.to(dtype=x.dtype, device=x.device)
-        h = self.attention_residual_stream(
-            x, self.attention(self.attention_norm(x) * scale, **kwargs)
+        h = self._branch(
+            x,
+            self.attention_residual_stream,
+            lambda branch_input: self.attention(
+                self.attention_norm(branch_input) * scale, **kwargs
+            ),
         )
-        return self.feed_forward_residual_stream(
-            h, self.feed_forward(self.feed_forward_norm(h) * scale)
+        return self._branch(
+            h,
+            self.feed_forward_residual_stream,
+            lambda branch_input: self.feed_forward(self.feed_forward_norm(branch_input) * scale),
         )
 
 
@@ -481,8 +526,16 @@ class ReorderedNormTransformerBlock(TransformerBlock):
         **kwargs,
     ) -> torch.Tensor:
         del loss_div_factor
-        h = self.attention_residual_stream(x, self.attention_norm(self.attention(x, **kwargs)))
-        return self.feed_forward_residual_stream(h, self.feed_forward_norm(self.feed_forward(h)))
+        h = self._branch(
+            x,
+            self.attention_residual_stream,
+            lambda branch_input: self.attention_norm(self.attention(branch_input, **kwargs)),
+        )
+        return self._branch(
+            h,
+            self.feed_forward_residual_stream,
+            lambda branch_input: self.feed_forward_norm(self.feed_forward(branch_input)),
+        )
 
 
 class PeriNormTransformerBlock(TransformerBlock):
@@ -529,11 +582,19 @@ class PeriNormTransformerBlock(TransformerBlock):
         **kwargs,
     ) -> torch.Tensor:
         del loss_div_factor
-        h = self.attention_residual_stream(
-            x, self.post_attention_norm(self.attention(self.attention_norm(x), **kwargs))
+        h = self._branch(
+            x,
+            self.attention_residual_stream,
+            lambda branch_input: self.post_attention_norm(
+                self.attention(self.attention_norm(branch_input), **kwargs)
+            ),
         )
-        return self.feed_forward_residual_stream(
-            h, self.post_feed_forward_norm(self.feed_forward(self.feed_forward_norm(h)))
+        return self._branch(
+            h,
+            self.feed_forward_residual_stream,
+            lambda branch_input: self.post_feed_forward_norm(
+                self.feed_forward(self.feed_forward_norm(branch_input))
+            ),
         )
 
     def apply_tp(

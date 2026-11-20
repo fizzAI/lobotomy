@@ -17,7 +17,6 @@ from lobotomy.modeling.nn.rope import (
 )
 from lobotomy.modeling.nn.transformer.block import (
     AttentionResidualTransformerBlock,
-    HyperConnectionTransformerBlock,
     MoEReorderedNormTransformerBlock,
     ReorderedNormTransformerBlock,
     TransformerBlock,
@@ -50,7 +49,7 @@ def _get_rambley_v2_hf_config(
 
     if model.engrams or model.embedding_norm is not None:
         raise NotImplementedError("HF rambley_v2 export does not support Engram or embedding norm")
-    gr = model.final_hyper_connection
+    gr = model.final_stream_read
     hc = model.hyper_connection
     hc_preset = None
     if model.hyper_connection is not None:
@@ -92,7 +91,6 @@ def _get_rambley_v2_hf_config(
         if type(block) not in (
             TransformerBlock,
             AttentionResidualTransformerBlock,
-            HyperConnectionTransformerBlock,
         ):
             raise NotImplementedError(
                 f"Unsupported block for HF rambley_v2 export: {type(block).__name__}"
@@ -228,7 +226,7 @@ def _get_rambley_v2_hf_config(
             else None
         ),
         gated_residual=(
-            {"num_streams": hc.streams, "rank": gr.read.down.out_features if gr is not None else None,
+            {"num_streams": hc.streams, "rank": gr.read_gate.down.out_features if gr is not None else None,
              "eps": hc.eps, "preset": hc_preset}
             if hc is not None
             else None

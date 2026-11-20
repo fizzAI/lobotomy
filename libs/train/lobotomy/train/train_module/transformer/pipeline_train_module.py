@@ -295,6 +295,7 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
 
         if self.load_key_mapping is not None:
             swap_param_keys(state_dict, self.load_key_mapping, reverse=True, quiet=True)
+        self.migrate_loaded_state_dict(state_dict)
 
         # NOTE: `dist_cp_sd.set_(model|optimizer)_state_dict()` doesn't respect `strict=False`
         # option with missing keys, so we have to handle that on our own.

@@ -215,7 +215,6 @@ class TransformerBlockConfig(ModuleConfig):
     ) -> "TransformerBlockBase":
         from .block import (
             AttentionResidualTransformerBlock,
-            HyperConnectionTransformerBlock,
             LayerNormScaledTransformerBlock,
             MoEHybridReorderedNormTransformerBlock,
             MoEHybridTransformerBlock,
@@ -247,7 +246,8 @@ class TransformerBlockConfig(ModuleConfig):
                 raise OLMoConfigurationError(
                     "Hyperconnections require pre-norm blocks without other residual variants"
                 )
-            return HyperConnectionTransformerBlock(hyper_connection=hyper_connection, **kwargs)
+            # A hyperconnection is built in place of the block's plain residual streams.
+            kwargs["hyper_connection"] = hyper_connection
 
         if attention_residual is not None:
             if self.name not in (TransformerBlockType.default, TransformerBlockType.reordered_norm):

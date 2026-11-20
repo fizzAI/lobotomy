@@ -11,6 +11,7 @@ from torch.distributed.checkpoint.metadata import Metadata
 from torch.distributed.tensor import DTensor
 
 from lobotomy.modeling.distributed.checkpoint import prune_state_dict, swap_param_keys
+from lobotomy.modeling.nn.transformer.legacy import legacy_key_mapping
 from lobotomy.train.optim import SkipStepOptimizer
 
 log = logging.getLogger(__name__)
@@ -64,6 +65,13 @@ def state_dict_to_load(
                 load_opts = replace(load_opts, flatten_optimizer_state_dict=True)
 
     state_dict = get_state_dict(load_opts, optim=optim)
+    # A checkpoint from before the residual connection rework stores those tensors under
+    # names the model no longer uses, so ask the distributed planner for the old names and
+    # let the model translate them back when it is loaded.
+    swap_param_keys(
+        state_dict, legacy_key_mapping(state_dict.get("model", {})), metadata=metadata,
+        quiet=True,
+    )
     if load_key_mapping is not None:
         swap_param_keys(state_dict, load_key_mapping, metadata=metadata)
 
@@ -101,6 +109,12 @@ class CheckpointStateMixin:
 
     def state_dict_to_save(self, *, optim: Optional[bool] = None) -> Dict[str, Any]:
         return self.state_dict(optim=optim)
+
+    def migrate_loaded_state_dict(self, state_dict: Dict[str, Any]) -> None:
+        """Rename loaded tensors that older checkpoints spell differently, in place."""
+        mapping = legacy_key_mapping(name for name, _ in self.model.named_parameters())
+        if mapping:
+            swap_param_keys(state_dict, mapping, reverse=True, quiet=True)
 
 
 def optimizer_step_metrics(optim: torch.optim.Optimizer) -> Dict[str, Any]:

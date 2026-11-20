@@ -225,9 +225,9 @@ def test_identity_hyperconnection_training_gradients(native, monkeypatch):
     )
     reference = deepcopy(module)
     with torch.no_grad():
-        module.read.base.normal_(std=0.2)
+        module.read_gate.base.normal_(std=0.2)
         module.write_gate.base.normal_(std=0.2)
-        module.read.scale.fill_(0.2)
+        module.read_gate.scale.fill_(0.2)
         module.write_gate.scale.fill_(0.2)
         reference.load_state_dict(module.state_dict())
     residual = torch.randn(2, 7, 1536, device="cuda", dtype=dtype, requires_grad=True)
@@ -241,8 +241,8 @@ def test_identity_hyperconnection_training_gradients(native, monkeypatch):
         if not native
         else contextlib.nullcontext()
     ):
-        mixed, write, matrix = module(residual)
-        updated = module.update(residual, output, write, matrix)
+        mixed, handle = module.read(residual)
+        updated = module.update(residual, output, handle)
     grad_mixed, grad_updated = torch.randn_like(mixed), torch.randn_like(updated)
     actual = torch.autograd.grad(
         (mixed, updated),
@@ -271,8 +271,8 @@ def test_identity_hyperconnection_training_gradients(native, monkeypatch):
         if not native
         else contextlib.nullcontext()
     ):
-        ref_mixed, ref_write, ref_matrix = reference(ref_residual)
-        ref_updated = reference.update(ref_residual, ref_output, ref_write, ref_matrix)
+        ref_mixed, ref_handle = reference.read(ref_residual)
+        ref_updated = reference.update(ref_residual, ref_output, ref_handle)
     expected = torch.autograd.grad(
         (ref_mixed, ref_updated),
         (ref_residual, ref_output, *reference.parameters()),
@@ -492,8 +492,8 @@ def test_torch_kernel_backends_skip_triton(monkeypatch):
     hc = HyperConnection(256, config, init_device="cuda", dtype=torch.bfloat16)
     residual = torch.randn(2, 4, 4 * 256, device="cuda", dtype=torch.bfloat16)
     output = torch.randn(2, 4, 256, device="cuda", dtype=torch.bfloat16)
-    mixed, write, matrix = hc(residual)
-    (mixed.sum() + hc.update(residual, output, write, matrix).sum()).backward()
+    mixed, handle = hc.read(residual)
+    (mixed.sum() + hc.update(residual, output, handle).sum()).backward()
 
 
 def test_auto_kernel_backends_dispatch(monkeypatch):
@@ -535,6 +535,6 @@ def test_auto_kernel_backends_dispatch(monkeypatch):
     )
     residual = torch.randn(2, 4, 4 * 256, device="cuda", dtype=torch.bfloat16)
     output = torch.randn(2, 4, 256, device="cuda", dtype=torch.bfloat16)
-    _, write, matrix = hc(residual)
-    hc.update(residual, output, write, matrix)
+    _, handle = hc.read(residual)
+    hc.update(residual, output, handle)
     assert calls == ["expand_queries", "postmix", "identity_mix", "stream_update"]

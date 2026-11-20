@@ -28,7 +28,7 @@ from .gate import HyperGate
 
 def combined_gate_ready(connection, residual) -> bool:
     """Whether the read and write gate projections can run as one matmul."""
-    read, write = connection.read, connection.write_gate
+    read, write = connection.read_gate, connection.write_gate
     read_projection = read.projection
     write_projection = write.projection if write is not None else None
     return (
@@ -48,7 +48,7 @@ def combined_gate_ready(connection, residual) -> bool:
 
 def identity_ready(connection, residual) -> bool:
     """Whether the module reduces to the plain identity hyperconnection."""
-    read, write = connection.read, connection.write_gate
+    read, write = connection.read_gate, connection.write_gate
     config = connection.config
     return (
         combined_gate_ready(connection, residual)
@@ -77,7 +77,7 @@ def run_identity_mix(connection, residual):
     """
     if not identity_ready(connection, residual):
         return None
-    read, write_gate = connection.read, connection.write_gate
+    read, write_gate = connection.read_gate, connection.write_gate
     read_projection = read.projection
     if residual.dtype != read_projection.weight.dtype:
         return None
@@ -116,7 +116,7 @@ def run_identity_read(connection, residual, projections):
         from ...kernels.hyper_mix import identity_read
     except ImportError:
         return None
-    read, write_gate = connection.read, connection.write_gate
+    read, write_gate = connection.read_gate, connection.write_gate
     mixed, write = identity_read(
         residual, projections, read.base, write_gate.base, read.scale, write_gate.scale
     )

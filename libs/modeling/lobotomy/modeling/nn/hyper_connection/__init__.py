@@ -5,7 +5,7 @@ Exports are re-exported here so existing imports from
 """
 
 from .config import HyperConnectionConfig, HyperGateConfig, HyperMixerConfig
-from .connection import HyperConnection
+from .connection import HyperConnection, StreamRead
 from .gate import HyperGate
 
 __all__ = [
@@ -14,4 +14,5 @@ __all__ = [
     "HyperGate",
     "HyperGateConfig",
     "HyperMixerConfig",
+    "StreamRead",
 ]

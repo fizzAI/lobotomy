@@ -7,9 +7,19 @@ import torch.nn.functional as F
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention import AttentionBackendName
 from lobotomy.modeling.nn.hyper_connection import (
-    HyperConnection, HyperConnectionConfig, HyperGateConfig, HyperMixerConfig,
+    HyperConnection, HyperConnectionConfig, HyperGateConfig, HyperMixerConfig, StreamRead,
 )
 from lobotomy.modeling.nn.transformer import TransformerConfig
+
+
+def residual_connection_parameters(model):
+    """The parameters that a block's hyperconnections and the final read own."""
+    return {
+        name: parameter for name, parameter in model.named_parameters()
+        if ".attention_residual_stream." in name
+        or ".feed_forward_residual_stream." in name
+        or name.startswith("final_stream_read.")
+    }
 
 
 @pytest.mark.parametrize("read_granularity,write_granularity", [("scalar", "elementwise"), ("elementwise", "scalar")])
@@ -26,14 +36,17 @@ def test_composition_forward_backward(read_granularity, write_granularity, gener
     assert config.num_params(8) == sum(p.numel() for p in module.parameters())
     x = torch.randn(2, 4, 24, requires_grad=True)
     output = torch.randn(2, 4, 8, requires_grad=True)
-    mixed, write, matrix = module(x)
-    actual = module.update(x, output, write, matrix)
+    mixed, handle = module.read(x)
+    actual = module.update(x, output, handle)
     streams = x.unflatten(-1, (3, 8))
     normed = F.rms_norm(x, (24,), eps=config.eps).unflatten(-1, (3, 8))
-    expected_read = torch.stack([module.read(normed)[..., i, :] * streams[..., i, :] for i in range(3)], -2).sum(-2)
+    expected_read = torch.stack([module.read_gate(normed)[..., i, :] * streams[..., i, :] for i in range(3)], -2).sum(-2)
     torch.testing.assert_close(mixed, expected_read)
-    expected_state = streams if matrix is None else torch.einsum("...ij,...id->...jd", matrix.expand(2, 4, 3, 3), streams)
-    expected = (expected_state + write * output.unsqueeze(-2)).flatten(-2)
+    expected_state = (
+        streams if handle.matrix is None
+        else torch.einsum("...ij,...id->...jd", handle.matrix.expand(2, 4, 3, 3), streams)
+    )
+    expected = (expected_state + handle.gate * output.unsqueeze(-2)).flatten(-2)
     torch.testing.assert_close(actual, expected)
     (mixed.square().mean() + actual.square().mean()).backward()
     assert torch.isfinite(x.grad).all() and torch.isfinite(output.grad).all()
@@ -54,7 +67,7 @@ def test_model_training_resume_and_parameter_count(preset):
     logits = model(ids, patch_size=2)
     assert logits.shape == (2, 4, 32)
     logits.square().mean().backward()
-    assert all(p.grad is not None for name, p in model.named_parameters() if "_hc." in name)
+    assert all(p.grad is not None for p in residual_connection_parameters(model).values())
     restored = config.build(init_device="meta")
     restored.init_weights(device=torch.device("cpu"))
     restored.load_state_dict(deepcopy(model.state_dict()))
@@ -70,24 +83,28 @@ def test_dhc_matches_original_equations():
     config = HyperConnectionConfig.preset("dhc")
     hc = HyperConnection(8, config, index=2)
     with torch.no_grad():
-        for projection in (hc.read.projection, hc.write_gate.projection, hc.mixer_projection):
+        for projection in (hc.read_gate.projection, hc.write_gate.projection, hc.mixer_projection):
             projection.weight.normal_()
-        hc.read.scale.fill_(0.3)
+        hc.read_gate.scale.fill_(0.3)
         hc.write_gate.scale.fill_(0.2)
     residual = torch.randn(2, 4, 32)
     state = residual.unflatten(-1, (4, 8))
     normalized = F.layer_norm(state, (8,), hc.gate_layer_norm.weight, hc.gate_layer_norm.bias, config.eps)
-    read = hc.read.base + hc.read.scale * F.linear(normalized, hc.read.projection.weight).tanh()
+    read = hc.read_gate.base + hc.read_gate.scale * F.linear(
+        normalized, hc.read_gate.projection.weight
+    ).tanh()
     write = hc.write_gate.base + hc.write_gate.scale * F.linear(normalized, hc.write_gate.projection.weight).tanh()
-    matrix = hc.mixer_base + hc.read.scale * F.linear(normalized, hc.mixer_projection.weight).tanh()
+    matrix = hc.mixer_base + hc.read_gate.scale * F.linear(
+        normalized, hc.mixer_projection.weight
+    ).tanh()
     expected_read = (state * read).sum(-2)
-    actual_read, actual_write, actual_matrix = hc(residual)
+    actual_read, handle = hc.read(residual)
     torch.testing.assert_close(actual_read, expected_read)
-    torch.testing.assert_close(actual_write, write)
-    torch.testing.assert_close(actual_matrix, matrix)
+    torch.testing.assert_close(handle.gate, write)
+    torch.testing.assert_close(handle.matrix, matrix)
     output = torch.randn(2, 4, 8)
     expected = (matrix.transpose(-1, -2) @ state + write * output.unsqueeze(-2)).flatten(-2)
-    torch.testing.assert_close(hc.update(residual, output, actual_write, actual_matrix), expected)
+    torch.testing.assert_close(hc.update(residual, output, handle), expected)
 
 
 def test_fp8_exclusions_and_checkpointing():
@@ -114,7 +131,7 @@ def test_fp8_exclusions_and_checkpointing():
     with torch.autocast("cpu", dtype=torch.bfloat16):
         loss = model(torch.randint(0, 32, (2, 8))).float().square().mean()
     loss.backward()
-    assert all(p.grad is not None for name, p in model.named_parameters() if "_hc." in name)
+    assert all(p.grad is not None for p in residual_connection_parameters(model).values())
 
 
 @pytest.mark.parametrize("context", ["per_stream", "all_streams"])
@@ -124,13 +141,13 @@ def test_gate_context_controls_cross_stream_influence(context):
     )
     hc = HyperConnection(4, config)
     with torch.no_grad():
-        hc.read.projection.weight.fill_(1)
-        hc.read.scale.fill_(1)
+        hc.read_gate.projection.weight.fill_(1)
+        hc.read_gate.scale.fill_(1)
     state = torch.tensor([[[1., 0., 0., 0.], [1., 0., 0., 0.], [1., 0., 0., 0.]]])
     changed = state.clone()
     changed[:, 1] = torch.tensor([0., 1., 1., 1.])
-    first = hc.read(F.rms_norm(state, (4,), eps=config.eps))
-    second = hc.read(F.rms_norm(changed, (4,), eps=config.eps))
+    first = hc.read_gate(F.rms_norm(state, (4,), eps=config.eps))
+    second = hc.read_gate(F.rms_norm(changed, (4,), eps=config.eps))
     if context == "per_stream":
         torch.testing.assert_close(first[:, 0], second[:, 0])
     else:
@@ -143,16 +160,16 @@ def test_low_rank_base_plus_tanh_can_learn():
     )
     hc = HyperConnection(8, config)
     x = torch.randn(2, 4, 32)
-    hc(x)[0].square().mean().backward()
-    assert hc.read.projection.weight.grad.abs().sum() > 0
+    hc.read(x)[0].square().mean().backward()
+    assert hc.read_gate.projection.weight.grad.abs().sum() > 0
 
 
 def test_autocast_preserves_residual_dtype_with_mixing():
     hc = HyperConnection(8, HyperConnectionConfig.preset("dhc"))
     x = torch.randn(2, 4, 32)
     with torch.autocast("cpu", dtype=torch.bfloat16):
-        mixed, write, matrix = hc(x)
-        result = hc.update(x, torch.randn_like(mixed), write, matrix)
+        mixed, handle = hc.read(x)
+        result = hc.update(x, torch.randn_like(mixed), handle)
     assert result.dtype == x.dtype
 
 
@@ -171,15 +188,15 @@ def test_combined_projection_matches_separate_forward_and_backward(
     )
     actual = HyperConnection(8, config)
     with torch.no_grad():
-        actual.read.projection.weight.normal_(std=0.3)
+        actual.read_gate.projection.weight.normal_(std=0.3)
         actual.write_gate.projection.weight.normal_(std=0.3)
-        actual.read.scale.fill_(0.7)
+        actual.read_gate.scale.fill_(0.7)
         actual.write_gate.scale.fill_(0.7)
-        actual.read.base.normal_(std=0.2)
+        actual.read_gate.base.normal_(std=0.2)
         actual.write_gate.base.normal_(std=0.2)
     reference = deepcopy(actual)
     hooks = []
-    reference.read.projection.register_forward_hook(lambda *args: hooks.append("read"))
+    reference.read_gate.projection.register_forward_hook(lambda *args: hooks.append("read"))
     reference.write_gate.projection.register_forward_hook(lambda *args: hooks.append("write"))
     x = torch.randn(2, 5, 24, requires_grad=True)
     reference_x = x.detach().clone().requires_grad_()
@@ -187,16 +204,16 @@ def test_combined_projection_matches_separate_forward_and_backward(
     reference_output = output.detach().clone().requires_grad_()
 
     with torch.autocast("cpu", dtype=torch.bfloat16, enabled=autocast):
-        mixed, write, matrix = actual(x)
-        mixed_ref, write_ref, matrix_ref = reference(reference_x)
-        updated = actual.update(x, output, write, matrix)
-        updated_ref = reference.update(reference_x, reference_output, write_ref, matrix_ref)
+        mixed, handle = actual.read(x)
+        mixed_ref, handle_ref = reference.read(reference_x)
+        updated = actual.update(x, output, handle)
+        updated_ref = reference.update(reference_x, reference_output, handle_ref)
         (mixed.float().square().mean() + updated.float().square().mean()).backward()
         (mixed_ref.float().square().mean() + updated_ref.float().square().mean()).backward()
 
     tolerance = {"rtol": 0.03, "atol": 0.001} if autocast else {"rtol": 1e-5, "atol": 1e-6}
     torch.testing.assert_close(mixed, mixed_ref, **tolerance)
-    torch.testing.assert_close(write, write_ref, **tolerance)
+    torch.testing.assert_close(handle.gate, handle_ref.gate, **tolerance)
     torch.testing.assert_close(updated, updated_ref, **tolerance)
     torch.testing.assert_close(x.grad, reference_x.grad, **tolerance)
     torch.testing.assert_close(output.grad, reference_output.grad, **tolerance)
@@ -211,41 +228,44 @@ def test_static_generators_skip_gate_normalization(monkeypatch):
     def unexpected_normalization(*args, **kwargs):
         raise AssertionError("Static gates do not use normalized inputs")
     monkeypatch.setattr(F, "rms_norm", unexpected_normalization)
-    mixed, write, matrix = module(torch.randn(2, 5, 32))
+    mixed, handle = module.read(torch.randn(2, 5, 32))
     assert mixed.shape == (2, 5, 8)
-    assert write.shape == (4, 1)
-    assert matrix.shape == (4, 4)
+    assert handle.gate.shape == (4, 1)
+    assert handle.matrix.shape == (4, 4)
 
 
 @pytest.mark.parametrize(
     "preset,expected,expected_without_write",
     [
-        ("hc", {"read.base", "write_gate.base", "mixer_base"}, {"read.base"}),
+        ("hc", {"read_gate.base", "write_gate.base", "mixer_base"}, {"read_gate.base"}),
         (
             "identity_hc",
             {
-                "read.base", "read.scale", "read.projection.weight",
+                "read_gate.base", "read_gate.scale", "read_gate.projection.weight",
                 "write_gate.base", "write_gate.scale", "write_gate.projection.weight",
             },
-            {"read.base", "read.scale", "read.projection.weight"},
+            {"read_gate.base", "read_gate.scale", "read_gate.projection.weight"},
         ),
         (
             "dhc",
             {
-                "read.base", "read.projection.weight",
+                "read_gate.base", "read_gate.projection.weight",
                 "write_gate.base", "write_gate.scale", "write_gate.projection.weight",
                 "mixer_base", "mixer_scale", "mixer_projection.weight",
                 "gate_layer_norm.weight", "gate_layer_norm.bias",
             },
             {
-                "read.base", "read.scale", "read.projection.weight",
+                "read_gate.base", "read_gate.scale", "read_gate.projection.weight",
                 "gate_layer_norm.weight", "gate_layer_norm.bias",
             },
         ),
         (
             "gated_residual",
-            {"read.down.weight", "read.projection.weight", "write_gate.projection.weight", "stream_weight"},
-            {"read.down.weight", "read.projection.weight", "stream_weight"},
+            {
+                "read_gate.down.weight", "read_gate.projection.weight",
+                "write_gate.projection.weight", "stream_weight",
+            },
+            {"read_gate.down.weight", "read_gate.projection.weight", "stream_weight"},
         ),
     ],
 )
@@ -254,7 +274,52 @@ def test_parameter_names_are_stable(preset, expected, expected_without_write):
     config = HyperConnectionConfig.preset(preset)
     names = {name for name, _ in HyperConnection(8, config).named_parameters()}
     assert names == expected
-    final_read_names = {
-        name for name, _ in HyperConnection(8, config, write=False).named_parameters()
-    }
-    assert final_read_names == expected_without_write
+    read_only_names = {name for name, _ in StreamRead(8, config).named_parameters()}
+    assert read_only_names == expected_without_write
+
+
+def test_legacy_key_translation():
+    from lobotomy.modeling.nn.transformer.legacy import current_key, legacy_key
+
+    assert (
+        current_key("blocks.0.attention_hc.read.base")
+        == "blocks.0.attention_residual_stream.read_gate.base"
+    )
+    assert (
+        current_key("blocks.0.attention_hc.write_gate.base")
+        == "blocks.0.attention_residual_stream.write_gate.base"
+    )
+    assert (
+        current_key("final_hyper_connection.read.down.weight")
+        == "final_stream_read.read_gate.down.weight"
+    )
+    assert (
+        legacy_key("blocks.0.feed_forward_residual_stream.read_gate.scale")
+        == "blocks.0.feed_forward_hc.read.scale"
+    )
+    assert current_key("blocks.0.attention_norm.weight") == "blocks.0.attention_norm.weight"
+    assert legacy_key("embeddings.weight") == "embeddings.weight"
+
+
+def test_checkpoint_from_before_the_rename_loads():
+    """A checkpoint written with the old attribute names has to load and match."""
+    from lobotomy.modeling.nn.transformer.legacy import legacy_key
+
+    config = TransformerConfig.llama_like(
+        d_model=16, vocab_size=32, n_layers=2, n_heads=2, n_kv_heads=1,
+        hidden_size_multiple_of=16, attn_backend=AttentionBackendName.torch,
+        hyper_connection=HyperConnectionConfig.preset("gated_residual"),
+    )
+    model = config.build()
+    model.init_weights()
+    ids = torch.randint(0, 32, (2, 8))
+    expected = model(ids)
+
+    legacy_state_dict = {legacy_key(key): value for key, value in model.state_dict().items()}
+    assert "blocks.0.attention_hc.read.down.weight" in legacy_state_dict
+    assert "final_hyper_connection.stream_weight" in legacy_state_dict
+
+    restored = config.build(init_device="meta")
+    restored.init_weights(device=torch.device("cpu"))
+    restored.load_state_dict(deepcopy(legacy_state_dict))
+    torch.testing.assert_close(restored(ids), expected)

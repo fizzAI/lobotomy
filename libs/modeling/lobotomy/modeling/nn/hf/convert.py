@@ -771,14 +771,17 @@ def _get_rambley_v2_converter(*, from_hf: bool = False) -> StateConverter:
         f"blocks.{LAYER}.feed_forward_residual",
     ]
     hc_modules = [
-        "final_hyper_connection",
-        f"blocks.{LAYER}.attention_hc",
-        f"blocks.{LAYER}.feed_forward_hc",
+        "final_stream_read",
+        f"blocks.{LAYER}.attention_residual_stream",
+        f"blocks.{LAYER}.feed_forward_residual_stream",
     ]
     modules.extend(hc_modules)
     modules.extend(
         f"{module}.{projection}" for module in hc_modules
-        for projection in ("read", "write_gate", "read.down", "read.projection", "write_gate.projection")
+        for projection in (
+            "read_gate", "write_gate", "read_gate.down", "read_gate.projection",
+            "write_gate.projection",
+        )
     )
     modules.extend(
         f"blocks.{LAYER}.attention.{name}"
@@ -810,18 +813,19 @@ def _get_rambley_v2_converter(*, from_hf: bool = False) -> StateConverter:
             return "model.norm"
         if name == "lm_head.w_out":
             return "lm_head"
-        if name == "final_hyper_connection" or name.startswith("final_hyper_connection."):
-            return "model." + name
         if name == "final_attention_residual":
             return "model.final_attention_residual"
         if name.startswith("blocks."):
             name = "model.layers." + name.removeprefix("blocks.")
-        parts = name.split(".")
         renames = {
             "attention": "self_attn",
             "feed_forward": "mlp",
             "attention_norm": "input_layernorm",
             "feed_forward_norm": "post_attention_layernorm",
+            "attention_residual_stream": "attention_hc",
+            "feed_forward_residual_stream": "feed_forward_hc",
+            "read_gate": "read",
+            "final_stream_read": "model.final_hyper_connection",
             "w_q": "q_proj",
             "w_k": "k_proj",
             "w_v": "v_proj",
@@ -833,7 +837,7 @@ def _get_rambley_v2_converter(*, from_hf: bool = False) -> StateConverter:
             "wb1": "bottleneck_in_proj",
             "wb2": "bottleneck_out_proj",
         }
-        return ".".join(renames.get(part, part) for part in parts)
+        return ".".join(renames.get(part, part) for part in name.split("."))
 
     def template(source, dest, state_type=StateType.weight):
         if from_hf:
@@ -853,9 +857,9 @@ def _get_rambley_v2_converter(*, from_hf: bool = False) -> StateConverter:
             for suffix in suffixes
         )
     templates.extend(
-        template(f"{module}.{gate}.{name}", f"{hf_module_name(module)}.{gate}.{name}")
+        template(f"{module}.{gate}.{name}", f"{hf_module_name(f'{module}.{gate}')}.{name}")
         for module in hc_modules
-        for gate in ("read", "write_gate")
+        for gate in ("read_gate", "write_gate")
         for name in ("base", "scale")
     )
     templates.extend(

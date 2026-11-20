@@ -2,7 +2,34 @@ import torch
 import torch.nn as nn
 
 
-class ResidualStream(nn.Module):
+class ResidualConnection(nn.Module):
+    """
+    Carries model state across one branch of a block.
+
+    A branch cannot run before deciding what it reads, and its output cannot be
+    applied before deciding what it writes. Those are the two halves of a
+    residual connection, and they are separate calls so the branch can run in
+    between:
+
+    * :meth:`read` returns the branch input and an opaque handle.
+    * :meth:`update` takes the branch output and the handle back, and returns the
+      new state.
+
+    The handle is the only thing that passes from :meth:`read` to :meth:`update`.
+    A connection with nothing to carry returns ``None``. Callers must not inspect
+    the handle.
+    """
+
+    def read(self, state: torch.Tensor):
+        """Return ``(branch_input, handle)`` for the branch that runs next."""
+        raise NotImplementedError
+
+    def update(self, state: torch.Tensor, output: torch.Tensor, handle):
+        """Return the state with the branch ``output`` folded into it."""
+        raise NotImplementedError
+
+
+class ResidualStream(ResidualConnection):
     """
     A parameter-free module that just handles a residual stream connection, like those in a transformer
     block. The benefit of using this module instead of a direct add operation is that the flexible
@@ -18,9 +45,27 @@ class ResidualStream(nn.Module):
         self.alpha = alpha
         self.dropout = nn.Dropout(dropout) if dropout > 0.0 else nn.Identity()
 
-    def forward(self, residual: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    def read(self, state: torch.Tensor):
+        """A plain residual stream feeds the branch the state itself."""
+        return state, None
+
+    def update(self, state: torch.Tensor, output: torch.Tensor, handle):
         """Add the branch output to the residual in the configured activation dtype."""
         if self.dtype is not None:
-            residual = residual.to(self.dtype)
-            x = x.to(self.dtype)
-        return torch.add(residual, self.dropout(x), alpha=self.alpha)
+            state = state.to(self.dtype)
+            output = output.to(self.dtype)
+        return torch.add(state, self.dropout(output), alpha=self.alpha)
+
+    def forward(self, residual: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+        """Add the branch output to the residual in the configured activation dtype."""
+        return self.update(residual, x, None)
+
+    def scale_output(self, output: torch.Tensor) -> torch.Tensor:
+        """Apply the dtype, dropout and alpha that :meth:`update` gives a branch output.
+
+        Blocks that accumulate branch outputs themselves (rather than adding them
+        to one state) use this to share the configuration.
+        """
+        if self.dtype is not None:
+            output = output.to(self.dtype)
+        return self.dropout(output) * self.alpha

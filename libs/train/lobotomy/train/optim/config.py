@@ -377,7 +377,11 @@ class MatrixAwareOptimConfig(OptimConfig, Generic[Opt]):
             if not param.requires_grad:
                 continue
             component = name.split(".", 1)[0]
-            if ".attention_hc." in name or ".feed_forward_hc." in name or component == "final_hyper_connection":
+            if (
+                ".attention_residual_stream." in name
+                or ".feed_forward_residual_stream." in name
+                or component == "final_stream_read"
+            ):
                 hc = getattr(model, "hyper_connection", None)
                 category = "matrix" if hc is not None and hc.stream_affine and param.ndim == 2 else "vector"
                 categories[category].append(name)

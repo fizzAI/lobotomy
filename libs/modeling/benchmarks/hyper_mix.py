@@ -22,6 +22,7 @@ from lobotomy.modeling.nn.attention import (
     VirtualHeadAttention,
 )
 from lobotomy.modeling.nn.hyper_connection import HyperConnection, HyperConnectionConfig
+from lobotomy.modeling.nn.hyper_connection.connection import HyperWrite
 from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.runtime.dtypes import DType
 
@@ -182,14 +183,14 @@ def main():
                 flush=True,
             )
 
-        def hc_forward(self, residual):
+        def hc_read(self, residual):
             n, d = self.config.streams, self.d_model
             normalized = (
                 residual if args.hc_backend == "projection" else
                 F.rms_norm(residual.float(), (n * d,), eps=self.config.eps)
             )
             weights = torch.cat(
-                (self.read.projection.weight, self.write_gate.projection.weight), 0
+                (self.read_gate.projection.weight, self.write_gate.projection.weight), 0
             )
             projections = (
                 project(residual, weights, self.config.eps)
@@ -200,32 +201,32 @@ def main():
                 mixed, write = mix.identity_read(
                     residual,
                     projections,
-                    self.read.base,
+                    self.read_gate.base,
                     self.write_gate.base,
-                    self.read.scale,
+                    self.read_gate.scale,
                     self.write_gate.scale,
                 )
             else:
                 read_logits, write_logits = projections.split(n, -1)
-                read = self.read(normalized, projected=read_logits)
+                read = self.read_gate(normalized, projected=read_logits)
                 write = self.write_gate(normalized, projected=write_logits)
                 mixed = (
                     (residual.unflatten(-1, (n, d)) * read).sum(-2)
                     if args.hc_backend == "projection"
                     else fused_hc_pre(residual.unflatten(-1, (n, d)), read.squeeze(-1))
                 )
-            return mixed, write, None
+            return mixed, HyperWrite(write, None)
 
-        def hc_update(self, residual, output, write, matrix):
+        def hc_update(self, residual, output, handle):
             if args.hc_backend == "triton":
-                return mix.stream_update(residual, output, write)
+                return mix.stream_update(residual, output, handle.gate)
             return fused_hc_post(
                 residual.unflatten(-1, (self.config.streams, self.d_model)),
                 output,
-                write.squeeze(-1),
+                handle.gate.squeeze(-1),
             ).flatten(-2)
 
-        HyperConnection.forward = hc_forward
+        HyperConnection.read = hc_read
         if args.hc_backend != "projection":
             HyperConnection.update = hc_update
 
