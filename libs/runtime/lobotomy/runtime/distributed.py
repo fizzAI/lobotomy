@@ -5,6 +5,7 @@ Distributed helpers, most of which work in a non-distributed context as well for
 import logging
 import math
 import os
+import random
 import socket
 from datetime import timedelta
 from typing import Callable, List, Optional, TypeVar, Union, cast
@@ -33,11 +34,51 @@ TORCH_MASTER_PORT_ENV_VAR = "MASTER_PORT"
 
 log = logging.getLogger(__name__)
 
+#: Ports handed to rendezvous coordination. Kept below the Linux ephemeral range so a
+#: port the OS hands to an unrelated socket is unlikely to collide with one picked here.
+PORT_RANGE = range(29500, 30001)
+
+_handed_out_ports: set[int] = set()
+
 
 def _find_free_local_port() -> int:
+    """Ask the OS for a port by binding to zero.
+
+    Used only for the single-process bootstrap below, where a bind is preferable: the
+    socket that reports the port is the one that will listen on it. Rendezvous between
+    separate processes cannot use this because the listening socket is created later,
+    which is what :func:`find_free_port` is for.
+    """
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
+
+
+def _port_in_use(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(1)
+        return sock.connect_ex((host, port)) == 0
+
+
+def find_free_port(host: str = "127.0.0.1") -> int:
+    """Pick a port in :data:`PORT_RANGE` that nothing is listening on.
+
+    Each port in the range is tried at most once, and a port this process already
+    handed out is never returned again, so two callers in one process cannot select
+    the same port. Raises :class:`RuntimeError` when the range is exhausted rather
+    than returning a port that is known to collide.
+    """
+    candidates = list(PORT_RANGE)
+    random.Random().shuffle(candidates)
+    for port in candidates:
+        if port in _handed_out_ports or _port_in_use(host, port):
+            continue
+        _handed_out_ports.add(port)
+        return port
+    raise RuntimeError(
+        f"no free port in {PORT_RANGE.start}-{PORT_RANGE.stop - 1}; "
+        "another process is using every candidate"
+    )
 
 
 def _bootstrap_single_process_distributed_env() -> None:

@@ -1,8 +1,6 @@
 import logging
 import os
-import random
 import shutil
-import socket
 from datetime import timedelta
 from tempfile import TemporaryDirectory
 from typing import Dict, Tuple
@@ -24,6 +22,7 @@ from lobotomy.runtime.distributed import (
     OLMO_LOCAL_RANK_ENV_VAR,
     OLMO_LOCAL_WORLD_SIZE_ENV_VAR,
     OLMO_NUM_NODES_ENV_VAR,
+    find_free_port,
     get_rank,
     get_world_size,
 )
@@ -33,29 +32,6 @@ from lobotomy.train.optim import OptimConfig
 from lobotomy.runtime.environment import prepare_cli_environment
 
 log = logging.getLogger(__name__)
-
-
-def _port_in_use(host: str, port: int) -> bool:
-    """Check if a port is in use."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        return s.connect_ex((host, port)) == 0
-
-
-def _get_next_port() -> int:
-    """Get a random port in the range 29500-30000."""
-    return random.randint(29500, 30000)
-
-
-def _find_open_port(host: str = "127.0.0.1") -> int:
-    """Find an available port for process group coordination."""
-    port = _get_next_port()
-    attempts = 0
-    while _port_in_use(host, port):
-        port = _get_next_port()
-        attempts += 1
-        if attempts >= 10:
-            raise RuntimeError("Failed to find an open port after 10 attempts")
-    return port
 
 
 def config_dicts_from_path(model_path: str) -> Tuple[Dict, Dict, Dict]:
@@ -255,7 +231,7 @@ def main(input_path: str, output_path: str, num_processes: int, skip_optimizer_s
         raise ValueError(f"num_processes must be at least 1, got {num_processes}")
 
     primary_addr = "127.0.0.1"
-    primary_port = _find_open_port(host=primary_addr)
+    primary_port = find_free_port(host=primary_addr)
 
     if num_processes == 1:
         # Run directly in the main process for single process mode

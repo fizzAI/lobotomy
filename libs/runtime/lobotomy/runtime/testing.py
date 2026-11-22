@@ -15,10 +15,7 @@ change whether a distributed test passed.
 import datetime
 import logging
 import os
-import random
-import socket
 import sys
-from collections import deque
 from typing import Any, Callable, Dict, Optional, Tuple
 
 import torch.distributed as dist
@@ -28,46 +25,11 @@ from .distributed import (
     OLMO_LOCAL_RANK_ENV_VAR,
     OLMO_LOCAL_WORLD_SIZE_ENV_VAR,
     OLMO_NUM_NODES_ENV_VAR,
+    find_free_port,
     init_distributed,
 )
 
 log = logging.getLogger(__name__)
-
-_PORT_MIN = 29500
-_PORT_MAX = 30000
-
-
-def _initialize_ports() -> deque:
-    ports = list(range(_PORT_MIN, _PORT_MAX))
-    random.Random().shuffle(ports)
-    return deque(ports)
-
-
-_PORTS = _initialize_ports()
-
-
-def _port_in_use(host: str, port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.settimeout(1)
-        return s.connect_ex((host, port)) == 0
-
-
-def _get_next_port() -> int:
-    global _PORTS
-    port = _PORTS[0]
-    _PORTS.rotate()
-    return port
-
-
-def _find_open_port(host: str = "127.0.0.1") -> int:
-    port = _get_next_port()
-    attempts = 0
-    while _port_in_use(host, port):
-        port += _get_next_port()
-        attempts += 1
-        if attempts >= 10:
-            raise RuntimeError("failed to find an open port")
-    return port
 
 
 def _init_process(
@@ -148,7 +110,7 @@ def run_distributed_test(
     :param primary_port: rendezvous port. Chosen automatically when not given.
     """
     if primary_port is None:
-        primary_port = _find_open_port(host=primary_addr)
+        primary_port = find_free_port(host=primary_addr)
 
     log.info(f"Running distributed test on port {primary_port}...")
 
