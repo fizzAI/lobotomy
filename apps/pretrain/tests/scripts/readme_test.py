@@ -1,0 +1,35 @@
+"""Keep the pretraining guide's resolvable CLI values in sync with the code.
+
+The guide is the only description of the recipe choices a reader can copy, so a
+renamed data mix or model shape there sends them to an error message. Parsing the
+documented values out of the README makes that drift a test failure.
+"""
+
+import re
+from pathlib import Path
+
+import pytest
+
+from lobotomy.data.train_mixes import DATA_MIXES
+from lobotomy.pretrain.models import MODEL_SHAPES
+
+README = Path(__file__).resolve().parents[2] / "lobotomy" / "pretrain" / "README.md"
+
+
+def documented(option: str) -> set[str]:
+    return set(re.findall(rf"--{re.escape(option)}=([\w.\-]+)", README.read_text()))
+
+
+@pytest.mark.parametrize("mix", sorted(documented("recipe.data.mix")))
+def test_documented_data_mix_resolves(mix: str):
+    assert mix in DATA_MIXES
+
+
+@pytest.mark.parametrize("shape", sorted(documented("recipe.model_shape")))
+def test_documented_model_shape_resolves(shape: str):
+    assert shape in MODEL_SHAPES
+
+
+def test_readme_documents_at_least_one_mix_and_shape():
+    assert documented("recipe.data.mix")
+    assert documented("recipe.model_shape")

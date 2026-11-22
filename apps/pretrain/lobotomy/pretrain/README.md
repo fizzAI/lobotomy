@@ -48,7 +48,7 @@ reported folded VHA parameter count is a hypothetical estimate for this combinat
 | Block normalization | `model.block.name=reordered_norm` or `default` |
 | SwiGLU clamping | `model.block.feed_forward.swiglu_limit=10` (`null` disables) |
 | Position encoding | `recipe.positional_encoding=hope` or `rope` |
-| Data mix/root | `recipe.data.mix=fizzmaxxing_v3`, `recipe.data.root=...` |
+| Data mix/root | `recipe.data.mix=rambley_16k_pretrain_v2`, `recipe.data.root=...` |
 | Training data mode | `recipe.data.mode=chunk` (default), `truncate`, or `pack` |
 | Optimizer | `train_module.optim.type=muon` |
 | Scheduler | `train_module.scheduler.type=linear_with_warmup`, `cos_with_warmup`, `air`, `wsd`, `constant_with_warmup`, `constant`, or `fractionation` |
@@ -186,7 +186,7 @@ data mix to use that tokenizer:
 ```bash
 python -m lobotomy.pretrain.pretrain \
   --recipe.model_shape=500m \
-  --recipe.data.mix=fizzmaxxing_v3 \
+  --recipe.data.mix=rambley_16k_pretrain_v2 \
   --trainer.save_folder=./checkpoints/500m \
   --recipe.eval.ppl=false \
   --dry-run
@@ -207,7 +207,7 @@ configuration, which adds VHA and 4-stream identity hyper-connections:
 ```bash
 python -m lobotomy.pretrain.pretrain \
   --recipe.model_shape=350m-v3 \
-  --recipe.data.mix=fizzmaxxing_v3 \
+  --recipe.data.mix=rambley_16k_pretrain_v2 \
   --model.block.sequence_mixer.name=virtual \
   --model.block.sequence_mixer.virtual_expansion=2 \
   --model.hyper_connection.preset=identity_hc \
@@ -610,7 +610,7 @@ The old mixed command (migration reference only; its flags are no longer accepte
 python -m lobotomy.pretrain.pretrain \
   --name=rambley-v2.2-10m \
   --model-shape=10m \
-  --data-mix=fizzmaxxing_v3 \
+  --data-mix=rambley_16k_pretrain_v2 \
   --optim=muon \
   --lr=0.02 \
   --save-folder=hf://buckets/allura-forge/rambley-v2-50m-ckpts/10m-2.2-run3 \
@@ -640,7 +640,7 @@ The equivalent dotted command:
 ```bash
 python -m lobotomy.pretrain.pretrain \
   --recipe.model_shape=10m \
-  --recipe.data.mix=fizzmaxxing_v3 \
+  --recipe.data.mix=rambley_16k_pretrain_v2 \
   --recipe.download.train=true \
   --recipe.eval.ppl=false \
   --recipe.eval.downstream=true \
@@ -695,7 +695,7 @@ For example, train with Muon and Hyperball across eight GPUs on one node:
 torchrun --standalone --nproc-per-node=8 -m lobotomy.pretrain.pretrain \
   --recipe.parallelism=fsdp \
   --recipe.model_shape=50m-v2 \
-  --recipe.data.mix=fizzmaxxing_v3 \
+  --recipe.data.mix=rambley_16k_pretrain_v2 \
   --recipe.download.train=true \
   --recipe.download.eval=true \
   --trainer.save_folder=./checkpoints/50m-fsdp \
