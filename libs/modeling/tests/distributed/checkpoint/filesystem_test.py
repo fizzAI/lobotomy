@@ -8,12 +8,12 @@ import torch.distributed.checkpoint as distcp
 from torch.distributed.tensor import Shard, distribute_tensor, init_device_mesh
 
 import lobotomy.io as io
+from lobotomy.io import dir_is_empty
 from lobotomy.modeling.distributed.checkpoint import filesystem
 from lobotomy.modeling.distributed.checkpoint.filesystem import (
     RemoteFileSystemReader,
     RemoteFileSystemWriter,
 )
-from lobotomy.io import dir_is_empty
 from lobotomy.modeling.testing import BACKENDS, run_distributed_test
 from lobotomy.runtime.device import get_default_device
 

@@ -6,7 +6,6 @@ from lobotomy.modeling.distributed.parallel import (
     build_expert_parallel_mesh,
     get_ep_mesh,
 )
-from lobotomy.runtime.distributed import get_local_tensor
 from lobotomy.modeling.nn.moe.mlp import DroplessMoEMLP, MoEMLP
 from lobotomy.modeling.testing import (
     requires_gpu,
@@ -15,6 +14,7 @@ from lobotomy.modeling.testing import (
     run_distributed_test,
 )
 from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.distributed import get_local_tensor
 
 
 @requires_gpu

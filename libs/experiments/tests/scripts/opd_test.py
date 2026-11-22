@@ -7,17 +7,9 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
-from lobotomy.runtime.dtypes import DType
-from lobotomy.data import TokenizerConfig
-from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
-from lobotomy.modeling.generate import GenerationConfig
-from lobotomy.modeling.nn.attention import AttentionBackendName
-from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
-from lobotomy.modeling.nn.transformer import Transformer, TransformerConfig
-from lobotomy.train.optim import AdamWConfig, MuonConfig
 from lobotomy.cli import Duration
 from lobotomy.cli.callbacks import WandBCallback
-from lobotomy.experiments.rl import OPDTrainModuleConfig, RLPromptDataLoader, RLTrainerConfig
+from lobotomy.data import TokenizerConfig
 from lobotomy.experiments.opd import (
     TokenIdsDecoder,
     _checkpoint_config,
@@ -26,6 +18,14 @@ from lobotomy.experiments.opd import (
     _text_decoder,
     main,
 )
+from lobotomy.experiments.rl import OPDTrainModuleConfig, RLPromptDataLoader, RLTrainerConfig
+from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
+from lobotomy.modeling.generate import GenerationConfig
+from lobotomy.modeling.nn.attention import AttentionBackendName
+from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
+from lobotomy.modeling.nn.transformer import Transformer, TransformerConfig
+from lobotomy.runtime.dtypes import DType
+from lobotomy.train.optim import AdamWConfig, MuonConfig
 
 
 @pytest.mark.parametrize("layout", ["model_only", "training"])

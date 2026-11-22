@@ -6,10 +6,10 @@ import numpy as np
 import pytest
 import torch
 
-from lobotomy.pretrain.cli import get_parser
-from lobotomy.pretrain.config import build_config
 from lobotomy.experiments.nn.hnet import HNetConfig
 from lobotomy.modeling.tokenizer import TokenizerConfig
+from lobotomy.pretrain.cli import get_parser
+from lobotomy.pretrain.config import build_config
 
 
 @pytest.fixture(autouse=True)

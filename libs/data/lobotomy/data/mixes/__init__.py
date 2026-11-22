@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import Generator, List, Tuple
 
 from lobotomy.config import StrEnum
-
 from lobotomy.modeling.tokenizer import TokenizerName
 
 __all__ = ["DataMixBase", "DataMix"]

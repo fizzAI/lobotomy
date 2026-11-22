@@ -2,12 +2,12 @@
 
 import pytest
 
-from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.cli.callbacks import ModelMergeCallback
 from lobotomy.cli.callbacks.model_merger import (
     compute_merge_steps_from_decay_schedule,
     compute_merge_window_starts,
 )
+from lobotomy.config.exceptions import OLMoConfigurationError
 
 # ============================================================================
 # merge_step validation

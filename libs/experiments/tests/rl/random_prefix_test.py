@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 import torch
 
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data import DataMix, NumpyFSLDatasetConfig, TokenizerConfig
 from lobotomy.data.composable import (
     ComposableDataLoaderConfig,
@@ -12,7 +13,6 @@ from lobotomy.data.composable import (
     InMemoryTokenSource,
 )
 from lobotomy.data.types import NumpyDatasetDType
-from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.experiments.rl import RandomPrefixDataLoader, RandomPrefixDataLoaderConfig
 
 

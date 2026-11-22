@@ -1,5 +1,4 @@
 import argparse
-from contextlib import contextmanager, nullcontext
 import itertools
 import json
 import logging
@@ -7,6 +6,7 @@ import math
 import os
 import random
 import re
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory

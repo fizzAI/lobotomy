@@ -2,6 +2,7 @@
 
 
 import pytest
+
 from lobotomy.tokenize import tokenize_hf_stream as tokenize
 
 

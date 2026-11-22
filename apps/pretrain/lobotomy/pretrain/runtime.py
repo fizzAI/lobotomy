@@ -2,10 +2,10 @@
 
 import os
 
-from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.distributed.parallel import DataParallelType
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.modeling.nn.attention import AttentionBackendName, AttentionConfig, AttentionType
+from lobotomy.runtime.dtypes import DType
 from lobotomy.train.optim import KLSOAPConfig, MousseConfig, SkipStepKLSOAPConfig
 from lobotomy.train.train_module import (
     TransformerDataParallelConfig,

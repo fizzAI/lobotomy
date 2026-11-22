@@ -9,17 +9,17 @@ import numpy as np
 import pytest
 import torch
 
+from lobotomy.cli.callbacks import (
+    DownstreamEvaluatorCallbackConfig,
+    LMEvaluatorCallbackConfig,
+)
+from lobotomy.cli.eval.resource_cache import EvaluationResourceCache
 from lobotomy.data import (
     DataCollator,
     NumpyFSLDataLoader,
     NumpyPaddedFSLDataset,
     NumpyPaddedFSLDatasetConfig,
     TokenizerConfig,
-)
-from lobotomy.cli.eval.resource_cache import EvaluationResourceCache
-from lobotomy.cli.callbacks import (
-    DownstreamEvaluatorCallbackConfig,
-    LMEvaluatorCallbackConfig,
 )
 from lobotomy.train.train_module import EvalBatchSpec
 

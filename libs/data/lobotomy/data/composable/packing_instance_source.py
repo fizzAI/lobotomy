@@ -9,12 +9,12 @@ from typing import Generator, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-import lobotomy.runtime.distributed as dist_utils
 import lobotomy.io as io
-from lobotomy.io.aliases import PathOrStr
+import lobotomy.runtime.distributed as dist_utils
 from lobotomy.config.exceptions import OLMoConfigurationError
-
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.tokenizer import TokenizerConfig
+
 from ..types import LongDocStrategy, NumpyDatasetDType
 from ..utils import (
     InstancePacker,

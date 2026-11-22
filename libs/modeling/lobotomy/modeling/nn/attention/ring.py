@@ -7,8 +7,8 @@ import torch.nn.functional as F
 from torch.distributed import DeviceMesh
 
 from lobotomy.config import Config, StrEnum
-from lobotomy.runtime.distributed import get_rank, get_world_size
 from lobotomy.modeling.utils import ensure_multiple_of
+from lobotomy.runtime.distributed import get_rank, get_world_size
 
 
 class RingAttentionLoadBalancerType(StrEnum):

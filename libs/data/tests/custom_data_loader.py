@@ -3,8 +3,8 @@ from typing import Any, Dict, Iterable, List, Optional
 
 import torch
 
-from lobotomy.io.aliases import PathOrStr
 from lobotomy.data import DataCollator, TextDataLoaderBase
+from lobotomy.io.aliases import PathOrStr
 
 
 class CustomDataLoader(TextDataLoaderBase):

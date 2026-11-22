@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from lobotomy.data.composable import *
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.data.composable import *
 
 
 def test_mixing_instance_source(tmp_path: Path):

@@ -125,8 +125,9 @@ def test_single_position_and_no_inner_updates():
 
 def test_export_native_and_hf_generation(tmp_path):
     from transformers import AutoModelForCausalLM, AutoTokenizer
-    from lobotomy.experiments.nn.hnet.export import export_hnet
+
     from lobotomy.experiments.generate.hnet_generation_module import HNetGenerationModule
+    from lobotomy.experiments.nn.hnet.export import export_hnet
 
     model = tiny_model().eval()
     export_hnet(model, tmp_path, TokenizerConfig.bytes())

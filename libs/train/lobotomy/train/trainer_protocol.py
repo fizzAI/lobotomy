@@ -1,6 +1,6 @@
 """Structural interface to the parts of the trainer used by train modules and schedulers."""
 
-from typing import Dict, Optional, Protocol, TYPE_CHECKING, Union, runtime_checkable
+from typing import TYPE_CHECKING, Dict, Optional, Protocol, Union, runtime_checkable
 
 import torch
 import torch.distributed as dist

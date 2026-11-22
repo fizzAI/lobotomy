@@ -1,7 +1,10 @@
-from ..hyper_connection import (
-    HyperConnection, HyperConnectionConfig, HyperGateConfig, HyperMixerConfig,
-)
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
+from ..hyper_connection import (
+    HyperConnection,
+    HyperConnectionConfig,
+    HyperGateConfig,
+    HyperMixerConfig,
+)
 from .block import (
     LayerNormScaledTransformerBlock,
     MoEHybridReorderedNormTransformerBlock,

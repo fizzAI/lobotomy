@@ -15,16 +15,7 @@ from torch.distributed.tensor.parallel import parallelize_module
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.distributed.parallel.tensor_parallel import SequenceParallel
 from lobotomy.modeling.doc_utils import beta_feature
-from . import flash_attn_api
-from .backend import AttentionBackendName
-from .base import SequenceMixer
-from .config import AttentionConfig, AttentionType, GateActivation, GateConfig, GateGranularity
-from .dynamic_conv import DynamicConvConfig, DynamicShortConv
-from .kv_cache import KVCacheManager
-from .ring import (
-    RingContextParallelStyle,
-    UlyssesContextParallelStyle,
-)
+
 from ..buffer_cache import BufferCache
 from ..functional import l2_normalize
 from ..layer_norm import LayerNorm, LayerNormConfig
@@ -35,6 +26,16 @@ from ..rope import (
     RotaryEmbedding,
 )
 from ..utils import get_tp_wrappers
+from . import flash_attn_api
+from .backend import AttentionBackendName
+from .base import SequenceMixer
+from .config import AttentionConfig, AttentionType, GateActivation, GateConfig, GateGranularity
+from .dynamic_conv import DynamicConvConfig, DynamicShortConv
+from .kv_cache import KVCacheManager
+from .ring import (
+    RingContextParallelStyle,
+    UlyssesContextParallelStyle,
+)
 
 if TYPE_CHECKING:
     from lobotomy.modeling.nn.transformer.init import InitMethod

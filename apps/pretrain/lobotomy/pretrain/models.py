@@ -3,7 +3,6 @@
 from dataclasses import replace
 from typing import Any
 
-from lobotomy.runtime.dtypes import DType
 from lobotomy.data import TokenizerConfig
 from lobotomy.modeling.nn.attention import (
     AttentionBackendName,
@@ -21,6 +20,7 @@ from lobotomy.modeling.nn.transformer import (
     TransformerConfig,
     TransformerType,
 )
+from lobotomy.runtime.dtypes import DType
 
 from .defaults import DEFAULT_SEQUENCE_LENGTH
 from .recipe import LoopRecipe, Recipe

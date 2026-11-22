@@ -4,9 +4,9 @@ import pytest
 import torch
 import torch.distributed as dist
 
-from lobotomy.modeling.testing import BACKENDS, run_distributed_test
 from lobotomy.cli import ReduceType
 from lobotomy.cli.metric_reduction import reduce_metrics
+from lobotomy.modeling.testing import BACKENDS, run_distributed_test
 from lobotomy.runtime.device import get_default_device
 
 

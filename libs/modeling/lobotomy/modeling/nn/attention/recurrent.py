@@ -1,6 +1,6 @@
 import math
 from dataclasses import dataclass
-from typing import Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 
 import torch
 from torch import nn
@@ -8,7 +8,6 @@ from torch.distributed.device_mesh import DeviceMesh
 from torch.distributed.tensor import Placement
 from torch.nn import functional as F
 
-from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.distributed.parallel.context_parallel import (
     all_to_all_cp2hp,
     all_to_all_single_cp2hp,
@@ -26,6 +25,7 @@ from lobotomy.modeling.nn.attention.ring import (
 from lobotomy.modeling.nn.buffer_cache import BufferCache
 from lobotomy.modeling.nn.convolution import CausalConv1d
 from lobotomy.modeling.nn.feed_forward import ActivationFunction
+from lobotomy.runtime.dtypes import DType
 
 if TYPE_CHECKING:
     from lobotomy.modeling.nn.transformer.init import InitMethod

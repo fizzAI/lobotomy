@@ -4,12 +4,12 @@ import typing
 from abc import abstractmethod
 from dataclasses import dataclass
 from typing import (
+    TYPE_CHECKING,
     ClassVar,
     Iterable,
     List,
     Optional,
     Sequence,
-    TYPE_CHECKING,
     Tuple,
     TypedDict,
     Union,
@@ -18,10 +18,10 @@ from typing import (
 import numpy as np
 from typing_extensions import NotRequired
 
-from lobotomy.io.aliases import PathOrStr
 from lobotomy.config import Config
-
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.tokenizer import TokenizerConfig
+
 from .source_abc import SourceABC
 from .utils import SEED_NOT_SET, as_ndarray, resolve_seed
 

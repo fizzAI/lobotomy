@@ -8,10 +8,10 @@ import torch
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.train.optim import INITIAL_LR_FIELD, LR_FIELD, SkipStepAdamW
-from lobotomy.train.optim.scheduler import ConstantScheduler, Scheduler, WSD
+from lobotomy.train.optim.scheduler import WSD, ConstantScheduler, Scheduler
+from lobotomy.train.train_module import TransformerPipelineTrainModule, TransformerTrainModule
 
 from ..common import Duration
-from lobotomy.train.train_module import TransformerPipelineTrainModule, TransformerTrainModule
 from .callback import Callback
 from .speed_monitor import SpeedMonitorCallback
 

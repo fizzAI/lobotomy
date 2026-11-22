@@ -6,12 +6,11 @@ import numpy as np
 import torch
 
 import lobotomy.io as io
-from lobotomy.io.aliases import PathOrStr
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.io.aliases import PathOrStr
 
 from ..types import NumpyUIntTypes
 from ..utils import get_rng
-
 
 T = TypeVar("T")
 

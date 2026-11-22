@@ -9,10 +9,10 @@ import torch.distributed as dist
 import torch.nn as nn
 from torch.distributed import DeviceMesh
 
-from lobotomy.runtime.distributed import get_local_tensor, get_world_size
 from lobotomy.modeling.ops import moe as ops
 from lobotomy.modeling.utils import ensure_multiple_of
 from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.distributed import get_local_tensor, get_world_size
 from lobotomy.runtime.tensor import move_to_device
 
 from ..buffer_cache import BufferCache

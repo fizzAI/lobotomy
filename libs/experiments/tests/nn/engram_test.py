@@ -5,7 +5,6 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from lobotomy.runtime.dtypes import DType
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.experiments.nn.engram import (
     Engram,
@@ -16,6 +15,7 @@ from lobotomy.experiments.nn.engram import (
 from lobotomy.experiments.nn.tensorized_engram import TensorizedEngram
 from lobotomy.experiments.testing import tiny_engram_config as tiny_config
 from lobotomy.modeling.nn.transformer import TransformerConfig, TransformerType
+from lobotomy.runtime.dtypes import DType
 
 
 def small_memory_config(**kwargs):

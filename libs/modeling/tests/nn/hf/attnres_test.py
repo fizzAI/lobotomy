@@ -9,8 +9,6 @@ import pytest
 import torch
 from transformers import AutoConfig, AutoModelForCausalLM
 
-from lobotomy.runtime.dtypes import DType
-from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.modeling.nn.attention import (
     AttentionBackendName,
     GateConfig,
@@ -30,6 +28,8 @@ from lobotomy.modeling.nn.transformer import (
     TransformerBlockType,
     TransformerConfig,
 )
+from lobotomy.modeling.tokenizer import TokenizerConfig
+from lobotomy.runtime.dtypes import DType
 
 
 def _model_config(block_size=1, reordered=False, gate="headwise", sinks=False, mtp_layers=0):

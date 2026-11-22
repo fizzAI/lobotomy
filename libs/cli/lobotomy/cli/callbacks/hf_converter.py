@@ -9,8 +9,8 @@ from typing import Any, ClassVar, Dict, Optional
 import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 
-from lobotomy.runtime.dtypes import DType
 from lobotomy.runtime.distributed import barrier, get_rank
+from lobotomy.runtime.dtypes import DType
 
 from .callback import Callback
 from .checkpointer import CheckpointerCallback
@@ -139,7 +139,9 @@ class HFConverterCallback(Callback):
             return
 
         try:
-            from lobotomy.modeling.distributed.checkpoint import load_experiment_config_from_checkpoint
+            from lobotomy.modeling.distributed.checkpoint import (
+                load_experiment_config_from_checkpoint,
+            )
             from lobotomy.modeling.nn.hf import convert_checkpoint_to_hf
         except ImportError:
             log.error(

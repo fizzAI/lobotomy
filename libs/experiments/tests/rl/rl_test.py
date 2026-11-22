@@ -5,23 +5,23 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
+from lobotomy.cli import Duration
+from lobotomy.cli.callbacks import Callback
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.experiments.rl import (
+    RewardBatch,
+    RewardSpec,
+    RLAlgorithm,
+    RLPromptDataLoader,
+    RLTrainerConfig,
+    RLTrainModuleConfig,
+)
+from lobotomy.experiments.rl.loss import group_advantages, overlong_penalty, policy_loss
+from lobotomy.experiments.rl.rewards import evaluate_rewards
 from lobotomy.modeling.generate import GenerationConfig
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
 from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.train.optim import AdamWConfig
-from lobotomy.cli import Duration
-from lobotomy.cli.callbacks import Callback
-from lobotomy.experiments.rl import (
-    RLAlgorithm,
-    RLPromptDataLoader,
-    RLTrainModuleConfig,
-    RLTrainerConfig,
-    RewardBatch,
-    RewardSpec,
-)
-from lobotomy.experiments.rl.loss import group_advantages, overlong_penalty, policy_loss
-from lobotomy.experiments.rl.rewards import evaluate_rewards
 
 
 class ToyTokenizer:

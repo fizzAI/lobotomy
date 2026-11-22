@@ -75,6 +75,7 @@ def convert_hnet_checkpoint(
 ):
     from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state
     from lobotomy.modeling.tokenizer import TokenizerConfig
+
     from .config import HNetConfig
 
     config = HNetConfig.from_dict(config_dict)

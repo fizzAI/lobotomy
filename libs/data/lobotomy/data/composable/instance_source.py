@@ -2,14 +2,14 @@ import functools as ft
 import hashlib
 from abc import abstractmethod
 from dataclasses import dataclass
-from typing import Generator, List, Optional, Sequence, TYPE_CHECKING, Tuple, TypedDict
+from typing import TYPE_CHECKING, Generator, List, Optional, Sequence, Tuple, TypedDict
 
 from typing_extensions import NotRequired
 
 import lobotomy.io as io
-from lobotomy.io.aliases import PathOrStr
 from lobotomy.config import Config
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.io.aliases import PathOrStr
 
 from .source_abc import SourceABC
 from .utils import SEED_NOT_SET, resolve_seed

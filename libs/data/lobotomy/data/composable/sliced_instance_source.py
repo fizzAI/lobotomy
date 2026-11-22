@@ -2,8 +2,8 @@ import functools as ft
 import hashlib
 from typing import Optional
 
-from lobotomy.io.aliases import PathOrStr
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.io.aliases import PathOrStr
 
 from .instance_source import Instance, InstanceSource
 from .utils import build_global_indices, resolve_seed

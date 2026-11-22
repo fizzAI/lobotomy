@@ -7,7 +7,7 @@ from typing import Any
 
 import torch
 
-from lobotomy.io.aliases import PathOrStr
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data import (
     DataLoaderBase,
     NumpyDataLoaderConfig,
@@ -16,8 +16,8 @@ from lobotomy.data import (
 )
 from lobotomy.data.data_loader import DataLoaderConfig
 from lobotomy.data.mixes import DataMixBase
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.runtime.distributed import get_world_size
-from lobotomy.config.exceptions import OLMoConfigurationError
 
 
 def _validate_lengths(sequence_length: int, min_prompt_length: int, max_prompt_length: int):

@@ -3,8 +3,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-from lobotomy.io.aliases import PathOrStr
 from lobotomy.data import NumpyDataLoaderBase
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.runtime.distributed import get_rank
 
 from .callback import Callback

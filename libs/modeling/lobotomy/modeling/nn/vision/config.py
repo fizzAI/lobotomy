@@ -5,8 +5,8 @@ import torch.nn as nn
 from typing_extensions import Self
 
 from lobotomy.config import StrEnum
-from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.nn.config import ModuleConfig
+from lobotomy.runtime.dtypes import DType
 
 __all__ = [
     "VisionEncoderType",

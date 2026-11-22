@@ -7,8 +7,8 @@ from lobotomy.modeling.distributed.parallel import (
 )
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
 from lobotomy.modeling.nn.transformer import TransformerConfig
-from lobotomy.train.optim import AdamWConfig
 from lobotomy.modeling.testing import run_distributed_test
+from lobotomy.train.optim import AdamWConfig
 from lobotomy.train.train_module.transformer import (
     TransformerDataParallelConfig,
     TransformerPipelineParallelConfig,

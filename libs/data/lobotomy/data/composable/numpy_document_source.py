@@ -8,14 +8,14 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
-import lobotomy.runtime.distributed as dist_utils
 import lobotomy.io as io
-from lobotomy.io.aliases import PathOrStr
+import lobotomy.runtime.distributed as dist_utils
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.io.aliases import PathOrStr
+from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.runtime.logging import log_once
 
 from ..mixes import DataMix, DataMixBase
-from lobotomy.modeling.tokenizer import TokenizerConfig
 from ..types import LongDocStrategy, NumpyDatasetDType, NumpyUIntTypes
 from ..utils import (
     chunked,

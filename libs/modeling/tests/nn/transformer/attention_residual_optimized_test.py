@@ -5,7 +5,6 @@ from copy import deepcopy
 import pytest
 import torch
 
-from lobotomy.runtime.dtypes import DType
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention_residual import AttentionResidual, AttentionResidualConfig
 from lobotomy.modeling.nn.layer_norm import LayerNorm, RMSNorm
@@ -14,6 +13,7 @@ from lobotomy.modeling.nn.transformer import (
     TransformerConfig,
 )
 from lobotomy.modeling.testing import requires_gpu
+from lobotomy.runtime.dtypes import DType
 
 from .attention_residual_test import make_config
 

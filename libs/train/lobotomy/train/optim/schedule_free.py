@@ -10,6 +10,7 @@ from prejac import (
 )
 
 from lobotomy.runtime.dtypes import DType
+
 from .config import OptimConfig
 
 __all__ = [

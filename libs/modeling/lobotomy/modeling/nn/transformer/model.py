@@ -4,13 +4,13 @@ from contextlib import nullcontext
 from functools import cached_property
 from itertools import chain
 from typing import (
+    TYPE_CHECKING,
     Any,
     Dict,
     List,
     Literal,
     Optional,
     Set,
-    TYPE_CHECKING,
     Tuple,
     Union,
     cast,
@@ -27,30 +27,30 @@ from torch.distributed.tensor.parallel import (
     parallelize_module,
 )
 
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.batch import get_cumulative_document_lengths
 from lobotomy.modeling.distributed.parallel import get_pp_mesh
-from lobotomy.runtime.distributed import hide_from_torch, unhide_from_torch
 from lobotomy.modeling.doc_utils import beta_feature
-from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.modeling.nn.attention.ring import (
     RingContextParallelStyle,
     UlyssesContextParallelStyle,
 )
 from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.distributed import hide_from_torch, unhide_from_torch
 from lobotomy.runtime.tensor import mark_dynamic, move_to_device
 
 from ..attention import (
     Attention,
     FusedAttention,
-    VirtualHeadAttention,
     RingAttentionLoadBalancer,
     SequenceMixer,
+    VirtualHeadAttention,
 )
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
-from ..hyper_connection import HyperConnection, HyperConnectionConfig, StreamRead
 from ..buffer_cache import BufferCache
 from ..functional import l2_normalize
+from ..hyper_connection import HyperConnection, HyperConnectionConfig, StreamRead
 from ..layer_norm import LayerNormConfig
 from ..lm_head import (
     LMHeadConfig,
@@ -62,8 +62,6 @@ from ..moe import MoEBase
 from ..residual_stream import ResidualStream
 from ..rope import RoPEBuffers, RotaryEmbeddingBase
 from ..utils import selective_checkpointing_context_fn
-from .extras import build_transformer_extra
-from .legacy import migrate_state_dict
 from .block import (
     MoETransformerBlock,
     NormalizedTransformerBlock,
@@ -77,7 +75,9 @@ from .config import (
     TransformerDataParallelWrappingStrategy,
     resolve_block_configs,
 )
+from .extras import build_transformer_extra
 from .init import InitMethod, init_linear
+from .legacy import migrate_state_dict
 from .mtp import MTPModule
 
 if TYPE_CHECKING:

@@ -7,7 +7,6 @@ import pytest
 import torch
 from safetensors.torch import load_file
 
-from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,
@@ -24,6 +23,7 @@ from lobotomy.modeling.nn.hf.convert import (
 )
 from lobotomy.modeling.nn.transformer.config import TransformerBlockConfig, TransformerConfig
 from lobotomy.modeling.nn.transformer.model import Transformer
+from lobotomy.modeling.tokenizer import TokenizerConfig
 
 
 def _can_build_gdn() -> bool:

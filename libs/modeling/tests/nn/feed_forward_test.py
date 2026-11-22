@@ -4,12 +4,11 @@ import pytest
 import torch
 from torch.distributed.tensor import Shard, init_device_mesh
 
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,
 )
-from lobotomy.runtime.distributed import get_rank, get_world_size
-from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.feed_forward import (
     ActivationFunction,
     BottleneckGatedFeedForward,
@@ -20,6 +19,7 @@ from lobotomy.modeling.nn.feed_forward import (
 from lobotomy.modeling.testing import BACKENDS, run_distributed_test
 from lobotomy.modeling.utils import record_flops
 from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.distributed import get_rank, get_world_size
 from lobotomy.runtime.random import seed_all
 
 

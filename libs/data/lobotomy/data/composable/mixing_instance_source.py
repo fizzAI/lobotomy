@@ -3,9 +3,9 @@ import logging
 from dataclasses import dataclass
 from typing import ClassVar, List, Optional, Type
 
-from lobotomy.io.aliases import PathOrStr
 from lobotomy.config import Config
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.io.aliases import PathOrStr
 
 from .instance_source import (
     ConcatenatedInstanceSource,

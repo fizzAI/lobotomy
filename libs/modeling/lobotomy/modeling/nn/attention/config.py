@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from typing import List, Literal, Optional
 
 from lobotomy.config import Config, StrEnum
-from lobotomy.runtime.dtypes import DType
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.runtime.dtypes import DType
 
 from ..buffer_cache import BufferCache
 from ..layer_norm import LayerNormConfig

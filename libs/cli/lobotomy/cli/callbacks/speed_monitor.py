@@ -5,11 +5,11 @@ from typing import Any, ClassVar, Dict, Optional
 
 import torch
 
-from lobotomy.runtime.dtypes import DType
 from lobotomy.runtime.distributed import get_world_size
+from lobotomy.runtime.dtypes import DType
+from lobotomy.train.train_module import TransformerTrainModule
 
 from ..common import ReduceType
-from lobotomy.train.train_module import TransformerTrainModule
 from .callback import Callback
 
 log = logging.getLogger(__name__)

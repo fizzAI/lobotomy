@@ -65,6 +65,7 @@ def test_export_embeddings_match_native_after_reload(tmp_path, monkeypatch, dive
 def test_existing_eos_tokenizer_is_preserved(tmp_path):
     from tokenizers.processors import TemplateProcessing
     from transformers import AutoTokenizer
+
     from lobotomy.embedding.export import prepare_tokenizer
 
     raw = Tokenizer(models.WordLevel({"[PAD]": 0, "[EOS]": 1, "[UNK]": 2, "hello": 3}, unk_token="[UNK]"))

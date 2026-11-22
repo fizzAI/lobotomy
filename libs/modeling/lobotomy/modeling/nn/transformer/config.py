@@ -4,14 +4,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from itertools import cycle, islice
-from typing import Any, Dict, List, Optional, TYPE_CHECKING, Tuple, cast
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, cast
 
-from lobotomy.config import Config, StrEnum, UNSET
-from lobotomy.runtime.dtypes import DType
-from lobotomy.modeling.doc_utils import beta_feature
+from lobotomy.config import UNSET, Config, StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.modeling.doc_utils import beta_feature
 from lobotomy.modeling.nn.attention.base import SequenceMixerConfig
 from lobotomy.modeling.utils import ensure_multiple_of
+from lobotomy.runtime.dtypes import DType
 
 from ..attention import (
     AttentionBackendName,
@@ -23,10 +23,10 @@ from ..attention import (
 )
 from ..attention.recurrent import GatedDeltaNetConfig
 from ..attention_residual import AttentionResidualConfig
-from ..hyper_connection import HyperConnectionConfig
 from ..buffer_cache import BufferCache
 from ..config import ModelConfig, ModuleConfig
 from ..feed_forward import ActivationFunction, FeedForwardConfig, FeedForwardType
+from ..hyper_connection import HyperConnectionConfig
 from ..layer_norm import LayerNormConfig, LayerNormType
 from ..lm_head import LMHeadConfig, LMHeadType
 from ..moe import MoEConfig, MoERouterConfig, MoEType

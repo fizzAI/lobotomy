@@ -5,13 +5,8 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
-from lobotomy.config.exceptions import OLMoConfigurationError
-from lobotomy.modeling.generate import GenerationConfig
-from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
-from lobotomy.modeling.nn.transformer import TransformerConfig
-from lobotomy.train.optim import AdamWConfig, MuonConfig
-from lobotomy.modeling.testing import GPU_MARKS
 from lobotomy.cli import Duration
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.experiments.rl import (
     OPDLoss,
     OPDTrainModuleConfig,
@@ -21,6 +16,11 @@ from lobotomy.experiments.rl import (
     RolloutBatch,
 )
 from lobotomy.experiments.rl.loss import policy_loss
+from lobotomy.modeling.generate import GenerationConfig
+from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
+from lobotomy.modeling.nn.transformer import TransformerConfig
+from lobotomy.modeling.testing import GPU_MARKS
+from lobotomy.train.optim import AdamWConfig, MuonConfig
 
 
 class Tokenizer:

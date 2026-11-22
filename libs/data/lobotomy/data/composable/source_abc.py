@@ -2,10 +2,10 @@ from abc import ABCMeta, abstractmethod
 from pathlib import Path
 from typing import ClassVar, Iterable, Optional
 
-import lobotomy.runtime.distributed as dist_utils
 import lobotomy.io as io
-from lobotomy.io.aliases import PathOrStr
+import lobotomy.runtime.distributed as dist_utils
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.io.aliases import PathOrStr
 
 
 class SourceABC(metaclass=ABCMeta):

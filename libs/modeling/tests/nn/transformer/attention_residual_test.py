@@ -3,7 +3,6 @@ from copy import deepcopy
 import pytest
 import torch
 
-from lobotomy.runtime.dtypes import DType
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention import AttentionConfig
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
@@ -17,6 +16,7 @@ from lobotomy.modeling.nn.transformer import (
     TransformerConfig,
 )
 from lobotomy.modeling.testing import GPU_MARKS, requires_gpu
+from lobotomy.runtime.dtypes import DType
 
 
 def make_config(block_size, block_name="default"):

@@ -4,9 +4,9 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
+from lobotomy.cli.callbacks.evaluator_callback import EvaluatorCallback
 from lobotomy.cli.eval.evaluator import Evaluator
 from lobotomy.modeling.nn.lm_head import LMOutputWithLoss
-from lobotomy.cli.callbacks.evaluator_callback import EvaluatorCallback
 from lobotomy.train.train_module import PatchTrainingConfig
 from lobotomy.train.train_module.transformer.train_module import TransformerTrainModule
 

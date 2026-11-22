@@ -5,10 +5,10 @@ from typing import ClassVar, Dict, List, Optional, Set, Union
 
 import torch
 
-from lobotomy.modeling.distributed.checkpoint import save_state_dict
-from lobotomy.runtime.distributed import barrier, get_local_tensor, get_rank
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.io import clear_directory, dir_is_empty, is_url, join_path
+from lobotomy.modeling.distributed.checkpoint import save_state_dict
+from lobotomy.runtime.distributed import barrier, get_local_tensor, get_rank
 
 from .callback import Callback
 from .checkpointer import CheckpointerCallback

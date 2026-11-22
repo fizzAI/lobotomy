@@ -14,6 +14,7 @@ from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
 from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.optim import Optimizer
 
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data.utils import get_labels, get_patch_labels, split_batch
 from lobotomy.modeling.distributed.checkpoint import merge_state_dicts, swap_param_keys
 from lobotomy.modeling.distributed.parallel import (
@@ -21,23 +22,27 @@ from lobotomy.modeling.distributed.parallel import (
     build_world_mesh,
     get_dp_process_group,
 )
+from lobotomy.modeling.float8 import Float8Config
+from lobotomy.modeling.nn.lm_head import LMOutputWithLoss
+from lobotomy.modeling.nn.transformer import LoopedTransformer, Transformer
+from lobotomy.modeling.nn.transformer.config import TransformerActivationCheckpointingMode
+from lobotomy.modeling.nn.transformer.parallel import (
+    TransformerActivationCheckpointingConfig,
+    TransformerContextParallelConfig,
+    TransformerDataParallelConfig,
+    TransformerExpertParallelConfig,
+    TransformerTensorParallelConfig,
+    parallelize_model,
+)
+from lobotomy.runtime.device import (
+    gc_cuda,
+    get_default_device,
+)
 from lobotomy.runtime.distributed import (
     get_local_tensor,
     get_reduce_divide_factor,
     get_world_size,
     is_distributed,
-)
-from lobotomy.config.exceptions import OLMoConfigurationError
-from lobotomy.modeling.float8 import Float8Config
-from lobotomy.modeling.nn.lm_head import LMOutputWithLoss
-from lobotomy.modeling.nn.transformer import LoopedTransformer, Transformer
-from lobotomy.modeling.nn.transformer.config import TransformerActivationCheckpointingMode
-from lobotomy.train.optim import OptimConfig, ScheduleFreeOptimizer, SkipStepOptimizer
-from lobotomy.train.optim.scheduler import Scheduler
-from lobotomy.train.optim.sfplus_diagnostics import SFPlusDiagnostics, prediction_metrics
-from lobotomy.runtime.device import (
-    gc_cuda,
-    get_default_device,
 )
 from lobotomy.runtime.logging import (
     log_once,
@@ -46,11 +51,12 @@ from lobotomy.runtime.logging import (
 from lobotomy.runtime.tensor import (
     move_to_device,
 )
+from lobotomy.train.optim import OptimConfig, ScheduleFreeOptimizer, SkipStepOptimizer
+from lobotomy.train.optim.scheduler import Scheduler
+from lobotomy.train.optim.sfplus_diagnostics import SFPlusDiagnostics, prediction_metrics
 
 from ...common import ReduceType
 from ..train_module import EvalBatchSpec, TrainModule
-from lobotomy.modeling.nn.transformer.parallel import parallelize_model
-
 from .common import (
     CheckpointStateMixin,
     apply_scheduler,
@@ -58,13 +64,6 @@ from .common import (
     optimizer_step_metrics,
     record_grad_norm,
     total_grad_norm,
-)
-from lobotomy.modeling.nn.transformer.parallel import (
-    TransformerActivationCheckpointingConfig,
-    TransformerContextParallelConfig,
-    TransformerDataParallelConfig,
-    TransformerExpertParallelConfig,
-    TransformerTensorParallelConfig,
 )
 from .patch import PatchTrainingConfig
 

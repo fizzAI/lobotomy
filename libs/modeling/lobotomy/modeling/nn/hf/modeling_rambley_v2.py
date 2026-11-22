@@ -13,8 +13,8 @@ sync; the golden tests compare the exported model against the trained one.
 import json
 import math
 from functools import lru_cache
-from typing import ClassVar
 from types import SimpleNamespace
+from typing import ClassVar
 
 import torch
 import torch.nn.functional as F

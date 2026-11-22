@@ -1,6 +1,6 @@
 from abc import abstractmethod
 from dataclasses import dataclass
-from typing import Generic, Optional, TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, Generic, Optional, TypeVar
 
 import torch
 import torch.nn as nn

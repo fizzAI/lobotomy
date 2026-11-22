@@ -5,13 +5,12 @@ import torch
 import torch.nn.functional as F
 from torch.distributed.tensor import Shard, init_device_mesh
 
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data.utils import attention_mask_to_cache_leftpad
 from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,
 )
-from lobotomy.runtime.distributed import get_rank, get_world_size
-from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention import (
     Attention,
     AttentionBackendName,
@@ -48,6 +47,7 @@ from lobotomy.modeling.testing import (
 )
 from lobotomy.modeling.testing.utils import requires_compute_capability
 from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.distributed import get_rank, get_world_size
 from lobotomy.runtime.random import seed_all
 
 

@@ -6,6 +6,7 @@ import torch
 from torch.distributed import DeviceMesh
 
 from lobotomy.config import Config
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.distributed.parallel import (
     ContextParallelConfig,
     DataParallelConfig,
@@ -20,7 +21,6 @@ from lobotomy.modeling.distributed.parallel import (
     get_tp_mesh,
 )
 from lobotomy.modeling.doc_utils import beta_feature
-from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.modeling.nn.attention.ring import (
     RingAttentionLoadBalancerType,

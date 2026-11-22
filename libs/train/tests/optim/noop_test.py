@@ -3,8 +3,8 @@ import torch
 from prejac import NoOpOptimizer
 from torch import nn
 
-from lobotomy.train.optim import NoOpConfig, SkipStepAdamWConfig
 from lobotomy.modeling.testing import DEVICES
+from lobotomy.train.optim import NoOpConfig, SkipStepAdamWConfig
 
 
 class TinyModel(nn.Module):

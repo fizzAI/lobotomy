@@ -11,6 +11,7 @@ import torch.distributed.checkpoint.state_dict as dist_cp_sd
 from torch.distributed.pipelining import PipelineStage
 from torch.optim import Optimizer
 
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data.utils import get_labels
 from lobotomy.modeling.distributed.checkpoint import merge_state_dicts, swap_param_keys
 from lobotomy.modeling.distributed.parallel import (
@@ -20,34 +21,10 @@ from lobotomy.modeling.distributed.parallel import (
     get_dp_process_group,
     get_pp_mesh,
 )
-from lobotomy.runtime.distributed import (
-    get_global_rank,
-    get_local_tensor,
-    get_rank,
-    get_reduce_divide_factor,
-    get_world_size,
-)
 from lobotomy.modeling.doc_utils import beta_feature
-from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.modeling.nn.lm_head import LMOutputWithLoss
 from lobotomy.modeling.nn.transformer import Transformer
-from lobotomy.train.optim import OptimConfig, ScheduleFreeOptimizer, SkipStepOptimizer
-from lobotomy.train.optim.scheduler import Scheduler
-from lobotomy.runtime.device import (
-    gc_cuda,
-    get_default_device,
-)
-from lobotomy.runtime.logging import (
-    log_once,
-    warn_once,
-)
-from lobotomy.runtime.tensor import (
-    move_to_device,
-)
-
-from ...common import MetricMergeStrategy, ReduceType
-from ..train_module import EvalBatchSizeUnit, EvalBatchSpec, TrainModule
 from lobotomy.modeling.nn.transformer.parallel import (
     TransformerActivationCheckpointingConfig,
     TransformerContextParallelConfig,
@@ -56,7 +33,29 @@ from lobotomy.modeling.nn.transformer.parallel import (
     TransformerTensorParallelConfig,
     parallelize_model,
 )
+from lobotomy.runtime.device import (
+    gc_cuda,
+    get_default_device,
+)
+from lobotomy.runtime.distributed import (
+    get_global_rank,
+    get_local_tensor,
+    get_rank,
+    get_reduce_divide_factor,
+    get_world_size,
+)
+from lobotomy.runtime.logging import (
+    log_once,
+    warn_once,
+)
+from lobotomy.runtime.tensor import (
+    move_to_device,
+)
+from lobotomy.train.optim import OptimConfig, ScheduleFreeOptimizer, SkipStepOptimizer
+from lobotomy.train.optim.scheduler import Scheduler
 
+from ...common import MetricMergeStrategy, ReduceType
+from ..train_module import EvalBatchSizeUnit, EvalBatchSpec, TrainModule
 from .common import (
     CheckpointStateMixin,
     apply_scheduler,

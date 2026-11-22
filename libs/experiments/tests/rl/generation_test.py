@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
-from lobotomy.runtime.dtypes import DType
+from lobotomy.experiments.rl import OPDTrainModuleConfig
 from lobotomy.modeling.generate import GenerationConfig
 from lobotomy.modeling.nn.attention import (
     AttentionBackendName,
@@ -12,11 +12,11 @@ from lobotomy.modeling.nn.attention import (
 )
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
 from lobotomy.modeling.nn.transformer import AttentionResidualConfig, TransformerConfig
-from lobotomy.train.optim import AdamWConfig
 from lobotomy.modeling.testing import GPU_MARKS
-from lobotomy.experiments.rl import OPDTrainModuleConfig
-
 from lobotomy.modeling.testing.flex import flex_math_backend  # noqa: F401
+from lobotomy.runtime.dtypes import DType
+from lobotomy.train.optim import AdamWConfig
+
 from .opd_test import Tokenizer
 
 

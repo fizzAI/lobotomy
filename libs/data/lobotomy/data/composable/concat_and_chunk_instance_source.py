@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
 from lobotomy.io.aliases import PathOrStr
-
 from lobotomy.modeling.tokenizer import TokenizerConfig
+
 from ..types import NumpyDatasetDType
 from .instance_source import Instance, InstanceSource, InstanceSourceConfig
 from .numpy_document_source import NumpyDocumentSource

@@ -1,4 +1,4 @@
-from .config import Config, StrEnum, UNSET, Registrable
+from .config import UNSET, Config, Registrable, StrEnum
 from .exceptions import OLMoConfigurationError
 
 __all__ = [

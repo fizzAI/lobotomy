@@ -1,14 +1,13 @@
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import torch
 import torch.distributed as dist
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 
-from lobotomy.io.aliases import PathOrStr
 from lobotomy.config import Config
-from lobotomy.runtime.dtypes import DType
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.doc_utils import beta_feature
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.modeling.generate.generation_module.config import GenerationConfig
@@ -16,6 +15,7 @@ from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.modeling.nn.transformer.parallel import (
     TransformerDataParallelConfig,
 )
+from lobotomy.runtime.dtypes import DType
 from lobotomy.runtime.logging import log_or_print
 
 log = logging.getLogger(__name__)

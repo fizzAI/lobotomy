@@ -3,8 +3,9 @@ from datetime import timedelta
 from typing import Optional
 
 from lobotomy.config import StrEnum
-from ..modeling.metrics import ReduceType
 from lobotomy.runtime.logging import format_float, format_int, format_timedelta
+
+from ..modeling.metrics import ReduceType
 from ..train.common import MetricMergeStrategy
 
 __all__ = [

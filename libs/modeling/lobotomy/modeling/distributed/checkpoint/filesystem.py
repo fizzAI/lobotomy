@@ -36,9 +36,6 @@ from torch.distributed.checkpoint.planner import (
 )
 from torch.futures import Future
 
-from lobotomy.io.aliases import PathOrStr
-from lobotomy.runtime.distributed import do_n_at_a_time, get_num_nodes
-from lobotomy.modeling.exceptions import OLMoCheckpointError
 from lobotomy.io import (
     file_exists,
     get_bytes_range,
@@ -49,8 +46,11 @@ from lobotomy.io import (
     resource_path,
     upload,
 )
+from lobotomy.io.aliases import PathOrStr
+from lobotomy.modeling.exceptions import OLMoCheckpointError
 from lobotomy.modeling.utils import generate_uuid
 from lobotomy.runtime.concurrency import get_default_thread_count
+from lobotomy.runtime.distributed import do_n_at_a_time, get_num_nodes
 from lobotomy.runtime.tensor import get_element_size
 
 log = logging.getLogger(__name__)

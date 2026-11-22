@@ -3,12 +3,12 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data import NumpyFSLDataLoader, NumpyFSLDataset
 from lobotomy.data.utils import melt_batch, truncate_batch
-from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.runtime.device import gc_cuda
-
 from lobotomy.train.train_module import TransformerTrainModule
+
 from .callback import Callback
 
 log = logging.getLogger(__name__)

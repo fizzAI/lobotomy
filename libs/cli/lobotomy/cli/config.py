@@ -9,16 +9,16 @@ import torch
 import torch.distributed as dist
 
 from lobotomy.cli.eval.task_groups import TASK_GROUPS
-
 from lobotomy.config import Config
-from lobotomy.data import DataLoaderBase, TokenizerConfig
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.data import DataLoaderBase, TokenizerConfig
 from lobotomy.io import is_url
 from lobotomy.runtime.device import get_default_device
+from lobotomy.train.train_module import TrainModule
+
 from .callbacks import Callback, CallbackConfig
 from .checkpoint import CheckpointerConfig
 from .common import Duration, LoadStrategy, StepSkipRange
-from lobotomy.train.train_module import TrainModule
 from .trainer import Trainer
 
 
@@ -105,11 +105,11 @@ class TrainerConfig(Config):
         :param data_root: Root directory or URL containing validation data.
         :param work_dir: Local directory for dataset preprocessing.
         """
-        from lobotomy.data import DataMix, NumpyPaddedFSLDatasetConfig
         from lobotomy.cli.callbacks import (
             DownstreamEvaluatorCallbackConfig,
             LMEvaluatorCallbackConfig,
         )
+        from lobotomy.data import DataMix, NumpyPaddedFSLDatasetConfig
 
         try:
             tasks = sorted(TASK_GROUPS[task_set])

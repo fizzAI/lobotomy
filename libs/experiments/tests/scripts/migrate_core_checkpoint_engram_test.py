@@ -12,9 +12,9 @@ from torch.distributed.checkpoint.state_dict import (
     set_state_dict,
 )
 
-from lobotomy.modeling.distributed.checkpoint import load_state_dict, save_state_dict
 from lobotomy.cli.scripts.migrate_core_checkpoint import migrate_checkpoint
 from lobotomy.experiments.testing import tiny_engram_config as tiny_config
+from lobotomy.modeling.distributed.checkpoint import load_state_dict, save_state_dict
 
 
 def _legacy(value):

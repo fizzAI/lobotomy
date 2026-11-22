@@ -1,9 +1,10 @@
 import torch
 
-from lobotomy.modeling.generate.sampling import select_next_token
-from ..nn.hnet import HNetConfig
 from lobotomy.modeling.generate.generation_module.config import GenerationConfig
 from lobotomy.modeling.generate.generation_module.generation_module import GenerationModule
+from lobotomy.modeling.generate.sampling import select_next_token
+
+from ..nn.hnet import HNetConfig
 
 
 class HNetGenerationModule(GenerationModule):

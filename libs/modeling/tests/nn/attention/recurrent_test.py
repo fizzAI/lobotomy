@@ -9,7 +9,6 @@ from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,
 )
-from lobotomy.runtime.distributed import get_full_tensor, get_rank, get_world_size
 from lobotomy.modeling.nn.attention import AttentionConfig, GatedDeltaNetConfig
 from lobotomy.modeling.nn.attention.recurrent import GatedDeltaNet
 from lobotomy.modeling.nn.attention.ring import UlyssesContextParallelStyle
@@ -21,6 +20,7 @@ from lobotomy.modeling.testing import (
 )
 from lobotomy.modeling.testing.utils import requires_fla, requires_multi_gpu
 from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.distributed import get_full_tensor, get_rank, get_world_size
 from lobotomy.runtime.random import seed_all
 
 

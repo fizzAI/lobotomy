@@ -4,7 +4,6 @@ import torch
 import triton
 import triton.language as tl
 
-
 NUM_WARPS_AUTOTUNE = [2, 4, 8]
 BT_AUTOTUNE = [4, 8, 16, 32]
 BD_AUTOTUNE = [32, 64, 128]

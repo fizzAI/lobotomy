@@ -7,14 +7,16 @@ from lobotomy.io import (
     copy_dir,
     copy_file,
     file_exists,
+    fs_cache,
     get_bytes_range,
     get_file_size,
     glob_directory,
+    http,
     list_directory,
     remove_file,
+    s3,
     upload,
 )
-from lobotomy.io import fs_cache, http, s3
 
 
 def test_get_file_size_cache_can_be_bypassed(tmp_path, monkeypatch):

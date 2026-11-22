@@ -6,8 +6,13 @@ The public functions dispatch on the URL scheme; each backend lives in its own m
 policy in :mod:`~lobotomy.io.retry`.
 """
 
-from . import gcs, hf, http, s3
-from . import _hf_bucket  # noqa: F401 - callers reach bucket internals as ``lobotomy.io._hf_bucket``
+from . import (
+    _hf_bucket,  # noqa: F401 - callers reach bucket internals as ``lobotomy.io._hf_bucket``
+    gcs,
+    hf,
+    http,
+    s3,
+)
 from .aliases import PathOrStr
 from .api import (
     clear_directory,

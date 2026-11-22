@@ -28,7 +28,6 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from lobotomy.io.aliases import PathOrStr
 from lobotomy.io import (
     add_cached_path_clients,
     deterministic_glob_directory,
@@ -38,12 +37,12 @@ from lobotomy.io import (
     is_url,
     resource_path,
 )
-from lobotomy.modeling.utils import capped_powers_of_2
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.batch import (  # noqa: F401 - re-exported for data and attention callers
     attention_mask_to_cache_leftpad,
     get_cumulative_document_lengths,
 )
-
+from lobotomy.modeling.utils import capped_powers_of_2
 
 from .types import LongDocStrategy
 

@@ -10,6 +10,7 @@ import torch
 import torch.distributed as dist
 import torch.nn.functional as F
 
+from lobotomy.runtime.device import cuda_sync_debug_mode
 from lobotomy.runtime.distributed import (
     all_gather_object,
     get_local_tensor,
@@ -17,8 +18,8 @@ from lobotomy.runtime.distributed import (
     get_world_size,
     is_distributed,
 )
-from lobotomy.runtime.device import cuda_sync_debug_mode
 from lobotomy.runtime.tensor import move_to_device
+
 from .common import ReduceType
 
 log = logging.getLogger(__name__)

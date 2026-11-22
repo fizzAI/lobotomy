@@ -10,8 +10,8 @@ from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,
 )
-from lobotomy.train.optim import ScheduleFreeAdamWConfig, ScheduleFreePlusAdamWConfig
 from lobotomy.modeling.testing import DEVICES
+from lobotomy.train.optim import ScheduleFreeAdamWConfig, ScheduleFreePlusAdamWConfig
 
 
 class MyModel(nn.Module):

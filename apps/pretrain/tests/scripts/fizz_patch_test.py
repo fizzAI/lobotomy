@@ -8,6 +8,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
+from lobotomy.cli.callbacks.patch_training import PatchTrainingCallback
 from lobotomy.data import (
     DataCollator,
     NumpyFSLDataLoader,
@@ -17,10 +18,9 @@ from lobotomy.data import (
 from lobotomy.data.patch_data_loader import PatchDataLoader
 from lobotomy.data.utils import get_labels, get_patch_labels
 from lobotomy.modeling.nn.lm_head import LMHeadConfig, LMLossImplementation
-from lobotomy.cli.callbacks.patch_training import PatchTrainingCallback
-from lobotomy.train.train_module.transformer.patch import PatchTrainingConfig
 from lobotomy.pretrain.cli import get_parser
 from lobotomy.pretrain.config import build_config, resolve_patch_schedule
+from lobotomy.train.train_module.transformer.patch import PatchTrainingConfig
 
 
 @pytest.mark.parametrize("implementation", list(LMLossImplementation))
@@ -477,9 +477,9 @@ def test_compiled_patch_loss():
 @pytest.mark.parametrize("mode", ["chunk", "truncate", "pack"])
 @pytest.mark.parametrize("epochs", [1, 2])
 def test_epoch_patch_schedule_from_loaded_dataset(tmp_path, mode, epochs):
-    from lobotomy.data import NumpyPaddedFSLDataset
     from lobotomy.cli import Duration, TrainerConfig
     from lobotomy.cli.common import DurationUnit
+    from lobotomy.data import NumpyPaddedFSLDataset
 
     path = tmp_path / "tokens.npy"
     tokens = np.array(([3] * 31 + [31]) * 10, dtype=np.uint16)
@@ -665,7 +665,7 @@ def test_patch_dataset_scaling(mode):
 
 
 def test_patch_dataset_scaling_is_a_noop_without_patch_training():
-    from lobotomy.data import NumpyFSLDatasetConfig, NumpyDataLoaderConfig, TokenizerConfig
+    from lobotomy.data import NumpyDataLoaderConfig, NumpyFSLDatasetConfig, TokenizerConfig
     from lobotomy.pretrain.config import configure_patch_dataset
 
     config = tiny_config("--recipe.patch.frac=0.0")

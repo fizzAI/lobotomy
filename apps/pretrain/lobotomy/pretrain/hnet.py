@@ -1,9 +1,9 @@
 from copy import deepcopy
 
-from lobotomy.experiments.nn.hnet import HNetConfig, HNetStageConfig
-from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.cli import LoadStrategy
 from lobotomy.config.command_line import Overrides, merge
+from lobotomy.experiments.nn.hnet import HNetConfig, HNetStageConfig
+from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.train.optim import OptimGroupOverride
 from lobotomy.train.optim.scheduler import Scheduler
 

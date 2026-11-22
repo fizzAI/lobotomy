@@ -4,15 +4,15 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from lobotomy.runtime.dtypes import DType
 from lobotomy.config.exceptions import OLMoConfigurationError
-from lobotomy.modeling.nn.attention import AttentionBackendName, AttentionConfig
 from lobotomy.experiments.nn.engram import EngramConfig, EngramType
+from lobotomy.experiments.nn.tensorized_engram import TensorizedEngramConfig
+from lobotomy.modeling.nn.attention import AttentionBackendName, AttentionConfig
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
 from lobotomy.modeling.nn.layer_norm import LayerNormConfig
 from lobotomy.modeling.nn.lm_head import LMHeadConfig
-from lobotomy.experiments.nn.tensorized_engram import TensorizedEngramConfig
 from lobotomy.modeling.nn.transformer import TransformerBlockConfig, TransformerConfig
+from lobotomy.runtime.dtypes import DType
 
 
 @pytest.mark.parametrize("order", [2, 3, 5])

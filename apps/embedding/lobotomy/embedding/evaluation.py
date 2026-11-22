@@ -5,7 +5,6 @@ from typing import NamedTuple
 import torch
 import torch.nn.functional as F
 
-
 STS_DATASET = "mteb/stsbenchmark-sts"
 STS_SPLIT = "test"
 

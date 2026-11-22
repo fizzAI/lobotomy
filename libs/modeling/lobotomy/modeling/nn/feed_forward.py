@@ -11,9 +11,10 @@ from torch.distributed.tensor.parallel import parallelize_module
 from torch.distributed.tensor.placement_types import Placement, Replicate
 
 from lobotomy.config import StrEnum
-from lobotomy.runtime.dtypes import DType
-from ..doc_utils import beta_feature
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.runtime.dtypes import DType
+
+from ..doc_utils import beta_feature
 from .config import ModuleConfig
 from .functional import l2_normalize
 from .utils import get_tp_wrappers

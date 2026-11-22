@@ -20,8 +20,8 @@ from typing import (
     Set,
     Tuple,
     Type,
-    TypeVar,
     TypedDict,
+    TypeVar,
     Union,
     cast,
 )
@@ -29,8 +29,20 @@ from typing import (
 import torch
 import torch.distributed as dist
 
-from lobotomy.io.aliases import PathOrStr
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data import DataLoaderBase
+from lobotomy.io import (
+    copy_dir,
+    copy_file,
+    dir_is_empty,
+    file_exists,
+    is_url,
+    join_path,
+    normalize_path,
+)
+from lobotomy.io.aliases import PathOrStr
+from lobotomy.runtime.concurrency import get_default_thread_count
+from lobotomy.runtime.device import cuda_sync_debug_mode, gc_cuda
 from lobotomy.runtime.distributed import (
     all_reduce_value,
     backend_supports_cpu,
@@ -43,18 +55,9 @@ from lobotomy.runtime.distributed import (
     get_world_size,
     is_distributed,
 )
-from lobotomy.config.exceptions import OLMoConfigurationError
-from lobotomy.io import (
-    copy_dir,
-    copy_file,
-    dir_is_empty,
-    file_exists,
-    is_url,
-    join_path,
-    normalize_path,
-)
-from lobotomy.runtime.concurrency import get_default_thread_count
-from lobotomy.runtime.device import cuda_sync_debug_mode, gc_cuda
+from lobotomy.runtime.random import EnvRngStates
+from lobotomy.train.train_module import TrainModule
+
 from .callbacks import (
     Callback,
     CheckpointerCallback,
@@ -65,18 +68,16 @@ from .callbacks import (
 )
 from .checkpoint import Checkpointer
 from .common import (
+    TRAIN_CE_LOSS_METRIC,
+    TRAIN_PPL_METRIC,
     Duration,
     DurationUnit,
     LoadStrategy,
     MetricMergeStrategy,
     ReduceType,
     StepSkipRange,
-    TRAIN_CE_LOSS_METRIC,
-    TRAIN_PPL_METRIC,
     TrainingProgress,
 )
-from lobotomy.train.train_module import TrainModule
-from lobotomy.runtime.random import EnvRngStates
 from .metric_reduction import check_metrics_consistent, move_metrics, reduce_metrics
 
 log = logging.getLogger(__name__)

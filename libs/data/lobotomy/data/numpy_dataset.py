@@ -32,14 +32,14 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import Dataset
 
-from lobotomy.config.exceptions import OLMoConfigurationError
-
-from lobotomy.io.aliases import PathOrStr
 from lobotomy.config import Config, StrEnum
-from lobotomy.runtime.distributed import barrier, get_fs_local_rank
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.io import get_file_size, is_url, normalize_path, s3
-from .mixes import DataMix, DataMixBase
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.tokenizer import TokenizerConfig
+from lobotomy.runtime.distributed import barrier, get_fs_local_rank
+
+from .mixes import DataMix, DataMixBase
 from .types import LongDocStrategy, NumpyDatasetDType, NumpyUIntTypes
 from .utils import (
     bucket_documents,
@@ -2361,6 +2361,7 @@ class NumpyDatasetConfig(Config, ABC):
 
         if self.tokenizer.backend == "bytes":
             import json
+
             from lobotomy.io import get_bytes_range, get_file_size
 
             expected = self.tokenizer.build()

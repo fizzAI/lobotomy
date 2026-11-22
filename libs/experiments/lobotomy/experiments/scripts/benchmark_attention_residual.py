@@ -26,7 +26,6 @@ from typing import Callable
 
 import torch
 
-from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.nn.attention import AttentionBackendName
 from lobotomy.modeling.nn.attention_residual import AttentionResidual, AttentionResidualConfig
 from lobotomy.modeling.nn.layer_norm import RMSNorm
@@ -36,6 +35,7 @@ from lobotomy.modeling.nn.transformer import (
     TransformerBlockType,
     TransformerConfig,
 )
+from lobotomy.runtime.dtypes import DType
 
 
 def positive_int(value: str) -> int:

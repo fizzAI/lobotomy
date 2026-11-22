@@ -3,8 +3,8 @@ import logging
 from dataclasses import dataclass
 from typing import ClassVar, List, Optional, Type
 
-from lobotomy.io.aliases import PathOrStr
 from lobotomy.config import Config
+from lobotomy.io.aliases import PathOrStr
 
 from .mixing_source import MixingSourceBase, MixingSpecValidation
 from .sampling_token_source import SamplingTokenSource

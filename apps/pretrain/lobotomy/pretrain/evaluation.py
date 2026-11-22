@@ -1,6 +1,5 @@
 """Evaluation configuration for Fizz pretraining."""
 
-from lobotomy.data import TokenizerConfig
 from lobotomy.cli import Duration, LoadStrategy, TrainerConfig
 from lobotomy.cli.callbacks import (
     CheckpointerCallback,
@@ -11,6 +10,7 @@ from lobotomy.cli.callbacks import (
     ProfilerCallback,
     WandBCallback,
 )
+from lobotomy.data import TokenizerConfig
 
 from .data import build_eval_dataset, lm_eval_enabled
 from .defaults import DEFAULT_EVAL_INTERVAL

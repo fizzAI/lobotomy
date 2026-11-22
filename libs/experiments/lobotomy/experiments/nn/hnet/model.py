@@ -198,7 +198,7 @@ class HNet(HNetCore):
         replicate(self, device_mesh=dp_mesh, find_unused_parameters=True)
 
     def apply_fsdp(self, dp_mesh=None, param_dtype=None, reduce_dtype=torch.float32, **kwargs):
-        from torch.distributed.fsdp import fully_shard, MixedPrecisionPolicy
+        from torch.distributed.fsdp import MixedPrecisionPolicy, fully_shard
 
         fully_shard(
             self,

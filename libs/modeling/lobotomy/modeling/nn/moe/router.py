@@ -1,7 +1,7 @@
 import logging
 from abc import abstractmethod
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Optional, TYPE_CHECKING, Tuple, Union, cast
+from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Tuple, Union, cast
 
 import torch
 import torch.distributed as dist
@@ -13,7 +13,8 @@ from torch.distributed.tensor.parallel import PrepareModuleInput, parallelize_mo
 
 import lobotomy.modeling.ops.moe as ops
 from lobotomy.config import StrEnum
-from lobotomy.runtime.dtypes import DType
+from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.distributed import (
     _HiddenTensor,
     distribute_like,
@@ -22,8 +23,7 @@ from lobotomy.runtime.distributed import (
     is_distributed,
     unhide_from_torch,
 )
-from lobotomy.config.exceptions import OLMoConfigurationError
-from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.dtypes import DType
 
 from ..config import ModuleConfig
 from .loss import MoELoadBalancingLossGranularity, load_balancing_loss, router_z_loss

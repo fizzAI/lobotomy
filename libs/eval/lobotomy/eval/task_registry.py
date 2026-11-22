@@ -15,32 +15,31 @@ from typing import Any, Dict
 from .c4 import C4English
 from .paloma import PALOMA_SOURCES, Paloma
 from .tasks import (
+    BABILONG_CONTEXT_LENGTHS,
+    COPA,
+    MMLU,
+    MRPC,
+    PIQA,
+    RTE,
+    SST2,
     ArcChallenge,
     ArcEasy,
     ArcEasyCELoss,
-    BABILONG_CONTEXT_LENGTHS,
     Babilong,
     BasicArithmetic,
     BoolQ,
     CommitmentBank,
-    COPA,
     CommonsenseQA,
     HellaSwag,
-    MRPC,
-    MMLU,
     NaturalQuestionsCELoss,
     OEEvalTask,
     OpenBookQA,
-    PIQA,
     Phonebook,
-    RTE,
-    SST2,
     SciQ,
     SocialIQa,
     TriviaQACELoss,
     WinoGrande,
 )
-
 
 # This is a backwards-compatible task map to previous OLMo in-loop configurations
 LABEL_TO_TASK_MAP_ORIG = {

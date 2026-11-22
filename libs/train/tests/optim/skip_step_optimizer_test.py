@@ -3,8 +3,8 @@ import torch
 from prejac import SkipStepOptimizer
 from torch import nn
 
-from lobotomy.train.optim import SkipStepAdamWConfig
 from lobotomy.modeling.testing import DEVICES
+from lobotomy.train.optim import SkipStepAdamWConfig
 
 
 class MyModel(nn.Module):

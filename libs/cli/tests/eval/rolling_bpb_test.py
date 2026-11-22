@@ -139,14 +139,14 @@ def test_rolling_replaces_the_521_token_failure():
 def test_downstream_callback_scores_all_answer_tokens(tmp_path, monkeypatch, lazy):
     """Run explicit final-token targets through the real callback and train module."""
     eval_lib = pytest.importorskip("lobotomy.eval")
-    from lobotomy.cli.eval.resource_cache import EvaluationResourceCache
-    from lobotomy.modeling.nn.attention import AttentionBackendName
-    from lobotomy.modeling.nn.transformer import TransformerConfig
-    from lobotomy.train.optim import AdamWConfig
     from lobotomy.cli.callbacks.evaluator_callback import (
         DownstreamEvaluator,
         EvaluatorCallback,
     )
+    from lobotomy.cli.eval.resource_cache import EvaluationResourceCache
+    from lobotomy.modeling.nn.attention import AttentionBackendName
+    from lobotomy.modeling.nn.transformer import TransformerConfig
+    from lobotomy.train.optim import AdamWConfig
     from lobotomy.train.train_module import EvalBatchSpec, TransformerTrainModuleConfig
 
     originals = [sample(0, 17), sample(1, 3)]

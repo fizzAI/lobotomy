@@ -2,12 +2,17 @@ import logging
 import time
 from dataclasses import dataclass, field
 from functools import cache
-from typing import Any, Dict, List, Optional, Set, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
 import torch
 import torch.distributed as dist
 from torch.utils.data import DataLoader, DistributedSampler
 
+from lobotomy.cli.eval import Evaluator
+from lobotomy.cli.eval.lm_evaluator import LMEvaluator
+from lobotomy.cli.eval.resource_cache import EvaluationResourceCache
+from lobotomy.cli.eval.rolling_bpb import RollingBPBDataset, RollingBPBMetric
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data import (
     NumpyDatasetConfig,
     NumpyPaddedFSLDataset,
@@ -16,27 +21,22 @@ from lobotomy.data import (
     TokenizerConfig,
 )
 from lobotomy.data.utils import get_labels
-from lobotomy.runtime.distributed import get_rank, get_world_size, is_distributed
-from lobotomy.cli.eval import Evaluator
-from lobotomy.cli.eval.lm_evaluator import LMEvaluator
-from lobotomy.cli.eval.resource_cache import EvaluationResourceCache
-from lobotomy.cli.eval.rolling_bpb import RollingBPBDataset, RollingBPBMetric
-from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.lm_head import LMOutputWithLoss
 from lobotomy.runtime.device import (
     cuda_sync_debug_mode,
     gc_cuda,
     get_default_device,
 )
+from lobotomy.runtime.distributed import get_rank, get_world_size, is_distributed
 from lobotomy.runtime.logging import (
     format_float,
 )
 from lobotomy.runtime.tensor import (
     move_to_device,
 )
+from lobotomy.train.train_module import EvalBatchSizeUnit, EvalBatchSpec, TransformerTrainModule
 
 from ..common import Duration, MetricMergeStrategy
-from lobotomy.train.train_module import EvalBatchSizeUnit, EvalBatchSpec, TransformerTrainModule
 from .callback import Callback, CallbackConfig
 
 if TYPE_CHECKING:

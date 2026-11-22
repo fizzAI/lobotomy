@@ -4,7 +4,7 @@ Trainer :class:`Callback` implementations.
 
 from .batch_size_scheduler import BatchSizeSchedulerCallback
 from .callback import Callback, CallbackConfig
-from .checkpointer import CheckpointRemovalStrategy, CheckpointerCallback
+from .checkpointer import CheckpointerCallback, CheckpointRemovalStrategy
 from .comet import CometCallback, CometNotificationSetting
 from .config_saver import ConfigSaverCallback
 from .console_logger import ConsoleLoggerCallback

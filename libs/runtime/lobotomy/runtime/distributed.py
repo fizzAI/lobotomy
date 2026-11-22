@@ -15,11 +15,10 @@ import torch.distributed as dist
 from torch.distributed.device_mesh import DeviceMesh
 from torch.distributed.tensor import DTensor, distribute_tensor
 
-from lobotomy.utils.exceptions import OLMoEnvironmentError
-
 from lobotomy.runtime.environment import set_env_var
 from lobotomy.runtime.logging import log_or_print
 from lobotomy.runtime.tensor import move_to_device
+from lobotomy.utils.exceptions import OLMoEnvironmentError
 
 OLMO_SHARED_FS_ENV_VAR = "OLMO_SHARED_FS"
 OLMO_FS_LOCAL_RANK_ENV_VAR = "FS_LOCAL_RANK"

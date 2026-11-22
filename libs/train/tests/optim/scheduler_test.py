@@ -8,6 +8,8 @@ import torch
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.train.optim import (
     AIR,
+    WSD,
+    WSDS,
     ConstantWithWarmup,
     CosWithWarmup,
     ExponentialScheduler,
@@ -16,8 +18,6 @@ from lobotomy.train.optim import (
     LinearWithWarmup,
     PowerLR,
     SequentialScheduler,
-    WSD,
-    WSDS,
 )
 from lobotomy.train.optim.scheduler import (
     ComposableScheduler,

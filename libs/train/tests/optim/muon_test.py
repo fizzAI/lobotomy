@@ -15,6 +15,10 @@ from lobotomy.modeling.nn.transformer import (
 )
 from lobotomy.modeling.nn.transformer.config import TransformerConfig
 from lobotomy.modeling.nn.transformer.model import Transformer
+from lobotomy.modeling.nn.transformer.parallel import parallelize_model
+from lobotomy.modeling.testing import DEVICES, requires_multi_gpu, run_distributed_test
+from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.random import seed_all
 from lobotomy.train.optim import (
     KLSOAPConfig,
     MechanicMuonConfig,
@@ -22,13 +26,9 @@ from lobotomy.train.optim import (
     SkipStepKLSOAPConfig,
 )
 from lobotomy.train.optim.muon import MuonConfig
-from lobotomy.modeling.testing import DEVICES, requires_multi_gpu, run_distributed_test
-from lobotomy.modeling.nn.transformer.parallel import parallelize_model
 from lobotomy.train.train_module.transformer.config import (
     TransformerDataParallelConfig,
 )
-from lobotomy.runtime.device import get_default_device
-from lobotomy.runtime.random import seed_all
 
 
 def build_transformer_model() -> Transformer:

@@ -13,7 +13,6 @@ from transformers import (
     PreTrainedModel,
 )
 
-from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,
@@ -22,6 +21,7 @@ from lobotomy.modeling.nn.attention import AttentionBackendName, AttentionConfig
 from lobotomy.modeling.nn.hf import convert_checkpoint_to_hf
 from lobotomy.modeling.nn.transformer.config import TransformerBlockConfig, TransformerConfig
 from lobotomy.modeling.nn.transformer.model import Transformer
+from lobotomy.modeling.tokenizer import TokenizerConfig
 
 
 @pytest.fixture

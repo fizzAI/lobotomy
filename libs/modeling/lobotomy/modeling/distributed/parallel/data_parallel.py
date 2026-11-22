@@ -3,9 +3,9 @@ from dataclasses import dataclass
 from typing import Optional, Tuple
 
 from lobotomy.config import Config, StrEnum
-from lobotomy.runtime.dtypes import DType
-from lobotomy.runtime.distributed import get_num_nodes
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.runtime.distributed import get_num_nodes
+from lobotomy.runtime.dtypes import DType
 
 log = logging.getLogger(__name__)
 

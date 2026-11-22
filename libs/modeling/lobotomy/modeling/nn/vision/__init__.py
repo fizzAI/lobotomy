@@ -14,7 +14,7 @@ from .connector import (
     VisionConnector,
     VisionConnectorConfig,
 )
-from .image_vit import ViTAttention, ViTBlock, ViTMLP, VisionTransformer
+from .image_vit import VisionTransformer, ViTAttention, ViTBlock, ViTMLP
 from .multimodal import MultimodalLM, MultimodalLMConfig
 
 __all__ = [

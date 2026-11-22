@@ -26,6 +26,8 @@ named mix already describes the data you want.
 labels, and repetition limits. Use this when a named manifest does not fit.
 """
 
+from lobotomy.modeling.tokenizer import TokenizerConfig, TokenizerName
+
 from . import composable
 from .collator import DataCollator, PaddingDirection
 from .data_loader import (
@@ -63,7 +65,6 @@ from .numpy_dataset import (
 from .patch_data_loader import PatchDataLoader
 from .predownload import predownload_data, predownload_eval_data
 from .train_mixes import DATA_MIXES
-from lobotomy.modeling.tokenizer import TokenizerConfig, TokenizerName
 from .types import LongDocStrategy, NumpyDatasetDType
 
 __all__ = [

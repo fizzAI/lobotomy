@@ -3,6 +3,7 @@ import math
 import pytest
 import torch
 
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.distributed.parallel import (
     build_world_mesh,
     get_cp_mesh,
@@ -21,10 +22,9 @@ from lobotomy.modeling.distributed.parallel.data_parallel import (
 from lobotomy.modeling.distributed.parallel.expert_parallel import ExpertParallelConfig
 from lobotomy.modeling.distributed.parallel.pipeline_parallel import PipelineParallelConfig
 from lobotomy.modeling.distributed.parallel.tensor_parallel import TensorParallelConfig
-from lobotomy.runtime.distributed import get_world_size
-from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.testing import run_distributed_test
 from lobotomy.modeling.testing.utils import requires_multi_gpu
+from lobotomy.runtime.distributed import get_world_size
 
 
 def _get_expected_dp_world_size(world_size, tp_degree, cp_degree, pp_degree, ep_degree, dp_type):

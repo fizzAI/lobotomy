@@ -3,13 +3,14 @@ import warnings
 from abc import ABCMeta, abstractmethod
 from dataclasses import dataclass, field
 from math import cos, pi, sqrt
-from typing import Any, Dict, List, Optional, TYPE_CHECKING, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 import numpy as np
 import torch
 
 from lobotomy.config import Config, Registrable, StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
+
 from .config import INITIAL_LR_FIELD, LR_FIELD
 
 if TYPE_CHECKING:

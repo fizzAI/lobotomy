@@ -2,11 +2,11 @@ from pathlib import Path
 
 import torch
 
-from lobotomy.runtime.dtypes import DType
-from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.modeling.nn.attention import AttentionBackendName
 from lobotomy.modeling.nn.hf.convert_checkpoint import convert_checkpoint_to_hf
 from lobotomy.modeling.nn.transformer.config import TransformerBlockType, TransformerConfig
+from lobotomy.modeling.tokenizer import TokenizerConfig
+from lobotomy.runtime.dtypes import DType
 
 
 def test_export_with_bf16_residuals_and_fp32_weights(tmp_path: Path):
@@ -42,6 +42,7 @@ def test_export_with_bf16_residuals_and_fp32_weights(tmp_path: Path):
 def test_bf16_export_validates_without_losing_weight_mismatch_detection(tmp_path: Path):
     import pytest
     from safetensors.torch import load_file, save_file
+
     from lobotomy.modeling.nn.attention import GateConfig, SlidingWindowAttentionConfig
     from lobotomy.modeling.nn.hf.convert_checkpoint import validate_conversion
     from lobotomy.modeling.nn.rope import HoPEConfig
@@ -104,8 +105,8 @@ def test_gated_residual_bf16_export_validation(tmp_path: Path):
     from safetensors.torch import load_file, save_file
     from transformers import AutoConfig
 
-    from lobotomy.modeling.nn.hyper_connection import HyperConnectionConfig
     from lobotomy.modeling.nn.hf.convert_checkpoint import validate_conversion
+    from lobotomy.modeling.nn.hyper_connection import HyperConnectionConfig
 
     config = TransformerConfig.llama_like(
         d_model=64, n_layers=4, n_heads=4, n_kv_heads=2, vocab_size=512,

@@ -7,10 +7,10 @@ from typing import Optional, Sequence
 
 import numpy as np
 
-from lobotomy.io.aliases import PathOrStr
 from lobotomy.config.exceptions import OLMoConfigurationError
-
+from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.tokenizer import TokenizerConfig
+
 from ..types import NumpyUIntTypes
 from ..utils import get_rng
 from .instance_source import Instance, InstanceSource, InstanceSourceConfig

@@ -4,10 +4,10 @@ from copy import deepcopy
 
 import torch
 
-from lobotomy.data.patch_data_loader import PatchDataLoader
-from lobotomy.io import is_url
 from lobotomy.cli import prepare_training_environment, teardown_training_environment
 from lobotomy.cli.callbacks import ConfigSaverCallback
+from lobotomy.data.patch_data_loader import PatchDataLoader
+from lobotomy.io import is_url
 from lobotomy.runtime.environment import prepare_cli_environment
 from lobotomy.runtime.random import seed_all
 

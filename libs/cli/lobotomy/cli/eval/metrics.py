@@ -4,8 +4,8 @@ from typing import Optional, Union
 import torch
 import torch.distributed as dist
 
-from lobotomy.runtime.distributed import all_reduce_value
 from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.distributed import all_reduce_value
 
 __all__ = ["Metric", "MeanMetric"]
 

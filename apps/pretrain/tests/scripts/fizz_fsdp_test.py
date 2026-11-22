@@ -11,10 +11,10 @@ from packaging.version import Version
 from torch.distributed.fsdp import FSDPModule
 
 from lobotomy.modeling.testing import requires_multi_gpu, run_distributed_test
-from lobotomy.runtime.device import get_default_device
 from lobotomy.pretrain.cli import get_parser
 from lobotomy.pretrain.config import build_config
 from lobotomy.pretrain.reporting import RuntimeReportCallback
+from lobotomy.runtime.device import get_default_device
 
 
 def _run_fsdp_training(checkpoint_dir, precision, compiled=False):

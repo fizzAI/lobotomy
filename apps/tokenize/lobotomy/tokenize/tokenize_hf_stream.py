@@ -66,10 +66,11 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from lobotomy.config.command_line import DottedParser, config_help
 from lobotomy.io import _hf_bucket, is_url, join_path, upload
 from lobotomy.modeling.byte_tokenizer import ByteTokenizer
 from lobotomy.modeling.tokenizer import TokenizerConfig
-from lobotomy.config.command_line import DottedParser, config_help
 from lobotomy.tokenize.templating import ChatTemplate, MissingTemplateTokenError
 from lobotomy.tokenize.tokenize_config import TokenizeConfig, parse_config
 

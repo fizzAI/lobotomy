@@ -7,7 +7,11 @@ import torch.nn.functional as F
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention import AttentionBackendName
 from lobotomy.modeling.nn.hyper_connection import (
-    HyperConnection, HyperConnectionConfig, HyperGateConfig, HyperMixerConfig, StreamRead,
+    HyperConnection,
+    HyperConnectionConfig,
+    HyperGateConfig,
+    HyperMixerConfig,
+    StreamRead,
 )
 from lobotomy.modeling.nn.transformer import TransformerConfig
 

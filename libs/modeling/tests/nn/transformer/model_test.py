@@ -1,6 +1,5 @@
 import logging
 from dataclasses import replace
-from lobotomy.modeling.testing import BF16_ATOL, BF16_RTOL
 from typing import Optional, cast
 
 import pytest
@@ -9,7 +8,7 @@ import torch.distributed as dist
 import torch.nn as nn
 from torch.distributed.tensor import DTensor, Shard, init_device_mesh
 
-from lobotomy.runtime.dtypes import DType
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,
@@ -19,8 +18,6 @@ from lobotomy.modeling.distributed.parallel import (
     DataParallelType,
     build_world_mesh,
 )
-from lobotomy.runtime.distributed import get_full_tensor, get_world_size
-from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention import (
     AttentionBackendName,
     AttentionConfig,
@@ -48,6 +45,8 @@ from lobotomy.modeling.nn.transformer import (
 )
 from lobotomy.modeling.testing import (
     BACKENDS,
+    BF16_ATOL,
+    BF16_RTOL,
     FLASH_2_MARKS,
     FLASH_3_MARKS,
     GPU_MARKS,
@@ -57,11 +56,13 @@ from lobotomy.modeling.testing import (
     run_distributed_test,
 )
 from lobotomy.modeling.testing.utils import FLA_MARKS, has_fla, requires_fla, requires_gpu
+from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.distributed import get_full_tensor, get_world_size
+from lobotomy.runtime.dtypes import DType
+from lobotomy.runtime.random import seed_all
 from lobotomy.train.train_module.transformer.config import (
     TransformerPipelineParallelConfig,
 )
-from lobotomy.runtime.device import get_default_device
-from lobotomy.runtime.random import seed_all
 
 log = logging.getLogger(__name__)
 

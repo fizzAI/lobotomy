@@ -9,6 +9,7 @@ from prejac import MechanicMuon as PrejacMechanicMuon
 from prejac import MechanicOptimizer, WeightDecayMode
 
 from lobotomy.runtime.dtypes import DType
+
 from .config import OptimConfig
 from .muon import MuonConfig
 

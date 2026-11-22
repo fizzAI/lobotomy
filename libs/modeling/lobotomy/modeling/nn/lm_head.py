@@ -17,10 +17,10 @@ from torch.distributed.tensor.placement_types import Placement
 from torch.utils.checkpoint import checkpoint
 
 from lobotomy.config import StrEnum
-from lobotomy.runtime.dtypes import DType
-from lobotomy.runtime.distributed import get_local_tensor
-from lobotomy.modeling.doc_utils import beta_feature
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.modeling.doc_utils import beta_feature
+from lobotomy.runtime.distributed import get_local_tensor
+from lobotomy.runtime.dtypes import DType
 
 from .config import ModuleConfig
 from .functional import (

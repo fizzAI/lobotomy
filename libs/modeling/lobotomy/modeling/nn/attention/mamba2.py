@@ -3,8 +3,9 @@ from dataclasses import dataclass
 import torch
 
 from lobotomy.runtime.dtypes import DType
-from .base import SequenceMixer, SequenceMixerConfig
+
 from ..mamba_core import Mamba2 as Mamba2Core
+from .base import SequenceMixer, SequenceMixerConfig
 
 
 class Mamba2(SequenceMixer):

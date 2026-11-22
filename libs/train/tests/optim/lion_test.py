@@ -3,8 +3,8 @@ import torch
 import torch.nn as nn
 from prejac import Lion
 
-from lobotomy.train.optim import LionConfig
 from lobotomy.modeling.testing import DEVICES
+from lobotomy.train.optim import LionConfig
 
 
 class Model(nn.Module):

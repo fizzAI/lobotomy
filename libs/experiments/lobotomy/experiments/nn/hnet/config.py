@@ -3,8 +3,8 @@ from typing import Any
 
 import torch
 
-from lobotomy.modeling.nn.config import ModelConfig
 from lobotomy.config import Config
+from lobotomy.modeling.nn.config import ModelConfig
 from lobotomy.runtime.dtypes import DType
 
 

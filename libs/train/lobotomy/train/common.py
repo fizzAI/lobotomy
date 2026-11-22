@@ -2,8 +2,9 @@ from typing import Any, Dict, Tuple
 
 import torch
 
-from ..data.utils import get_labels
 from lobotomy.config import StrEnum
+
+from ..data.utils import get_labels
 from ..modeling.metrics import ReduceType
 
 __all__ = [

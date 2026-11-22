@@ -8,7 +8,6 @@ import pytest
 import torch
 import torch.distributed as dist
 
-from lobotomy.runtime.dtypes import DType
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention import AttentionBackendName
 from lobotomy.modeling.nn.rope import YaRNRoPEScalingConfig
@@ -26,11 +25,12 @@ from lobotomy.modeling.nn.transformer import (
     TransformerConfig,
     TransformerType,
 )
-from lobotomy.train.optim import AIR, FractionationScheduler, SchedulerUnits
 from lobotomy.pretrain.cli import get_parser
 from lobotomy.pretrain.config import build_config, prepare_data
 from lobotomy.pretrain.recipe import Recipe
 from lobotomy.pretrain.reporting import RuntimeReportCallback
+from lobotomy.runtime.dtypes import DType
+from lobotomy.train.optim import AIR, FractionationScheduler, SchedulerUnits
 
 
 def options(*args):
@@ -2106,8 +2106,8 @@ def test_gated_residual_cli_training(precision, ffn, monkeypatch):
 
 
 def test_muon_gated_residual_groups():
-    from lobotomy.train.optim import MuonConfig
     from lobotomy.modeling.nn.transformer import HyperConnectionConfig
+    from lobotomy.train.optim import MuonConfig
 
     config = TransformerConfig.llama_like(
         d_model=16,

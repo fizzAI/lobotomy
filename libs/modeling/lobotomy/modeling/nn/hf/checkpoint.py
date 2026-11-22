@@ -9,11 +9,10 @@ from huggingface_hub import repo_exists
 from torch.distributed.tensor import DTensor, distribute_tensor
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from lobotomy.io.aliases import PathOrStr
-from lobotomy.runtime.dtypes import DType
-from lobotomy.runtime.distributed import barrier, get_fs_local_rank, get_full_tensor
-from lobotomy.modeling.doc_utils import beta_feature
 from lobotomy.io import clear_directory, copy_dir, file_exists, is_url
+from lobotomy.io.aliases import PathOrStr
+from lobotomy.modeling.doc_utils import beta_feature
+from lobotomy.modeling.nn.attention import VirtualHeadAttention
 from lobotomy.modeling.nn.hf.config import (
     get_hf_config,
     get_hybrid_hf_config,
@@ -25,7 +24,9 @@ from lobotomy.modeling.nn.hf.convert import (
     convert_state_to_hf,
 )
 from lobotomy.modeling.nn.transformer.model import Transformer
-from lobotomy.modeling.nn.attention import VirtualHeadAttention
+from lobotomy.runtime.distributed import barrier, get_fs_local_rank, get_full_tensor
+from lobotomy.runtime.dtypes import DType
+
 from .vha import fold_virtual_attention
 
 try:

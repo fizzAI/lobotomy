@@ -11,9 +11,9 @@ from torch.distributed import DeviceMesh
 from torch.distributed.fsdp import fully_shard
 from torch.distributed.tensor import Placement, Shard, distribute_tensor
 
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.distributed.parallel import get_device_mesh_info
 from lobotomy.runtime.distributed import get_local_tensor
-from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.runtime.logging import log_once
 
 try:

@@ -8,8 +8,6 @@ configuration, which is what the pretraining app contributes.
 import pytest
 from transformers import AutoModelForCausalLM
 
-from lobotomy.runtime.dtypes import DType
-from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
 from lobotomy.modeling.nn.attention import AttentionBackendName, GateConfig
 from lobotomy.modeling.nn.hf import convert_checkpoint_to_hf
@@ -19,8 +17,10 @@ from lobotomy.modeling.nn.transformer import (
     MTPConfig,
     TransformerBlockType,
 )
+from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.pretrain.models import build_model
 from lobotomy.pretrain.recipe import Recipe
+from lobotomy.runtime.dtypes import DType
 
 
 @pytest.mark.parametrize("dtype", [DType.float32, DType.bfloat16])

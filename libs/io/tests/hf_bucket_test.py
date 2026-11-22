@@ -7,8 +7,8 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
-from lobotomy.io import _hf_bucket as bucket
 import lobotomy.io as io
+from lobotomy.io import _hf_bucket as bucket
 
 URL = "hf://buckets/test/data/train/shard.npy"
 

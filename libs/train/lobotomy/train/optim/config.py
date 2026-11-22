@@ -25,9 +25,9 @@ from prejac import ScheduleFreeOptimizer as PrejacScheduleFreeOptimizer
 from prejac import SkipStepOptimizer as PrejacSkipStepOptimizer
 
 from lobotomy.config import Config, Registrable
-from lobotomy.runtime.dtypes import DType
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.dtypes import DType
 from lobotomy.runtime.tensor import move_to_device
 
 __all__ = [

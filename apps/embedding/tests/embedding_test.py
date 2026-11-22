@@ -99,6 +99,7 @@ def test_load_pairs_streams_parquet_splits_without_converting(monkeypatch, tmp_p
     import huggingface_hub
     import pyarrow as pa
     import pyarrow.parquet as pq
+
     from lobotomy.embedding.train import load_pairs
 
     def write(name, rows):
@@ -155,6 +156,7 @@ def test_estimated_steps_uses_metadata_and_caps(monkeypatch):
     from types import SimpleNamespace
 
     import datasets
+
     from lobotomy.embedding.train import estimated_steps
 
     info = SimpleNamespace(splits={
@@ -176,8 +178,12 @@ def test_periodic_checkpoint_is_loadable(monkeypatch, tmp_path):
 
     import datasets
     import torch
+
     from lobotomy.embedding import train
-    from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state, save_model_and_optim_state
+    from lobotomy.modeling.distributed.checkpoint import (
+        load_model_and_optim_state,
+        save_model_and_optim_state,
+    )
 
     config = TransformerConfig.llama_like(
         d_model=16, vocab_size=260, n_layers=2, n_heads=2,
@@ -211,6 +217,7 @@ def test_periodic_checkpoint_is_loadable(monkeypatch, tmp_path):
 
 def test_checkpoint_remote_uploads_config(monkeypatch, tmp_path):
     import json
+
     from lobotomy.embedding import train as train_module
     from lobotomy.embedding.train import save_checkpoint
 
@@ -243,8 +250,12 @@ def test_accumulation_updates_match_weighted_microbatch_losses(monkeypatch, tmp_
 
     import datasets
     import torch
+
     from lobotomy.embedding import train
-    from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state, save_model_and_optim_state
+    from lobotomy.modeling.distributed.checkpoint import (
+        load_model_and_optim_state,
+        save_model_and_optim_state,
+    )
 
     config = TransformerConfig.llama_like(
         d_model=16, vocab_size=260, n_layers=2, n_heads=2,
@@ -285,6 +296,7 @@ def test_accumulation_updates_match_weighted_microbatch_losses(monkeypatch, tmp_
 
 def test_singular_value_loss_hinges_weak_directions_up_to_the_margin():
     import torch
+
     from lobotomy.embedding.train import singular_value_loss
 
     flat = torch.tensor([1.0, 1.0, 1.0, 1.0])
@@ -297,6 +309,7 @@ def test_singular_value_loss_hinges_weak_directions_up_to_the_margin():
 
 def test_singular_value_loss_is_inert_below_the_paper_regime():
     import torch
+
     from lobotomy.embedding.train import singular_value_loss
 
     singular = torch.tensor([1.0, 1.0])
@@ -308,6 +321,7 @@ def test_singular_value_loss_is_inert_below_the_paper_regime():
 
 def test_effective_dimensionality_counts_the_active_directions():
     import torch
+
     from lobotomy.embedding.train import effective_dimensionality
 
     assert effective_dimensionality(torch.tensor([2.0, 0.0, 0.0, 0.0])) == pytest.approx(1.0)
@@ -317,6 +331,7 @@ def test_effective_dimensionality_counts_the_active_directions():
 
 def test_objective_adds_weighted_singular_value_regularization():
     import torch
+
     from lobotomy.embedding.train import build_objective, singular_value_loss
 
     torch.manual_seed(0)
@@ -337,8 +352,12 @@ def test_objective_adds_weighted_singular_value_regularization():
 
 def test_objective_returns_the_contrastive_loss_and_its_diagnostics():
     import torch
+
     from lobotomy.embedding.train import (
-        build_objective, contrast_logits, effective_sample_size, flat_nce_loss,
+        build_objective,
+        contrast_logits,
+        effective_sample_size,
+        flat_nce_loss,
     )
 
     torch.manual_seed(0)
@@ -366,6 +385,7 @@ def test_scheduled_learning_rate_warms_up_then_decays():
 
 def test_mean_cosine_similarity_measures_anisotropy():
     import torch
+
     from lobotomy.embedding.train import mean_cosine_similarity
 
     assert float(mean_cosine_similarity(torch.tensor([[1.0, 0.0], [2.0, 0.0]]))) == pytest.approx(1.0)
@@ -375,6 +395,7 @@ def test_mean_cosine_similarity_measures_anisotropy():
 
 def test_grad_norm_combines_every_parameter_gradient():
     import torch
+
     from lobotomy.embedding.train import grad_norm
 
     first = torch.nn.Parameter(torch.zeros(2))
@@ -387,6 +408,7 @@ def test_grad_norm_combines_every_parameter_gradient():
 
 def test_cuda_memory_metrics_distinguishes_live_and_reserved(monkeypatch):
     import torch
+
     from lobotomy.embedding.train import cuda_memory_metrics
 
     gib = 1024**3
@@ -409,8 +431,10 @@ def test_failure_traceback_is_logged_before_wandb_closes(monkeypatch, tmp_path, 
     import json
     import logging
     import sys
+
     import pytest
     import torch
+
     from lobotomy.embedding import train
     from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
 
@@ -445,6 +469,7 @@ def test_failure_traceback_is_logged_before_wandb_closes(monkeypatch, tmp_path, 
 
 def test_padding_buckets_preserve_eos_embeddings():
     import torch
+
     from lobotomy.embedding.train import embed, tokenize_texts
 
     config = TransformerConfig.llama_like(
@@ -468,6 +493,7 @@ def test_padding_buckets_preserve_eos_embeddings():
 def test_hard_negatives_are_scored_by_every_objective():
     import torch
     import torch.nn.functional as F
+
     from lobotomy.embedding.train import CONTRASTIVE_LOSSES, contrast_logits
 
     queries = torch.tensor([[1., 0.], [0., 1.]], requires_grad=True)
@@ -486,6 +512,7 @@ def test_hard_negatives_are_scored_by_every_objective():
 
 def test_flat_nce_gradient_matches_the_paper_objective():
     import torch
+
     from lobotomy.embedding.train import contrast_logits, flat_nce_loss, log_contrast_sum
 
     torch.manual_seed(0)
@@ -503,6 +530,7 @@ def test_flat_nce_gradient_matches_the_paper_objective():
 
 def test_flat_nce_keeps_learning_after_info_nce_saturates():
     import torch
+
     from lobotomy.embedding.train import contrast_logits, flat_nce_loss, info_nce_loss
 
     generator = torch.Generator().manual_seed(0)
@@ -517,6 +545,7 @@ def test_flat_nce_keeps_learning_after_info_nce_saturates():
 
 def test_effective_sample_size_ranges_from_uniform_to_dominated():
     import torch
+
     from lobotomy.embedding.train import effective_sample_size
 
     uniform = torch.eye(4)
@@ -528,6 +557,7 @@ def test_effective_sample_size_ranges_from_uniform_to_dominated():
 
 def test_contrasts_ignore_row_baselines_and_the_positive_column():
     import torch
+
     from lobotomy.embedding.train import negative_contrasts
 
     logits = torch.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
@@ -540,8 +570,10 @@ def test_contrasts_ignore_row_baselines_and_the_positive_column():
 def test_supervised_trainer_streams_and_uses_hard_negatives(monkeypatch, tmp_path, count, expected):
     import json
     import sys
+
     import datasets
     import torch
+
     from lobotomy.embedding import train
     from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
 
@@ -575,6 +607,7 @@ def test_supervised_trainer_streams_and_uses_hard_negatives(monkeypatch, tmp_pat
 
 def test_spearman_averages_the_ranks_of_tied_scores():
     import torch
+
     from lobotomy.embedding.evaluation import average_ranks, spearman
 
     torch.testing.assert_close(
@@ -587,6 +620,7 @@ def test_spearman_averages_the_ranks_of_tied_scores():
 
 def test_sts_spearman_ranks_pairs_by_cosine_similarity():
     import torch
+
     from lobotomy.embedding.evaluation import sts_spearman
 
     vectors = {"a": [1.0, 0.0], "b": [1.0, 1.0], "c": [0.0, 1.0], "d": [1.0, -1.0]}
@@ -614,6 +648,7 @@ def test_ndcg_rewards_putting_relevant_documents_first():
 
 def test_retrieval_ndcg_scores_a_task_end_to_end():
     import torch
+
     from lobotomy.embedding.evaluation import RetrievalTask, retrieval_ndcg
 
     vectors = {"q1": [1.0, 0.0], "q2": [0.0, 1.0], "d1": [1.0, 0.0], "d2": [0.0, 1.0], "d3": [-1.0, 0.0], "d4": [0.0, -1.0]}
@@ -645,6 +680,7 @@ def test_selected_tasks_accepts_all_or_a_list_and_rejects_unknown_names():
 
 def test_load_retrieval_task_reads_corpus_queries_and_judgements(monkeypatch, tmp_path):
     import datasets
+
     from lobotomy.embedding.evaluation import load_retrieval_task
 
     rows = {
@@ -667,6 +703,7 @@ def test_load_retrieval_task_reads_corpus_queries_and_judgements(monkeypatch, tm
 
 def test_load_sts_pairs_reads_the_requested_split(monkeypatch, tmp_path):
     import datasets
+
     from lobotomy.embedding.evaluation import load_sts_pairs
 
     def load_dataset(name, split=None, cache_dir=None):
@@ -688,6 +725,7 @@ def test_evaluation_scores_are_logged_on_the_configured_interval(monkeypatch, tm
 
     import datasets
     import torch
+
     from lobotomy.embedding import train
     from lobotomy.embedding.evaluation import RetrievalTask
     from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
@@ -749,6 +787,7 @@ def test_training_downloads_the_corpus_into_the_work_dir(monkeypatch, tmp_path):
 
     import datasets
     import torch
+
     from lobotomy.embedding import train
     from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
 
@@ -785,6 +824,7 @@ def test_cosine_schedule_sets_the_learning_rate_of_each_step(monkeypatch, tmp_pa
 
     import datasets
     import torch
+
     from lobotomy.embedding import train
     from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
 
@@ -822,6 +862,7 @@ def test_svr_flags_reach_the_objective_and_its_metrics(monkeypatch, tmp_path):
 
     import datasets
     import torch
+
     from lobotomy.embedding import train
     from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
 
@@ -860,6 +901,7 @@ def test_svr_flags_reach_the_objective_and_its_metrics(monkeypatch, tmp_path):
 def test_source_groups_keep_each_update_in_one_split_and_cover_data():
     import torch
     from datasets import IterableDataset
+
     from lobotomy.embedding.train import source_groups
 
     def sources():
@@ -891,6 +933,7 @@ def test_source_selection_is_uniform_despite_unequal_sizes():
     from types import SimpleNamespace
 
     import torch
+
     from lobotomy.embedding.train import source_groups
 
     class Source(torch.utils.data.IterableDataset):
@@ -912,8 +955,10 @@ def test_source_selection_is_uniform_despite_unequal_sizes():
 def test_training_retains_tied_weights_after_loading_checkpoint(monkeypatch, tmp_path):
     import json
     import sys
+
     import datasets
     import torch
+
     from lobotomy.embedding import train
     from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
 

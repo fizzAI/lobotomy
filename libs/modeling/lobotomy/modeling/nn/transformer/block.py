@@ -1,6 +1,6 @@
 import math
 from abc import abstractmethod
-from typing import Dict, Optional, TYPE_CHECKING, Tuple, Union, cast
+from typing import TYPE_CHECKING, Dict, Optional, Tuple, Union, cast
 
 import torch
 import torch.nn as nn
@@ -10,17 +10,17 @@ from torch.distributed.tensor import Placement, Shard
 from torch.distributed.tensor.parallel import PrepareModuleInput, parallelize_module
 
 from lobotomy.modeling.distributed.parallel.tensor_parallel import SequenceParallel
-from lobotomy.runtime.distributed import get_local_tensor
 from lobotomy.modeling.doc_utils import beta_feature
 from lobotomy.modeling.ops import attach_auxiliary_loss
+from lobotomy.runtime.distributed import get_local_tensor
 
 from ..attention.base import SequenceMixerConfig
 from ..attention.ring import RingContextParallelStyle, UlyssesContextParallelStyle
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
-from ..hyper_connection import HyperConnection, HyperConnectionConfig
 from ..buffer_cache import BufferCache
 from ..feed_forward import FeedForward, FeedForwardConfig
 from ..functional import l2_normalize
+from ..hyper_connection import HyperConnection, HyperConnectionConfig
 from ..layer_norm import LayerNormConfig
 from ..moe import MoEConfig, MoERouter
 from ..moe.parallel_mlp import ParallelMLPBase

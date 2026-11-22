@@ -1,14 +1,14 @@
 import math
-
 from typing import Any, Dict, Iterable, Optional, Sequence, Set
 
 import torch
 import torch.distributed as dist
 
-from lobotomy.data import DataCollator, NumpyFSLDataLoader, NumpyPaddedFSLDataset
-from lobotomy.runtime.distributed import get_fs_local_rank, get_rank, get_world_size
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.data import DataCollator, NumpyFSLDataLoader, NumpyPaddedFSLDataset
 from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.distributed import get_fs_local_rank, get_rank, get_world_size
+
 from .evaluator import Evaluator
 from .metrics import MeanMetric
 

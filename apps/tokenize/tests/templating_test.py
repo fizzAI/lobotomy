@@ -2,10 +2,11 @@ import json
 
 import numpy as np
 import pytest
+from tokenizers import Tokenizer, decoders, models, pre_tokenizers
+
 from lobotomy.tokenize import tokenize_hf_stream as stream
 from lobotomy.tokenize.templating import ChatTemplate, TemplatingConfig
 from lobotomy.tokenize.tokenize_config import TokenizeConfig, parse_config
-from tokenizers import Tokenizer, decoders, models, pre_tokenizers
 
 
 @pytest.fixture

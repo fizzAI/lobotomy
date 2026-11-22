@@ -1,12 +1,12 @@
 import logging
 import os
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, cast
 
 from lobotomy.config import StrEnum
 from lobotomy.runtime.distributed import get_rank
-from lobotomy.utils.exceptions import OLMoEnvironmentError
 from lobotomy.runtime.environment import set_env_var
+from lobotomy.utils.exceptions import OLMoEnvironmentError
 
 from .callback import Callback
 

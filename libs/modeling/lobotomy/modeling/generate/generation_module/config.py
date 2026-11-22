@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import List, Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING, List, Optional
 
 from lobotomy.config import Config
 

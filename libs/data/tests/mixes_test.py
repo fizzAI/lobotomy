@@ -107,7 +107,7 @@ def manifest(content: str):
         path.unlink(missing_ok=True)
 
 def test_training_mix_registry_covers_the_enum_apart_from_the_named_exclusions():
-    from lobotomy.data.train_mixes import DATA_MIXES, _NOT_TRAINING_MIXES
+    from lobotomy.data.train_mixes import _NOT_TRAINING_MIXES, DATA_MIXES
 
     assert set(DATA_MIXES) == {mix.name for mix in DataMix} - {
         mix.name for mix in _NOT_TRAINING_MIXES

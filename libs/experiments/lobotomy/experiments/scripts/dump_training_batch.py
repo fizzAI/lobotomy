@@ -22,9 +22,9 @@ from lobotomy.data import (
     NumpyFSLDatasetConfig,
 )
 from lobotomy.data.mixes import DataMix
+from lobotomy.io import normalize_path
 from lobotomy.modeling.distributed.checkpoint import load_experiment_config_from_checkpoint
 from lobotomy.modeling.tokenizer import TokenizerConfig
-from lobotomy.io import normalize_path
 
 log = logging.getLogger(__name__)
 

@@ -36,21 +36,6 @@ from pathlib import Path
 
 import torch
 
-from lobotomy.runtime.dtypes import DType
-from lobotomy.data import TokenizerConfig
-from lobotomy.data.composable import (
-    ComposableDataLoaderConfig,
-    ConcatAndChunkInstanceSource,
-    InMemoryTokenSource,
-)
-from lobotomy.config.exceptions import OLMoConfigurationError
-from lobotomy.modeling.generate import GenerationConfig, TransformerGenerationModule
-from lobotomy.io import file_exists, join_path
-from lobotomy.modeling.distributed.checkpoint import load_experiment_config_from_checkpoint
-from lobotomy.modeling.nn.attention import AttentionBackendName
-from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
-from lobotomy.modeling.nn.transformer import Transformer, TransformerConfig
-from lobotomy.train.optim import MuonConfig, OptimConfig
 from lobotomy.cli import Duration, prepare_training_environment
 from lobotomy.cli.callbacks import (
     CheckpointerCallback,
@@ -58,18 +43,33 @@ from lobotomy.cli.callbacks import (
     WandBCallback,
 )
 from lobotomy.cli.checkpoint import Checkpointer
+from lobotomy.config.command_line import assignments, merge
+from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.data import TokenizerConfig
+from lobotomy.data.composable import (
+    ComposableDataLoaderConfig,
+    ConcatAndChunkInstanceSource,
+    InMemoryTokenSource,
+)
+from lobotomy.data.predownload import predownload_data
+from lobotomy.data.train_mixes import DATA_MIXES
 from lobotomy.experiments.rl import (
     OPDLoss,
     OPDTrainModuleConfig,
-    RLTrainerConfig,
     RandomPrefixDataLoader,
     RandomPrefixDataLoaderConfig,
     RewardTokenizer,
+    RLTrainerConfig,
     RolloutLoggerCallback,
 )
-from lobotomy.config.command_line import assignments, merge
-from lobotomy.data.predownload import predownload_data
-from lobotomy.data.train_mixes import DATA_MIXES
+from lobotomy.io import file_exists, join_path
+from lobotomy.modeling.distributed.checkpoint import load_experiment_config_from_checkpoint
+from lobotomy.modeling.generate import GenerationConfig, TransformerGenerationModule
+from lobotomy.modeling.nn.attention import AttentionBackendName
+from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
+from lobotomy.modeling.nn.transformer import Transformer, TransformerConfig
+from lobotomy.runtime.dtypes import DType
+from lobotomy.train.optim import MuonConfig, OptimConfig
 
 log = logging.getLogger(__name__)
 

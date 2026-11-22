@@ -1,7 +1,7 @@
 from abc import ABCMeta, abstractmethod
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any, Dict, Optional, TYPE_CHECKING, Union
+from typing import TYPE_CHECKING, Any, Dict, Optional, Union
 
 import torch
 import torch.distributed as dist
@@ -13,12 +13,12 @@ from torch.distributed.checkpoint.stateful import Stateful
 from torch.optim import Optimizer
 
 from lobotomy.config import StrEnum
-from lobotomy.data.utils import get_labels, split_batch
-from lobotomy.runtime.distributed import get_local_tensor, get_world_size, is_distributed
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.data.utils import get_labels, split_batch
 from lobotomy.modeling.nn.functional.cross_entropy_loss import cross_entropy_loss
-from lobotomy.train.optim import ScheduleFreeOptimizer, SkipStepOptimizer
+from lobotomy.runtime.distributed import get_local_tensor, get_world_size, is_distributed
 from lobotomy.runtime.tensor import move_to_device
+from lobotomy.train.optim import ScheduleFreeOptimizer, SkipStepOptimizer
 
 from ..common import MetricMergeStrategy, ReduceType, get_inputs_for_loss
 

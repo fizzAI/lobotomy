@@ -17,8 +17,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from lobotomy.config import Config, StrEnum
-from lobotomy.runtime.dtypes import DType
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.runtime.dtypes import DType
 
 
 class EngramType(StrEnum):

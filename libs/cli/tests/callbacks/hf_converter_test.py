@@ -7,11 +7,11 @@ from unittest.mock import Mock
 import pytest
 from transformers import AutoConfig
 
-from lobotomy.modeling.tokenizer import TokenizerConfig
-from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
-from lobotomy.modeling.nn.transformer.config import TransformerConfig
 from lobotomy.cli.callbacks.checkpointer import CheckpointerCallback
 from lobotomy.cli.callbacks.hf_converter import HFConverterCallback
+from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
+from lobotomy.modeling.nn.transformer.config import TransformerConfig
+from lobotomy.modeling.tokenizer import TokenizerConfig
 
 
 @pytest.fixture

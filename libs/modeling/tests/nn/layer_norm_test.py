@@ -5,10 +5,10 @@ from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.layer_norm import (
     CuTeRMSNorm,
     FusedRMSNorm,
-    UnitSphereNorm,
     LayerNormConfig,
     LayerNormType,
     RMSNorm,
+    UnitSphereNorm,
 )
 from lobotomy.modeling.testing import requires_flash_attn_2, requires_gpu, requires_quack
 

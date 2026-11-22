@@ -9,8 +9,8 @@ from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from lobotomy.io.aliases import PathOrStr
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.io.aliases import PathOrStr
 
 from ..utils import get_rng
 from .token_source import TokenRange, TokenSource, TokenSourceConfig
