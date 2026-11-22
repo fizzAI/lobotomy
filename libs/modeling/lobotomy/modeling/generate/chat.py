@@ -159,14 +159,9 @@ def render_generation_config(generation_config: GenerationConfig) -> Panel:
 def load_tokenizer(tokenizer_config: TokenizerConfig):
     """Load the actual tokenizer from HF Hub using the tokenizer config identifier."""
     if tokenizer_config.backend == "bytes":
-        try:
-            from lobotomy.experiments.nn.hnet.tokenization_hnet import HNetByteTokenizer
-        except ImportError as exc:
-            raise RuntimeError(
-                "Byte tokenizers require the `experiments` package (lobotomy.experiments)."
-            ) from exc
+        from lobotomy.modeling.nn.hf.byte_tokenizer import HFByteTokenizer
 
-        return HNetByteTokenizer(special_tokens=tokenizer_config.special_tokens)
+        return HFByteTokenizer(special_tokens=tokenizer_config.special_tokens)
     if tokenizer_config.identifier is None:
         raise ValueError("Tokenizer config has no identifier. Cannot load tokenizer. ")
     return AutoTokenizer.from_pretrained(tokenizer_config.identifier)

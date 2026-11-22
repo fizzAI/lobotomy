@@ -30,6 +30,7 @@ from lobotomy.runtime.distributed import (
     is_distributed,
 )
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.modeling.checkpoint_family import family_for_config, family_for_object
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.modeling.generate.generation_module import GenerationConfig, GenerationModule
 from lobotomy.modeling.generate.sampling import select_next_token
@@ -456,18 +457,12 @@ class TransformerGenerationModule(GenerationModule):
                 config_dict = load_experiment_config_from_checkpoint(checkpoint_dir)
                 # Avoid loading the entire experiment config b/c we don't care about validation outside
                 # of the transformer config and the tokenizer config
-                if "stages" in config_dict["model"]:
-                    try:
-                        from lobotomy.experiments.nn.hnet import HNetConfig
-                    except ImportError as exc:
-                        raise OLMoConfigurationError(
-                            "This checkpoint contains an H-Net model. Install and import the "
-                            "`experiments` package (lobotomy.experiments) to load it."
-                        ) from exc
-
-                    transformer_config = HNetConfig.from_dict(config_dict["model"])
-                else:
-                    transformer_config = TransformerConfig.from_dict(config_dict["model"])
+                family = family_for_config(config_dict["model"])
+                transformer_config = (
+                    family.load_config(config_dict["model"])
+                    if family is not None
+                    else TransformerConfig.from_dict(config_dict["model"])
+                )
                 tokenizer_config = TokenizerConfig.from_dict(config_dict["dataset"]["tokenizer"])
             except (KeyError, RuntimeError) as e:
                 raise OLMoConfigurationError(
@@ -484,17 +479,13 @@ class TransformerGenerationModule(GenerationModule):
             (transformer_config, work_dir, tokenizer_config)
         )
 
-        try:
-            from lobotomy.experiments.nn.hnet import HNetConfig
-        except ImportError:
-            HNetConfig = None
-
-        if HNetConfig is not None and isinstance(transformer_config, HNetConfig):
-            from lobotomy.experiments.generate.hnet_generation_module import (
-                HNetGenerationModule,
-            )
-
-            return HNetGenerationModule.from_checkpoint(
+        family = family_for_object(transformer_config)
+        if family is not None:
+            if family.generation_module is None:
+                raise OLMoConfigurationError(
+                    f"The {family.name} model family does not support generation"
+                )
+            return family.generation_module(
                 checkpoint_dir, generation_config=generation_config, dtype=dtype, **kwargs
             )
         if transformer_config is None:

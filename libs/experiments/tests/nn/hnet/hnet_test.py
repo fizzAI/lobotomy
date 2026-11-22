@@ -167,3 +167,19 @@ def test_fla_mamba_forward_backward_and_cache():
         atol=0.04,
         rtol=0.04,
     )
+
+
+def test_hnet_declares_the_strategies_it_rejects():
+    """The trainer reads these flags instead of importing this package."""
+    from lobotomy.experiments.nn.hnet import HNet
+
+    for capability in (
+        "tensor_parallel",
+        "context_parallel",
+        "expert_parallel",
+        "pipeline_parallel",
+        "float8",
+        "patch_training",
+    ):
+        assert getattr(HNet, f"supports_{capability}") is False
+    assert HNet.supports_matrix_optim is True

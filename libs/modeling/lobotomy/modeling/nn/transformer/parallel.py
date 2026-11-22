@@ -171,6 +171,35 @@ class TransformerActivationCheckpointingConfig(Config):
 M = TypeVar("M", Transformer, List[Transformer])
 
 
+def reject_unsupported_parallelism(
+    model: M,
+    *,
+    tp_config: Optional[TransformerTensorParallelConfig],
+    cp_config: Optional[TransformerContextParallelConfig],
+    ep_config: Optional[TransformerExpertParallelConfig],
+    pp_enabled: bool,
+    float8_config: Optional[Float8Config],
+) -> None:
+    """Fail before a parallel or precision strategy is applied to a model that rejects it.
+
+    Each model class declares the strategies it implements with ``supports_*`` class
+    attributes, so this check never has to know about a specific architecture.
+    """
+    requested = (
+        ("tensor_parallel", tp_config is not None),
+        ("context_parallel", cp_config is not None),
+        ("expert_parallel", ep_config is not None),
+        ("pipeline_parallel", pp_enabled),
+        ("float8", bool(float8_config and float8_config.enabled)),
+    )
+    for part in model if isinstance(model, list) else [model]:
+        for capability, enabled in requested:
+            if enabled and not getattr(part, f"supports_{capability}", True):
+                raise ValueError(
+                    f"{type(part).__name__} does not support {capability.replace('_', ' ')}"
+                )
+
+
 def parallelize_model(
     model: M,
     *,
@@ -188,19 +217,14 @@ def parallelize_model(
     ac_config: Optional[TransformerActivationCheckpointingConfig] = None,
     pp_enabled: bool = False,
 ) -> M:
-    try:
-        from lobotomy.experiments.nn.hnet import HNet
-    except ImportError:
-        HNet = None
-
-    if HNet is not None and isinstance(model, HNet) and (
-        tp_config
-        or cp_config
-        or ep_config
-        or pp_enabled
-        or (float8_config and float8_config.enabled)
-    ):
-        raise ValueError("H-Net supports single-device and data-parallel training without FP8")
+    reject_unsupported_parallelism(
+        model,
+        tp_config=tp_config,
+        cp_config=cp_config,
+        ep_config=ep_config,
+        pp_enabled=pp_enabled,
+        float8_config=float8_config,
+    )
     model_parts = model if isinstance(model, list) else [model]
 
     pp_mesh: Optional[DeviceMesh] = None

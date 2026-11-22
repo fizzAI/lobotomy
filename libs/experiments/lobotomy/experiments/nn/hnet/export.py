@@ -4,7 +4,7 @@ from pathlib import Path
 import torch
 from safetensors.torch import save_file
 
-from lobotomy.modeling import byte_tokenizer
+from lobotomy.modeling.nn.hf.byte_tokenizer import save_byte_tokenizer
 
 
 def export_hnet(model, output_path, tokenizer_config, *, max_sequence_length=32768):
@@ -59,33 +59,6 @@ def export_hnet(model, output_path, tokenizer_config, *, max_sequence_length=327
             }
         )
     )
-
-
-def save_byte_tokenizer(tokenizer_config, output_path, *, max_sequence_length=32768):
-    from .tokenization_hnet import HNetByteTokenizer
-
-    root = Path(output_path)
-    root.mkdir(parents=True, exist_ok=True)
-    source = Path(__file__).parent
-    text = (
-        (source / "tokenization_hnet.py")
-        .read_text()
-        .replace(
-            "from lobotomy.modeling.byte_tokenizer import ByteTokenizer",
-            "from .byte_tokenizer import ByteTokenizer",
-        )
-    )
-    (root / "tokenization_hnet.py").write_text(text)
-    (root / "byte_tokenizer.py").write_text(Path(byte_tokenizer.__file__).read_text())
-    tokenizer = HNetByteTokenizer(
-        special_tokens=tokenizer_config.special_tokens, model_max_length=max_sequence_length
-    )
-    tokenizer.save_pretrained(root)
-    path = root / "tokenizer_config.json"
-    data = json.loads(path.read_text())
-    data["auto_map"] = {"AutoTokenizer": ["tokenization_hnet.HNetByteTokenizer", None]}
-    path.write_text(json.dumps(data, indent=2))
-    return tokenizer
 
 
 def convert_hnet_checkpoint(

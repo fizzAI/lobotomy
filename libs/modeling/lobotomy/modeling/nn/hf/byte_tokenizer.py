@@ -1,12 +1,27 @@
+"""Hugging Face adapter for the byte tokenizer.
+
+The exported checkpoint has to run without the ``lobotomy`` packages installed, so
+:func:`save_byte_tokenizer` writes a source copy of this module (and of
+:mod:`lobotomy.modeling.byte_tokenizer`) next to the weights and points the config's
+``auto_map`` at that copy.
+"""
+
 import json
 from pathlib import Path
 
 from transformers import PreTrainedTokenizer
 
+import lobotomy.modeling.byte_tokenizer as byte_tokenizer_module
 from lobotomy.modeling.byte_tokenizer import ByteTokenizer
 
+__all__ = ["HFByteTokenizer", "save_byte_tokenizer"]
 
-class HNetByteTokenizer(PreTrainedTokenizer):
+_AUTO_MAP = ["byte_tokenizer_hf.HFByteTokenizer", None]
+
+
+class HFByteTokenizer(PreTrainedTokenizer):
+    """Wrap :class:`ByteTokenizer` in the ``PreTrainedTokenizer`` interface."""
+
     vocab_files_names = {"vocab_file": "byte_vocab.json"}
     model_input_names = ["input_ids", "attention_mask"]
 
@@ -55,3 +70,29 @@ class HNetByteTokenizer(PreTrainedTokenizer):
 
     def decode_bytes(self, ids, skip_special_tokens=True):
         return self.byte_tokenizer.decode_bytes(ids, skip_special_tokens)
+
+
+def save_byte_tokenizer(tokenizer_config, output_path, *, max_sequence_length: int = 32768):
+    """Write a self-contained byte tokenizer into an export directory."""
+    root = Path(output_path)
+    root.mkdir(parents=True, exist_ok=True)
+    # Re-anchor the module's absolute import onto the copy that ships beside the weights.
+    text = (
+        (Path(__file__).parent / "byte_tokenizer.py")
+        .read_text()
+        .replace(
+            "from lobotomy.modeling.byte_tokenizer import ByteTokenizer",
+            "from .byte_tokenizer import ByteTokenizer",
+        )
+    )
+    (root / "byte_tokenizer_hf.py").write_text(text)
+    (root / "byte_tokenizer.py").write_text(Path(byte_tokenizer_module.__file__).read_text())
+    tokenizer = HFByteTokenizer(
+        special_tokens=tokenizer_config.special_tokens, model_max_length=max_sequence_length
+    )
+    tokenizer.save_pretrained(root)
+    path = root / "tokenizer_config.json"
+    data = json.loads(path.read_text())
+    data["auto_map"] = {"AutoTokenizer": _AUTO_MAP}
+    path.write_text(json.dumps(data, indent=2))
+    return tokenizer

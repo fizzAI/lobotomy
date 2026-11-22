@@ -24,8 +24,6 @@ from prejac import MechanicOptimizer as PrejacMechanicOptimizer
 from prejac import ScheduleFreeOptimizer as PrejacScheduleFreeOptimizer
 from prejac import SkipStepOptimizer as PrejacSkipStepOptimizer
 
-from lobotomy.modeling.nn.transformer import Transformer
-
 from lobotomy.config import Config, Registrable
 from lobotomy.runtime.dtypes import DType
 from lobotomy.config.exceptions import OLMoConfigurationError
@@ -357,15 +355,9 @@ class MatrixAwareOptimConfig(OptimConfig, Generic[Opt]):
         raise NotImplementedError
 
     def categorize_parameters(self, model: nn.Module) -> Dict[str, List[str]]:
-        try:
-            from lobotomy.experiments.nn.hnet import HNet
-        except ImportError:
-            HNet = None
-
-        accepted = (Transformer,) if HNet is None else (Transformer, HNet)
-        assert isinstance(model, accepted), (
-            "expected a Transformer or an HNet model "
-            "(H-Net support requires the `experiments` package)"
+        assert getattr(model, "supports_matrix_optim", False), (
+            f"{type(model).__name__} does not declare a parameter layout this optimizer "
+            "can split into matrix and vector groups"
         )
 
         # Iterate once over the model's deduplicated parameters. Tied embeddings belong to

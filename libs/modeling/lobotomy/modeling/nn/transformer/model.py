@@ -121,6 +121,19 @@ class Transformer(nn.Module):
     :param mtp: Optional sequential multi-token prediction training objective.
     """
 
+    # Parallelism the trainer may apply to this model. A model class that cannot use one
+    # of these sets the flag to False and is rejected before the strategy is applied,
+    # instead of failing partway through it.
+    supports_tensor_parallel = True
+    supports_context_parallel = True
+    supports_expert_parallel = True
+    supports_pipeline_parallel = True
+    supports_float8 = True
+    supports_patch_training = True
+    #: Whether the parameter layout is known well enough to assign matrix and vector
+    #: groups, which the matrix-aware optimizers require.
+    supports_matrix_optim = True
+
     def __init__(
         self,
         *,

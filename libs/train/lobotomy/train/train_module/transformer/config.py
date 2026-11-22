@@ -244,15 +244,16 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
         from .pipeline_train_module import TransformerPipelineTrainModule
         from .train_module import TransformerTrainModule
 
-        try:
-            from lobotomy.experiments.nn.hnet import HNet
-        except ImportError:
-            HNet = None
-
-        if HNet is not None and isinstance(model, HNet) and (
-            self.patch is not None or self.pp_config is not None
+        if self.patch is not None and not getattr(model, "supports_patch_training", True):
+            raise ValueError(
+                f"{type(model).__name__} does not support patch training"
+            )
+        if self.pp_config is not None and not getattr(
+            model, "supports_pipeline_parallel", True
         ):
-            raise ValueError("H-Net does not support patch training or pipeline parallelism")
+            raise ValueError(
+                f"{type(model).__name__} does not support pipeline parallelism"
+            )
         if getattr(model, "hyper_connection", None) is not None:
             if any(
                 value is not None

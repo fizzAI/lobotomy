@@ -21,6 +21,7 @@ import torch.distributed.checkpoint.state_dict as dist_cp_sd
 from transformers import AutoConfig, AutoTokenizer
 
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.modeling.checkpoint_family import family_for_config
 from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state
@@ -75,16 +76,13 @@ def convert_checkpoint_to_hf(
     if vha_export not in ("folded", "unfolded", "fold-premix", "fold-postmix"):
         raise ValueError("vha_export must be unfolded, folded, fold-premix, or fold-postmix")
 
-    if "stages" in transformer_config_dict:
-        try:
-            from lobotomy.experiments.nn.hnet.export import convert_hnet_checkpoint
-        except ImportError as exc:
+    family = family_for_config(transformer_config_dict)
+    if family is not None:
+        if family.convert_to_hf is None:
             raise OLMoConfigurationError(
-                "This checkpoint contains an H-Net model. Install and import the "
-                "`experiments` package (lobotomy.experiments) to convert it."
-            ) from exc
-
-        return convert_hnet_checkpoint(
+                f"The {family.name} model family does not support Hugging Face export"
+            )
+        return family.convert_to_hf(
             original_checkpoint_path,
             output_path,
             transformer_config_dict,
@@ -182,12 +180,7 @@ def convert_checkpoint_to_hf(
     )
     huggingface_tokenizer = None
     if tokenizer_config.backend == "bytes":
-        try:
-            from lobotomy.experiments.nn.hnet.export import save_byte_tokenizer
-        except ImportError as exc:
-            raise OLMoConfigurationError(
-                "Byte tokenizers require the `experiments` package (lobotomy.experiments)."
-            ) from exc
+        from .byte_tokenizer import save_byte_tokenizer
 
         huggingface_tokenizer = save_byte_tokenizer(
             tokenizer_config, output_path, max_sequence_length=max_sequence_length or 32768

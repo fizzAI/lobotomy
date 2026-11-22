@@ -15,6 +15,16 @@ class HNet(HNetCore):
     engrams = None
     _compile_enabled = False
 
+    # H-Net is trained single-device or data-parallel only. The trainer reads these flags
+    # instead of importing this module, so the modeling and train packages stay below it.
+    supports_tensor_parallel = False
+    supports_context_parallel = False
+    supports_expert_parallel = False
+    supports_pipeline_parallel = False
+    supports_float8 = False
+    supports_patch_training = False
+    supports_matrix_optim = True
+
     def __init__(self, config):
         super().__init__(config.core_config())
         self.config = config
