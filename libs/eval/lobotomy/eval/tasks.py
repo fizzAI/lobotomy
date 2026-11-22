@@ -10,7 +10,6 @@ import datasets
 import torch
 
 from .c4 import C4English
-from .paloma import PALOMA_SOURCES, Paloma
 from .tokenizer import Tokenizer
 from .util import load_hf_dataset, load_oe_eval_requests
 

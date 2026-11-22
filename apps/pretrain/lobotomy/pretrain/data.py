@@ -8,8 +8,6 @@ from lobotomy.data import (
     NumpyPackedFSLDatasetConfig,
     NumpyPaddedFSLDatasetConfig,
     TokenizerConfig,
-    predownload_data,
-    predownload_eval_data,
 )
 from lobotomy.data.train_mixes import DATA_MIXES
 
@@ -20,8 +18,6 @@ from .defaults import (
     TRAINING_SEED,
 )
 from .recipe import Recipe
-
-
 
 EVAL_DATA_MIX = DataMix.wildai_ppl_eval
 WILDAI_PPL_EVAL_DATA_ROOT = "hf://buckets/allura-forge/tokenized_pretraining_datasets/train"

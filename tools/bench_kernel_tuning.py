@@ -1,7 +1,6 @@
 """Time individual HC/VHA Triton kernels with alternative launch shapes."""
 
 import argparse
-import statistics
 
 import torch
 import triton

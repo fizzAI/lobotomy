@@ -4,7 +4,12 @@ import os
 from copy import deepcopy
 from dataclasses import dataclass, field, fields
 
+from lobotomy.cli import Duration, LoadStrategy
+from lobotomy.cli.callbacks.patch_training import PatchTrainingCallback
+from lobotomy.cli.common import DurationUnit
+from lobotomy.cli.script_utils import ExperimentConfig
 from lobotomy.config import Config
+from lobotomy.config.command_line import CliArgs, Overrides, merge
 from lobotomy.data import (
     NumpyDataLoaderBase,
     NumpyDataLoaderConfig,
@@ -13,24 +18,23 @@ from lobotomy.data import (
     NumpyPackedFSLDatasetConfig,
     NumpyPaddedFSLDatasetConfig,
     TokenizerConfig,
+    predownload_data,
+    predownload_eval_data,
 )
-from lobotomy.io import is_url
 from lobotomy.experiments.nn.engram import EngramConfig
+from lobotomy.io import is_url
 from lobotomy.modeling.nn.rope import YaRNRoPEScalingConfig
 from lobotomy.modeling.nn.transformer import (
-    AttentionResidualConfig, HyperConnectionConfig, MTPConfig,
+    AttentionResidualConfig,
+    HyperConnectionConfig,
+    MTPConfig,
 )
 from lobotomy.train.optim.scheduler import Scheduler
-from lobotomy.cli.script_utils import ExperimentConfig
-from lobotomy.cli import Duration, LoadStrategy
-from lobotomy.cli.callbacks.patch_training import PatchTrainingCallback
-from lobotomy.cli.common import DurationUnit
 from lobotomy.train.train_module import (
     TransformerActivationCheckpointingConfig,
     TransformerActivationCheckpointingMode,
 )
 from lobotomy.train.train_module.transformer.patch import PatchTrainingConfig
-from lobotomy.config.command_line import CliArgs, Overrides, merge
 
 from .data import (
     DATA_MIXES,
@@ -39,8 +43,6 @@ from .data import (
     get_eval_data_mix,
     get_eval_data_root,
     lm_eval_enabled,
-    predownload_data,
-    predownload_eval_data,
 )
 from .defaults import DEFAULT_OPTIMIZER, DEFAULT_SEQUENCE_LENGTH, DEFAULT_WARMUP_STEPS
 from .engram import configure_engram, configure_engram_optimizer

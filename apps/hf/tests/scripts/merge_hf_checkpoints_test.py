@@ -2,7 +2,6 @@
 Tests for the merge_hf_checkpoints.py script.
 """
 import gc
-import importlib.util
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -14,7 +13,6 @@ from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
 # Import the merge_hf_checkpoints module
 from lobotomy.hf import merge_hf_checkpoints as merge_module
-
 
 # ==================== Helper Functions ====================
 

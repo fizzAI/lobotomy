@@ -8,7 +8,6 @@ from torch import nn
 
 from ..residual_stream import ResidualConnection
 from . import fusion
-from .config import HyperConnectionConfig
 from .gate import HyperGate
 
 

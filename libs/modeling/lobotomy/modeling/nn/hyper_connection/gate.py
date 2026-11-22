@@ -4,8 +4,6 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from .config import HyperGateConfig
-
 
 class HyperGate(nn.Module):
     """Per-stream gate weights produced from the normalized stream state.

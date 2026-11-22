@@ -6,10 +6,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from lobotomy.config import StrEnum
-from lobotomy.runtime.dtypes import DType
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.runtime.dtypes import DType
+
 from .config import ModuleConfig
-from .functional import l2_normalize
 
 __all__ = [
     "LayerNormType",

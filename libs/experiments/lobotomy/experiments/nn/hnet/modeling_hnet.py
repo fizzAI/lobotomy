@@ -1,6 +1,5 @@
 from copy import deepcopy
 
-import torch
 import torch.nn.functional as F
 from transformers import PreTrainedModel
 from transformers.cache_utils import Cache

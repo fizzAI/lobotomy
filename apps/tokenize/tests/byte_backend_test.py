@@ -1,5 +1,3 @@
-import json
-
 import pytest
 
 from lobotomy.modeling.tokenizer import TokenizerConfig
@@ -7,12 +5,12 @@ from lobotomy.tokenize.templating import ChatTemplate, TemplatingConfig
 from lobotomy.tokenize.tokenize_config import TokenizeConfig
 from lobotomy.tokenize.tokenize_hf_stream import (
     ByteTokenizerAdapter,
-    build_tokenizer_config,
-    resolve_dtype,
-    build_run_identity,
-    flush_shard,
     ShardBuilder,
+    build_run_identity,
+    build_tokenizer_config,
+    flush_shard,
     load_resume_state,
+    resolve_dtype,
 )
 
 

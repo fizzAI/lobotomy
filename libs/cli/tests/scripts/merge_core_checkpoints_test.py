@@ -2,7 +2,6 @@
 Tests for the merge_core_checkpoints.py script.
 """
 
-import importlib.util
 import json
 import tempfile
 from pathlib import Path
@@ -12,6 +11,7 @@ import pytest
 import torch
 from click.testing import CliRunner
 
+from lobotomy.cli.scripts import merge_core_checkpoints as merge_module
 from lobotomy.modeling.distributed.checkpoint import (
     get_checkpoint_metadata,
     save_model_and_optim_state,
@@ -19,9 +19,6 @@ from lobotomy.modeling.distributed.checkpoint import (
 )
 from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.train.optim import AdamWConfig
-
-from lobotomy.cli.scripts import merge_core_checkpoints as merge_module
-
 
 # ==================== Helper Functions ====================
 

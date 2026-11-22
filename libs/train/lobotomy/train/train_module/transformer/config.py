@@ -1,30 +1,17 @@
 import copy
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, TYPE_CHECKING, Tuple, Union, cast
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Union, cast
 
 import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 from torch.distributed import DeviceMesh
 from torch.distributed.pipelining import PipelineStage
 
-from lobotomy.config import Config
-from lobotomy.runtime.dtypes import DType
-from lobotomy.modeling.distributed.parallel import (
-    ContextParallelConfig,
-    DataParallelConfig,
-    ExpertParallelConfig,
-    PipelineParallelConfig,
-    TensorParallelConfig,
-)
-from lobotomy.modeling.doc_utils import beta_feature
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.modeling.distributed.parallel import PipelineParallelConfig
+from lobotomy.modeling.doc_utils import beta_feature
 from lobotomy.modeling.float8 import Float8Config
-from lobotomy.modeling.nn.attention.ring import (
-    RingAttentionLoadBalancerType,
-    RingContextParallelStyle,
-    UlyssesContextParallelStyle,
-)
 from lobotomy.modeling.nn.transformer import (
     LoopedTransformer,
     Transformer,
@@ -38,9 +25,17 @@ from lobotomy.modeling.nn.transformer.parallel import (
     TransformerExpertParallelConfig,
     TransformerTensorParallelConfig,
 )
+from lobotomy.runtime.dtypes import DType
 from lobotomy.train.optim import OptimConfig
 from lobotomy.train.optim.scheduler import Scheduler
+
 from ..config import TrainModuleConfig
+
+__all__ = [
+    "TransformerActivationCheckpointingMode",
+    "TransformerDataParallelConfig",
+    "TransformerDataParallelWrappingStrategy",
+]
 
 if TYPE_CHECKING:
     from .pipeline_train_module import TransformerPipelineTrainModule
