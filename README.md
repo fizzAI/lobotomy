@@ -197,9 +197,9 @@ uv run python tools/run_tests.py -x                     # stop at the first fail
 uv run python tools/run_tests.py -- --lf                # after '--', args go to pytest
 ```
 
-A process per package is required, not a preference. Several suites define
-`tests/conftest.py` and helper modules with the same names, so collecting them into one
-session fails during import before any test runs. Fresh processes also release the memory
+A process per package is required, not a preference. Most suites declare a
+`tests/__init__.py`, so they all claim the Python module name `tests` and cannot be
+collected into one session. Fresh processes also release the memory
 these tests consume, and keep a fault in one native kernel from ending the whole run.
 
 The suites are small enough to run directly when you are working on one package:

@@ -1,16 +1,22 @@
 """Configuration shared by every workspace test suite.
 
 Each package's tests run in their own pytest process (see ``tools/run_tests.py``).
-The suites define same-named helper modules and conftests (``tests.conftest`` exists in
-five packages), so they cannot be collected into one session. This file holds the few
-things that must apply to all of them.
+Several suites define same-named helper modules and conftests, so they cannot be
+collected into one session. This file holds the fixtures and hooks that must apply
+to all of them.
 """
 
 from __future__ import annotations
 
 import gc
+import os
+import uuid
+from functools import partial
+from typing import Generator
 
 import pytest
+import torch
+import torch.nn as nn
 
 #: Fixtures that reach an external service (S3, GCS, or a Hugging Face bucket).
 #:
@@ -79,3 +85,111 @@ def _empty_device_caches():
                 backend.empty_cache()
         except Exception:  # noqa: BLE001
             pass
+
+
+# Cloud test locations. The cleanup after each fixture needs ``lobotomy.io``, so the
+# import stays local and a suite that never asks for one of these does not need it.
+
+
+@pytest.fixture
+def bucket_name() -> str:
+    return "ai2-olmo-testing"
+
+
+@pytest.fixture
+def gcs_bucket_name() -> str:
+    return "ai2-olmo-testing"
+
+
+@pytest.fixture
+def hf_bucket_name() -> str:
+    return os.environ.get("OLMO_TEST_HF_BUCKET", "ml-intern-explorers/jobs-artifacts")
+
+
+@pytest.fixture
+def unique_name() -> str:
+    return uuid.uuid4().hex
+
+
+@pytest.fixture
+def s3_checkpoint_dir(bucket_name, unique_name) -> Generator[str, None, None]:
+    from botocore.exceptions import NoCredentialsError
+
+    from lobotomy.io import clear_directory
+
+    folder = f"s3://{bucket_name}/checkpoints/{unique_name}"
+    yield folder
+
+    try:
+        clear_directory(folder, force=True)
+    except NoCredentialsError:
+        pass
+
+
+@pytest.fixture
+def gcs_checkpoint_dir(gcs_bucket_name, unique_name) -> Generator[str, None, None]:
+    from google.auth.exceptions import DefaultCredentialsError
+
+    from lobotomy.io import clear_directory
+
+    folder = f"gs://{gcs_bucket_name}/checkpoints/{unique_name}"
+    yield folder
+
+    try:
+        clear_directory(folder, force=True)
+    except DefaultCredentialsError:
+        pass
+
+
+@pytest.fixture
+def hf_checkpoint_dir(hf_bucket_name, unique_name) -> Generator[str, None, None]:
+    from lobotomy.io import clear_directory
+
+    folder = f"hf://buckets/{hf_bucket_name}/checkpoints/{unique_name}"
+    yield folder
+
+    try:
+        clear_directory(folder, force=True)
+    except Exception:
+        pass
+
+
+@pytest.fixture
+def tiny_model_factory():
+    return TinyModel
+
+
+class TinyModel(nn.Module):
+    """Small module for checkpoint and distributed tests.
+
+    Defined at module scope so a spawned process can unpickle it; a class created
+    inside the fixture would not be importable by reference.
+    """
+
+    def __init__(self, dim: int = 8):
+        super().__init__()
+        self.fc = nn.Sequential(
+            nn.Linear(dim, dim * 2),
+            nn.ReLU(),
+            nn.Linear(dim * 2, dim),
+            nn.ReLU(),
+            nn.Linear(dim, dim),
+        )
+
+    def forward(self, x):
+        return self.fc(x)
+
+
+@pytest.fixture
+def tiny_model(tiny_model_factory):
+    return tiny_model_factory()
+
+
+@pytest.fixture
+def tiny_model_data_factory():
+    return partial(torch.rand, 2, 8)
+
+
+@pytest.fixture
+def tiny_model_data(tiny_model_data_factory):
+    return tiny_model_data_factory()

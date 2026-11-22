@@ -63,8 +63,8 @@ select = ["E9", "F63", "F7", "F82"]
 
 [tool.pytest.ini_options]
 # Only the repository-level suite. Each package's tests must run in their own pytest
-# process, because several suites define ``tests/conftest.py`` and helper modules with the
-# same names, so one shared session cannot import them all. Use
+# process, because most of them declare a ``tests/__init__.py`` and so claim the same
+# Python module name, which one shared session cannot import twice. Use
 # ``uv run python tools/run_tests.py`` to run the workspace.
 testpaths = ["tests"]
 python_classes = ["Test*", "*Test"]

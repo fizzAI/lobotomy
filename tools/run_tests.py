@@ -8,10 +8,11 @@
 
 Why a process per suite
 -----------------------
-Each package owns its own ``tests`` directory, and several suites define helper modules
-and conftests with the same names (``tests.conftest`` exists in ``libs/cli``, ``libs/data``,
-``libs/modeling``, ``libs/train``, and ``libs/eval``). Collecting them into one session fails
-during import, before any test runs.
+Each package owns its own ``tests`` directory, and most of them declare a
+``tests/__init__.py`` (``libs/cli``, ``libs/data``, ``libs/eval``, ``libs/modeling``,
+``libs/runtime``, ``libs/train``, ``libs/experiments``, ``apps/pretrain``). They all claim
+the Python module name ``tests``, so collecting them into one session fails during import,
+before any test runs. The fixtures they share live in the root ``conftest.py``.
 
 Separate processes also bound cost. These tests build real models; a single long-lived
 process accumulates every one of them, which is enough to exhaust a laptop. A fresh process
