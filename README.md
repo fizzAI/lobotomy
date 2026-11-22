@@ -208,20 +208,38 @@ The suites are small enough to run directly when you are working on one package:
 uv run pytest libs/modeling/tests -m "not gpu and not slow and not network"
 ```
 
-### Linting
+### Linting and type checking
 
-One `ruff` configuration covers the workspace:
+One entry point runs the formatter, the linter, and the type checker over the whole
+workspace:
 
 ```bash
-uv run --with ruff ruff check
+uv run python tools/lint.py          # report
+uv run python tools/lint.py --fix    # apply the formatter and ruff's safe fixes
 ```
 
-It selects the rules that hold everywhere today: syntax-level errors, undefined names,
-unreachable or duplicated branches, and unused imports. `E4`/`E7` style rules remain off.
+`ruff` selects every rule family (`select = ["ALL"]`). The exceptions in
+`[tool.ruff.lint].ignore` are conventions this workspace does not adopt (docstrings on
+every symbol, annotations on every argument, copyright headers) or rules that conflict
+with the formatter or with the package layout; each one is commented where it is declared.
+Per-file ignores cover test fixtures, standalone scripts, and Triton kernel signatures.
+
+Pyrefly reads `pyrefly.toml` at the repository root and checks the same files. Optional
+extras (`triton`, `fla`, `torchao`, `wandb`, `comet_ml`, `ring_flash_attn`) are listed under
+`ignore-missing-imports` because a base install does not contain them.
+
+The tools can also be run directly:
+
+```bash
+uv run ruff format --check .
+uv run ruff check .
+uv run pyrefly check
+```
 
 Imports of other workspace packages (`lobotomy.*`) belong at the top of a module. Imports
 of optional or slow third-party packages (`datasets`, `transformers`, GPU kernels) stay
-local to the function that needs them, so importing a package does not require every extra.
+local to the function that needs them, so importing a package does not require every extra;
+`PLC0415` is disabled for that reason.
 
 ### Markers
 
@@ -478,6 +496,7 @@ output directory. For exports with custom model code, load with:
 
 ```python
 from sentence_transformers import SentenceTransformer
+
 model = SentenceTransformer("OUTPUT_DIR", trust_remote_code=True)
 embeddings = model.encode(["example text"])
 ```

@@ -24,6 +24,8 @@ dev = [
     "hf",
     "pytest",
     "pytest-xdist",
+    "ruff>=0.17.6",
+    "pyrefly>=1.5.0",
 ]
 
 [tool.uv]
@@ -48,6 +50,7 @@ hf = { workspace = true }
 [tool.uv.workspace]
 members = ["apps/*", "libs/*"]
 
+
 [tool.ruff]
 # One configuration for the whole workspace, so a change in one package is held to the
 # same standard as a change in another.
@@ -55,10 +58,96 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-# Undefined names, unreachable/duplicate branches, unused imports, and other rules with
-# no current hits. Style rules (``E4``/``E7``, including module-import placement and
-# lambda assignments) still have known hits, so they stay off.
-select = ["E9", "F63", "F7", "F82", "F401"]
+# Every rule family is on. The exceptions below are conventions this workspace does not
+# adopt, or rules that conflict with another configured tool; they are not rules that
+# happen to fail today. Anything else that this configuration reports is a defect and is
+# fixed in the code rather than removed from the selection.
+select = ["ALL"]
+ignore = [
+    # The formatter owns these; enabling both makes the two tools rewrite each other.
+    "COM812",
+    "ISC001",
+    # Public modules are documented where the behaviour is not obvious, not on every
+    # symbol; a docstring requirement would produce hundreds of restatements of names.
+    "D",
+    # Annotations are added where they carry information. Pyrefly infers the rest, and
+    # requiring an annotation on every argument would mostly add ``Any`` or ``object``.
+    "ANN",
+    # Exception messages are written at the ``raise`` site. Hoisting each one into a
+    # local variable first separates the message from the condition that produced it.
+    "EM",
+    "TRY003",
+    # No distribution in the workspace carries a copyright header.
+    "CPY001",
+    # Optional dependencies are imported inside the function that needs them, so that
+    # importing a package does not require every extra (see README, "Linting").
+    "PLC0415",
+    # Modules reach their own package with relative imports; that is the convention here.
+    "TID252",
+    # Model code names tensor dimensions ``B``/``S``/``T`` and aliases
+    # ``torch.nn.functional`` as ``F``; both are PyTorch conventions.
+    "N803",
+    "N806",
+    "N812",
+    "N815",
+    # Tensor shapes and tests compare against numeric literals whose meaning is the
+    # position; naming each one adds indirection without adding information.
+    "PLR2004",
+    # Public configuration and model constructors take positional booleans by design.
+    "FBT001",
+    "FBT002",
+    "FBT003",
+    # Complexity and arity ceilings: the workspace prefers explicit, linear code over
+    # splitting a coherent algorithm across helpers that exist only to satisfy a count.
+    "C901",
+    "PLR0911",
+    "PLR0912",
+    "PLR0913",
+    "PLR0915",
+    "PLR0917",
+    # ``assert`` is how this codebase states internal invariants; it is not run under
+    # ``python -O``.
+    "S101",
+    # Prose in docstrings and comments uses typographic dashes and multiplication signs.
+    "RUF001",
+    "RUF002",
+    "RUF003",
+    # TODOs are notes in place, not tickets: the workspace has no issue tracker or TODO
+    # owner/link convention.
+    "FIX002",
+    "FIX004",
+    "TD002",
+    "TD003",
+    "TD005",
+    "TD006",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Test fixtures take arguments they do not always use, reach into private state to check
+# it, and use fixed dummy secrets and local temporary paths.
+"**/tests/**" = [
+    "ARG001",
+    "ARG002",
+    "ARG004",
+    "ARG005",
+    "S105",
+    "S106",
+    "S108",
+    "S311",
+    "S603",
+    "S607",
+    "SLF001",
+]
+# Standalone scripts are entry points, not importable packages.
+"**/tests/scripts/**" = ["INP001"]
+"**/scripts/**" = ["INP001"]
+"tools/**" = ["INP001", "T201"]
+"conftest.py" = ["ARG001"]
+# Kernel signatures follow the names the generated code and upstream Triton expect.
+"libs/modeling/lobotomy/modeling/kernels/**" = ["N802", "ARG001", "ARG002"]
+"libs/modeling/lobotomy/modeling/nn/_attention_residual_fla.py" = ["ARG001"]
+# Model-size suffixes (``olmo2_1M``, ``olmo3_7B``) are part of the configuration names.
+"libs/modeling/lobotomy/modeling/nn/transformer/config.py" = ["N802"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["lobotomy"]

@@ -1,0 +1,21 @@
+# Type checking for the whole workspace. Pyrefly reads the environment that ``uv run``
+# provides, so workspace packages and their third-party dependencies resolve without a
+# separate search path.
+project-includes = ["**/*.py"]
+project-excludes = [".venv/**", "**/__pycache__/**", ".ruff_cache/**", ".sl/**"]
+
+# Optional extras are imported only by the modules that need them, so a base install does
+# not contain them. Their absence is not a type error in the importing module.
+#
+# ``tests`` has the same status for a different reason: every package owns a ``tests``
+# directory (most with ``__init__.py``), and one import root cannot resolve all of them at
+# once. ``tools/run_tests.py`` starts one process per package for the same reason.
+ignore-missing-imports = [
+    "comet_ml",
+    "fla",
+    "ring_flash_attn",
+    "tests",
+    "torchao",
+    "triton",
+    "wandb",
+]
