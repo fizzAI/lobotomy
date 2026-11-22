@@ -81,25 +81,10 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
         for doc in self.dataset:
             for prompt in self.prompts:
                 self.current_prompt = prompt
-                # from EAI harness
-                # how this all works:
-                #          CTX      CONT
-                # inp    0 1 2 3|4 5 6 7 8 9   <- last token is deleted by inp[:, :-1]
-                # gpt2    \               \
-                # logits   1 2 3|4 5 6 7 8 9   <- the ctx half gets tossed out by the
-                # cont_toks      4 5 6 7 8 9      [:, -len(continuation_enc):, :self.vocab_size] slice
-
                 continuations = self.doc_to_continuations(doc)
                 label_id = self.doc_to_label(doc)
                 doc_text = self.doc_to_text(doc)
-                ctx = self.token_encode(doc_text)
-
-                # Add BOS token if it is exists in the tokenizer
-                if (
-                    self.tokenizer.bos_token_id is not None
-                    and ctx[0] != self.tokenizer.bos_token_id
-                ):
-                    ctx = [self.tokenizer.bos_token_id] + ctx
+                ctx = self._encode_context(doc_text)
 
                 if doc_id == 0:
                     log.info(f"First tokens of in-loop eval context: {ctx[:5]}")
@@ -116,100 +101,141 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
                     )
 
                 for cont_id, continuation_str in enumerate(continuations):
-                    # The original implementation did not count the first character (usually the leading space) as
-                    # part of the continuation length (e.g., " A", " " is not counted). The OLMES standard does not
-                    # do this, but we track both for backwards compatibility.
-                    cont_str_len_no_leading_space = len(continuation_str) - 1
-                    cont_byte_len_no_leading_space = len(continuation_str[1:].encode("utf-8"))
-
-                    cont_str_len = len(continuation_str)
-                    cont_byte_len = len(continuation_str.encode("utf-8"))
-
-                    continuation = self.token_encode(continuation_str)
-
-                    # query, remove last token from continuation, truncate from left is longer than model ctx length
-                    query = ctx + continuation[:-1]
-                    query = query[-self.model_ctx_len :]
-                    # this will be different from len(ctx) when truncated by model_ctx_len
-                    actual_ctx_len = len(query) - len(continuation) + 1
-
-                    # get domain conditional query
-                    # we don't expect this to be longer than self.model_ctx_len and it won't make sense to truncate from left
-                    dc_query = dc + continuation[:-1]
-
-                    # form a sample
                     new_samples.append(
-                        {
-                            "doc_id": doc_id,
-                            "cont_id": cont_id,
-                            "ctx": ctx,
-                            "continuation": continuation,
-                            "ctx_len": actual_ctx_len,
-                            "dc_len": len(dc),
-                            "cont_len": len(
-                                continuation
-                            ),  # even if query has last token removed, LM will output same cont len
-                            "cont_str_len": cont_str_len,
-                            "cont_byte_len": cont_byte_len,
-                            "cont_str_len_no_leading_space": cont_str_len_no_leading_space,
-                            "cont_byte_len_no_leading_space": cont_byte_len_no_leading_space,
-                            "query": query,  # remove last token from continuation
-                            "dc_query": dc_query,
-                            "label_id": label_id,
-                        }
+                        self._build_sample(
+                            doc_id=doc_id,
+                            cont_id=cont_id,
+                            label_id=label_id,
+                            ctx=ctx,
+                            continuation_str=continuation_str,
+                            dc=dc,
+                        )
                     )
 
                 doc_id += 1
 
-        # Fast MCQA:
-        # Only pass a single request, and group together all continuations as tokens
         if self.fast_mc:
-            # Get unique doc IDs
-            unique_doc_ids = {
-                sample["doc_id"] for sample in new_samples if isinstance(sample["doc_id"], int)
-            }
-
-            # Create new samples list for fast MC
-            fast_mc_samples = []
-
-            # Process each unique document
-            for doc_id in unique_doc_ids:
-                # Get all samples for this doc_id
-                doc_samples = [s for s in new_samples if s["doc_id"] == doc_id]
-
-                # Sort by continuation ID
-                doc_samples.sort(
-                    key=lambda x: (
-                        float(x["cont_id"]) if isinstance(x["cont_id"], (int, float)) else 0.0
-                    )
-                )
-
-                # Create new sample with distractor continuations
-                base_sample = doc_samples[0].copy()
-                choices = [s["continuation"] for s in doc_samples]
-
-                # Assert all continuations are length 1
-                for choice in choices:
-                    if not isinstance(choice, (list, tuple)):
-                        raise TypeError(
-                            f"Expected continuation to be a list or tuple, got {type(choice)}"
-                        )
-                    assert len(choice) == 1, f"Expected continuation length 1, got {len(choice)}"
-
-                # Take first token of each continuation
-                choices = [
-                    choice[0] if isinstance(choice, (list, tuple)) else choice for choice in choices
-                ]
-
-                base_sample["choices"] = choices
-                base_sample["fast_mc"] = True
-
-                fast_mc_samples.append(base_sample)
-
-            # Add fast MC samples to main samples list
-            new_samples = fast_mc_samples
+            new_samples = self._fast_mc_samples(new_samples)
 
         self.samples = new_samples
+
+    def _encode_context(self, doc_text: str) -> List[int]:
+        """Tokenize a context, prepending BOS when the tokenizer has one."""
+        ctx = self.token_encode(doc_text)
+        if self.tokenizer.bos_token_id is not None and ctx[0] != self.tokenizer.bos_token_id:
+            ctx = [self.tokenizer.bos_token_id] + ctx
+        return ctx
+
+    def _build_sample(
+        self,
+        *,
+        doc_id: int,
+        cont_id: int,
+        label_id: Any,
+        ctx: List[int],
+        continuation_str: str,
+        dc: List[int],
+    ) -> Dict[str, Any]:
+        """Assemble one ICL sample from an encoded context and one continuation string.
+
+        Shared by the doc-based and request-based ``prep_examples`` implementations;
+        each maps its source format onto these arguments.
+        """
+        # from EAI harness
+        # how this all works:
+        #          CTX      CONT
+        # inp    0 1 2 3|4 5 6 7 8 9   <- last token is deleted by inp[:, :-1]
+        # gpt2    \               \
+        # logits   1 2 3|4 5 6 7 8 9   <- the ctx half gets tossed out by the
+        # cont_toks      4 5 6 7 8 9      [:, -len(continuation_enc):, :self.vocab_size] slice
+
+        # The original implementation did not count the first character (usually the leading space) as
+        # part of the continuation length (e.g., " A", " " is not counted). The OLMES standard does not
+        # do this, but we track both for backwards compatibility.
+        cont_str_len_no_leading_space = len(continuation_str) - 1
+        cont_byte_len_no_leading_space = len(continuation_str[1:].encode("utf-8"))
+
+        cont_str_len = len(continuation_str)
+        cont_byte_len = len(continuation_str.encode("utf-8"))
+
+        continuation = self.token_encode(continuation_str)
+
+        # query, remove last token from continuation, truncate from left is longer than model ctx length
+        query = ctx + continuation[:-1]
+        query = query[-self.model_ctx_len :]
+        # this will be different from len(ctx) when truncated by model_ctx_len
+        actual_ctx_len = len(query) - len(continuation) + 1
+
+        # get domain conditional query
+        # we don't expect this to be longer than self.model_ctx_len and it won't make sense to truncate from left
+        dc_query = dc + continuation[:-1]
+
+        # form a sample
+        return {
+            "doc_id": doc_id,
+            "cont_id": cont_id,
+            "ctx": ctx,
+            "continuation": continuation,
+            "ctx_len": actual_ctx_len,
+            "dc_len": len(dc),
+            "cont_len": len(
+                continuation
+            ),  # even if query has last token removed, LM will output same cont len
+            "cont_str_len": cont_str_len,
+            "cont_byte_len": cont_byte_len,
+            "cont_str_len_no_leading_space": cont_str_len_no_leading_space,
+            "cont_byte_len_no_leading_space": cont_byte_len_no_leading_space,
+            "query": query,  # remove last token from continuation
+            "dc_query": dc_query,
+            "label_id": label_id,
+        }
+
+    def _fast_mc_samples(self, samples: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Fast MCQA: one request per doc, with all continuations grouped as tokens.
+
+        Only valid when every continuation tokenizes to exactly one token.
+        """
+        # Get unique doc IDs
+        unique_doc_ids = {sample["doc_id"] for sample in samples if isinstance(sample["doc_id"], int)}
+
+        # Create new samples list for fast MC
+        fast_mc_samples = []
+
+        # Process each unique document
+        for doc_id in unique_doc_ids:
+            # Get all samples for this doc_id
+            doc_samples = [s for s in samples if s["doc_id"] == doc_id]
+
+            # Sort by continuation ID
+            doc_samples.sort(
+                key=lambda x: (
+                    float(x["cont_id"]) if isinstance(x["cont_id"], (int, float)) else 0.0
+                )
+            )
+
+            # Create new sample with distractor continuations
+            base_sample = doc_samples[0].copy()
+            choices = [s["continuation"] for s in doc_samples]
+
+            # Assert all continuations are length 1
+            for choice in choices:
+                if not isinstance(choice, (list, tuple)):
+                    raise TypeError(
+                        f"Expected continuation to be a list or tuple, got {type(choice)}"
+                    )
+                assert len(choice) == 1, f"Expected continuation length 1, got {len(choice)}"
+
+            # Take first token of each continuation
+            choices = [
+                choice[0] if isinstance(choice, (list, tuple)) else choice for choice in choices
+            ]
+
+            base_sample["choices"] = choices
+            base_sample["fast_mc"] = True
+
+            fast_mc_samples.append(base_sample)
+
+        return fast_mc_samples
 
     def pad_tokens_until_max(self, tokens, max_len=2048):
         """truncate from left if len(tokens) > model_ctx_len, max_len is not considered then
@@ -1721,14 +1747,6 @@ class OEEvalTask(ICLMultiChoiceTaskDataset):
                     or request["request_type"] == "generate_until_and_loglikelihood"
                 ), f"Unsupported request type: {request['request_type']}"
 
-                # from EAI harness
-                # how this all works:
-                #          CTX      CONT
-                # inp    0 1 2 3|4 5 6 7 8 9   <- last token is deleted by inp[:, :-1]
-                # gpt2    \               \
-                # logits   1 2 3|4 5 6 7 8 9   <- the ctx half gets tossed out by the
-                # cont_toks      4 5 6 7 8 9      [:, -len(continuation_enc):, :self.vocab_size] slice
-
                 request_dict = request["request"]
                 continuation_str = request_dict["continuation"]
                 label_id = request["label"]
@@ -1744,14 +1762,7 @@ class OEEvalTask(ICLMultiChoiceTaskDataset):
                         cont_id = 0
                         label_id = 0
                 doc_text = request_dict["context"]
-                ctx = self.token_encode(doc_text)
-
-                # Add BOS token if it is exists in the tokenizer
-                if (
-                    self.tokenizer.bos_token_id is not None
-                    and ctx[0] != self.tokenizer.bos_token_id
-                ):
-                    ctx = [self.tokenizer.bos_token_id] + ctx
+                ctx = self._encode_context(doc_text)
 
                 if doc_id == 0:
                     log.info(f"First tokens of in-loop eval context: {ctx[:5]}")
@@ -1767,86 +1778,19 @@ class OEEvalTask(ICLMultiChoiceTaskDataset):
                         + f"\ndoc_text: {doc_text}\ncontinuation: {continuation_str}"
                     )
 
-                # The original implementation did not count the first character (usually the leading space) as
-                # part of the continuation length (e.g., " A", " " is not counted). The OLMES standard does not
-                # do this, but we track both for backwards compatibility.
-                cont_str_len_no_leading_space = len(continuation_str) - 1
-                cont_byte_len_no_leading_space = len(continuation_str[1:].encode("utf-8"))
-
-                cont_str_len = len(continuation_str)
-                cont_byte_len = len(continuation_str.encode("utf-8"))
-
-                continuation = self.token_encode(continuation_str)
-
-                # query, remove last token from continuation, truncate from left is longer than model ctx length
-                query = ctx + continuation[:-1]
-                query = query[-self.model_ctx_len :]
-                # this will be different from len(ctx) when truncated by model_ctx_len
-                actual_ctx_len = len(query) - len(continuation) + 1
-
-                # get domain conditional query
-                # we don't expect this to be longer than self.model_ctx_len and it won't make sense to truncate from left
-                dc_query = dc + continuation[:-1]
-
-                # form a sample
                 new_samples.append(
-                    {
-                        "doc_id": doc_id + current_doc_id_offset,
-                        "cont_id": cont_id,
-                        "ctx": ctx,
-                        "continuation": continuation,
-                        "ctx_len": actual_ctx_len,
-                        "dc_len": len(dc),
-                        "cont_len": len(
-                            continuation
-                        ),  # even if query has last token removed, LM will output same cont len
-                        "cont_str_len": cont_str_len,
-                        "cont_byte_len": cont_byte_len,
-                        "cont_str_len_no_leading_space": cont_str_len_no_leading_space,
-                        "cont_byte_len_no_leading_space": cont_byte_len_no_leading_space,
-                        "query": query,  # remove last token from continuation
-                        "dc_query": dc_query,
-                        "label_id": label_id,
-                    }
+                    self._build_sample(
+                        doc_id=doc_id + current_doc_id_offset,
+                        cont_id=cont_id,
+                        label_id=label_id,
+                        ctx=ctx,
+                        continuation_str=continuation_str,
+                        dc=dc,
+                    )
                 )
 
-            # Fast MCQA:
-            # Only pass a single request, and group together all continuations as tokens
             if self.fast_mc:
-                # Get unique doc IDs
-                unique_doc_ids = set(sample["doc_id"] for sample in new_samples)
-
-                # Create new samples list for fast MC
-                fast_mc_samples = []
-
-                # Process each unique document
-                for doc_id in unique_doc_ids:
-                    # Get all samples for this doc_id
-                    doc_samples = [s for s in new_samples if s["doc_id"] == doc_id]
-
-                    # Sort by continuation ID
-                    doc_samples.sort(key=lambda x: x["cont_id"])
-
-                    # Create new sample with distractor continuations
-                    base_sample = doc_samples[0].copy()
-                    choices = [s["continuation"] for s in doc_samples]
-
-                    # Assert all continuations are length 1
-                    for choice in choices:
-                        assert (
-                            len(choice) == 1
-                        ), f"Expected continuation length 1, got {len(choice)}"
-
-                    # Take first token of each continuation
-                    choices = [choice[0] for choice in choices]
-
-                    base_sample["choices"] = choices
-                    base_sample["fast_mc"] = True
-
-                    fast_mc_samples.append(base_sample)
-
-                # Add fast MC samples to main samples list
-                new_samples = fast_mc_samples
+                new_samples = self._fast_mc_samples(new_samples)
 
             self.samples = new_samples
 
