@@ -93,8 +93,30 @@ def resolve_locations(overrides: Overrides) -> tuple[str, str | None]:
     return locations.save_folder, locations.work_dir
 
 
+@dataclass
+class _RecipeDefaults:
+    """The recipe-implied builder inputs, before the caller's overrides are merged.
+
+    Kept together because the post-merge steps need them: the dataset root chosen here
+    is what the download validation compares against, and the work directory here is
+    only a fallback once ``trainer.work_dir`` has had a chance to override it.
+    """
+
+    work_dir: str
+    data_root: str
+    eval_root: str
+    optimizer: str
+
+
 def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfig:
-    """Resolve recipe defaults, native overrides, and dependent values before any downloads."""
+    """Resolve recipe defaults, native overrides, and dependent values before any downloads.
+
+    The work is split in two on purpose. :func:`_build_recipe_defaults` produces the
+    configuration the recipe implies; the caller's overrides then replace parts of it;
+    :func:`_derive_from_merged_config` fills in values that depend on the final result.
+    A rule that reads a field has to live in the second phase, or it will read the
+    recipe's default instead of what the caller asked for.
+    """
     resolved = Overrides.parse([*args.overrides, *(overrides or [])])
     recipe = _resolve_recipe(resolved)
     resolved = resolved.drop("recipe")
@@ -104,10 +126,20 @@ def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfi
         return build_hnet_experiment(recipe, resolved)
 
     _validate_recipe(recipe)
+    config, defaults = _build_recipe_defaults(recipe, resolved)
+    config = _merge_overrides(config, resolved)
+    _derive_from_merged_config(config, defaults, recipe, resolved)
+    return config
+
+
+def _build_recipe_defaults(
+    recipe: Recipe, overrides: Overrides
+) -> tuple[FizzConfig, _RecipeDefaults]:
+    """Build the configuration the recipe implies, before the caller's overrides."""
     tokenizer = _resolve_tokenizer(recipe)
-    save_folder, work_dir = _resolve_locations(resolved)
+    save_folder, work_dir = _resolve_locations(overrides)
     data_root, eval_root = _resolve_data_roots(recipe, work_dir)
-    optimizer = resolved.pop("train_module.optim.type", DEFAULT_OPTIMIZER)
+    optimizer = overrides.pop("train_module.optim.type", DEFAULT_OPTIMIZER)
 
     config = FizzConfig(
         recipe=recipe,
@@ -119,34 +151,38 @@ def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfi
             recipe, tokenizer, eval_root, DEFAULT_SEQUENCE_LENGTH, save_folder, work_dir
         ),
     )
-    _apply_scheduler(config, resolved, optimizer)
-    _apply_optional_model_parts(config, resolved)
-    _apply_activation_checkpointing(config, resolved)
+    _apply_scheduler(config, overrides, optimizer)
+    _apply_optional_model_parts(config, overrides)
+    _apply_activation_checkpointing(config, overrides)
     config.trainer = config.trainer.with_callback(
         "runtime_report",
         RuntimeReportCallback(
             expected_parameter_dtype=str(precision_dtypes(recipe.precision)[0].as_pt())
         ),
     )
+    return config, _RecipeDefaults(work_dir, data_root, eval_root, optimizer)
 
-    config = _merge_overrides(config, resolved)
-    work_dir = _apply_work_dir(config, resolved, work_dir)
-    seq_len = _validate_dataset(config, resolved)
-    _apply_block_sequence_lengths(config, recipe, resolved, seq_len)
+
+def _derive_from_merged_config(
+    config: FizzConfig, defaults: _RecipeDefaults, recipe: Recipe, overrides: Overrides
+) -> None:
+    """Fill in the values that depend on the configuration the caller ended up with."""
+    work_dir = _apply_work_dir(config, overrides, defaults.work_dir)
+    seq_len = _validate_dataset(config, overrides)
+    _apply_block_sequence_lengths(config, recipe, overrides, seq_len)
     _configure_context_scaling(config, seq_len)
-    _apply_vocab_size(config, resolved)
-    _apply_engram_defaults(config, resolved)
+    _apply_vocab_size(config, overrides)
+    _apply_engram_defaults(config, overrides)
     configure_engram(recipe, config.model, config.dataset.tokenizer)
-    _configure_optimizer_groups(config, resolved)
-    _apply_eval_callback_defaults(config, resolved, seq_len, work_dir)
-    _apply_load_strategy(config, resolved, recipe)
-    _validate_schedule_free(config, resolved, optimizer)
-    _configure_patch(config, resolved)
+    _configure_optimizer_groups(config, overrides)
+    _apply_eval_callback_defaults(config, overrides, seq_len, work_dir)
+    _apply_load_strategy(config, overrides, recipe)
+    _validate_schedule_free(config, overrides, defaults.optimizer)
+    _configure_patch(config, overrides)
 
     validate_runtime(config, recipe)
     config.dataset.validate()
-    _validate_downloads(config, data_root, eval_root)
-    return config
+    _validate_downloads(config, defaults.data_root, defaults.eval_root)
 
 
 def _resolve_recipe(overrides: Overrides) -> Recipe:
