@@ -13,8 +13,11 @@ the tests stay independent of the packaged tokenizer files. Regenerate them with
 """
 
 import json
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Optional, Sequence
+
+import pytest
 
 from lobotomy.eval.tasks import ICLMultiChoiceTaskDataset, OEEvalTask
 from lobotomy.eval.tokenizer import Tokenizer
@@ -187,6 +190,19 @@ def build_base_samples(
     return task.samples
 
 
+@contextmanager
+def stub_oe_requests(requests: List[Dict[str, Any]]) -> Iterator[None]:
+    """Serve synthetic oe-eval requests to ``OEEvalTask`` instead of packaged data."""
+    import lobotomy.eval.tasks as tasks_module
+
+    original = tasks_module.load_oe_eval_requests
+    tasks_module.load_oe_eval_requests = lambda *args, **kwargs: (None, requests)
+    try:
+        yield
+    finally:
+        tasks_module.load_oe_eval_requests = original
+
+
 def build_oe_samples(
     requests: List[Dict[str, Any]],
     *,
@@ -195,11 +211,7 @@ def build_oe_samples(
     fast_mc: bool = False,
     bos_token_id: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
-    import lobotomy.eval.tasks as tasks_module
-
-    original = tasks_module.load_oe_eval_requests
-    tasks_module.load_oe_eval_requests = lambda *args, **kwargs: (None, requests)
-    try:
+    with stub_oe_requests(requests):
         task = OEEvalTask(
             tokenizer=ToyTokenizer(bos_token_id=bos_token_id),
             dataset_path="toy",
@@ -207,8 +219,6 @@ def build_oe_samples(
             fast_mc=fast_mc,
             metric_type=metric_type,
         )
-    finally:
-        tasks_module.load_oe_eval_requests = original
     return task.samples
 
 
@@ -252,6 +262,15 @@ def test_oe_samples_bpb():
 
 def test_oe_samples_fast_mc():
     assert build_oe_samples(OE_FAST_MC_REQUESTS, fast_mc=True) == _golden("oe_samples_fast_mc")
+
+
+def test_oe_eval_task_requires_metric_type():
+    # OEEvalTask used to fall back to the oe-eval task config for the metric type, but
+    # the fallback crashed (reading self.metric_type before assignment) and every
+    # registry entry passes one explicitly, so the parameter is now required.
+    with stub_oe_requests(OE_REQUESTS):
+        with pytest.raises(ValueError, match="metric_type"):
+            OEEvalTask(tokenizer=ToyTokenizer(), dataset_path="toy")
 
 
 def test_goldens_are_populated():

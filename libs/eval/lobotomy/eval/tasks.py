@@ -16,14 +16,6 @@ from .util import load_hf_dataset, load_oe_eval_requests
 
 log = logging.getLogger(__name__)
 
-# Map from oe-eval metrics to metrics used here
-METRIC_FROM_OE_EVAL = {
-    "acc_raw": "acc",
-    "acc_per_char": "len_norm",
-    "acc_uncond": "pmi_dc",
-    "logits_per_byte": "bpb",
-}
-
 
 class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
     """Only supports zero-shot for now."""
@@ -1691,26 +1683,15 @@ class OEEvalTask(ICLMultiChoiceTaskDataset):
             dataset_names = dataset_name
 
         requests_list = []
-        configs = []
         for ds_name in dataset_names:
-            config, requests = load_oe_eval_requests(self.dataset_path, ds_name, split)
+            _, requests = load_oe_eval_requests(self.dataset_path, ds_name, split)
             requests_list.append(requests)
-            configs.append(config)
-        if metric_type is not None:
-            self.metric_type = metric_type
-        else:
-            # Use metric type from associated task config
-            for config in configs:
-                if config is not None:
-                    metric_type_raw = config["task_config"].get("primary_metric")
-                    if metric_type_raw is not None:
-                        # acc, len_norm, pmi_dc
-                        metric_type = METRIC_FROM_OE_EVAL[metric_type_raw]
-                        if self.metric_type is not None and self.metric_type != metric_type:
-                            raise ValueError(
-                                f"Conflicting metric types: {self.metric_type} and {metric_type}"
-                            )
-                        self.metric_type = metric_type
+        if metric_type is None:
+            raise ValueError(
+                "OEEvalTask requires an explicit metric_type (e.g. 'acc', 'len_norm', "
+                "'pmi_dc', 'bpb'); every task registry entry passes one"
+            )
+        self.metric_type = metric_type
         self.dataset = requests_list
 
         # prep examples
