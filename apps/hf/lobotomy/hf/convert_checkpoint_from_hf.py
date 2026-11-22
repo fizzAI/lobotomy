@@ -28,8 +28,11 @@ from cached_path import cached_path
 
 from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.tokenizer import TokenizerConfig
-from lobotomy.modeling.distributed.checkpoint import save_model_and_optim_state
-from lobotomy.io import copy_file, file_exists, join_path
+from lobotomy.modeling.distributed.checkpoint import (
+    load_experiment_config,
+    save_model_and_optim_state,
+)
+from lobotomy.io import copy_file, join_path
 from lobotomy.modeling.nn.attention import AttentionBackendName, AttentionConfig, AttentionType
 from lobotomy.modeling.nn.conversion.state_mapping import StateType, TemplatePlaceholder
 from lobotomy.modeling.nn.hf.checkpoint import load_hf_model
@@ -387,18 +390,16 @@ def validate_conversion(
 
 
 def load_config(config_path: PathOrStr) -> Optional[dict]:
-    if not file_exists(config_path):
+    """The experiment config at ``config_path``, or ``None`` if the file is missing or
+    is not an OLMo experiment config (it may be a Hugging Face config instead)."""
+    try:
+        return load_experiment_config(config_path)
+    except FileNotFoundError:
         log.warning(f"Config file not found at {config_path}")
         return None
-
-    with cached_path(config_path).open("r", encoding="utf-8") as f:
-        config_dict = json.load(f)
-
-    if "model" not in config_dict:
+    except RuntimeError:
         log.warning(f"Config file at {config_path} is not an OLMo core experiment config, ignoring")
         return None
-
-    return config_dict
 
 
 @click.command(context_settings={"help_option_names": ["-h", "--help"]})

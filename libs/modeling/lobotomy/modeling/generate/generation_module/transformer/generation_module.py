@@ -1,4 +1,3 @@
-import json
 import logging
 import tempfile
 import time
@@ -8,7 +7,6 @@ from typing import Any, Dict, List, Literal, Optional, Tuple, cast
 import torch
 import torch.distributed as dist
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
-from cached_path import cached_path
 from torch.distributed import DeviceMesh, ProcessGroup
 from torch.distributed.checkpoint.metadata import Metadata
 from tqdm import tqdm
@@ -19,6 +17,7 @@ from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.modeling.batch import attention_mask_to_cache_leftpad
 from lobotomy.modeling.distributed.checkpoint import (
     get_checkpoint_metadata,
+    load_experiment_config_from_checkpoint,
     load_state_dict,
     swap_param_keys,
 )
@@ -453,9 +452,8 @@ class TransformerGenerationModule(GenerationModule):
         tokenizer_config = None
         if transformer_config is None and get_rank(process_group) == 0:
             config_path = join_path(checkpoint_dir, "config.json")
-            with cached_path(config_path).open() as f:
-                config_dict = json.load(f)
             try:
+                config_dict = load_experiment_config_from_checkpoint(checkpoint_dir)
                 # Avoid loading the entire experiment config b/c we don't care about validation outside
                 # of the transformer config and the tokenizer config
                 if "stages" in config_dict["model"]:
@@ -471,9 +469,9 @@ class TransformerGenerationModule(GenerationModule):
                 else:
                     transformer_config = TransformerConfig.from_dict(config_dict["model"])
                 tokenizer_config = TokenizerConfig.from_dict(config_dict["dataset"]["tokenizer"])
-            except KeyError as e:
+            except (KeyError, RuntimeError) as e:
                 raise OLMoConfigurationError(
-                    f"Failed to load config from checkpoint at {config_path}: missing required field {e}"
+                    f"Failed to load config from checkpoint at {config_path}: {e}"
                 ) from e
 
         # Create work directory on rank 0

@@ -37,10 +37,10 @@ from lobotomy.embedding.evaluation import (
 )
 from lobotomy.io import file_exists, is_url, join_path, upload
 from lobotomy.modeling.distributed.checkpoint import (
+    load_experiment_config_from_checkpoint,
     load_model_and_optim_state,
     save_model_and_optim_state,
 )
-from lobotomy.modeling.nn.hf.convert_checkpoint import load_config
 from lobotomy.modeling.nn.transformer import TransformerActivationCheckpointingMode
 from lobotomy.modeling.nn.transformer.config import TransformerConfig
 from lobotomy.modeling.tokenizer import TokenizerConfig
@@ -700,7 +700,7 @@ def prepare_model(args, values, device) -> "LoadedCheckpoint":
     """Load the checkpoint's model and tokenizer, with any ``--model.*`` overrides applied."""
     from transformers import AutoTokenizer
 
-    config = checkpoint_config(load_config(args.checkpoint))
+    config = checkpoint_config(load_experiment_config_from_checkpoint(args.checkpoint))
     tokenizer_config = TokenizerConfig.from_dict(config["dataset"]["tokenizer"])
     if tokenizer_config.backend == "bytes":
         tokenizer = tokenizer_config.build()

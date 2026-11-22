@@ -7,7 +7,6 @@ then extracts the exact batch that we trained on at the specified step.
 """
 
 import argparse
-import json
 import logging
 import pickle
 import sys
@@ -23,17 +22,11 @@ from lobotomy.data import (
     NumpyFSLDatasetConfig,
 )
 from lobotomy.data.mixes import DataMix
+from lobotomy.modeling.distributed.checkpoint import load_experiment_config_from_checkpoint
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.io import normalize_path
 
 log = logging.getLogger(__name__)
-
-
-def load_checkpoint_config(checkpoint_dir: str) -> Dict[str, Any]:
-    """Load config.json from checkpoint directory."""
-    config_path = f"{checkpoint_dir}/config.json"
-    with open(cached_path(config_path)) as f:
-        return json.load(f)
 
 
 def load_data_paths(checkpoint_dir: str) -> List[str]:
@@ -123,7 +116,7 @@ def main():
 
     # Load checkpoint files
     log.info(f"Loading checkpoint from {checkpoint_dir}")
-    config = load_checkpoint_config(checkpoint_dir)
+    config = load_experiment_config_from_checkpoint(checkpoint_dir)
     data_paths = load_data_paths(checkpoint_dir)
     trainer_state = load_trainer_state(checkpoint_dir)
 

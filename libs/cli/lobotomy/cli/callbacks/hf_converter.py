@@ -139,7 +139,8 @@ class HFConverterCallback(Callback):
             return
 
         try:
-            from lobotomy.modeling.nn.hf import convert_checkpoint_to_hf, load_config
+            from lobotomy.modeling.distributed.checkpoint import load_experiment_config_from_checkpoint
+            from lobotomy.modeling.nn.hf import convert_checkpoint_to_hf
         except ImportError:
             log.error(
                 "Failed to import HF conversion utilities. "
@@ -151,7 +152,7 @@ class HFConverterCallback(Callback):
         experiment_config: Optional[dict] = None
         if get_rank() == 0:
             try:
-                experiment_config = load_config(checkpoint_path)
+                experiment_config = load_experiment_config_from_checkpoint(checkpoint_path)
             except Exception as e:
                 log.error(f"Failed to load config from checkpoint: {e}")
 

@@ -1,4 +1,3 @@
-import json
 import logging
 import os
 import random
@@ -13,12 +12,11 @@ import torch
 import torch.distributed as dist
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 import torch.multiprocessing as mp
-from cached_path import cached_path
 from torch.distributed import init_device_mesh
 
-from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.distributed.checkpoint import (
     get_checkpoint_metadata,
+    load_experiment_config_from_checkpoint,
     load_model_and_optim_state,
     save_model_and_optim_state,
 )
@@ -29,7 +27,7 @@ from lobotomy.runtime.distributed import (
     get_rank,
     get_world_size,
 )
-from lobotomy.io import file_exists, join_path
+from lobotomy.io import join_path
 from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.train.optim import OptimConfig
 from lobotomy.runtime.environment import prepare_cli_environment
@@ -60,19 +58,9 @@ def _find_open_port(host: str = "127.0.0.1") -> int:
     return port
 
 
-def load_config(checkpoint_input_dir: PathOrStr) -> Dict:
-    if not file_exists(f"{checkpoint_input_dir}/config.json"):
-        raise RuntimeError(f"Config file not found at {checkpoint_input_dir}")
-
-    with cached_path(f"{checkpoint_input_dir}/config.json").open("r", encoding="utf-8") as f:
-        config_dict = json.load(f)
-
-    return config_dict
-
-
 def config_dicts_from_path(model_path: str) -> Tuple[Dict, Dict, Dict]:
     # Load and preprocess configs
-    experiment_config = load_config(model_path)
+    experiment_config = load_experiment_config_from_checkpoint(model_path)
 
     transformer_config_dict = experiment_config["model"]
 

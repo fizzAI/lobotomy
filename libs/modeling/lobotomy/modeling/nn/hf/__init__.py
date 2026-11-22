@@ -22,7 +22,6 @@ from .convert import (
 )
 from .convert_checkpoint import (
     convert_checkpoint_to_hf,
-    load_config,
     validate_conversion,
 )
 from .modeling_rambley_v2 import (
@@ -47,7 +46,6 @@ __all__ = [
     "get_hybrid_hf_config",
     "get_hybrid_layer_types",
     "is_olmo_hybrid_model",
-    "load_config",
     "load_hf_model",
     "save_hf_hybrid_model",
     "save_hf_model",

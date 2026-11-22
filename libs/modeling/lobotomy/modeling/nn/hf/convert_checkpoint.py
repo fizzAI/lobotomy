@@ -1,16 +1,15 @@
 """
 Utilities for converting OLMo Core checkpoints to HuggingFace format.
 
-This module exposes :func:`convert_checkpoint_to_hf`, :func:`validate_conversion`, and
-:func:`load_config` for both programmatic use (e.g. from a training callback) and from
-the ``lobotomy-export-hf`` command (``lobotomy.hf.export_to_hf``).
+This module exposes :func:`convert_checkpoint_to_hf` and :func:`validate_conversion`
+for both programmatic use (e.g. from a training callback) and from the
+``lobotomy-export-hf`` command (``lobotomy.hf.export_to_hf``).
 
 Supports both standard architectures (olmo2, olmo3) and hybrid (GDN + attention)
 architectures. Hybrid models are saved as raw ``config.json`` + ``model.safetensors``
 rather than using ``save_pretrained()``.
 """
 
-import json
 import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,11 +21,10 @@ import torch.distributed.checkpoint.state_dict as dist_cp_sd
 from transformers import AutoConfig, AutoTokenizer
 
 from lobotomy.config.exceptions import OLMoConfigurationError
-from lobotomy.io.aliases import PathOrStr
 from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state
-from lobotomy.io import download, file_exists, join_path
+from lobotomy.io import join_path
 from lobotomy.modeling.nn.attention import AttentionBackendName, AttentionConfig, AttentionType
 from lobotomy.modeling.nn.conversion.state_mapping import StateType, TemplatePlaceholder
 from lobotomy.modeling.nn.moe.moe import MoEType
@@ -457,22 +455,3 @@ def validate_conversion(
         hf_logits[..., :vocab_size].float(), logits[..., :vocab_size].float(), rtol=1e-4, atol=1e-4
     )
 
-
-def load_config(checkpoint_input_dir: PathOrStr) -> dict:
-    """
-    Load the experiment config from an OLMo Core checkpoint directory.
-
-    :raises RuntimeError: If the config is missing or does not contain a model configuration.
-    """
-    if not file_exists(f"{checkpoint_input_dir}/config.json"):
-        raise RuntimeError(f"Config file not found at {checkpoint_input_dir}")
-
-    with download(f"{checkpoint_input_dir}/config.json").open("r", encoding="utf-8") as f:
-        config_dict = json.load(f)
-
-    if "model" not in config_dict:
-        raise RuntimeError(
-            f"Config file at {checkpoint_input_dir} is not an OLMo core experiment config, ignoring"
-        )
-
-    return config_dict

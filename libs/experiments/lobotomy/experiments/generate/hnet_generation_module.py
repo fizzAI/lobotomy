@@ -27,11 +27,13 @@ class HNetGenerationModule(GenerationModule):
     def from_checkpoint(
         cls, checkpoint_dir, *, generation_config=None, dtype=None, device=None, **kwargs
     ):
-        from lobotomy.modeling.nn.hf.convert_checkpoint import load_config
-        from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state
+        from lobotomy.modeling.distributed.checkpoint import (
+            load_experiment_config_from_checkpoint,
+            load_model_and_optim_state,
+        )
 
         config_dir = str(checkpoint_dir).removesuffix("/model_and_optim")
-        experiment = load_config(config_dir)
+        experiment = load_experiment_config_from_checkpoint(config_dir)
         config = HNetConfig.from_dict(experiment["model"])
         if dtype is not None:
             config.dtype = dtype

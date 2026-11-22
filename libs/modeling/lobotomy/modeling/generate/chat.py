@@ -16,12 +16,10 @@ Example usage:
 """
 
 import argparse
-import json
 import logging
 import sys
 from typing import Optional
 
-from cached_path import cached_path
 from rich.columns import Columns
 from rich.console import Console, Group
 from rich.panel import Panel
@@ -32,8 +30,9 @@ from transformers import AutoTokenizer
 from lobotomy.io.aliases import PathOrStr
 from lobotomy.runtime.dtypes import DType
 from lobotomy.modeling.tokenizer import TokenizerConfig
+from lobotomy.modeling.distributed.checkpoint import load_experiment_config_from_checkpoint
 from lobotomy.modeling.generate import GenerationConfig, TransformerGenerationModule
-from lobotomy.io import join_path, normalize_path
+from lobotomy.io import normalize_path
 from lobotomy.modeling.nn.attention import AttentionBackendName
 from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.environment import prepare_cli_environment
@@ -176,12 +175,10 @@ def load_tokenizer(tokenizer_config: TokenizerConfig):
 def load_tokenizer_config_from_checkpoint(checkpoint_dir: PathOrStr) -> Optional[TokenizerConfig]:
     """Load tokenizer config from checkpoint's config.json."""
     checkpoint_dir = normalize_path(checkpoint_dir)
-    config_path = join_path(checkpoint_dir, "config.json")
     try:
-        with cached_path(config_path).open() as f:
-            config_dict = json.load(f)
+        config_dict = load_experiment_config_from_checkpoint(checkpoint_dir)
         return TokenizerConfig.from_dict(config_dict["dataset"]["tokenizer"])
-    except (KeyError, FileNotFoundError) as e:
+    except (KeyError, FileNotFoundError, RuntimeError) as e:
         log_or_print(
             log,
             f"Could not load tokenizer config from checkpoint: {e}",

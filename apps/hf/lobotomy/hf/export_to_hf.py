@@ -13,8 +13,11 @@ import click
 import torch
 
 from lobotomy.runtime.dtypes import DType
-from lobotomy.modeling.distributed.checkpoint import resolve_checkpoint_dir
-from lobotomy.modeling.nn.hf import convert_checkpoint_to_hf, load_config
+from lobotomy.modeling.distributed.checkpoint import (
+    load_experiment_config_from_checkpoint,
+    resolve_checkpoint_dir,
+)
+from lobotomy.modeling.nn.hf import convert_checkpoint_to_hf
 from lobotomy.runtime.environment import prepare_cli_environment
 from lobotomy.cli.export_utils import staged_output
 
@@ -145,8 +148,8 @@ def main(
 
     # Load the experiment config to get transformer and tokenizer configs.
     try:
-        config = load_config(config_dir)
-    except RuntimeError as exc:
+        config = load_experiment_config_from_checkpoint(config_dir)
+    except (FileNotFoundError, RuntimeError) as exc:
         raise click.ClickException(str(exc)) from exc
 
     transformer_config_dict = config.get("model")

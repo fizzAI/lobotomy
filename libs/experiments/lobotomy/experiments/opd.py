@@ -30,7 +30,6 @@ weights/optimizer state stay FP32;
 """
 
 import argparse
-import json
 import logging
 import os
 from pathlib import Path
@@ -46,7 +45,8 @@ from lobotomy.data.composable import (
 )
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.generate import GenerationConfig, TransformerGenerationModule
-from lobotomy.io import download, file_exists, join_path
+from lobotomy.io import file_exists, join_path
+from lobotomy.modeling.distributed.checkpoint import load_experiment_config_from_checkpoint
 from lobotomy.modeling.nn.attention import AttentionBackendName
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
 from lobotomy.modeling.nn.transformer import Transformer, TransformerConfig
@@ -123,8 +123,7 @@ def _text_decoder(identifier: str | None) -> RewardTokenizer:
 def _checkpoint_config(path: str) -> tuple[str, TransformerConfig, TokenizerConfig]:
     if not any(file_exists(join_path(path, p)) for p in (".metadata", "model_and_optim/.metadata")):
         path = Checkpointer.latest_checkpoint(path)
-    with download(join_path(path, "config.json")).open() as f:
-        config = json.load(f)
+    config = load_experiment_config_from_checkpoint(path)
     return (
         path,
         TransformerConfig.from_dict(config["model"]),

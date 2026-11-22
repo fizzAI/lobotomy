@@ -49,6 +49,7 @@ from lobotomy.runtime.tensor import get_element_size
 
 from lobotomy.runtime.distributed import barrier, get_fs_local_rank, is_distributed
 
+from .experiment_config import load_experiment_config, load_experiment_config_from_checkpoint
 from .filesystem import RemoteFileSystemReader, RemoteFileSystemWriter
 
 __all__ = [
@@ -58,6 +59,8 @@ __all__ = [
     "save_model_and_optim_state",
     "async_save_model_and_optim_state",
     "load_model_and_optim_state",
+    "load_experiment_config",
+    "load_experiment_config_from_checkpoint",
     "unshard_checkpoint",
     "load_keys",
     "get_checkpoint_metadata",
