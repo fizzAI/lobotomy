@@ -1,0 +1,854 @@
+{
+ "base_samples": [
+  {
+   "doc_id": 0,
+   "cont_id": 0,
+   "ctx": [
+    67,
+    111,
+    110,
+    116,
+    101,
+    120,
+    116,
+    32,
+    65
+   ],
+   "continuation": [
+    32,
+    121,
+    101,
+    115
+   ],
+   "ctx_len": 9,
+   "dc_len": 1,
+   "cont_len": 4,
+   "cont_str_len": 4,
+   "cont_byte_len": 4,
+   "cont_str_len_no_leading_space": 3,
+   "cont_byte_len_no_leading_space": 3,
+   "query": [
+    67,
+    111,
+    110,
+    116,
+    101,
+    120,
+    116,
+    32,
+    65,
+    32,
+    121,
+    101
+   ],
+   "dc_query": [
+    32,
+    32,
+    121,
+    101
+   ],
+   "label_id": 0
+  },
+  {
+   "doc_id": 0,
+   "cont_id": 1,
+   "ctx": [
+    67,
+    111,
+    110,
+    116,
+    101,
+    120,
+    116,
+    32,
+    65
+   ],
+   "continuation": [
+    32,
+    110,
+    111
+   ],
+   "ctx_len": 9,
+   "dc_len": 1,
+   "cont_len": 3,
+   "cont_str_len": 3,
+   "cont_byte_len": 3,
+   "cont_str_len_no_leading_space": 2,
+   "cont_byte_len_no_leading_space": 2,
+   "query": [
+    67,
+    111,
+    110,
+    116,
+    101,
+    120,
+    116,
+    32,
+    65,
+    32,
+    110
+   ],
+   "dc_query": [
+    32,
+    32,
+    110
+   ],
+   "label_id": 0
+  },
+  {
+   "doc_id": 1,
+   "cont_id": 0,
+   "ctx": [
+    76,
+    111,
+    110,
+    103,
+    101,
+    114,
+    32,
+    99,
+    111,
+    110,
+    116,
+    101,
+    120,
+    116
+   ],
+   "continuation": [
+    32,
+    109,
+    97,
+    121,
+    98,
+    101
+   ],
+   "ctx_len": 14,
+   "dc_len": 1,
+   "cont_len": 6,
+   "cont_str_len": 6,
+   "cont_byte_len": 6,
+   "cont_str_len_no_leading_space": 5,
+   "cont_byte_len_no_leading_space": 5,
+   "query": [
+    76,
+    111,
+    110,
+    103,
+    101,
+    114,
+    32,
+    99,
+    111,
+    110,
+    116,
+    101,
+    120,
+    116,
+    32,
+    109,
+    97,
+    121,
+    98
+   ],
+   "dc_query": [
+    32,
+    32,
+    109,
+    97,
+    121,
+    98
+   ],
+   "label_id": 0
+  }
+ ],
+ "base_samples_truncated": [
+  {
+   "doc_id": 0,
+   "cont_id": 0,
+   "ctx": [
+    67,
+    111,
+    110,
+    116,
+    101,
+    120,
+    116,
+    32,
+    65
+   ],
+   "continuation": [
+    32,
+    121,
+    101,
+    115
+   ],
+   "ctx_len": 1,
+   "dc_len": 1,
+   "cont_len": 4,
+   "cont_str_len": 4,
+   "cont_byte_len": 4,
+   "cont_str_len_no_leading_space": 3,
+   "cont_byte_len_no_leading_space": 3,
+   "query": [
+    65,
+    32,
+    121,
+    101
+   ],
+   "dc_query": [
+    32,
+    32,
+    121,
+    101
+   ],
+   "label_id": 0
+  },
+  {
+   "doc_id": 0,
+   "cont_id": 1,
+   "ctx": [
+    67,
+    111,
+    110,
+    116,
+    101,
+    120,
+    116,
+    32,
+    65
+   ],
+   "continuation": [
+    32,
+    110,
+    111
+   ],
+   "ctx_len": 2,
+   "dc_len": 1,
+   "cont_len": 3,
+   "cont_str_len": 3,
+   "cont_byte_len": 3,
+   "cont_str_len_no_leading_space": 2,
+   "cont_byte_len_no_leading_space": 2,
+   "query": [
+    32,
+    65,
+    32,
+    110
+   ],
+   "dc_query": [
+    32,
+    32,
+    110
+   ],
+   "label_id": 0
+  },
+  {
+   "doc_id": 1,
+   "cont_id": 0,
+   "ctx": [
+    76,
+    111,
+    110,
+    103,
+    101,
+    114,
+    32,
+    99,
+    111,
+    110,
+    116,
+    101,
+    120,
+    116
+   ],
+   "continuation": [
+    32,
+    109,
+    97,
+    121,
+    98,
+    101
+   ],
+   "ctx_len": -1,
+   "dc_len": 1,
+   "cont_len": 6,
+   "cont_str_len": 6,
+   "cont_byte_len": 6,
+   "cont_str_len_no_leading_space": 5,
+   "cont_byte_len_no_leading_space": 5,
+   "query": [
+    109,
+    97,
+    121,
+    98
+   ],
+   "dc_query": [
+    32,
+    32,
+    109,
+    97,
+    121,
+    98
+   ],
+   "label_id": 0
+  }
+ ],
+ "base_samples_with_bos": [
+  {
+   "doc_id": 0,
+   "cont_id": 0,
+   "ctx": [
+    2,
+    67,
+    111,
+    110,
+    116,
+    101,
+    120,
+    116,
+    32,
+    65
+   ],
+   "continuation": [
+    32,
+    121,
+    101,
+    115
+   ],
+   "ctx_len": 10,
+   "dc_len": 1,
+   "cont_len": 4,
+   "cont_str_len": 4,
+   "cont_byte_len": 4,
+   "cont_str_len_no_leading_space": 3,
+   "cont_byte_len_no_leading_space": 3,
+   "query": [
+    2,
+    67,
+    111,
+    110,
+    116,
+    101,
+    120,
+    116,
+    32,
+    65,
+    32,
+    121,
+    101
+   ],
+   "dc_query": [
+    32,
+    32,
+    121,
+    101
+   ],
+   "label_id": 0
+  },
+  {
+   "doc_id": 0,
+   "cont_id": 1,
+   "ctx": [
+    2,
+    67,
+    111,
+    110,
+    116,
+    101,
+    120,
+    116,
+    32,
+    65
+   ],
+   "continuation": [
+    32,
+    110,
+    111
+   ],
+   "ctx_len": 10,
+   "dc_len": 1,
+   "cont_len": 3,
+   "cont_str_len": 3,
+   "cont_byte_len": 3,
+   "cont_str_len_no_leading_space": 2,
+   "cont_byte_len_no_leading_space": 2,
+   "query": [
+    2,
+    67,
+    111,
+    110,
+    116,
+    101,
+    120,
+    116,
+    32,
+    65,
+    32,
+    110
+   ],
+   "dc_query": [
+    32,
+    32,
+    110
+   ],
+   "label_id": 0
+  },
+  {
+   "doc_id": 1,
+   "cont_id": 0,
+   "ctx": [
+    2,
+    76,
+    111,
+    110,
+    103,
+    101,
+    114,
+    32,
+    99,
+    111,
+    110,
+    116,
+    101,
+    120,
+    116
+   ],
+   "continuation": [
+    32,
+    109,
+    97,
+    121,
+    98,
+    101
+   ],
+   "ctx_len": 15,
+   "dc_len": 1,
+   "cont_len": 6,
+   "cont_str_len": 6,
+   "cont_byte_len": 6,
+   "cont_str_len_no_leading_space": 5,
+   "cont_byte_len_no_leading_space": 5,
+   "query": [
+    2,
+    76,
+    111,
+    110,
+    103,
+    101,
+    114,
+    32,
+    99,
+    111,
+    110,
+    116,
+    101,
+    120,
+    116,
+    32,
+    109,
+    97,
+    121,
+    98
+   ],
+   "dc_query": [
+    32,
+    32,
+    109,
+    97,
+    121,
+    98
+   ],
+   "label_id": 0
+  }
+ ],
+ "base_samples_fast_mc": [
+  {
+   "doc_id": 0,
+   "cont_id": 0,
+   "ctx": [
+    80,
+    105,
+    99,
+    107
+   ],
+   "continuation": [
+    120
+   ],
+   "ctx_len": 4,
+   "dc_len": 1,
+   "cont_len": 1,
+   "cont_str_len": 1,
+   "cont_byte_len": 1,
+   "cont_str_len_no_leading_space": 0,
+   "cont_byte_len_no_leading_space": 0,
+   "query": [
+    80,
+    105,
+    99,
+    107
+   ],
+   "dc_query": [
+    32
+   ],
+   "label_id": 1,
+   "choices": [
+    120,
+    121,
+    122
+   ],
+   "fast_mc": true
+  }
+ ],
+ "oe_samples": [
+  {
+   "doc_id": 0,
+   "cont_id": 0,
+   "ctx": [
+    81,
+    117,
+    101,
+    115,
+    116,
+    105,
+    111,
+    110,
+    63
+   ],
+   "continuation": [
+    32,
+    97
+   ],
+   "ctx_len": 9,
+   "dc_len": 1,
+   "cont_len": 2,
+   "cont_str_len": 2,
+   "cont_byte_len": 2,
+   "cont_str_len_no_leading_space": 1,
+   "cont_byte_len_no_leading_space": 1,
+   "query": [
+    81,
+    117,
+    101,
+    115,
+    116,
+    105,
+    111,
+    110,
+    63,
+    32
+   ],
+   "dc_query": [
+    32,
+    32
+   ],
+   "label_id": 1
+  },
+  {
+   "doc_id": 0,
+   "cont_id": 1,
+   "ctx": [
+    81,
+    117,
+    101,
+    115,
+    116,
+    105,
+    111,
+    110,
+    63
+   ],
+   "continuation": [
+    32,
+    98
+   ],
+   "ctx_len": 9,
+   "dc_len": 1,
+   "cont_len": 2,
+   "cont_str_len": 2,
+   "cont_byte_len": 2,
+   "cont_str_len_no_leading_space": 1,
+   "cont_byte_len_no_leading_space": 1,
+   "query": [
+    81,
+    117,
+    101,
+    115,
+    116,
+    105,
+    111,
+    110,
+    63,
+    32
+   ],
+   "dc_query": [
+    32,
+    32
+   ],
+   "label_id": 1
+  },
+  {
+   "doc_id": 1,
+   "cont_id": 0,
+   "ctx": [
+    83,
+    101,
+    99,
+    111,
+    110,
+    100,
+    63
+   ],
+   "continuation": [
+    32,
+    99
+   ],
+   "ctx_len": 7,
+   "dc_len": 1,
+   "cont_len": 2,
+   "cont_str_len": 2,
+   "cont_byte_len": 2,
+   "cont_str_len_no_leading_space": 1,
+   "cont_byte_len_no_leading_space": 1,
+   "query": [
+    83,
+    101,
+    99,
+    111,
+    110,
+    100,
+    63,
+    32
+   ],
+   "dc_query": [
+    32,
+    32
+   ],
+   "label_id": 0
+  }
+ ],
+ "oe_samples_truncated": [
+  {
+   "doc_id": 0,
+   "cont_id": 0,
+   "ctx": [
+    81,
+    117,
+    101,
+    115,
+    116,
+    105,
+    111,
+    110,
+    63
+   ],
+   "continuation": [
+    32,
+    97
+   ],
+   "ctx_len": 3,
+   "dc_len": 1,
+   "cont_len": 2,
+   "cont_str_len": 2,
+   "cont_byte_len": 2,
+   "cont_str_len_no_leading_space": 1,
+   "cont_byte_len_no_leading_space": 1,
+   "query": [
+    111,
+    110,
+    63,
+    32
+   ],
+   "dc_query": [
+    32,
+    32
+   ],
+   "label_id": 1
+  },
+  {
+   "doc_id": 0,
+   "cont_id": 1,
+   "ctx": [
+    81,
+    117,
+    101,
+    115,
+    116,
+    105,
+    111,
+    110,
+    63
+   ],
+   "continuation": [
+    32,
+    98
+   ],
+   "ctx_len": 3,
+   "dc_len": 1,
+   "cont_len": 2,
+   "cont_str_len": 2,
+   "cont_byte_len": 2,
+   "cont_str_len_no_leading_space": 1,
+   "cont_byte_len_no_leading_space": 1,
+   "query": [
+    111,
+    110,
+    63,
+    32
+   ],
+   "dc_query": [
+    32,
+    32
+   ],
+   "label_id": 1
+  },
+  {
+   "doc_id": 1,
+   "cont_id": 0,
+   "ctx": [
+    83,
+    101,
+    99,
+    111,
+    110,
+    100,
+    63
+   ],
+   "continuation": [
+    32,
+    99
+   ],
+   "ctx_len": 3,
+   "dc_len": 1,
+   "cont_len": 2,
+   "cont_str_len": 2,
+   "cont_byte_len": 2,
+   "cont_str_len_no_leading_space": 1,
+   "cont_byte_len_no_leading_space": 1,
+   "query": [
+    110,
+    100,
+    63,
+    32
+   ],
+   "dc_query": [
+    32,
+    32
+   ],
+   "label_id": 0
+  }
+ ],
+ "oe_samples_bpb": [
+  {
+   "doc_id": 0,
+   "cont_id": 0,
+   "ctx": [
+    81
+   ],
+   "continuation": [
+    32,
+    98
+   ],
+   "ctx_len": 1,
+   "dc_len": 1,
+   "cont_len": 2,
+   "cont_str_len": 2,
+   "cont_byte_len": 2,
+   "cont_str_len_no_leading_space": 1,
+   "cont_byte_len_no_leading_space": 1,
+   "query": [
+    81,
+    32
+   ],
+   "dc_query": [
+    32,
+    32
+   ],
+   "label_id": 0
+  },
+  {
+   "doc_id": 1,
+   "cont_id": 0,
+   "ctx": [
+    81
+   ],
+   "continuation": [
+    32,
+    99
+   ],
+   "ctx_len": 1,
+   "dc_len": 1,
+   "cont_len": 2,
+   "cont_str_len": 2,
+   "cont_byte_len": 2,
+   "cont_str_len_no_leading_space": 1,
+   "cont_byte_len_no_leading_space": 1,
+   "query": [
+    81,
+    32
+   ],
+   "dc_query": [
+    32,
+    32
+   ],
+   "label_id": 0
+  },
+  {
+   "doc_id": 1,
+   "cont_id": 0,
+   "ctx": [
+    81
+   ],
+   "continuation": [
+    32,
+    100
+   ],
+   "ctx_len": 1,
+   "dc_len": 1,
+   "cont_len": 2,
+   "cont_str_len": 2,
+   "cont_byte_len": 2,
+   "cont_str_len_no_leading_space": 1,
+   "cont_byte_len_no_leading_space": 1,
+   "query": [
+    81,
+    32
+   ],
+   "dc_query": [
+    32,
+    32
+   ],
+   "label_id": 0
+  }
+ ],
+ "oe_samples_fast_mc": [
+  {
+   "doc_id": 0,
+   "cont_id": 0,
+   "ctx": [
+    80
+   ],
+   "continuation": [
+    120
+   ],
+   "ctx_len": 1,
+   "dc_len": 1,
+   "cont_len": 1,
+   "cont_str_len": 1,
+   "cont_byte_len": 1,
+   "cont_str_len_no_leading_space": 0,
+   "cont_byte_len_no_leading_space": 0,
+   "query": [
+    80
+   ],
+   "dc_query": [
+    32
+   ],
+   "label_id": 1,
+   "choices": [
+    120,
+    121
+   ],
+   "fast_mc": true
+  }
+ ]
+}
