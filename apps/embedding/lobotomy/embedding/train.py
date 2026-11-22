@@ -44,6 +44,7 @@ from lobotomy.modeling.distributed.checkpoint import (
 from lobotomy.modeling.nn.transformer import TransformerActivationCheckpointingMode
 from lobotomy.modeling.nn.transformer.config import TransformerConfig
 from lobotomy.modeling.tokenizer import TokenizerConfig
+from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.environment import prepare_cli_environment
 
 log = logging.getLogger(__name__)
@@ -1041,16 +1042,7 @@ def main():
     work_dir = args.work_dir or default_work_dir()
     prepare_cli_environment()
     torch.manual_seed(args.seed)
-    device = torch.device(
-        args.device
-        or (
-            "cuda"
-            if torch.cuda.is_available()
-            else "mps"
-            if torch.backends.mps.is_available()
-            else "cpu"
-        )
-    )
+    device = torch.device(args.device) if args.device else get_default_device()
     checkpoint = prepare_model(args, values, device)
     total_steps = estimated_steps(
         args.split, args.batch_size, args.steps, args.gradient_accumulation_steps, args.dataset

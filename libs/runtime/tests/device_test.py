@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from lobotomy.runtime.device import cuda_sync_debug_mode, get_default_device
@@ -6,6 +7,20 @@ from lobotomy.runtime.device import cuda_sync_debug_mode, get_default_device
 def test_get_default_device_returns_available_device():
     device = get_default_device()
     assert device.type in ("cpu", "cuda", "mps")
+
+
+@pytest.mark.parametrize(
+    "cuda_available, mps_available, expected",
+    [(True, True, "cuda"), (False, True, "mps"), (False, False, "cpu")],
+)
+def test_get_default_device_prefers_cuda_then_mps_then_cpu(
+    monkeypatch, cuda_available, mps_available, expected
+):
+    """Pin the fallback order, which single-device callers rely on instead of repeating it."""
+    monkeypatch.setattr("lobotomy.runtime.distributed.is_distributed", lambda: False)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda_available)
+    monkeypatch.setattr(torch.mps, "is_available", lambda: mps_available)
+    assert get_default_device().type == expected
 
 
 def test_cuda_sync_debug_mode_restores_previous_mode():
