@@ -48,7 +48,7 @@ def test_segment_documents_into_instances(tmp_path):
             )
         )
 
-    assert all([r[1] == 2 for r in results])
+    assert all(r[1] == 2 for r in results)
 
 
 def test_iter_document_indices(tmp_path):
@@ -66,7 +66,7 @@ def test_iter_document_indices(tmp_path):
     ) == [(0, 9), (9, len(data))]
 
 
-@pytest.mark.parametrize("bos_token_id, eos_token_id", [(98, 99), (99, 99)])
+@pytest.mark.parametrize(("bos_token_id", "eos_token_id"), [(98, 99), (99, 99)])
 def test_iter_document_indices_with_bos_token_id(tmp_path, bos_token_id: int, eos_token_id: int):
     data = [bos_token_id, 2, 3, 4, 5, 6, 7, 8, eos_token_id, bos_token_id, 2, 3, 4, 5, eos_token_id]
     data_path = tmp_path / "data.npy"

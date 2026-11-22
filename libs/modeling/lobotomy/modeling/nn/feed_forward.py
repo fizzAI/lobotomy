@@ -1,11 +1,11 @@
 import functools
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 from torch.distributed import DeviceMesh
 from torch.distributed.tensor.parallel import parallelize_module
 from torch.distributed.tensor.placement_types import Placement, Replicate
@@ -21,11 +21,11 @@ from .utils import get_tp_wrappers
 
 __all__ = [
     "ActivationFunction",
-    "FeedForwardType",
-    "FeedForwardConfig",
-    "FeedForward",
-    "NormalizedFeedForward",
     "BottleneckGatedFeedForward",
+    "FeedForward",
+    "FeedForwardConfig",
+    "FeedForwardType",
+    "NormalizedFeedForward",
 ]
 
 
@@ -47,10 +47,9 @@ class ActivationFunction(StrEnum):
     def build(self) -> Callable[[torch.Tensor], torch.Tensor]:
         if self == ActivationFunction.silu:
             return F.silu
-        elif self == ActivationFunction.gelu_tanh:
+        if self == ActivationFunction.gelu_tanh:
             return functools.partial(F.gelu, approximate="tanh")
-        else:
-            raise NotImplementedError(self)
+        raise NotImplementedError(self)
 
 
 class FeedForwardType(StrEnum):
@@ -85,19 +84,19 @@ class FeedForwardConfig(ModuleConfig):
     """
     The name of the implementation.
     """
-    bias: Optional[bool] = None
-    dtype: Optional[DType] = None
+    bias: bool | None = None
+    dtype: DType | None = None
     activation: ActivationFunction = ActivationFunction.silu
     """
     The activation function to use. See :class:`ActivationFunction` for options.
     """
-    swiglu_limit: Optional[float] = None
+    swiglu_limit: float | None = None
     """
     Optional finite, positive SwiGLU clamping limit. Before SiLU, cap the gate at this
     value and clamp the linear branch to its negative and positive values. ``None``
     disables clamping. Only supported with :attr:`ActivationFunction.silu`.
     """
-    bottleneck_rank: Optional[int] = None
+    bottleneck_rank: int | None = None
     """
     The bottleneck rank ``r`` of the low-rank gate. Required for
     :attr:`FeedForwardType.bottleneck_gated` and rejected for the other implementations.
@@ -140,7 +139,7 @@ class FeedForwardConfig(ModuleConfig):
         return params
 
     def build(
-        self, d_model: int, *, dtype: Optional[torch.dtype] = None, init_device: str = "cpu"
+        self, d_model: int, *, dtype: torch.dtype | None = None, init_device: str = "cpu"
     ) -> "FeedForward":
         """
         Build the corresponding feed-forward module.
@@ -165,18 +164,17 @@ class FeedForwardConfig(ModuleConfig):
         try:
             if self.name == FeedForwardType.default:
                 return FeedForward(**kwargs)
-            elif self.name == FeedForwardType.normalized:
+            if self.name == FeedForwardType.normalized:
                 activation = kwargs.get("activation", ActivationFunction.silu)
                 if activation != ActivationFunction.silu:
                     raise OLMoConfigurationError(
                         f"NormalizedFeedForward only supports 'silu' activation, got '{activation}'"
                     )
                 return NormalizedFeedForward(**kwargs)
-            elif self.name == FeedForwardType.bottleneck_gated:
+            if self.name == FeedForwardType.bottleneck_gated:
                 self._get_bottleneck_rank()
                 return BottleneckGatedFeedForward(**kwargs)
-            else:
-                raise NotImplementedError(self.name)
+            raise NotImplementedError(self.name)
         except TypeError as e:
             raise OLMoConfigurationError(
                 f"invalid options for '{self.name}' {self.__class__.__name__}, {e}"
@@ -200,7 +198,7 @@ class FeedForward(nn.Module):
         dtype: torch.dtype = torch.float32,
         init_device: str = "cpu",
         activation: ActivationFunction = ActivationFunction.silu,
-        swiglu_limit: Optional[float] = None,
+        swiglu_limit: float | None = None,
     ):
         super().__init__()
         if swiglu_limit is not None:
@@ -233,8 +231,8 @@ class FeedForward(nn.Module):
     def apply_tp(
         self,
         tp_mesh: DeviceMesh,
-        input_layout: Optional[Placement] = None,
-        output_layout: Optional[Placement] = None,
+        input_layout: Placement | None = None,
+        output_layout: Placement | None = None,
         use_local_output: bool = True,
         float8_enabled: bool = False,
     ):
@@ -285,7 +283,7 @@ class NormalizedFeedForward(FeedForward):
         dtype: torch.dtype = torch.float32,
         init_device: str = "cpu",
         activation: ActivationFunction = ActivationFunction.silu,
-        swiglu_limit: Optional[float] = None,
+        swiglu_limit: float | None = None,
     ):
         if activation != ActivationFunction.silu:
             raise OLMoConfigurationError(
@@ -322,8 +320,8 @@ class NormalizedFeedForward(FeedForward):
     def apply_tp(
         self,
         tp_mesh: DeviceMesh,
-        input_layout: Optional[Placement] = None,
-        output_layout: Optional[Placement] = None,
+        input_layout: Placement | None = None,
+        output_layout: Placement | None = None,
         use_local_output: bool = True,
         float8_enabled: bool = False,
     ):
@@ -376,7 +374,7 @@ class BottleneckGatedFeedForward(FeedForward):
         dtype: torch.dtype = torch.float32,
         init_device: str = "cpu",
         activation: ActivationFunction = ActivationFunction.silu,
-        swiglu_limit: Optional[float] = None,
+        swiglu_limit: float | None = None,
     ):
         super().__init__(
             d_model=d_model,
@@ -393,9 +391,7 @@ class BottleneckGatedFeedForward(FeedForward):
         self.wb1 = nn.Linear(
             hidden_size, bottleneck_rank, bias=bias, dtype=dtype, device=init_device
         )
-        self.wb2 = nn.Linear(
-            bottleneck_rank, d_model, bias=bias, dtype=dtype, device=init_device
-        )
+        self.wb2 = nn.Linear(bottleneck_rank, d_model, bias=bias, dtype=dtype, device=init_device)
         self.reset_parameters()
 
     def reset_parameters(self):
@@ -418,8 +414,8 @@ class BottleneckGatedFeedForward(FeedForward):
     def apply_tp(
         self,
         tp_mesh: DeviceMesh,
-        input_layout: Optional[Placement] = None,
-        output_layout: Optional[Placement] = None,
+        input_layout: Placement | None = None,
+        output_layout: Placement | None = None,
         use_local_output: bool = True,
         float8_enabled: bool = False,
     ):

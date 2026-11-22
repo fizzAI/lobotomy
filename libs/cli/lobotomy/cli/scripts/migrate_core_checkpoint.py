@@ -199,8 +199,8 @@ class _ByteRecordUnpickler(pickle.Unpickler):
 
 def _load_byte_record(payload: bytes):
     module = types.ModuleType("checkpoint_byte_records")
-    setattr(module, "Unpickler", _ByteRecordUnpickler)
-    setattr(module, "load", pickle.load)
+    module.Unpickler = _ByteRecordUnpickler
+    module.load = pickle.load
     return torch.load(
         io.BytesIO(payload), map_location="cpu", weights_only=False, pickle_module=module
     )
@@ -394,13 +394,12 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--buffer-size-mib", type=int, default=8)
     args = parser.parse_args()
-    report = migrate_checkpoint(
+    migrate_checkpoint(
         args.input_path,
         args.output_path,
         dry_run=args.dry_run,
         buffer_size=args.buffer_size_mib * 1024 * 1024,
     )
-    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":

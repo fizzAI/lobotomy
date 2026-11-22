@@ -42,7 +42,7 @@ MODEL_CONFIGS = [
 
 
 @pytest.mark.skipif(not HF_TOKEN, reason="HF_TOKEN not set")
-@pytest.mark.parametrize("model_id,model_type,config_fn,rtol,atol", MODEL_CONFIGS)
+@pytest.mark.parametrize(("model_id", "model_type", "config_fn", "rtol", "atol"), MODEL_CONFIGS)
 def test_generation_logits_match(
     model_id: str, model_type: str, config_fn, rtol: float, atol: float
 ):
@@ -68,13 +68,10 @@ def test_generation_logits_match(
             input_ids, max_new_tokens=64, do_sample=False, pad_token_id=tokenizer.eos_token_id
         )
 
-    print(f"Generated: {tokenizer.decode(generated[0], skip_special_tokens=True)}")
-
     with torch.no_grad():
         hf_logits = hf_model(generated).logits
         olmo_logits = olmo_model(generated)
 
-    diff = (hf_logits - olmo_logits).abs()
-    print(f"Logits diff mean: {diff.mean().item():.2e}, std: {diff.std().item():.2e}")
+    (hf_logits - olmo_logits).abs()
 
     torch.testing.assert_close(hf_logits, olmo_logits, rtol=rtol, atol=atol)

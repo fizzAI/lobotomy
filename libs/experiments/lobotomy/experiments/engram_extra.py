@@ -7,7 +7,7 @@ identical to configuring them natively.
 """
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 from lobotomy.modeling.nn.transformer.extras import TransformerExtra, register_transformer_extra
 from lobotomy.runtime.tensor import mark_dynamic
@@ -37,9 +37,7 @@ class EngramExtra(TransformerExtra):
         elif memory_config.share_factors:
             tn_config = memory_config._tensorized_config()
             assert tn_config is not None
-            self.factors = TensorizedEngramFactors(
-                vocab_size, tn_config, init_device=init_device
-            )
+            self.factors = TensorizedEngramFactors(vocab_size, tn_config, init_device=init_device)
         for layer in memory_config.layers:
             if shared_hashed:
                 self.engrams[str(layer)] = Engram(
@@ -92,15 +90,13 @@ class EngramExtra(TransformerExtra):
         shared_latents,
         residual_dtype,
     ):
-        memory = self.engrams[block_key] if block_key in self.engrams else None
+        memory = self.engrams.get(block_key, None)
         if memory is None:
             return h
         if shared_latents is None:
             memory_update = memory(input_ids, h, document_ids)
         else:
-            memory_update = memory(
-                input_ids, h, document_ids, normalized_latents=shared_latents
-            )
+            memory_update = memory(input_ids, h, document_ids, normalized_latents=shared_latents)
         if residual_dtype is not None:
             memory_update = memory_update.to(residual_dtype)
         return h + memory_update

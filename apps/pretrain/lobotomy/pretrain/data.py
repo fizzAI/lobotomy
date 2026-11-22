@@ -67,7 +67,6 @@ def build_eval_dataset(
     )
 
 
-
 def lm_eval_enabled(recipe: Recipe) -> bool:
     if recipe.tokenizer == "bytes" or recipe.architecture == "hnet":
         if recipe.eval.ppl is True and not recipe.data.eval_paths:
@@ -146,6 +145,3 @@ def build_data_loader() -> NumpyDataLoaderConfig:
         num_workers=DATA_LOADER_WORKERS,
         prefetch_factor=DATA_LOADER_PREFETCH_FACTOR,
     )
-
-
-

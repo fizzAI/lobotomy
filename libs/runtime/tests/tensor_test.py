@@ -13,7 +13,7 @@ class Foo:
 
 
 @pytest.mark.parametrize(
-    "container, tensor_count",
+    ("container", "tensor_count"),
     [
         (Foo(x=torch.rand(2, 2)), 1),
         ({"x": torch.rand(2, 2)}, 1),
@@ -38,7 +38,7 @@ def test_apply_to_tensors(container, tensor_count):
 
 
 @pytest.mark.parametrize(
-    "value, expected",
+    ("value", "expected"),
     [
         (0.0, "0.0"),
         (1e-5, "1.00E-05"),

@@ -36,10 +36,6 @@ from .s3 import add_cached_path_clients
 
 __all__ = [
     "PathOrStr",
-    "gcs",
-    "hf",
-    "http",
-    "s3",
     "add_cached_path_clients",
     "clear_directory",
     "copy_dir",
@@ -48,10 +44,13 @@ __all__ = [
     "dir_is_empty",
     "download",
     "file_exists",
+    "gcs",
     "get_bytes_range",
     "get_file_size",
     "get_parent",
     "glob_directory",
+    "hf",
+    "http",
     "init_client",
     "is_url",
     "join_path",
@@ -59,5 +58,6 @@ __all__ = [
     "normalize_path",
     "remove_file",
     "resource_path",
+    "s3",
     "upload",
 ]

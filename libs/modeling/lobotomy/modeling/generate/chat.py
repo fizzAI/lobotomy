@@ -18,7 +18,6 @@ Example usage:
 import argparse
 import logging
 import sys
-from typing import Optional
 
 from rich.columns import Columns
 from rich.console import Console, Group
@@ -167,7 +166,7 @@ def load_tokenizer(tokenizer_config: TokenizerConfig):
     return AutoTokenizer.from_pretrained(tokenizer_config.identifier)
 
 
-def load_tokenizer_config_from_checkpoint(checkpoint_dir: PathOrStr) -> Optional[TokenizerConfig]:
+def load_tokenizer_config_from_checkpoint(checkpoint_dir: PathOrStr) -> TokenizerConfig | None:
     """Load tokenizer config from checkpoint's config.json."""
     checkpoint_dir = normalize_path(checkpoint_dir)
     try:
@@ -309,7 +308,7 @@ Examples:
             f"Failed to load tokenizer from identifier '{tokenizer_config.identifier}': {e}",
             exc_info=True,
         )
-        raise e
+        raise
 
     # Display tokenizer info
     console.print(render_tokenizer_info(tokenizer_config, tokenizer, args.chat_template))
@@ -393,7 +392,7 @@ Examples:
             if user_input.lower() in ["/quit", "/exit"]:
                 console.print("[bold yellow]Goodbye![/bold yellow]")
                 break
-            elif user_input.lower() == "/clear":
+            if user_input.lower() == "/clear":
                 conversation_history = []
                 if args.system_prompt:
                     conversation_history.append({"role": "system", "content": args.system_prompt})
@@ -402,7 +401,7 @@ Examples:
                     console.print()
                 console.print("[bold green]✓ Conversation history cleared.[/bold green]\n")
                 continue
-            elif user_input.lower() == "/help":
+            if user_input.lower() == "/help":
                 help_text = Text()
                 help_text.append("Commands:\n", style="bold")
                 help_text.append("  /quit or /exit ", style="cyan")

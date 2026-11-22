@@ -24,7 +24,7 @@ def sample(doc_id, length):
         "cont_str_len": length + 1,
         "cont_str_len_no_leading_space": length,
         "dc_len": 1,
-        "dc_query": [1] + continuation[:-1],
+        "dc_query": [1, *continuation[:-1]],
         "label_id": 0,
     }
 

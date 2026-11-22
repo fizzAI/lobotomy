@@ -4,13 +4,13 @@ import hashlib
 import logging
 import typing
 import warnings
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Iterable, List, Optional, Sequence
 
 import numpy as np
 
-import lobotomy.io as io
 import lobotomy.runtime.distributed as dist_utils
+from lobotomy import io
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.io.aliases import PathOrStr
 
@@ -32,17 +32,17 @@ class SamplingDocumentSourceConfig(DocumentSourceConfig):
     A config for building a :class:`SamplingDocumentSource`.
     """
 
-    sources: List[DocumentSourceConfig]
-    max_tokens: Optional[int] = None
-    factor: Optional[float] = None
-    seed: Optional[int] = dataclasses.field(default_factory=lambda: resolve_seed(SEED_NOT_SET))
-    label: Optional[str] = None
+    sources: list[DocumentSourceConfig]
+    max_tokens: int | None = None
+    factor: float | None = None
+    seed: int | None = dataclasses.field(default_factory=lambda: resolve_seed(SEED_NOT_SET))
+    label: str | None = None
 
     def __post_init__(self):
         if (self.max_tokens is None) == (self.factor is None):
             raise OLMoConfigurationError("Exactly one of 'max_tokens' or 'factor' must be set.")
 
-    def build(self, work_dir: PathOrStr) -> List["SamplingDocumentSource"]:  # type: ignore[override]
+    def build(self, work_dir: PathOrStr) -> list["SamplingDocumentSource"]:  # type: ignore[override]
         sources = [s for source in self.sources for s in source.build(work_dir=work_dir)]
         max_tokens = self.max_tokens
         if max_tokens is None:
@@ -87,9 +87,9 @@ class SamplingDocumentSource(DocumentSource):
         self,
         *sources: DocumentSource,
         max_tokens: int,
-        seed: Optional[int] = SEED_NOT_SET,
+        seed: int | None = SEED_NOT_SET,
         work_dir: PathOrStr,
-        label: Optional[str] = None,
+        label: str | None = None,
     ):
         assert max_tokens > 0
         if not sources:
@@ -111,7 +111,8 @@ class SamplingDocumentSource(DocumentSource):
             warnings.warn(
                 "No seed provided for SamplingDocumentSource. "
                 "It's recommended to set a seed to ensure that the distribution of documents in "
-                "child sources are preserved."
+                "child sources are preserved.",
+                stacklevel=2,
             )
 
         # Sample tokens from the source.
@@ -195,7 +196,7 @@ class SamplingDocumentSource(DocumentSource):
         )
 
     @property
-    def seed(self) -> Optional[int]:
+    def seed(self) -> int | None:
         return self._seed
 
     @ft.cached_property
@@ -233,8 +234,8 @@ class SamplingDocumentSource(DocumentSource):
         ).reshape(-1, 2)
 
         # Finally, we iterate over the OG document offsets and load the corresponding ranges.
-        document_input_ids: List[np.ndarray] = []
-        document_label_masks: List[np.ndarray] = []
+        document_input_ids: list[np.ndarray] = []
+        document_label_masks: list[np.ndarray] = []
         tokens_remaining = end_idx - start_idx
         for doc_idx, (doc_start, doc_end) in enumerate(og_doc_offsets):
             if doc_idx == 0:
@@ -251,9 +252,9 @@ class SamplingDocumentSource(DocumentSource):
 
         # Combine token IDs and maybe label masks for each document.
         input_ids = np.concatenate(document_input_ids)
-        out: TokenRange = {"input_ids": typing.cast(Sequence[int], input_ids)}
+        out: TokenRange = {"input_ids": typing.cast("Sequence[int]", input_ids)}
         if document_label_masks:
-            out["label_mask"] = typing.cast(Sequence[bool], np.concatenate(document_label_masks))
+            out["label_mask"] = typing.cast("Sequence[bool]", np.concatenate(document_label_masks))
         return out
 
     def get_document_offsets(self) -> Iterable[tuple[int, int]]:

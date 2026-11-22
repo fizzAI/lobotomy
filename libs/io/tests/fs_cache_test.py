@@ -1,6 +1,6 @@
 import os
 
-import lobotomy.io.fs_cache as fs_cache
+from lobotomy.io import fs_cache
 
 
 def test_fs_cache(tmp_path):

@@ -38,15 +38,18 @@ from __future__ import annotations
 import argparse
 import sys
 from dataclasses import dataclass
-from typing import Callable, List, Tuple
+from typing import TYPE_CHECKING
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 from torch.utils.checkpoint import checkpoint as torch_checkpoint
 
 from lobotomy.modeling.nn import output_discard_checkpoint as odc_module
 from lobotomy.modeling.nn.output_discard_checkpoint import OutputDiscardCheckpoint
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 WARMUP_ITERS = 3
 
@@ -230,7 +233,7 @@ def _time_step(
     runner: Callable[[Stack, torch.Tensor], torch.Tensor],
     model: Stack,
     x: torch.Tensor,
-) -> Tuple[float, float, float]:
+) -> tuple[float, float, float]:
     torch.cuda.synchronize()
     fwd_start = torch.cuda.Event(enable_timing=True)
     fwd_end = torch.cuda.Event(enable_timing=True)
@@ -265,9 +268,9 @@ def _benchmark_one(
             x.grad = None
         _time_step(runner, model, x)
 
-    peak_mbs: List[float] = []
-    fwd_mss: List[float] = []
-    bwd_mss: List[float] = []
+    peak_mbs: list[float] = []
+    fwd_mss: list[float] = []
+    bwd_mss: list[float] = []
     for _ in range(timed_iters):
         for p in model.parameters():
             if p.grad is not None:
@@ -296,23 +299,10 @@ def _force_python_fallback() -> Callable[[], None]:
     return lambda: setattr(loader, "_load", original)
 
 
-def _print_table(results: List[Result], baseline: Result) -> None:
-    print(
-        f"  {'config':<28} "
-        f"{'peak (MB)':>12} {'fwd (ms)':>10} {'bwd (ms)':>10} {'total (ms)':>12}"
-        f"  {'mem saved':>10}  {'time delta':>11}"
-    )
-    print(f"  {'-' * 28} {'-' * 12} {'-' * 10} {'-' * 10} {'-' * 12}  {'-' * 10}  {'-' * 11}")
+def _print_table(results: list[Result], baseline: Result) -> None:
     for r in results:
-        mem_pct = (1.0 - r.peak_mb / baseline.peak_mb) * 100.0
-        time_pct = (r.total_ms / baseline.total_ms - 1.0) * 100.0
-        mem_label = "(baseline)" if r is baseline else f"{mem_pct:+6.1f}%"
-        time_label = "(baseline)" if r is baseline else f"{time_pct:+6.1f}%"
-        print(
-            f"  {r.name:<28} "
-            f"{r.peak_mb:>12.1f} {r.fwd_ms:>10.2f} {r.bwd_ms:>10.2f} {r.total_ms:>12.2f}"
-            f"  {mem_label:>10}  {time_label:>11}"
-        )
+        (1.0 - r.peak_mb / baseline.peak_mb) * 100.0
+        (r.total_ms / baseline.total_ms - 1.0) * 100.0
 
 
 # Each entry: (short name, description, factory). The factory takes
@@ -320,7 +310,7 @@ def _print_table(results: List[Result], baseline: Result) -> None:
 # by blocks that don't need it.
 def _block_registry(
     dtype: torch.dtype, device: torch.device
-) -> List[Tuple[str, str, Callable[[int, int], BenchBlock]]]:
+) -> list[tuple[str, str, Callable[[int, int], BenchBlock]]]:
     return [
         (
             "fp32_cast",
@@ -370,19 +360,18 @@ def run_block(
     timed_iters: int,
 ) -> None:
     """Run all four configurations for one (block, n_layers) combo and print the table."""
-    print(f"\n  [{block_name}] {block_desc}")
 
     torch.manual_seed(0)
     model = Stack(lambda: factory(d_model, d_ff), n_layers).to(device)
     x = torch.randn(batch, seq, d_model, dtype=dtype, device=device, requires_grad=True)
 
-    runners: List[Tuple[str, Callable[[Stack, torch.Tensor], torch.Tensor]]] = [
+    runners: list[tuple[str, Callable[[Stack, torch.Tensor], torch.Tensor]]] = [
         ("baseline", Stack.forward_baseline),
         ("torch.utils.checkpoint", Stack.forward_torch_ckpt),
         ("ODC (C++ if available)", Stack.forward_odc),
     ]
 
-    results: List[Result] = []
+    results: list[Result] = []
     for name, method in runners:
         results.append(_benchmark_one(name, method, model, x, timed_iters))
 
@@ -438,24 +427,18 @@ def main() -> int:
     args = parser.parse_args()
 
     if not torch.cuda.is_available():
-        print("CUDA is required for memory and timing measurements. Skipping.", file=sys.stderr)
         return 0
 
     dtype_map = {"fp32": torch.float32, "bf16": torch.bfloat16, "fp16": torch.float16}
     dtypes = [dtype_map[d] for d in args.dtype]
     device = torch.device("cuda")
 
-    print(f"PyTorch {torch.__version__}  /  device {torch.cuda.get_device_name(device)}")
-
     # Touch ODC once so any C++ build cost is excluded from timings.
     _warm = OutputDiscardCheckpoint()
     del _warm
     odc_module._SHARED_STORAGE_LOADER._load()
 
-    if args.layers is None:
-        layer_counts = sorted({1, args.n_layers})
-    else:
-        layer_counts = sorted(set(args.layers))
+    layer_counts = sorted({1, args.n_layers}) if args.layers is None else sorted(set(args.layers))
 
     for dtype in dtypes:
         blocks = _block_registry(dtype, device)
@@ -463,17 +446,10 @@ def main() -> int:
             wanted = set(args.only)
             unknown = wanted - {name for name, _, _ in blocks}
             if unknown:
-                print(f"unknown block name(s): {sorted(unknown)}", file=sys.stderr)
                 return 2
             blocks = [b for b in blocks if b[0] in wanted]
 
-        print(f"\n############### dtype = {dtype} ###############")
         for n_layers in layer_counts:
-            print(
-                f"\n========== n_layers={n_layers}  "
-                f"(d_model={args.d_model}, d_ff={args.d_ff}, "
-                f"batch={args.batch}, seq={args.seq}, dtype={dtype}) =========="
-            )
             for block_name, block_desc, factory in blocks:
                 run_block(
                     block_name=block_name,

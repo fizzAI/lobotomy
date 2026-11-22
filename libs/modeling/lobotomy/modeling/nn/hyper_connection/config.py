@@ -63,7 +63,8 @@ class HyperMixerConfig(Config):
         if self.kind not in ("identity", "unconstrained"):
             raise OLMoConfigurationError(f"Invalid hyperconnection mixer: {self.kind}")
         if self.generator not in ("static", "linear") or self.context not in (
-            "per_stream", "all_streams"
+            "per_stream",
+            "all_streams",
         ):
             raise OLMoConfigurationError("Invalid hyperconnection mixer generator or context")
         if type(self.sinkhorn_iterations) is not int or self.sinkhorn_iterations < 1:
@@ -74,9 +75,7 @@ class HyperMixerConfig(Config):
 class HyperConnectionConfig(Config):
     streams: int = 4
     read: HyperGateConfig = field(default_factory=HyperGateConfig)
-    write: HyperGateConfig = field(
-        default_factory=lambda: HyperGateConfig(activation="sigmoid_x2")
-    )
+    write: HyperGateConfig = field(default_factory=lambda: HyperGateConfig(activation="sigmoid_x2"))
     mixer: HyperMixerConfig = field(default_factory=HyperMixerConfig)
     read_norm: Literal["none", "per_stream_rms"] = "none"
     gate_norm: Literal["per_stream_rms", "full_state_rms", "per_stream_layer_norm"] = (
@@ -141,19 +140,29 @@ class HyperConnectionConfig(Config):
                 read=HyperGateConfig(context="per_stream", activation="base_plus_tanh"),
                 write=HyperGateConfig(context="per_stream", activation="base_plus_tanh"),
                 mixer=HyperMixerConfig(kind="unconstrained", context="per_stream"),
-                gate_norm="per_stream_layer_norm", eps=1e-5, share_read_mixer_scale=True,
+                gate_norm="per_stream_layer_norm",
+                eps=1e-5,
+                share_read_mixer_scale=True,
             )
         if name in ("gated_residual", "gated_residual_like"):
             return cls(
                 read=HyperGateConfig(
-                    granularity="elementwise", generator="low_rank_mlp",
-                    learned_base=False, scale_mode="divide_streams",
+                    granularity="elementwise",
+                    generator="low_rank_mlp",
+                    learned_base=False,
+                    scale_mode="divide_streams",
                 ),
                 write=HyperGateConfig(
-                    activation="sigmoid_x2", learned_base=False, scale_mode="divide_streams",
+                    activation="sigmoid_x2",
+                    learned_base=False,
+                    scale_mode="divide_streams",
                 ),
-                read_norm="per_stream_rms", gate_norm="per_stream_rms", read_reduction="mean",
-                stream_affine=True, branch_norm=False, final_read=True,
+                read_norm="per_stream_rms",
+                gate_norm="per_stream_rms",
+                read_reduction="mean",
+                stream_affine=True,
+                branch_norm=False,
+                final_read=True,
             )
         raise OLMoConfigurationError(f"Unknown hyperconnection preset: {name}")
 

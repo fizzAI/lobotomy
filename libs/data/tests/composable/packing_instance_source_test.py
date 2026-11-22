@@ -12,9 +12,7 @@ from lobotomy.data.composable import (
 
 
 @pytest.mark.parametrize("long_doc_strategy", [LongDocStrategy.truncate, LongDocStrategy.fragment])
-def test_packing_intance_source(
-    tmp_path: Path, write_mmap, long_doc_strategy: LongDocStrategy
-):
+def test_packing_intance_source(tmp_path: Path, write_mmap, long_doc_strategy: LongDocStrategy):
     dtype = np.uint16
     tokenizer = TokenizerConfig(vocab_size=32_000, eos_token_id=0, pad_token_id=-1)
 

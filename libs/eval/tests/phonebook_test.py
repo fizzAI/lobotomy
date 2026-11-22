@@ -41,7 +41,7 @@ def test_lookup_and_budget(length, tokenizer):
     again = Phonebook(tokenizer, dataset_name=length, num_samples=3, model_ctx_len=8192)
     assert task.samples == again.samples
     assert task.metric_type == "bpb"
-    for doc, sample in zip(task.dataset, task.samples):
+    for doc, sample in zip(task.dataset, task.samples, strict=False):
         book, examples = doc["input"].split("\nQuestion:", 1)
         entries = dict(line.split(": ") for line in book.strip().splitlines())
         assert len(entries) >= 3
@@ -50,9 +50,11 @@ def test_lookup_and_budget(length, tokenizer):
             assert task.book_token_budget - 50 <= size <= task.book_token_budget
         names = re.findall(r"What is the phone number of (.*?)\?", "Question:" + examples)
         target_name = doc["question"].removeprefix("What is the phone number of ").removesuffix("?")
-        assert len(set(names + [target_name])) == 3
+        assert len({*names, target_name}) == 3
         assert entries[target_name] == doc["target"]
-        for name, number in zip(names, re.findall(r"Answer: (\d{3}-\d{3}-\d{4})", examples)):
+        for name, number in zip(
+            names, re.findall(r"Answer: (\d{3}-\d{3}-\d{4})", examples), strict=False
+        ):
             assert entries[name] == number
         assert task.token_decode(sample["continuation"]) == " " + entries[target_name]
         assert sample["cont_byte_len"] == 13

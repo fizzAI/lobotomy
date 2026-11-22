@@ -1,23 +1,16 @@
 import copy
 import dataclasses
 import json
+from collections.abc import Callable, Collection, Generator, Sequence
 from dataclasses import dataclass
 from difflib import get_close_matches
 from enum import Enum
 from types import UnionType
 from typing import (
     Any,
-    Callable,
     ClassVar,
-    Collection,
-    Dict,
-    Generator,
-    List,
     Literal,
-    Optional,
-    Sequence,
-    Tuple,
-    Type,
+    Self,
     TypeVar,
     Union,
     get_args,
@@ -28,17 +21,16 @@ from typing import (
 import yaml
 from cached_path import cached_path
 from dataclass_extensions import Registrable, decode
-from typing_extensions import Self
 
 from lobotomy.io.aliases import PathOrStr
 
 from .exceptions import OLMoConfigurationError
 
 __all__ = [
-    "Config",
-    "StrEnum",
     "UNSET",
+    "Config",
     "Registrable",  # re-exported for convenience
+    "StrEnum",
 ]
 
 
@@ -52,7 +44,7 @@ class StrEnum(str, Enum):
         return self.value
 
     def __repr__(self) -> str:
-        return f"'{str(self)}'"
+        return f"'{self!s}'"
 
 
 C = TypeVar("C", bound="Config")
@@ -146,7 +138,7 @@ class Config:
     :meth:`as_config_dict()`.
     """
 
-    _IGNORE_FIELDS: ClassVar[Tuple[str, ...]] = ()
+    _IGNORE_FIELDS: ClassVar[tuple[str, ...]] = ()
     """
     Fields to ignore when loading from config (for backwards compatibility).
     """
@@ -156,12 +148,12 @@ class Config:
         *,
         exclude_none: bool = False,
         exclude_private_fields: bool = False,
-        exclude: Optional[Collection[str]] = None,
+        exclude: Collection[str] | None = None,
         include_class_name: bool = False,
         include_registered_name: bool = False,
         json_safe: bool = False,
         recurse: bool = True,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Convert into a regular Python dictionary.
 
@@ -177,14 +169,14 @@ class Config:
 
         exclude_set = set(exclude) if exclude is not None else set()
 
-        def iter_fields(d) -> Generator[Tuple[str, Any], None, None]:
+        def iter_fields(d) -> Generator[tuple[str, Any], None, None]:
             for field in dataclasses.fields(d):
                 if field.name in exclude_set or not field.init:
                     continue
                 value = getattr(d, field.name)
-                if exclude_none and value is None:
-                    continue
-                elif exclude_private_fields and field.name.startswith("_"):
+                if (exclude_none and value is None) or (
+                    exclude_private_fields and field.name.startswith("_")
+                ):
                     continue
                 else:
                     yield (field.name, value)
@@ -194,7 +186,7 @@ class Config:
                 if recurse:
                     out = {k: as_dict(v) for k, v in iter_fields(d)}
                 else:
-                    out = {k: v for k, v in iter_fields(d)}
+                    out = dict(iter_fields(d))
                 if include_class_name:
                     out[self.CLASS_NAME_FIELD] = f"{d.__class__.__module__}.{d.__class__.__name__}"
                 if include_registered_name and isinstance(d, Registrable):
@@ -204,23 +196,21 @@ class Config:
                     except ValueError:
                         pass
                 return out
-            elif isinstance(d, dict):
+            if isinstance(d, dict):
                 return {k: as_dict(v) for k, v in d.items()}
-            elif isinstance(d, (list, tuple, set)):
+            if isinstance(d, (list, tuple, set)):
                 if json_safe:
                     return [as_dict(x) for x in d]
-                else:
-                    return d.__class__((as_dict(x) for x in d))
-            elif d is None or isinstance(d, (float, int, bool, str)):
+                return d.__class__(as_dict(x) for x in d)
+            if d is None or isinstance(d, (float, int, bool, str)):
                 return d
-            elif json_safe:
+            if json_safe:
                 return str(d)
-            else:
-                return d
+            return d
 
         return as_dict(self, recurse=recurse)
 
-    def as_config_dict(self) -> Dict[str, Any]:
+    def as_config_dict(self) -> dict[str, Any]:
         """
         A convenience wrapper around :meth:`as_dict()` for creating JSON-safe dictionaries suitable
         for recording the config.
@@ -262,9 +252,8 @@ class Config:
         """
         Validate fields in ``self``. This may modify ``self`` in-place.
         """
-        pass
 
-    def merge(self, dotlist: List[str], prefix: Optional[str] = None, strict: bool = True) -> Self:
+    def merge(self, dotlist: list[str], prefix: str | None = None, strict: bool = True) -> Self:
         """
         Merge self with fields from a "dotlist", creating a new object.
 
@@ -282,11 +271,11 @@ class Config:
             ]
 
         if not strict:
-            field_names = set(f.name for f in dataclasses.fields(self))
+            field_names = {f.name for f in dataclasses.fields(self)}
             overrides = [
                 (k, v)
                 for k, v in overrides
-                if any([k == name or k.startswith(f"{name}.") for name in field_names])
+                if any(k == name or k.startswith(f"{name}.") for name in field_names)
             ]
 
         merged_data = self.as_dict(include_class_name=True, include_registered_name=True)
@@ -307,7 +296,7 @@ class Config:
         return copy.deepcopy(self) if deep else copy.copy(self)
 
     @classmethod
-    def from_dict(cls: Type[C], data: Dict[str, Any], overrides: Optional[List[str]] = None) -> C:
+    def from_dict(cls, data: dict[str, Any], overrides: list[str] | None = None) -> Self:
         """
         Initialize from a regular Python dictionary.
 
@@ -316,14 +305,13 @@ class Config:
         """
         from importlib import import_module
 
-        def resolve_cls(cls_name: str) -> Optional[Any]:
+        def resolve_cls(cls_name: str) -> Any | None:
             if "." in cls_name:
                 *modules, cls_name = cls_name.split(".")
                 module_name = ".".join(modules)
                 module = import_module(module_name)
                 return getattr(module, cls_name, None)
-            else:
-                return None
+            return None
 
         def decode_data(d: Any, prefix: str) -> Any:
             if isinstance(d, dict):
@@ -359,12 +347,11 @@ class Config:
                             msg = f"Error building config: {e}"
                         raise OLMoConfigurationError(msg) from e
                 return new_dict
-            elif isinstance(d, (list, tuple, set)):
+            if isinstance(d, (list, tuple, set)):
                 return d.__class__(
                     (decode_data(x, f"{prefix}.{i}" if prefix else str(i)) for i, x in enumerate(d))
                 )
-            else:
-                return d
+            return d
 
         if overrides:
             for key, value in _clean_opts(overrides):
@@ -373,28 +360,26 @@ class Config:
         decoded = decode_data(data, "")
         if isinstance(decoded, cls):
             return decoded
-        else:
-            _validate_enum_values(cls, decoded, "")
-            return decode(cls, decoded)
+        _validate_enum_values(cls, decoded, "")
+        return decode(cls, decoded)
 
     @classmethod
-    def from_file(cls: Type[C], path: PathOrStr, overrides: Optional[List[str]] = None) -> C:
+    def from_file(cls, path: PathOrStr, overrides: list[str] | None = None) -> Self:
         path_str = str(path)
         if path_str.endswith((".yml", ".yaml")):
             return cls.from_yaml(path, overrides=overrides)
-        elif path_str.endswith(".json"):
+        if path_str.endswith(".json"):
             return cls.from_json(path, overrides=overrides)
-        else:
-            raise OLMoConfigurationError(f"Unsupported config file type: {path}")
+        raise OLMoConfigurationError(f"Unsupported config file type: {path}")
 
     @classmethod
-    def from_json(cls: Type[C], path: PathOrStr, overrides: Optional[List[str]] = None) -> C:
+    def from_json(cls, path: PathOrStr, overrides: list[str] | None = None) -> Self:
         with cached_path(path).open() as f:
             config_dict = json.load(f)
         return cls.from_dict(config_dict, overrides=overrides)
 
     @classmethod
-    def from_yaml(cls: Type[C], path: PathOrStr, overrides: Optional[List[str]] = None) -> C:
+    def from_yaml(cls, path: PathOrStr, overrides: list[str] | None = None) -> Self:
         with cached_path(path).open() as f:
             config_dict = yaml.safe_load(f)
         return cls.from_dict(config_dict, overrides=overrides)
@@ -409,13 +394,12 @@ def _set_nested(data: Any, key: str, value: Any):
             _set_nested(data[int(key)], child_keys, value)
         else:
             raise ValueError(data)
+    elif isinstance(data, dict):
+        data[key] = value
+    elif isinstance(data, list):
+        data[int(key)] = value
     else:
-        if isinstance(data, dict):
-            data[key] = value
-        elif isinstance(data, list):
-            data[int(key)] = value
-        else:
-            raise ValueError(f"Can't set value '{value}' at key '{key}' for object {data}")
+        raise ValueError(f"Can't set value '{value}' at key '{key}' for object {data}")
 
 
 def _clean_opts(opts: Sequence[str]) -> list[tuple[str, Any]]:
@@ -428,10 +412,7 @@ def _clean_opt(arg: str) -> tuple[str, Any]:
     else:
         name, val = arg.split("=", 1)
     name = name.strip(" -").replace("-", "_")
-    if not val or val.isspace():
-        val = ""
-    else:
-        val = yaml.safe_load(val)
+    val = "" if not val or val.isspace() else yaml.safe_load(val)
     return (name, val)
 
 

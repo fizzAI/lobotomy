@@ -5,7 +5,6 @@ Tests for the merge_core_checkpoints.py script.
 import json
 import tempfile
 from pathlib import Path
-from typing import List, Optional
 
 import pytest
 import torch
@@ -27,7 +26,7 @@ def create_test_checkpoint_with_seed(
     checkpoint_dir: Path,
     model_config: TransformerConfig,
     seed: int,
-    optim_config: Optional[AdamWConfig] = None,
+    optim_config: AdamWConfig | None = None,
     include_optimizer: bool = True,
 ) -> None:
     """
@@ -84,7 +83,7 @@ def create_test_checkpoint_with_seed(
 
 
 def run_merge_cli(
-    model_paths: List[str],
+    model_paths: list[str],
     output_path: str,
     skip_optimizer: bool = False,
 ):
@@ -113,8 +112,7 @@ def run_merge_cli(
     if skip_optimizer:
         args.append("--skip-optimizer-state")
 
-    result = runner.invoke(merge_module.main, args)
-    return result
+    return runner.invoke(merge_module.main, args)
 
 
 def checkpoint_has_optimizer_state(checkpoint_dir: Path) -> bool:
@@ -133,7 +131,7 @@ def checkpoint_has_optimizer_state(checkpoint_dir: Path) -> bool:
 
     metadata = get_checkpoint_metadata(model_and_optim_dir)
     # Check if any keys start with "optim."
-    return any(key.startswith("optim.") for key in metadata.state_dict_metadata.keys())
+    return any(key.startswith("optim.") for key in metadata.state_dict_metadata)
 
 
 def load_checkpoint_state_dict(checkpoint_dir: Path, model_config: TransformerConfig) -> dict:
@@ -155,14 +153,12 @@ def load_checkpoint_state_dict(checkpoint_dir: Path, model_config: TransformerCo
     with tempfile.TemporaryDirectory() as tmpdir:
         model_path, _ = unshard_checkpoint(str(model_and_optim_dir), Path(tmpdir), optim=False)
         # Load unsharded checkpoint
-        state_dict = torch.load(model_path, map_location="cpu", weights_only=True)
-
-    return state_dict
+        return torch.load(model_path, map_location="cpu", weights_only=True)
 
 
 def verify_averaged_weights(
     merged_checkpoint: Path,
-    source_checkpoints: List[Path],
+    source_checkpoints: list[Path],
     model_config: TransformerConfig,
     tolerance: float = 1e-5,
 ) -> None:
@@ -182,7 +178,7 @@ def verify_averaged_weights(
     source_states = [load_checkpoint_state_dict(ckpt, model_config) for ckpt in source_checkpoints]
 
     # Verify each parameter is correctly averaged
-    for param_name in merged_state.keys():
+    for param_name in merged_state:
         merged_value = merged_state[param_name]
 
         # Compute expected average
@@ -673,9 +669,7 @@ def test_merge_restores_dtypes_and_keeps_non_floating_state(tmp_path):
     load_state_dict(str(checkpoint), state)
 
     assert state["model.weight"].dtype == torch.bfloat16
-    torch.testing.assert_close(
-        state["model.weight"], torch.full((2,), 2.0, dtype=torch.bfloat16)
-    )
+    torch.testing.assert_close(state["model.weight"], torch.full((2,), 2.0, dtype=torch.bfloat16))
     assert state["model.count"].dtype == torch.int64
     assert state["model.count"].item() == 3
     assert state["model.flag"].dtype == torch.bool

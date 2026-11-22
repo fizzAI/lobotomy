@@ -2,7 +2,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from functools import cache
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
+from typing import TYPE_CHECKING, Any
 
 import torch
 import torch.distributed as dist
@@ -40,7 +40,7 @@ from ..common import Duration, MetricMergeStrategy
 from .callback import Callback, CallbackConfig
 
 if TYPE_CHECKING:
-    from lobotomy.eval import HFTokenizer
+    from lobotomy.eval import HFTokenizer, ICLMetric
 
     from ..trainer import Trainer
 
@@ -54,17 +54,17 @@ class EvaluatorCallback(Callback):
     periodically during training.
     """
 
-    evaluators: List[Evaluator] = field(default_factory=list)
+    evaluators: list[Evaluator] = field(default_factory=list)
     """
     The evaluators to run.
     """
 
-    eval_interval: Optional[int] = 1000
+    eval_interval: int | None = 1000
     """
     The interval (in steps) with which to run the evaluators.
     """
 
-    fixed_steps: Optional[List[int]] = None
+    fixed_steps: list[int] | None = None
     """
     A list of fixed steps at which to run the evaluators.
     """
@@ -153,7 +153,7 @@ class EvaluatorCallback(Callback):
         train_module = self.trainer.train_module
         assert isinstance(train_module, TransformerTrainModule)
         model_loop_counts = train_module.model.eval_loop_counts
-        loop_counts: List[Optional[int]] = (
+        loop_counts: list[int | None] = (
             list(model_loop_counts) if model_loop_counts is not None else [None]
         )
 
@@ -222,7 +222,9 @@ class EvaluatorCallback(Callback):
                 )
 
         # Sort by evaluation time in ascending order
-        sorted_passes = sorted(zip(pass_labels, pass_bs, pass_times), key=lambda x: x[2])
+        sorted_passes = sorted(
+            zip(pass_labels, pass_bs, pass_times, strict=False), key=lambda x: x[2]
+        )
 
         # Record evaluation speed.
         eval_speeds = []
@@ -258,8 +260,8 @@ class EvaluatorCallback(Callback):
 @dataclass
 class LMEvaluatorCallbackConfig(CallbackConfig):
     eval_dataset: NumpyDatasetConfig
-    eval_interval: Optional[int] = 1000
-    fixed_steps: Optional[List[int]] = None
+    eval_interval: int | None = 1000
+    fixed_steps: list[int] | None = None
     eval_on_startup: bool = False
     eval_on_finish: bool = False
     cancel_after_first_eval: bool = False
@@ -269,7 +271,7 @@ class LMEvaluatorCallbackConfig(CallbackConfig):
     enabled: bool = True
     resource_cache: EvaluationResourceCache | None = field(default=None, init=False, repr=False)
 
-    def build(self, trainer: "Trainer") -> Optional[Callback]:
+    def build(self, trainer: "Trainer") -> Callback | None:
         if not self.enabled:
             return None
 
@@ -343,7 +345,7 @@ class LMEvaluatorCallbackConfig(CallbackConfig):
 
 
 @cache
-def _all_tasks() -> Set[str]:
+def _all_tasks() -> set[str]:
     from lobotomy.eval import list_tasks
 
     return set(list_tasks())
@@ -376,12 +378,11 @@ class DownstreamEvaluator(Evaluator):
         task: str,
         batch_spec: EvalBatchSpec,
         tokenizer: "HFTokenizer",
-        device: Optional[torch.device] = None,
-        dp_process_group: Optional[dist.ProcessGroup] = None,
+        device: torch.device | None = None,
+        dp_process_group: dist.ProcessGroup | None = None,
         lazy: bool = False,
         resource_cache: EvaluationResourceCache | None = None,
     ):
-        from lobotomy.eval import ICLMetric
 
         if task not in _all_tasks():
             raise OLMoConfigurationError(f"Unknown downstream eval task: '{task}'")
@@ -392,7 +393,7 @@ class DownstreamEvaluator(Evaluator):
         self.tokenizer = tokenizer
         self.device = device  # set here for _build_data_loader() to use
         self.dp_process_group = dp_process_group
-        self.metric: Optional[ICLMetric | RollingBPBMetric] = None
+        self.metric: ICLMetric | RollingBPBMetric | None = None
         if lazy:
             log.info(f"Initializing lazy DownstreamEvaluator for task '{self.label}'")
 
@@ -460,7 +461,7 @@ class DownstreamEvaluator(Evaluator):
             if isinstance(task_dataset, RollingBPBDataset)
             else ICLMetric(metric_type=task_dataset.metric_type)
         ).to(self.device or get_default_device())
-        sampler: Optional[DistributedSampler] = None
+        sampler: DistributedSampler | None = None
         if is_distributed():
             sampler = DistributedSampler(
                 task_dataset,  # type: ignore
@@ -516,7 +517,7 @@ class DownstreamEvaluator(Evaluator):
         )
 
     def update_metrics(
-        self, batch: Dict[str, Any], ce_loss: Optional[torch.Tensor], logits: Optional[torch.Tensor]
+        self, batch: dict[str, Any], ce_loss: torch.Tensor | None, logits: torch.Tensor | None
     ) -> None:
         assert self.metric is not None
         if logits is None:
@@ -532,7 +533,7 @@ class DownstreamEvaluator(Evaluator):
             return
         self.metric.update(batch, logits)
 
-    def compute_metrics(self) -> Dict[str, torch.Tensor]:
+    def compute_metrics(self) -> dict[str, torch.Tensor]:
         assert self.metric is not None
         metric_type_to_value = self.metric.compute()
         outputs = {}
@@ -548,10 +549,10 @@ class DownstreamEvaluator(Evaluator):
 
 @dataclass
 class DownstreamEvaluatorCallbackConfig(CallbackConfig):
-    tasks: List[str]
+    tasks: list[str]
     tokenizer: TokenizerConfig
-    eval_interval: Optional[int] = 1000
-    fixed_steps: Optional[List[int]] = None
+    eval_interval: int | None = 1000
+    fixed_steps: list[int] | None = None
     eval_duration: Duration = field(default_factory=lambda: Duration.epochs(1))
     eval_on_startup: bool = False
     eval_on_finish: bool = False
@@ -561,7 +562,7 @@ class DownstreamEvaluatorCallbackConfig(CallbackConfig):
     enabled: bool = True
     resource_cache: EvaluationResourceCache | None = field(default=None, init=False, repr=False)
 
-    def build(self, trainer: "Trainer") -> Optional[Callback]:
+    def build(self, trainer: "Trainer") -> Callback | None:
         if not self.enabled:
             return None
 
@@ -585,7 +586,7 @@ class DownstreamEvaluatorCallbackConfig(CallbackConfig):
             )
         )
 
-        evaluators: List[Evaluator] = []
+        evaluators: list[Evaluator] = []
         for task in sorted(self.tasks):
             evaluators.append(
                 DownstreamEvaluator(

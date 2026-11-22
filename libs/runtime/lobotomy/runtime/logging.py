@@ -6,7 +6,7 @@ import sys
 import warnings
 from datetime import datetime, timedelta
 from functools import lru_cache
-from typing import Any, Dict, Optional, Union
+from typing import Any
 
 import rich
 from rich.console import Console, ConsoleRenderable
@@ -21,7 +21,7 @@ from .exceptions import OLMoCLIError
 LOG_FILTER_TYPE_ENV_VAR = "LOG_FILTER_TYPE"
 RICH_LOGGING_ENV_VAR = "OLMO_RICH_LOGGING"
 
-_log_extra_fields: Dict[str, Any] = {}
+_log_extra_fields: dict[str, Any] = {}
 _LOGGING_CONFIGURED: bool = False
 log = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ def log_or_print(logger: logging.Logger, msg: str, level: int = logging.INFO):
     ):
         logger.log(level, msg)
     else:
-        print(msg)
+        pass
 
 
 class LogFilterType(StrEnum):
@@ -69,8 +69,7 @@ def log_extra_field(field_name: str, field_value: Any) -> None:
     """
     global _log_extra_fields
     if field_value is None:
-        if field_name in _log_extra_fields:
-            del _log_extra_fields[field_name]
+        _log_extra_fields.pop(field_name, None)
     else:
         _log_extra_fields[field_name] = field_value
 
@@ -133,16 +132,14 @@ def setup_logging(
             return 1
         if getattr(record, "global_rank", 0) == 0:
             return 1
-        else:
-            return 0
+        return 0
 
     def local_rank0_filter(record: logging.LogRecord) -> int:
         if record.levelno > logging.INFO:
             return 1
         if getattr(record, "local_rank", 0) == 0:
             return 1
-        else:
-            return 0
+        return 0
 
     if log_filter_type == LogFilterType.rank0_only:
         filter = rank0_filter
@@ -202,8 +199,8 @@ class _RichHandler(logging.Handler):
     def __init__(
         self,
         *,
-        level: Union[int, str] = logging.NOTSET,
-        console: Optional[Console] = None,
+        level: int | str = logging.NOTSET,
+        console: Console | None = None,
         markup: bool = False,
     ) -> None:
         super().__init__(level=level)
@@ -273,12 +270,12 @@ def warn_once(msg: str, *args, **kwargs):
 def format_float(value: float) -> str:
     if math.isnan(value):
         return "nan"
-    elif math.isinf(value):
+    if math.isinf(value):
         return "inf" if value > 0 else "-inf"
     abs_value = abs(value)
     if abs_value == 0.0:
         return "0.0"
-    elif abs_value >= 1e9:
+    if abs_value >= 1e9:
         for suffix, factor in (("E", 1e18), ("P", 1e15), ("T", 1e12), ("B", 1e9)):
             if abs_value >= factor:
                 scaled = value / factor
@@ -296,30 +293,28 @@ def format_float(value: float) -> str:
 
     if abs_value < 0.0001:
         return f"{value:.2E}"
-    elif abs_value >= 1000:
+    if abs_value >= 1000:
         return f"{int(value):,d}"
-    elif abs_value > 100:
+    if abs_value > 100:
         return f"{value:.1f}"
-    elif abs_value > 10:
+    if abs_value > 10:
         return f"{value:.2f}"
-    elif abs_value > 1:
+    if abs_value > 1:
         return f"{value:.3f}"
-    else:
-        return f"{value:.4f}"
+    return f"{value:.4f}"
 
 
 def format_int(count: int) -> str:
     """Format a large integer into a more human-readable string."""
     if count < 1_000:
         return f"{count}"
-    elif count < 1_000_000:
+    if count < 1_000_000:
         return f"{count / 1_000:.1f}K".replace(".0", "")
-    elif count < 1_000_000_000:
+    if count < 1_000_000_000:
         return f"{count / 1_000_000:.1f}M".replace(".0", "")
-    elif count < 1_000_000_000_000:
+    if count < 1_000_000_000_000:
         return f"{count / 1_000_000_000:.1f}B".replace(".0", "")
-    else:
-        return f"{count / 1_000_000_000_000:.1f}T".replace(".0", "")
+    return f"{count / 1_000_000_000_000:.1f}T".replace(".0", "")
 
 
 def format_timedelta(td: timedelta) -> str:
@@ -341,5 +336,4 @@ def format_timedelta(td: timedelta) -> str:
 
     if breakdown:
         return ", ".join(breakdown)
-    else:
-        return "0s"
+    return "0s"

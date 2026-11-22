@@ -45,7 +45,6 @@ def _get_config_dir(checkpoint_dir: str) -> str:
     return normalized
 
 
-
 @click.command()
 @click.argument(
     "checkpoint_dir",

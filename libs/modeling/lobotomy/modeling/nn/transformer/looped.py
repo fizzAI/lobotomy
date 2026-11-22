@@ -1,7 +1,7 @@
 """Traditional looped transformers with prelude, looped, and coda blocks."""
 
 from contextlib import ExitStack, contextmanager
-from typing import Any, List, Optional
+from typing import TYPE_CHECKING, Any
 
 import torch
 from torch.distributed import DeviceMesh
@@ -17,7 +17,9 @@ from ..lm_head import LMHeadConfig
 from .config import LoopConfig, MTPConfig, TransformerBlockConfig
 from .init import InitMethod
 from .model import Transformer
-from .residual_gate import LoopResidualGate
+
+if TYPE_CHECKING:
+    from .residual_gate import LoopResidualGate
 
 
 class LoopedTransformer(Transformer):
@@ -56,18 +58,18 @@ class LoopedTransformer(Transformer):
         n_layers: int,
         block: TransformerBlockConfig,
         lm_head: LMHeadConfig,
-        embedding_norm: Optional[LayerNormConfig] = None,
+        embedding_norm: LayerNormConfig | None = None,
         dtype: torch.dtype = torch.float32,
         init_method: InitMethod = InitMethod.normal,
         init_device: str = "cpu",
         init_seed: int = 0,
         init_std: float = 0.02,
-        embedding_init_std: Optional[float] = None,
-        embed_scale: Optional[float] = None,
+        embedding_init_std: float | None = None,
+        embed_scale: float | None = None,
         tie_word_embeddings: bool = False,
-        engram: Optional[Any] = None,
-        residual_dtype: Optional[torch.dtype] = None,
-        mtp: Optional[MTPConfig] = None,
+        engram: Any | None = None,
+        residual_dtype: torch.dtype | None = None,
+        mtp: MTPConfig | None = None,
     ):
         loop.__post_init__()
         num_unique_blocks = loop.num_prelude_blocks + loop.num_loop_blocks + loop.num_coda_blocks
@@ -99,7 +101,7 @@ class LoopedTransformer(Transformer):
             mtp=mtp,
         )
         self.loop = loop
-        self.loop_residual_gate: Optional[LoopResidualGate] = (
+        self.loop_residual_gate: LoopResidualGate | None = (
             None
             if loop.residual_gate is None
             else loop.residual_gate.build(d_model, init_device=init_device, dtype=dtype)
@@ -115,7 +117,7 @@ class LoopedTransformer(Transformer):
         return generator
 
     def _post_block_segment(
-        self, h: torch.Tensor, h_in: torch.Tensor, segment_idx: int, block_keys: List[str]
+        self, h: torch.Tensor, h_in: torch.Tensor, segment_idx: int, block_keys: list[str]
     ) -> torch.Tensor:
         gate = self.loop_residual_gate
         if gate is None:
@@ -131,10 +133,10 @@ class LoopedTransformer(Transformer):
         return h
 
     @property
-    def eval_loop_counts(self) -> List[int]:
+    def eval_loop_counts(self) -> list[int]:
         return self.loop.resolved_eval_loop_counts
 
-    def sample_num_loops(self, generator: Optional[torch.Generator] = None) -> int:
+    def sample_num_loops(self, generator: torch.Generator | None = None) -> int:
         """
         Sample a training loop count from the configured ``loop_counts``.
 
@@ -148,7 +150,7 @@ class LoopedTransformer(Transformer):
         index = int(torch.multinomial(weights, 1, generator=generator).item())
         return counts[index]
 
-    def _resolve_num_loops(self, num_loops: Optional[int]) -> int:
+    def _resolve_num_loops(self, num_loops: int | None) -> int:
         explicit = num_loops is not None
         if num_loops is None:
             num_loops = self.loop.default_loop_count
@@ -161,7 +163,7 @@ class LoopedTransformer(Transformer):
             )
         return num_loops
 
-    def _block_segments(self, num_loops: Optional[int] = None) -> List[List[str]]:
+    def _block_segments(self, num_loops: int | None = None) -> list[list[str]]:
         num_loops = self._resolve_num_loops(num_loops)
         loop_start = self.loop.num_prelude_blocks
         loop_end = loop_start + self.loop.num_loop_blocks
@@ -175,7 +177,7 @@ class LoopedTransformer(Transformer):
         return [prelude, *([looped] * num_loops), coda]
 
     @contextmanager
-    def _block_segment_context(self, segment_idx: int, block_keys: List[str]):
+    def _block_segment_context(self, segment_idx: int, block_keys: list[str]):
         with ExitStack() as stack:
             if block_keys and int(block_keys[0]) == self.loop.num_prelude_blocks:
                 for block_key in block_keys:
@@ -199,13 +201,13 @@ class LoopedTransformer(Transformer):
     def apply_pp(self, pp_mesh: DeviceMesh):
         raise NotImplementedError("Looped transformers do not yet support pipeline parallelism")
 
-    def apply_tp(self, tp_mesh: DeviceMesh, float8_enabled: Optional[bool] = None):
+    def apply_tp(self, tp_mesh: DeviceMesh, float8_enabled: bool | None = None):
         raise NotImplementedError("Looped transformers do not yet support tensor parallelism")
 
     def apply_cp(
         self,
         cp_mesh: DeviceMesh,
-        ring: Optional[RingContextParallelStyle] = None,
-        uly: Optional[UlyssesContextParallelStyle] = None,
+        ring: RingContextParallelStyle | None = None,
+        uly: UlyssesContextParallelStyle | None = None,
     ):
         raise NotImplementedError("Looped transformers do not yet support context parallelism")

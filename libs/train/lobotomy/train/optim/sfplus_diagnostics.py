@@ -131,7 +131,7 @@ class SFPlusDiagnostics:
                     float(global_dot(delta, delta, reference=p)),
                     float(global_dot(before, delta, reference=p)),
                 )
-                totals[key] = [a + b for a, b in zip(totals[key], values)]
+                totals[key] = [a + b for a, b in zip(totals[key], values, strict=False)]
                 if p.ndim == 2:
                     for metric, value in _movement(*values).items():
                         self.metrics[f"parameter/{name}/{key}/{metric}"] = value

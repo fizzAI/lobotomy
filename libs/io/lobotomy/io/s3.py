@@ -3,9 +3,9 @@
 import io
 import os
 import ssl
+from collections.abc import Generator, Iterable
 from functools import cache
 from pathlib import Path
-from typing import Generator, Iterable, Optional, Tuple
 
 from cached_path.schemes import S3Client, SchemeClient, add_scheme_client
 
@@ -51,7 +51,7 @@ def get_client(scheme: str):
     )
 
 
-def _get_s3_profile_name(scheme: str) -> Optional[str]:
+def _get_s3_profile_name(scheme: str) -> str | None:
     if scheme == "s3":
         # For backwards compatibility, we assume S3 uses the default profile if S3_PROFILE is not set.
         return os.environ.get("S3_PROFILE")
@@ -75,7 +75,7 @@ def _get_s3_profile_name(scheme: str) -> Optional[str]:
     raise NotImplementedError(f"Cannot get profile name for scheme {scheme}")
 
 
-def _get_s3_endpoint_url(scheme: str) -> Optional[str]:
+def _get_s3_endpoint_url(scheme: str) -> str | None:
     if scheme == "s3":
         return None
     if scheme == "r2":
@@ -124,8 +124,7 @@ def file_size(scheme: str, bucket_name: str, key: str) -> int:
     except ClientError as e:
         if e.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
             raise FileNotFoundError(f"{scheme}://{bucket_name}/{key}") from e
-        else:
-            raise
+        raise
 
 
 @retriable(retry_condition=retry_condition)
@@ -137,8 +136,7 @@ def remove_file(scheme: str, bucket_name: str, key: str):
     except ClientError as e:
         if e.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
             raise FileNotFoundError(f"{scheme}://{bucket_name}/{key}") from e
-        else:
-            raise
+        raise
 
 
 @retriable(retry_condition=retry_condition)
@@ -160,12 +158,11 @@ def get_bytes_range(
     except ClientError as e:
         if e.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
             raise FileNotFoundError(f"{scheme}://{bucket_name}/{key}") from e
-        elif e.response["Error"]["Code"] == "InvalidRange":
+        if e.response["Error"]["Code"] == "InvalidRange":
             raise OLMoInvalidRangeRequestError(
                 f"Invalid range request to '{scheme}://{bucket_name}/{key}' ({bytes_start=}, {num_bytes=})"
             )
-        else:
-            raise
+        raise
 
 
 @retriable(retry_condition=retry_condition)
@@ -201,9 +198,7 @@ def clear_directory(scheme: str, bucket_name: str, prefix: str):
         prefix = prefix + "/"
 
     try:
-        for o in get_client(scheme).list_objects_v2(Bucket=bucket_name, Prefix=prefix)[
-            "Contents"
-        ]:
+        for o in get_client(scheme).list_objects_v2(Bucket=bucket_name, Prefix=prefix)["Contents"]:
             get_client(scheme).delete_object(Bucket=bucket_name, Key=o["Key"])
         return
     except ClientError as e:
@@ -262,18 +257,17 @@ class WekaClient(SchemeClient):
         self.object_info = None
 
     @staticmethod
-    def _split_cloud_path(url: str, provider: str) -> Tuple[str, str]:
+    def _split_cloud_path(url: str, provider: str) -> tuple[str, str]:
         """Split a full s3 path into the bucket name and path."""
         from urllib.parse import urlparse
 
         parsed = urlparse(url)
         if not parsed.netloc or not parsed.path:
-            raise ValueError("bad {} path {}".format(provider, url))
+            raise ValueError(f"bad {provider} path {url}")
         bucket_name = parsed.netloc
         provider_path = parsed.path
         # Remove '/' at beginning of path.
-        if provider_path.startswith("/"):
-            provider_path = provider_path[1:]
+        provider_path = provider_path.removeprefix("/")
         return bucket_name, provider_path
 
     def _ensure_object_info(self):
@@ -285,14 +279,14 @@ class WekaClient(SchemeClient):
             except boto_exceptions.ClientError as e:
                 if e.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
                     raise FileNotFoundError(f"weka://{self.bucket_name}/{self.path}") from e
-                raise e
+                raise
 
-    def get_etag(self) -> Optional[str]:
+    def get_etag(self) -> str | None:
         self._ensure_object_info()
         assert self.object_info is not None
         return self.object_info.get("ETag")
 
-    def get_size(self) -> Optional[int]:
+    def get_size(self) -> int | None:
         self._ensure_object_info()
         assert self.object_info is not None
         return self.object_info.get("ContentLength")

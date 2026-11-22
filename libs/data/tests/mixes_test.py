@@ -74,7 +74,9 @@ def test_comments_and_blank_lines_are_ignored(monkeypatch):
     content = "# a comment\n\nsource-a,root,part-0.npy\n\nsource-b,part-1.npy\n"
     with manifest(content) as path:
         use_manifest(monkeypatch, path)
-        monkeypatch.setattr(mixes_module, "_RAMBLEY_TOKENIZER_MIXES", frozenset({"wildai-ppl-eval"}))
+        monkeypatch.setattr(
+            mixes_module, "_RAMBLEY_TOKENIZER_MIXES", frozenset({"wildai-ppl-eval"})
+        )
         paths, labels = DataMix.wildai_ppl_eval.build(
             "s3://base", TokenizerName.rambley_v1_16k, override_roots=True
         )
@@ -91,7 +93,9 @@ def test_wrong_column_count_names_the_line(monkeypatch):
 
 def use_manifest(monkeypatch, path: Path) -> None:
     """Point :func:`DataMix.build` at a manifest file instead of the packaged ones."""
-    monkeypatch.setattr(mixes_module, "_get_data_mix_path", lambda name: contextlib.nullcontext(path))
+    monkeypatch.setattr(
+        mixes_module, "_get_data_mix_path", lambda name: contextlib.nullcontext(path)
+    )
 
 
 @contextlib.contextmanager
@@ -105,6 +109,7 @@ def manifest(content: str):
         yield path
     finally:
         path.unlink(missing_ok=True)
+
 
 def test_training_mix_registry_covers_the_enum_apart_from_the_named_exclusions():
     from lobotomy.data.train_mixes import _NOT_TRAINING_MIXES, DATA_MIXES

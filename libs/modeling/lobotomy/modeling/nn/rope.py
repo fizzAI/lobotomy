@@ -1,10 +1,10 @@
 import math
 from abc import abstractmethod
 from dataclasses import dataclass
-from typing import ClassVar, Optional, Tuple
+from typing import ClassVar
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 from lobotomy.config import Config, StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
@@ -13,18 +13,18 @@ from .buffer_cache import BufferCache
 from .config import ModuleConfig
 
 __all__ = [
-    "RoPEType",
-    "RoPEConfig",
-    "HoPEConfig",
-    "RoPEScalingConfig",
     "ABFRoPEScalingConfig",
+    "ComplexRotaryEmbedding",
+    "FusedRotaryEmbedding",
+    "HoPEConfig",
     "PIRoPEScalingConfig",
+    "RoPEConfig",
+    "RoPEScalingConfig",
+    "RoPEType",
+    "RotaryEmbedding",
+    "RotaryEmbeddingBase",
     "StepwiseRoPEScalingConfig",
     "YaRNRoPEScalingConfig",
-    "RotaryEmbeddingBase",
-    "RotaryEmbedding",
-    "FusedRotaryEmbedding",
-    "ComplexRotaryEmbedding",
 ]
 
 
@@ -48,8 +48,7 @@ class RoPEType(StrEnum):
 
 
 def compute_inv_freqs(theta: int, dim: int, device: torch.device) -> "torch.Tensor":
-    inv_freq = 1.0 / (theta ** (torch.arange(0, dim, 2, device=device, dtype=torch.float) / dim))
-    return inv_freq
+    return 1.0 / (theta ** (torch.arange(0, dim, 2, device=device, dtype=torch.float) / dim))
 
 
 @dataclass
@@ -246,7 +245,7 @@ class YaRNRoPEScalingConfig(RoPEScalingConfig):
     old_context_len: int = 8192
     """Maximum sequence length that the *base* model was originally trained with."""
 
-    _IGNORE_FIELDS: ClassVar[Tuple[str, ...]] = ("attention_rescale_factor",)
+    _IGNORE_FIELDS: ClassVar[tuple[str, ...]] = ("attention_rescale_factor",)
 
     def __post_init__(self):
         """Validate the expansion factor and frequency transition parameters."""
@@ -277,8 +276,8 @@ class YaRNRoPEScalingConfig(RoPEScalingConfig):
                 / (2.0 * math.log(theta))
             )
 
-        low = max(int(math.floor(_dim_from_rot(self.beta_fast))), 0)
-        high = min(int(math.ceil(_dim_from_rot(self.beta_slow))), half_dim - 1)
+        low = max(math.floor(_dim_from_rot(self.beta_fast)), 0)
+        high = min(math.ceil(_dim_from_rot(self.beta_slow)), half_dim - 1)
         span = max(high - low, 1e-3)  # avoid division-by-zero
         ramp = ((idx - low) / span).clamp_(0, 1)  # 0 → extrapolation, 1 → interpolation
 
@@ -353,10 +352,10 @@ class RoPEConfig(ModuleConfig):
     no_global_rope: bool = False
     """Whether to disable RoPE on global (non-SWA) attention layers."""
 
-    hope: Optional[HoPEConfig] = None
+    hope: HoPEConfig | None = None
     """Optional HoPE frequency cutoff, applied to the original rotary frequency grid."""
 
-    scaling: Optional[RoPEScalingConfig] = None
+    scaling: RoPEScalingConfig | None = None
     """The scaling config to apply to RoPE."""
 
     partial_rotary_factor: float = 1.0
@@ -369,7 +368,7 @@ class RoPEConfig(ModuleConfig):
     def build(
         self,
         head_size: int,
-        cache: Optional[BufferCache] = None,
+        cache: BufferCache | None = None,
     ) -> "RotaryEmbeddingBase":
         """
         Construct the corresponding RoPE class.
@@ -384,12 +383,11 @@ class RoPEConfig(ModuleConfig):
         try:
             if self.name == "default":
                 return RotaryEmbedding(**kwargs)
-            elif self.name == "fused":
+            if self.name == "fused":
                 return FusedRotaryEmbedding(**kwargs)
-            elif self.name == "complex":
+            if self.name == "complex":
                 return ComplexRotaryEmbedding(**kwargs)
-            else:
-                raise NotImplementedError(self.name)
+            raise NotImplementedError(self.name)
         except TypeError as e:
             raise OLMoConfigurationError(
                 f"invalid options for '{self.name}' {self.__class__.__name__}, {e}"
@@ -398,13 +396,13 @@ class RoPEConfig(ModuleConfig):
 
 @dataclass
 class RoPEBuffers:
-    pos_sin: Optional[torch.Tensor] = None
+    pos_sin: torch.Tensor | None = None
     """Precomputed sine positional embeddings for RoPE."""
 
-    pos_cos: Optional[torch.Tensor] = None
+    pos_cos: torch.Tensor | None = None
     """Precomputed cosine positional embeddings for RoPE."""
 
-    freqs_cis: Optional[torch.Tensor] = None
+    freqs_cis: torch.Tensor | None = None
     """Precomputed complex frequency tensor (used by complex RoPE implementations)."""
 
 
@@ -419,10 +417,10 @@ class RotaryEmbeddingBase(nn.Module):
         head_size: int,
         theta: int = 500_000,
         full_precision: bool = True,
-        cache: Optional[BufferCache] = None,
-        scaling: Optional[RoPEScalingConfig] = None,
+        cache: BufferCache | None = None,
+        scaling: RoPEScalingConfig | None = None,
         partial_rotary_factor: float = 1.0,
-        hope: Optional[HoPEConfig] = None,
+        hope: HoPEConfig | None = None,
     ):
         super().__init__()
         self.dim = head_size
@@ -441,7 +439,7 @@ class RotaryEmbeddingBase(nn.Module):
             ):
                 raise OLMoConfigurationError("HoPE supports only PI or YaRN scaling")
         self._cache = (cache or BufferCache()).with_namespace(
-            f"RoPE_theta={self.theta}_partial={partial_rotary_factor}_scaling={repr(self.scaling)}_hope={repr(self.hope)}"
+            f"RoPE_theta={self.theta}_partial={partial_rotary_factor}_scaling={self.scaling!r}_hope={self.hope!r}"
         )
 
     def _compute_inv_freq(self, device: torch.device) -> tuple[torch.Tensor, float]:
@@ -493,7 +491,7 @@ class RotaryEmbedding(RotaryEmbeddingBase):
 
     def _get_rotary_embedding(
         self, seq_len: int, device: torch.device
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         :returns: The sine and cosine positional embeddings of shape ``(seq_len, head_size)``.
         """
@@ -548,12 +546,12 @@ class RotaryEmbedding(RotaryEmbeddingBase):
         q: torch.Tensor,
         k: torch.Tensor,
         head_first: bool = True,
-        start_pos: Optional[int] = None,
-        pos_sin: Optional[torch.Tensor] = None,
-        pos_cos: Optional[torch.Tensor] = None,
-        freqs_cis: Optional[torch.Tensor] = None,
-        cu_doc_lens: Optional[torch.Tensor] = None,
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        start_pos: int | None = None,
+        pos_sin: torch.Tensor | None = None,
+        pos_cos: torch.Tensor | None = None,
+        freqs_cis: torch.Tensor | None = None,
+        cu_doc_lens: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         Apply RoPE to query (``q``) and key (``k``) matrices.
 
@@ -657,10 +655,10 @@ class FusedRotaryEmbedding(RotaryEmbeddingBase):
         head_size: int,
         theta: int = 500_000,
         full_precision: bool = True,
-        cache: Optional[BufferCache] = None,
-        scaling: Optional[RoPEScalingConfig] = None,
+        cache: BufferCache | None = None,
+        scaling: RoPEScalingConfig | None = None,
         partial_rotary_factor: float = 1.0,
-        hope: Optional[HoPEConfig] = None,
+        hope: HoPEConfig | None = None,
     ):
         from flash_attn.layers.rotary import apply_rotary_emb_qkv_  # type: ignore
 
@@ -689,7 +687,7 @@ class FusedRotaryEmbedding(RotaryEmbeddingBase):
 
     def _get_rotary_embedding(
         self, seq_len: int, device: torch.device
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         :returns: The sine and cosine positional embeddings of shape ``(seq_len, head_size // 2)``.
         """
@@ -724,10 +722,10 @@ class FusedRotaryEmbedding(RotaryEmbeddingBase):
     def forward(
         self,
         qkv: torch.Tensor,
-        start_pos: Optional[int] = None,
-        pos_sin: Optional[torch.Tensor] = None,
-        pos_cos: Optional[torch.Tensor] = None,
-        freqs_cis: Optional[torch.Tensor] = None,
+        start_pos: int | None = None,
+        pos_sin: torch.Tensor | None = None,
+        pos_cos: torch.Tensor | None = None,
+        freqs_cis: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """
         Apply RoPE to ``qkv``.
@@ -745,10 +743,7 @@ class FusedRotaryEmbedding(RotaryEmbeddingBase):
         if freqs_cis is not None:
             raise RuntimeError(f"'freqs_cis' is invalid for {self.__class__.__name__}")
 
-        if self.full_precision:
-            qkv_ = qkv.float()
-        else:
-            qkv_ = qkv
+        qkv_ = qkv.float() if self.full_precision else qkv
 
         seqlen_offsets = start_pos or 0
         if pos_sin is None or pos_cos is None:
@@ -777,10 +772,10 @@ class ComplexRotaryEmbedding(RotaryEmbeddingBase):
         head_size: int,
         theta: int = 500_000,
         full_precision: bool = True,
-        cache: Optional[BufferCache] = None,
-        scaling: Optional[RoPEScalingConfig] = None,
+        cache: BufferCache | None = None,
+        scaling: RoPEScalingConfig | None = None,
         partial_rotary_factor: float = 1.0,
-        hope: Optional[HoPEConfig] = None,
+        hope: HoPEConfig | None = None,
     ):
         if scaling is not None:
             raise OLMoConfigurationError("scaling is not yet supported for ComplexRotaryEmbedding")
@@ -838,7 +833,7 @@ class ComplexRotaryEmbedding(RotaryEmbeddingBase):
         q_len: int,
         k_len: int,
         freqs_cis: torch.Tensor,
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         if self.rotary_dim < self.dim:
             q_rot, q_pass = q[..., : self.rotary_dim], q[..., self.rotary_dim :]
             k_rot, k_pass = k[..., : self.rotary_dim], k[..., self.rotary_dim :]
@@ -873,11 +868,11 @@ class ComplexRotaryEmbedding(RotaryEmbeddingBase):
         q: torch.Tensor,
         k: torch.Tensor,
         head_first: bool = True,
-        start_pos: Optional[int] = None,
-        pos_sin: Optional[torch.Tensor] = None,
-        pos_cos: Optional[torch.Tensor] = None,
-        freqs_cis: Optional[torch.Tensor] = None,
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        start_pos: int | None = None,
+        pos_sin: torch.Tensor | None = None,
+        pos_cos: torch.Tensor | None = None,
+        freqs_cis: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         Apply RoPE to query (``q``) and key (``k``) matrices.
 

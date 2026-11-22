@@ -1,6 +1,6 @@
 import logging
 from dataclasses import dataclass
-from typing import Literal, Tuple
+from typing import Literal
 
 import torch
 from prejac import Muon, WeightDecayMode
@@ -61,7 +61,7 @@ class MuonConfig(MatrixAwareOptimConfig):
     mu: float = 0.95
     """Momentum for Muon"""
 
-    betas: Tuple[float, float] = (0.9, 0.95)
+    betas: tuple[float, float] = (0.9, 0.95)
     """Betas for AdamW"""
 
     weight_decay: float = 0.1
@@ -112,17 +112,15 @@ class MuonConfig(MatrixAwareOptimConfig):
         params = self.categorize_parameters(model)
 
         # Matrix parameters are optimized with Muon.
-        matrix_override = OptimGroupOverride(params=params["matrix"], opts=dict(algorithm="muon"))
+        matrix_override = OptimGroupOverride(params=params["matrix"], opts={"algorithm": "muon"})
 
         # Vector, embedding, and lm_head parameters are optimized with AdamW.
         embed_override = OptimGroupOverride(
             params=params["embed"],
-            opts=dict(algorithm="adamw", weight_decay=self.embedding_weight_decay),
+            opts={"algorithm": "adamw", "weight_decay": self.embedding_weight_decay},
         )
-        vector_override = OptimGroupOverride(params=params["vector"], opts=dict(algorithm="adamw"))
-        lm_head_override = OptimGroupOverride(
-            params=params["lm_head"], opts=dict(algorithm="adamw")
-        )
+        vector_override = OptimGroupOverride(params=params["vector"], opts={"algorithm": "adamw"})
+        lm_head_override = OptimGroupOverride(params=params["lm_head"], opts={"algorithm": "adamw"})
 
         adam_groups = [vector_override, embed_override, lm_head_override]
         if self.aux_lr is not None:
@@ -188,9 +186,8 @@ class MuonConfig(MatrixAwareOptimConfig):
         options = self._optimizer_kwargs()
         options.update(kwargs)
         parallelism_config = self.build_parallelism_config()
-        optim = self.optimizer()(
+        return self.optimizer()(
             self.build_groups(model, strict=strict),
             **parallelism_config,
             **options,
         )
-        return optim

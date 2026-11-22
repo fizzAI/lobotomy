@@ -22,24 +22,35 @@ def prepare_tokenizer(path, tokenizer_config, max_length):
         tokenizer.pad_token = tokenizer.convert_ids_to_tokens(tokenizer_config.pad_token_id)
     if tokenizer.eos_token_id != tokenizer_config.eos_token_id:
         tokenizer.eos_token = tokenizer.convert_ids_to_tokens(tokenizer_config.eos_token_id)
-    if tokenizer.pad_token_id != tokenizer_config.pad_token_id or tokenizer.eos_token_id != tokenizer_config.eos_token_id:
+    if (
+        tokenizer.pad_token_id != tokenizer_config.pad_token_id
+        or tokenizer.eos_token_id != tokenizer_config.eos_token_id
+    ):
         raise ValueError("Exported tokenizer cannot represent checkpoint EOS and padding tokens")
 
     probes = ["", "A short example", "A longer example " * (max_length + 1)]
+
     def matches():
         for text in probes:
-            expected = tokenizer.encode(text, add_special_tokens=False, truncation=True, max_length=max_length - 1)
-            actual = tokenizer.encode(text, add_special_tokens=True, truncation=True, max_length=max_length)
-            if actual != expected + [tokenizer_config.eos_token_id]:
+            expected = tokenizer.encode(
+                text, add_special_tokens=False, truncation=True, max_length=max_length - 1
+            )
+            actual = tokenizer.encode(
+                text, add_special_tokens=True, truncation=True, max_length=max_length
+            )
+            if actual != [*expected, tokenizer_config.eos_token_id]:
                 return False
         return True
 
     if not matches():
         if not tokenizer.is_fast:
-            raise ValueError("Tokenizer must append EOS without other special tokens and preserve EOS when truncating; automatic conversion requires a fast tokenizer")
+            raise ValueError(
+                "Tokenizer must append EOS without other special tokens and preserve EOS when truncating; automatic conversion requires a fast tokenizer"
+            )
         eos = tokenizer.convert_ids_to_tokens(tokenizer_config.eos_token_id)
         tokenizer.backend_tokenizer.post_processor = TemplateProcessing(
-            single=f"$A {eos}", pair=f"$A {eos} $B:1 {eos}:1",
+            single=f"$A {eos}",
+            pair=f"$A {eos} $B:1 {eos}:1",
             special_tokens=[(eos, tokenizer_config.eos_token_id)],
         )
         if not matches():
@@ -48,13 +59,21 @@ def prepare_tokenizer(path, tokenizer_config, max_length):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Export an embedding checkpoint as a Sentence Transformer")
+    parser = argparse.ArgumentParser(
+        description="Export an embedding checkpoint as a Sentence Transformer"
+    )
     parser.add_argument("checkpoint", help="Native checkpoint directory or URL")
     parser.add_argument("output", help="Local output directory")
-    parser.add_argument("--max-length", type=int, default=512, help="Maximum tokens including EOS (default: 512)")
+    parser.add_argument(
+        "--max-length", type=int, default=512, help="Maximum tokens including EOS (default: 512)"
+    )
     parser.add_argument("--tokenizer-id", help="Override checkpoint tokenizer ID or path")
     parser.add_argument("--device", help="Device used for conversion")
-    parser.add_argument("--no-validate", action="store_true", help="Skip native-to-Hugging Face conversion validation")
+    parser.add_argument(
+        "--no-validate",
+        action="store_true",
+        help="Skip native-to-Hugging Face conversion validation",
+    )
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()
     if args.max_length < 2:
@@ -70,24 +89,36 @@ def main():
     with TemporaryDirectory() as temporary:
         hf_path = Path(temporary) / "hf"
         convert_checkpoint_to_hf(
-            args.checkpoint, hf_path, config["model"], config["dataset"]["tokenizer"],
-            tokenizer_id=args.tokenizer_id, max_sequence_length=args.max_length,
-            validate=not args.no_validate, device=torch.device(args.device) if args.device else None,
+            args.checkpoint,
+            hf_path,
+            config["model"],
+            config["dataset"]["tokenizer"],
+            tokenizer_id=args.tokenizer_id,
+            max_sequence_length=args.max_length,
+            validate=not args.no_validate,
+            device=torch.device(args.device) if args.device else None,
         )
         if args.tokenizer_id:
             from transformers import AutoTokenizer
 
-            AutoTokenizer.from_pretrained(args.tokenizer_id, trust_remote_code=True).save_pretrained(hf_path)
+            AutoTokenizer.from_pretrained(
+                args.tokenizer_id, trust_remote_code=True
+            ).save_pretrained(hf_path)
         prepare_tokenizer(hf_path, tokenizer_config, args.max_length)
         transformer = Transformer(
-            str(hf_path), max_seq_length=args.max_length,
+            str(hf_path),
+            max_seq_length=args.max_length,
             model_kwargs={"trust_remote_code": True},
             processor_kwargs={"trust_remote_code": True},
-            modality_config={"text": {"method": "forward", "method_output_name": "last_hidden_state"}},
+            modality_config={
+                "text": {"method": "forward", "method_output_name": "last_hidden_state"}
+            },
             module_output_name="token_embeddings",
         )
         pooling = Pooling(transformer.get_embedding_dimension(), pooling_mode="lasttoken")
-        model = SentenceTransformer(modules=[transformer, pooling, Normalize()], device=args.device or "cpu")
+        model = SentenceTransformer(
+            modules=[transformer, pooling, Normalize()], device=args.device or "cpu"
+        )
         with staged_output(Path(args.output).absolute(), args.overwrite) as output:
             model.save_pretrained(str(output), create_model_card=False)
 

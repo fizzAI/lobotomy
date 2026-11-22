@@ -57,7 +57,9 @@ def test_env_rng_states_round_trip_through_dict():
             "python": {"version": list(state.python.version), "state": state.python.state},
             "numpy": {"version": list(state.numpy.version), "state": state.numpy.state},
             "torch": {"version": list(state.torch.version), "state": state.torch.state},
-            "cuda": None if state.cuda is None else {
+            "cuda": None
+            if state.cuda is None
+            else {
                 "version": list(state.cuda.version),
                 "state": state.cuda.state,
             },

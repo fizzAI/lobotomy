@@ -51,7 +51,7 @@ def test_patch_loss_gradients(implementation, reduction):
     actual.loss.sum().backward()
     expected.sum().backward()
     torch.testing.assert_close(inputs.grad, ref_inputs.grad)
-    for parameter, ref_parameter in zip(head.parameters(), reference.parameters()):
+    for parameter, ref_parameter in zip(head.parameters(), reference.parameters(), strict=False):
         if parameter.grad is not None:
             torch.testing.assert_close(parameter.grad, ref_parameter.grad)
 
@@ -92,7 +92,9 @@ def test_patch_size_one_matches_next_token():
     torch.testing.assert_close(get_patch_labels(batch, 1).squeeze(-1), get_labels(batch))
 
 
-@pytest.mark.parametrize("frac,patch_steps,token_steps", [(0.8, 20, 20), (0, 0, 100), (1, 25, 0)])
+@pytest.mark.parametrize(
+    ("frac", "patch_steps", "token_steps"), [(0.8, 20, 20), (0, 0, 100), (1, 25, 0)]
+)
 def test_raw_budget(frac, patch_steps, token_steps):
     schedule = PatchTrainingConfig.from_budget(size=4, frac=frac, tokens=1000, batch_size=10)
     assert (schedule.patch_steps, schedule.token_steps) == (patch_steps, token_steps)
@@ -136,7 +138,7 @@ def test_loader_transition_resume(tmp_path, workers, world_size):
         restored.reshuffle(1, in_memory=True)
         actual = list(restored)
         assert len(actual) == len(expected)
-        for left, right in zip(actual, expected):
+        for left, right in zip(actual, expected, strict=False):
             torch.testing.assert_close(left["input_ids"], right["input_ids"])
         for batch in prefix + actual:
             all_tokens.extend(batch["input_ids"].flatten().tolist())
@@ -246,12 +248,15 @@ def test_fizz_patch_forward_and_transition(optimizer, gated_ffn):
     gr_parameters = {
         name: parameter
         for name, parameter in module.model.named_parameters()
-        if ".attention_residual_stream." in name or ".feed_forward_residual_stream." in name or name.startswith("final_stream_read.")
+        if ".attention_residual_stream." in name
+        or ".feed_forward_residual_stream." in name
+        or name.startswith("final_stream_read.")
     }
     gr_before = {name: parameter.detach().clone() for name, parameter in gr_parameters.items()}
     module.train_batch({"input_ids": ids})
     for parameter in gr_parameters.values():
-        assert parameter.grad is not None and torch.isfinite(parameter.grad).all()
+        assert parameter.grad is not None
+        assert torch.isfinite(parameter.grad).all()
         assert parameter.grad.abs().sum() > 0
     module.optim_step()
     for name, parameter in gr_parameters.items():
@@ -300,7 +305,8 @@ def test_fizz_patch_forward_and_transition(optimizer, gated_ffn):
     gr_before = {name: parameter.detach().clone() for name, parameter in gr_parameters.items()}
     module.train_batch({"input_ids": ids[:, :8].contiguous()})
     for parameter in gr_parameters.values():
-        assert parameter.grad is not None and torch.isfinite(parameter.grad).all()
+        assert parameter.grad is not None
+        assert torch.isfinite(parameter.grad).all()
         assert parameter.grad.abs().sum() > 0
     module.optim_step()
     for name, parameter in gr_parameters.items():
@@ -348,7 +354,7 @@ def test_trainer_resume_across_boundary(tmp_path, stop, looped):
             num_workers=0,
         )
         loader = PatchDataLoader(source, patch_size=4, patch_steps=2)
-        trainer = TrainerConfig(
+        return TrainerConfig(
             save_folder=str(tmp_path),
             no_checkpoints=True,
             max_duration=Duration.steps(4),
@@ -356,7 +362,6 @@ def test_trainer_resume_across_boundary(tmp_path, stop, looped):
             metrics_collect_interval=1,
             callbacks={"patch_training": PatchTrainingCallback()},
         ).build(module, loader)
-        return trainer
 
     expected = build()
     assert expected.max_tokens == 160
@@ -374,7 +379,9 @@ def test_trainer_resume_across_boundary(tmp_path, stop, looped):
     assert resumed.max_tokens == 160
     assert resumed.callbacks["patch_training"].transitioned
     for actual, reference in zip(
-        resumed.train_module.model.parameters(), expected.train_module.model.parameters()
+        resumed.train_module.model.parameters(),
+        expected.train_module.model.parameters(),
+        strict=False,
     ):
         torch.testing.assert_close(actual, reference)
 
@@ -468,7 +475,9 @@ def test_compiled_patch_loss():
         expected.loss.backward()
         torch.testing.assert_close(actual.loss, expected.loss)
         torch.testing.assert_close(inputs.grad, ref_inputs.grad)
-        for parameter, ref_parameter in zip(head.parameters(), reference.parameters()):
+        for parameter, ref_parameter in zip(
+            head.parameters(), reference.parameters(), strict=False
+        ):
             torch.testing.assert_close(parameter.grad, ref_parameter.grad)
         head.zero_grad()
         reference.zero_grad()
@@ -564,7 +573,9 @@ def test_patch_compile_graph_reused_across_chunks():
         expected.loss.backward()
         torch.testing.assert_close(actual.loss, expected.loss)
         torch.testing.assert_close(inputs.grad, ref_inputs.grad)
-        for parameter, ref_parameter in zip(head.parameters(), reference.parameters()):
+        for parameter, ref_parameter in zip(
+            head.parameters(), reference.parameters(), strict=False
+        ):
             torch.testing.assert_close(parameter.grad, ref_parameter.grad)
         head.zero_grad()
         reference.zero_grad()
@@ -594,7 +605,7 @@ def test_looped_patch_loss_and_gradients(gate, loops):
     mask = torch.ones_like(ids, dtype=torch.bool)
     mask[:, 2::4] = False
     labels = get_patch_labels({"input_ids": ids, "attention_mask": mask}, 4)
-    kwargs = dict(labels=labels, num_loops=loops, z_loss_multiplier=1e-4)
+    kwargs = {"labels": labels, "num_loops": loops, "z_loss_multiplier": 1e-4}
     actual = model(ids, patch_size=4, patch_mask=mask, **kwargs)
     embeddings = reference.embeddings(ids).reshape(2, 8, 4, -1)
     weights = mask.reshape(2, 8, 4, 1)
@@ -607,7 +618,7 @@ def test_looped_patch_loss_and_gradients(gate, loops):
     actual.loss.backward()
     expected.loss.backward()
     torch.testing.assert_close(actual.loss, expected.loss)
-    for parameter, ref_parameter in zip(model.parameters(), reference.parameters()):
+    for parameter, ref_parameter in zip(model.parameters(), reference.parameters(), strict=False):
         assert parameter.grad is not None
         torch.testing.assert_close(parameter.grad, ref_parameter.grad)
     if model.loop_residual_gate is not None:

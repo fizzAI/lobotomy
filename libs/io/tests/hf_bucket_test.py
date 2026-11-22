@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
-import lobotomy.io as io
+from lobotomy import io
 from lobotomy.io import _hf_bucket as bucket
 
 URL = "hf://buckets/test/data/train/shard.npy"
@@ -171,11 +171,11 @@ def test_batch_downloads_reuse_metadata_and_skip_existing(api, tmp_path):
     def transfer(bucket_id, files, **kwargs):
         assert kwargs["raise_on_missing_files"]
         assert all(not isinstance(info, str) for info, _ in files)
-        for info, target in files:
+        for _info, target in files:
             Path(target).write_bytes(b"abc")
 
     api.download_bucket_files.side_effect = transfer
-    bucket.download_files(pairs + [pairs[-1]], batch_size=3)
+    bucket.download_files([*pairs, pairs[-1]], batch_size=3)
     assert api.get_bucket_paths_info.call_count == 3
     assert api.download_bucket_files.call_count == 3
     assert sum(len(call.args[1]) for call in api.download_bucket_files.call_args_list) == 7

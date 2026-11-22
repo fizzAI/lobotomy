@@ -20,29 +20,29 @@ from .pipeline_parallel import (
 from .tensor_parallel import TensorParallelConfig
 
 __all__ = [
-    "build_world_mesh",
-    "get_world_mesh",
-    "build_expert_parallel_mesh",
-    "MeshDimName",
-    "get_dp_model_mesh",
-    "get_dp_mesh",
-    "get_tp_mesh",
-    "get_cp_mesh",
-    "get_pp_mesh",
-    "get_pp_stage_mesh",
-    "get_ep_mesh",
-    "get_dp_process_group",
-    "get_device_mesh_info",
-    "flatten_mesh",
-    "DataParallelType",
-    "DataParallelConfig",
     "DPMeshDimName",
-    "TensorParallelConfig",
+    "DataParallelConfig",
+    "DataParallelType",
     "ExpertParallelConfig",
+    "MeshDimName",
     "PipelineParallelConfig",
+    "PipelineSchedule",
     "PipelineScheduleType",
     "PipelineSplitStyle",
-    "PipelineSchedule",
+    "TensorParallelConfig",
+    "build_expert_parallel_mesh",
+    "build_world_mesh",
+    "flatten_mesh",
+    "get_cp_mesh",
+    "get_device_mesh_info",
+    "get_dp_mesh",
+    "get_dp_model_mesh",
+    "get_dp_process_group",
+    "get_ep_mesh",
+    "get_pp_mesh",
+    "get_pp_stage_mesh",
+    "get_tp_mesh",
+    "get_world_mesh",
 ]
 
 log = logging.getLogger(__name__)
@@ -96,10 +96,10 @@ class MeshDimName(StrEnum):
     dp_cp = "dp_cp"
 
 
-_WORLD_MESH: Optional[DeviceMesh] = None
+_WORLD_MESH: DeviceMesh | None = None
 
 
-def get_world_mesh() -> Optional[DeviceMesh]:
+def get_world_mesh() -> DeviceMesh | None:
     """
     Get the global world mesh built with :meth:`build_world_mesh()`.
     """
@@ -109,12 +109,12 @@ def get_world_mesh() -> Optional[DeviceMesh]:
 
 def build_world_mesh(
     *,
-    dp: Optional[DataParallelConfig] = None,
-    tp: Optional[TensorParallelConfig] = None,
-    cp: Optional[ContextParallelConfig] = None,
-    pp: Optional[PipelineParallelConfig] = None,
-    ep: Optional[ExpertParallelConfig] = None,
-    device_type: Optional[str] = None,
+    dp: DataParallelConfig | None = None,
+    tp: TensorParallelConfig | None = None,
+    cp: ContextParallelConfig | None = None,
+    pp: PipelineParallelConfig | None = None,
+    ep: ExpertParallelConfig | None = None,
+    device_type: str | None = None,
 ) -> DeviceMesh:
     """
     Build a :class:`~torch.distributed.device_mesh.DeviceMesh` suitable for the given parallel strategies.
@@ -200,8 +200,8 @@ def build_world_mesh(
             )
 
     # Build up mesh dimensions.
-    names: List[str] = []
-    dims: List[int] = []
+    names: list[str] = []
+    dims: list[int] = []
 
     # Pipeline parallel first.
     if pp is not None:
@@ -262,7 +262,8 @@ def get_device_mesh_info(device_mesh: DeviceMesh) -> str:
     shape: str
     if device_mesh.mesh_dim_names is not None:
         shape = ", ".join(
-            f"{dim_name}={d}" for dim_name, d in zip(device_mesh.mesh_dim_names, device_mesh.shape)
+            f"{dim_name}={d}"
+            for dim_name, d in zip(device_mesh.mesh_dim_names, device_mesh.shape, strict=False)
         )
     else:
         shape = ", ".join(f"{d}" for d in device_mesh.shape)
@@ -272,14 +273,14 @@ def get_device_mesh_info(device_mesh: DeviceMesh) -> str:
 
 
 def build_expert_parallel_mesh(
-    ep_config: ExpertParallelConfig, device_type: Optional[str] = None
+    ep_config: ExpertParallelConfig, device_type: str | None = None
 ) -> DeviceMesh:
     device_type = device_type or get_default_device().type
     world_size = get_world_size()
 
     # Build up mesh dimensions.
-    names: List[str] = []
-    dims: List[int] = []
+    names: list[str] = []
+    dims: list[int] = []
 
     ep_degree = ep_config.degree
     if ep_degree < 0:
@@ -302,7 +303,7 @@ def build_expert_parallel_mesh(
     return mesh
 
 
-def _get_model_mesh(device_mesh: DeviceMesh) -> Tuple[DeviceMesh, Tuple[str, ...]]:
+def _get_model_mesh(device_mesh: DeviceMesh) -> tuple[DeviceMesh, tuple[str, ...]]:
     if (dim_names := device_mesh.mesh_dim_names) is None:
         raise RuntimeError("could not determine DP model sub-mesh without dimension names")
 
@@ -413,8 +414,7 @@ def get_dp_process_group(device_mesh: DeviceMesh) -> ProcessGroup:
     dp_mesh = get_dp_mesh(device_mesh)
     if len(dp_mesh.shape) > 1:
         return dp_mesh._flatten(mesh_dim_name=MeshDimName.dp).get_group()
-    else:
-        return dp_mesh.get_group()
+    return dp_mesh.get_group()
 
 
 def get_dp_shard_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
@@ -426,10 +426,9 @@ def get_dp_shard_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
     device_mesh, dim_names = _get_model_mesh(device_mesh)
     if MeshDimName.dp_shard in dim_names:
         return device_mesh[MeshDimName.dp_shard]
-    else:
-        raise RuntimeError(
-            f"could not determine data parallel shard sub-mesh from mesh with dimensions {dim_names}"
-        )
+    raise RuntimeError(
+        f"could not determine data parallel shard sub-mesh from mesh with dimensions {dim_names}"
+    )
 
 
 def get_dp_replicate_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
@@ -441,10 +440,9 @@ def get_dp_replicate_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
     device_mesh, dim_names = _get_model_mesh(device_mesh)
     if MeshDimName.dp_replicate in dim_names:
         return device_mesh[MeshDimName.dp_replicate]
-    else:
-        raise RuntimeError(
-            f"could not determine data parallel replicate sub-mesh from mesh with dimensions {dim_names}"
-        )
+    raise RuntimeError(
+        f"could not determine data parallel replicate sub-mesh from mesh with dimensions {dim_names}"
+    )
 
 
 def get_ep_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
@@ -459,14 +457,13 @@ def get_ep_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
 
     if MeshDimName.ep in device_mesh.mesh_dim_names:
         return device_mesh[MeshDimName.ep]
-    elif MeshDimName.ep_shard in device_mesh.mesh_dim_names:
+    if MeshDimName.ep_shard in device_mesh.mesh_dim_names:
         return device_mesh[MeshDimName.ep_shard]
-    elif MeshDimName.dp_shard in device_mesh.mesh_dim_names:
+    if MeshDimName.dp_shard in device_mesh.mesh_dim_names:
         return device_mesh[MeshDimName.dp_shard]
-    else:
-        raise RuntimeError(
-            f"could not determine expert parallel sub-mesh from mesh with dimensions {device_mesh.mesh_dim_names}"
-        )
+    raise RuntimeError(
+        f"could not determine expert parallel sub-mesh from mesh with dimensions {device_mesh.mesh_dim_names}"
+    )
 
 
 def get_tp_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
@@ -480,10 +477,9 @@ def get_tp_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
 
     if MeshDimName.tp in dim_names:
         return device_mesh[MeshDimName.tp]
-    else:
-        raise RuntimeError(
-            f"could not determine tensor parallel sub-mesh from mesh with dimensions {dim_names}"
-        )
+    raise RuntimeError(
+        f"could not determine tensor parallel sub-mesh from mesh with dimensions {dim_names}"
+    )
 
 
 def get_cp_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
@@ -498,10 +494,9 @@ def get_cp_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
 
     if MeshDimName.cp in device_mesh.mesh_dim_names:
         return device_mesh[MeshDimName.cp]
-    else:
-        raise RuntimeError(
-            f"could not determine context parallel sub-mesh from mesh with dimensions {device_mesh.mesh_dim_names}"
-        )
+    raise RuntimeError(
+        f"could not determine context parallel sub-mesh from mesh with dimensions {device_mesh.mesh_dim_names}"
+    )
 
 
 def get_pp_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
@@ -516,13 +511,12 @@ def get_pp_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
 
     if MeshDimName.pp in device_mesh.mesh_dim_names:
         return device_mesh[MeshDimName.pp]
-    else:
-        raise RuntimeError(
-            f"could not determine pipeline parallel sub-mesh from mesh with dimensions {device_mesh.mesh_dim_names}"
-        )
+    raise RuntimeError(
+        f"could not determine pipeline parallel sub-mesh from mesh with dimensions {device_mesh.mesh_dim_names}"
+    )
 
 
-def get_pp_stage_mesh(device_mesh: DeviceMesh, pp_mesh: Optional[DeviceMesh] = None) -> DeviceMesh:
+def get_pp_stage_mesh(device_mesh: DeviceMesh, pp_mesh: DeviceMesh | None = None) -> DeviceMesh:
     """
     Get the sub-mesh for a single pipeline stage.
 
@@ -545,9 +539,9 @@ def get_pp_stage_mesh(device_mesh: DeviceMesh, pp_mesh: Optional[DeviceMesh] = N
 def _flatten_dims(
     device_mesh: DeviceMesh,
     *dims: str,
-    name: Optional[str] = None,
-    dim_names: Optional[Tuple[str, ...]] = None,
-) -> Tuple[DeviceMesh, Tuple[str, ...]]:
+    name: str | None = None,
+    dim_names: tuple[str, ...] | None = None,
+) -> tuple[DeviceMesh, tuple[str, ...]]:
     """
     Flatten *dims* into a single dimension called *name*.
 
@@ -596,7 +590,7 @@ def _flatten_dims(
     return device_mesh, new_names
 
 
-def flatten_mesh(device_mesh: DeviceMesh, name: Optional[str] = None) -> DeviceMesh:
+def flatten_mesh(device_mesh: DeviceMesh, name: str | None = None) -> DeviceMesh:
     """
     Flatten a multi-dimensional ``DeviceMesh`` into a 1D ``DeviceMesh``.
 

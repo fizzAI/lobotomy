@@ -1,7 +1,8 @@
 import logging
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Generator, Optional
+from typing import Any
 
 import torch
 import torch.distributed as dist
@@ -53,12 +54,12 @@ def prepare_block_for_hf_conversion(
     block_label: str,
     block_config: TransformerBlockConfig,
     *,
-    device: Optional[torch.device],
-    validation_device: Optional[torch.device],
+    device: torch.device | None,
+    validation_device: torch.device | None,
     validate: bool,
-    moe_capacity_factor: Optional[float] = None,
+    moe_capacity_factor: float | None = None,
     supports_non_attention_mixers: bool = False,
-) -> tuple[Optional[torch.device], Optional[torch.device]]:
+) -> tuple[torch.device | None, torch.device | None]:
     """Rewrite one block's attention config so the model can be built and validated.
 
     Both directions of an HF conversion need the same rewrite: fused attention needs a
@@ -127,13 +128,13 @@ def prepare_block_for_hf_conversion(
 @beta_feature
 def load_hf_model(
     model_name_or_path: PathOrStr,
-    model_state_dict: Dict[str, Any],
+    model_state_dict: dict[str, Any],
     *,
     revision: str = "main",
-    model_id: Optional[str] = None,
-    num_embeddings: Optional[int] = None,
-    process_group: Optional[dist.ProcessGroup] = None,
-    work_dir: Optional[PathOrStr] = None,
+    model_id: str | None = None,
+    num_embeddings: int | None = None,
+    process_group: dist.ProcessGroup | None = None,
+    work_dir: PathOrStr | None = None,
     trust_remote_code: bool = False,
 ):
     """
@@ -198,7 +199,7 @@ def load_hf_model(
     log.info(f"Loaded hf model: {hf_model}")
     hf_model.resize_token_embeddings(num_embeddings)
 
-    converted_state_dict: Dict[str, torch.Tensor] = convert_state_from_hf(
+    converted_state_dict: dict[str, torch.Tensor] = convert_state_from_hf(
         hf_model.config,
         hf_model.state_dict(),
         model_type=getattr(hf_model.config, "model_type", None),
@@ -223,14 +224,14 @@ def load_hf_model(
 @beta_feature
 def save_hf_model(
     save_dir: PathOrStr,
-    model_state_dict: Dict[str, Any],
+    model_state_dict: dict[str, Any],
     model: Transformer,
-    huggingface_tokenizer: Optional[AutoTokenizer] = None,
+    huggingface_tokenizer: AutoTokenizer | None = None,
     *,
-    dtype: Optional[DType] = None,
-    vocab_size: Optional[int] = None,
-    process_group: Optional[dist.ProcessGroup] = None,
-    work_dir: Optional[PathOrStr] = None,
+    dtype: DType | None = None,
+    vocab_size: int | None = None,
+    process_group: dist.ProcessGroup | None = None,
+    work_dir: PathOrStr | None = None,
     save_overwrite: bool = False,
     vha_export: str = "unfolded",
 ):
@@ -253,7 +254,8 @@ def save_hf_model(
     model_state_dict = {key: get_full_tensor(state) for key, state in model_state_dict.items()}
     if vha_export in ("folded", "fold-premix", "fold-postmix"):
         model_state_dict = fold_virtual_attention(
-            model, model_state_dict,
+            model,
+            model_state_dict,
             fold_premix=vha_export in ("folded", "fold-premix"),
             fold_postmix=vha_export in ("folded", "fold-postmix"),
         )
@@ -262,7 +264,7 @@ def save_hf_model(
             key: state.to(dtype=dtype.as_pt()) for key, state in model_state_dict.items()
         }
 
-    hf_state_dict: Dict[str, torch.Tensor] = convert_state_to_hf(hf_config, model_state_dict)
+    hf_state_dict: dict[str, torch.Tensor] = convert_state_to_hf(hf_config, model_state_dict)
 
     # model.save_pretrained fails says `tensor.reshape()` should be used instead of `tensor.view()`
     # if we do not make the state contiguous. Unfortunately this is bad for perf.
@@ -305,11 +307,11 @@ def save_hf_model(
 @beta_feature
 def save_hf_hybrid_model(
     save_dir: PathOrStr,
-    model_state_dict: Dict[str, Any],
+    model_state_dict: dict[str, Any],
     model: Transformer,
     *,
-    dtype: Optional[DType] = None,
-    vocab_size: Optional[int] = None,
+    dtype: DType | None = None,
+    vocab_size: int | None = None,
     max_sequence_length: int = 65536,
 ) -> None:
     """

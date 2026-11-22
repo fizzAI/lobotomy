@@ -37,7 +37,7 @@ class ByteTokenizer:
 
     def encode(self, text: str, add_special_tokens: bool = False) -> list[int]:
         ids = self.encode_bytes(text.encode("utf-8"))
-        return ids + [self.eos_token_id] if add_special_tokens else ids
+        return [*ids, self.eos_token_id] if add_special_tokens else ids
 
     def encode_batch(
         self, texts: Iterable[str], add_special_tokens: bool = False, **kwargs

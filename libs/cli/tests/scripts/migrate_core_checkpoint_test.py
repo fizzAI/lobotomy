@@ -103,9 +103,9 @@ def test_missing_storage_and_collision(tmp_path):
         migrate_checkpoint(source, tmp_path / "new")
     storage_file.write_bytes(contents)
     legacy = next(iter(metadata.state_dict_metadata))
-    metadata.state_dict_metadata[
-        legacy.replace("tensorized_engrams", "engrams")
-    ] = metadata.state_dict_metadata[legacy]
+    metadata.state_dict_metadata[legacy.replace("tensorized_engrams", "engrams")] = (
+        metadata.state_dict_metadata[legacy]
+    )
     path.write_bytes(pickle.dumps(metadata))
     with pytest.raises(ValueError, match="collide"):
         migrate_checkpoint(source, tmp_path / "new")
@@ -154,7 +154,8 @@ def test_class_annotated_config_migration():
     }
     migrated = migrate_config(raw)
     assert migrated["_CLASS_"] == "lobotomy.cli.script_utils.ExperimentConfig"
-    assert "run_name" not in migrated and "backend" not in migrated
+    assert "run_name" not in migrated
+    assert "backend" not in migrated
     assert migrated["model"]["engram"] == {
         "_CLASS_": "lobotomy.experiments.nn.engram.EngramConfig",
         "type": "tensorized",

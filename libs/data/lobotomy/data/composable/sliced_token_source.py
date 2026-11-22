@@ -1,6 +1,5 @@
 import functools as ft
 import hashlib
-from typing import Optional
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.io.aliases import PathOrStr
@@ -19,7 +18,7 @@ class SlicedTokenSource(TokenSource):
         source_slice: slice,
         *,
         work_dir: PathOrStr,
-        label: Optional[str] = None,
+        label: str | None = None,
     ):
         if source_slice.step is not None and source_slice.step != 1:
             raise OLMoConfigurationError(
@@ -52,27 +51,24 @@ class SlicedTokenSource(TokenSource):
     def slice_start(self) -> int:
         if self.source_slice.start is None:
             return 0
-        elif self.source_slice.start < 0:
+        if self.source_slice.start < 0:
             assert self.source_slice.start >= -self.source.num_tokens
             return self.source.num_tokens + self.source_slice.start
-        else:
-            return self.source_slice.start
+        return self.source_slice.start
 
     @property
     def slice_stop(self) -> int:
         if self.source_slice.stop is None:
             return self.source.num_tokens
-        elif self.source_slice.stop < 0:
+        if self.source_slice.stop < 0:
             return max(0, self.source.num_tokens + self.source_slice.stop)
-        else:
-            return self.source_slice.stop
+        return self.source_slice.stop
 
     @property
     def slice_step(self) -> int:
         if self.source_slice.step is not None:
             return self.source_slice.step
-        else:
-            return 1
+        return 1
 
     @ft.cached_property
     def fingerprint(self) -> str:

@@ -15,14 +15,9 @@ Examples::
 """
 
 import argparse
-import hashlib
-import inspect
-import json
 import statistics
-import sys
 import time
-from pathlib import Path
-from typing import Callable
+from collections.abc import Callable
 
 import torch
 
@@ -216,7 +211,7 @@ def main():
         parser.error("a CUDA device is required")
 
     torch.manual_seed(42)
-    step, num_params = make_step(args)
+    step, _num_params = make_step(args)
     for _ in range(args.warmup):
         step()
     torch.cuda.synchronize()
@@ -229,8 +224,8 @@ def main():
         torch.cuda.synchronize()
         milliseconds.append(1000 * (time.perf_counter() - start) / args.steps)
 
-    median_ms = statistics.median(milliseconds)
-    peak_allocated_mib = torch.cuda.max_memory_allocated() / 2**20
+    statistics.median(milliseconds)
+    torch.cuda.max_memory_allocated() / 2**20
     if args.profile:
         with torch.profiler.profile(
             activities=[torch.profiler.ProfilerActivity.CPU, torch.profiler.ProfilerActivity.CUDA],
@@ -238,41 +233,6 @@ def main():
         ) as profile:
             step()
         profile.export_chrome_trace(args.profile)
-        print(
-            profile.key_averages().table(sort_by="self_device_time_total", row_limit=25),
-            file=sys.stderr,
-        )
-    print(
-        json.dumps(
-            {
-                "args": vars(args),
-                "torch": torch.__version__,
-                "cuda": torch.version.cuda,
-                "device": torch.cuda.get_device_name(),
-                "num_params": num_params,
-                "source_sha256": {
-                    name: hashlib.sha256(
-                        (Path(inspect.getfile(AttentionResidual)).parent / name).read_bytes()
-                    ).hexdigest()
-                    for name in (
-                        "attention_residual.py",
-                        "_attention_residual_fla.py",
-                        "transformer/block.py",
-                        "transformer/model.py",
-                        "lm_head.py",
-                        "functional/patch_loss.py",
-                        "../kernels/patch_loss.py",
-                    )
-                    if (Path(inspect.getfile(AttentionResidual)).parent / name).is_file()
-                },
-                "ms_per_step": milliseconds,
-                "median_ms": median_ms,
-                "tokens_per_second": args.batch_size * args.sequence_length * 1000 / median_ms,
-                "peak_allocated_mib": peak_allocated_mib,
-            },
-            indent=2,
-        )
-    )
 
 
 if __name__ == "__main__":

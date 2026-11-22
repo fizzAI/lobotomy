@@ -1,5 +1,5 @@
+import itertools
 import math
-from typing import List, Tuple, Type
 from unittest.mock import Mock
 
 import pytest
@@ -42,7 +42,7 @@ def test_air_schedule(tensor_lr):
     assert scheduler.get_lr(peak, 100, 100) == pytest.approx(1)
     assert scheduler.get_lr(peak, 120, 100) == pytest.approx(1)
     values = [float(scheduler.get_lr(peak, step, 100)) for step in range(20, 101)]
-    assert all(a > b for a, b in zip(values, values[1:]))
+    assert all(a > b for a, b in itertools.pairwise(values))
 
 
 def test_air_configuration_and_horizon():
@@ -73,7 +73,7 @@ def test_constant_with_warmup():
 @pytest.mark.parametrize("fractional", [False, True])
 @pytest.mark.parametrize("tensor_lr", [False, True])
 @pytest.mark.parametrize(
-    "warmup,decay,expected",
+    ("warmup", "decay", "expected"),
     [
         (2, 3, [4, 7, 10, 10, 10, 2 + 16 / 3, 2 + 8 / 3, 2]),
         (0, 3, [10, 10, 10, 10, 10, 2 + 16 / 3, 2 + 8 / 3, 2]),
@@ -93,14 +93,14 @@ def test_wsd_zero_duration_phases(fractional, tensor_lr, warmup, decay, expected
         decay_min_lr=2.0,
     )
     initial_lr = torch.tensor(10.0) if tensor_lr else 10.0
-    for step, value in zip([0, 1, 2, 5, 7, 8, 9, 10], expected):
+    for step, value in zip([0, 1, 2, 5, 7, 8, 9, 10], expected, strict=False):
         actual = scheduler.get_lr(initial_lr, step, 10)
         assert isinstance(actual, torch.Tensor) == tensor_lr
         assert actual == pytest.approx(value)
     assert initial_lr == 10.0
 
 
-@pytest.mark.parametrize("warmup_fraction,decay_fraction", [(0, 0), (0.04, 0.04)])
+@pytest.mark.parametrize(("warmup_fraction", "decay_fraction"), [(0, 0), (0.04, 0.04)])
 def test_wsd_fractions_rounding_to_zero(warmup_fraction, decay_fraction):
     """Zero and positive fractions that round to zero both produce a stable schedule."""
     scheduler = WSD(warmup_fraction=warmup_fraction, decay_fraction=decay_fraction)
@@ -118,7 +118,7 @@ def test_constant_zero_warmup(fractional):
 
 
 @pytest.mark.parametrize(
-    "interval,warmup,stable,expected",
+    ("interval", "warmup", "stable", "expected"),
     [
         (8, 2, 2, [2, 6, 10, 10, 10, 8, 6, 4, 2]),
         (6, 2, 0, [2, 6, 10, 8, 6, 4, 2]),
@@ -203,7 +203,7 @@ def test_fractionation_config_round_trip():
 
 
 @pytest.mark.parametrize(
-    "kwargs,match",
+    ("kwargs", "match"),
     [
         ({"interval": 0}, "'interval' must be > 0"),
         ({"interval": -1}, "'interval' must be > 0"),
@@ -447,7 +447,7 @@ def test_sequential_scheduler_override_decay_inside_first_segment():
     assert scheduler.get_lr(initial_lr, 10_000, max_steps) == pytest.approx(2.0)
 
 
-_PARITY_CASES: List[Tuple[ComposableSchedulerStageType, Type[Scheduler], float]] = [
+_PARITY_CASES: list[tuple[ComposableSchedulerStageType, type[Scheduler], float]] = [
     (ComposableSchedulerStageType.linear, LinearWithWarmup, 0.0),
     (ComposableSchedulerStageType.linear, LinearWithWarmup, 0.1),
     (ComposableSchedulerStageType.cosine, CosWithWarmup, 0.0),
@@ -455,7 +455,7 @@ _PARITY_CASES: List[Tuple[ComposableSchedulerStageType, Type[Scheduler], float]]
 ]
 
 
-@pytest.mark.parametrize("stage_shape, sub_scheduler_cls, alpha_f", _PARITY_CASES)
+@pytest.mark.parametrize(("stage_shape", "sub_scheduler_cls", "alpha_f"), _PARITY_CASES)
 def test_composable_and_sequential_match_when_t_max_aligns(stage_shape, sub_scheduler_cls, alpha_f):
     """
     A warmup + decay schedule should produce identical LR curves whether
@@ -498,9 +498,9 @@ def test_composable_and_sequential_match_when_t_max_aligns(stage_shape, sub_sche
     for current in sample_points:
         composable_lr = composable.get_lr(initial_lr, current, t_max)
         sequential_lr = sequential.get_lr(initial_lr, current, t_max)
-        assert composable_lr == pytest.approx(
-            sequential_lr
-        ), f"mismatch at step {current}: composable={composable_lr}, sequential={sequential_lr}"
+        assert composable_lr == pytest.approx(sequential_lr), (
+            f"mismatch at step {current}: composable={composable_lr}, sequential={sequential_lr}"
+        )
 
 
 def test_sequential_scheduler_override_decay_t_max_warning():
@@ -880,7 +880,7 @@ def test_exponential_scheduler_integration(tiny_model):
     """Integration test: ExponentialScheduler with actual optimizer and training steps."""
     from unittest.mock import Mock
 
-    import torch.optim as optim
+    from torch import optim
 
     from lobotomy.train.trainer_protocol import TrainerProtocol
 
@@ -913,15 +913,15 @@ def test_exponential_scheduler_integration(tiny_model):
 
     # Verify LR progression
     assert recorded_lrs[0] == pytest.approx(lr_min, rel=1e-6), "LR at step 0 should be lr_min"
-    assert recorded_lrs[max_steps] == pytest.approx(
-        lr_max, rel=1e-6
-    ), "LR at max_steps should be lr_max"
+    assert recorded_lrs[max_steps] == pytest.approx(lr_max, rel=1e-6), (
+        "LR at max_steps should be lr_max"
+    )
 
     # Verify exponential growth (each LR should be larger than the previous)
     for i in range(1, len(recorded_lrs)):
-        assert (
-            recorded_lrs[i] > recorded_lrs[i - 1]
-        ), f"LR should increase monotonically at step {i}"
+        assert recorded_lrs[i] > recorded_lrs[i - 1], (
+            f"LR should increase monotonically at step {i}"
+        )
 
     # Verify the exponential formula at midpoint
     mid_step = max_steps // 2

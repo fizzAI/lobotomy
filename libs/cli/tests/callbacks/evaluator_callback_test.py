@@ -83,7 +83,7 @@ def test_perform_eval_without_looping():
 
 
 @pytest.mark.parametrize(
-    "step,hook,expected",
+    ("step", "hook", "expected"),
     [
         (0, "pre_train", False),
         (2, "post_step", False),

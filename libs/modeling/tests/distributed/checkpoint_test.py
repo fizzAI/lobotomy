@@ -2,8 +2,8 @@ import pytest
 import safetensors.torch
 import torch
 import torch.distributed as dist
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 from torch.distributed.tensor import init_device_mesh
 from torch.distributed.tensor.parallel import (
     ColwiseParallel,
@@ -46,14 +46,15 @@ def run_save_and_load_torch_fsdp_model(dir, model_factory, model_data_factory, u
     load_model_and_optim_state(dir, fsdp_model2, optim2)
 
     # Check model parameters.
-    with FSDP.summon_full_params(fsdp_model, recurse=True), FSDP.summon_full_params(
-        fsdp_model2, recurse=True
+    with (
+        FSDP.summon_full_params(fsdp_model, recurse=True),
+        FSDP.summon_full_params(fsdp_model2, recurse=True),
     ):
         torch.testing.assert_close(fsdp_model.state_dict(), fsdp_model2.state_dict())
 
     # Check optimizer state.
     for (p1_name, p1), (p2_name, p2) in zip(
-        fsdp_model.named_parameters(), fsdp_model2.named_parameters()
+        fsdp_model.named_parameters(), fsdp_model2.named_parameters(), strict=False
     ):
         assert p1_name == p2_name
         torch.testing.assert_close(
@@ -66,10 +67,10 @@ def run_save_and_load_torch_fsdp_model(dir, model_factory, model_data_factory, u
 @requires_multi_gpu
 @pytest.mark.parametrize(
     "use_orig_params",
-    (
+    [
         pytest.param(True, id="use_orig_params=True"),
         pytest.param(False, id="use_orig_params=False"),
-    ),
+    ],
 )
 def test_save_and_load_torch_fsdp_model(
     tmp_path,

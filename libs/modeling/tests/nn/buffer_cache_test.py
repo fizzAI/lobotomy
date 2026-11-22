@@ -10,7 +10,8 @@ def test_buffer_cache():
     assert set(cache) == {"a", "b"}
     assert len(cache) == 2
     assert cache["a"].item() == 1
-    assert (x := cache.get("a")) is not None and x.item() == 1
+    assert (x := cache.get("a")) is not None
+    assert x.item() == 1
 
     cache2 = cache.with_namespace("foo")
     assert len(cache2) == 0
@@ -18,6 +19,7 @@ def test_buffer_cache():
     assert len(cache2) == 1
     assert cache2["a"].item() == 3
     assert cache2["a"].item() == 3
-    assert (x := cache2.get("a")) is not None and x.item() == 3
+    assert (x := cache2.get("a")) is not None
+    assert x.item() == 3
     assert len(cache) == 2
     assert cache["a"].item() == 1

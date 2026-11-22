@@ -1,9 +1,9 @@
 import gzip
 import json
 import os
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Generator, Optional
 
 import datasets
 import importlib_resources
@@ -33,7 +33,7 @@ def get_data_path(data_rel_path: str) -> Generator[Path, None, None]:
         pass
 
 
-def load_hf_dataset(path: str, name: Optional[str], split: str):
+def load_hf_dataset(path: str, name: str | None, split: str):
     """
     Loads a HuggingFace dataset. The dataset is assumed to be saved using
     `save_hf_dataset_to_disk` and located in `olmo_data/hf_datasets`.
@@ -47,7 +47,7 @@ def load_hf_dataset(path: str, name: Optional[str], split: str):
         return datasets.load_from_disk(str(dataset_path))
 
 
-def load_oe_eval_requests(path: str, name: Optional[str] = None, split: Optional[str] = None):
+def load_oe_eval_requests(path: str, name: str | None = None, split: str | None = None):
     """
     Loads an oe-eval request file from this package.
     TODO: Add support from loading from S3 instead?
@@ -71,12 +71,12 @@ def load_oe_eval_requests(path: str, name: Optional[str] = None, split: Optional
                 for line in file:
                     requests.append(json.loads(line.decode("utf-8").strip()))
         else:
-            with open(data_file, "r") as file:
+            with open(data_file) as file:
                 for line2 in file:
                     requests.append(json.loads(line2.strip()))
         config = None
         config_file = dataset_path / "config.json"
         if config_file.is_file():
-            with open(config_file, "r") as file:
+            with open(config_file) as file:
                 config = json.load(file)
         return config, requests

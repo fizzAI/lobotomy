@@ -12,9 +12,13 @@ from lobotomy.modeling.nn.transformer.parallel import reject_unsupported_paralle
 
 
 def check(model, **kwargs) -> None:
-    defaults = dict(
-        tp_config=None, cp_config=None, ep_config=None, pp_enabled=False, float8_config=None
-    )
+    defaults = {
+        "tp_config": None,
+        "cp_config": None,
+        "ep_config": None,
+        "pp_enabled": False,
+        "float8_config": None,
+    }
     reject_unsupported_parallelism(model, **{**defaults, **kwargs})
 
 

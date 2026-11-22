@@ -16,16 +16,16 @@ from .train_module import TransformerTrainModule
 
 __all__ = [
     "PatchTrainingConfig",
-    "TransformerTrainModule",
-    "TransformerTrainModuleConfig",
-    "TransformerPipelineTrainModule",
-    "TransformerPipelineTrainModuleConfig",
     "TransformerActivationCheckpointingConfig",
     "TransformerActivationCheckpointingMode",
+    "TransformerContextParallelConfig",
     "TransformerDataParallelConfig",
     "TransformerDataParallelWrappingStrategy",
     "TransformerExpertParallelConfig",
-    "TransformerTensorParallelConfig",
-    "TransformerContextParallelConfig",
     "TransformerPipelineParallelConfig",
+    "TransformerPipelineTrainModule",
+    "TransformerPipelineTrainModuleConfig",
+    "TransformerTensorParallelConfig",
+    "TransformerTrainModule",
+    "TransformerTrainModuleConfig",
 ]

@@ -70,5 +70,5 @@ def test_dynamic_convolution_triton_gradients(device):
     ref_y.square().sum().backward()
     torch.testing.assert_close(x.grad, ref_x.grad, rtol=2e-4, atol=2e-5)
     torch.testing.assert_close(context.grad, ref_context.grad, rtol=2e-4, atol=2e-5)
-    for param, ref_param in zip(actual.parameters(), reference.parameters()):
+    for param, ref_param in zip(actual.parameters(), reference.parameters(), strict=False):
         torch.testing.assert_close(param.grad, ref_param.grad, rtol=3e-4, atol=3e-5)

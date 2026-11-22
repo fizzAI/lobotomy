@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import Type
 
 from prejac import NoOpOptimizer
 
@@ -20,6 +19,6 @@ class NoOpConfig(OptimConfig[NoOpOptimizer]):
     """The number of standard deviations above the mean at which to skip a step."""
 
     @classmethod
-    def optimizer(cls) -> Type[NoOpOptimizer]:
+    def optimizer(cls) -> type[NoOpOptimizer]:
         """Get the optimizer class associated with this config."""
         return NoOpOptimizer

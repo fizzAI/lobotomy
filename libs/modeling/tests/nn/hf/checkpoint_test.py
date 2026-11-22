@@ -46,7 +46,8 @@ def test_prepare_block_skips_non_attention_mixer_when_supported():
 
 def test_prepare_block_rejects_dynamic_convolution():
     attention = AttentionConfig(
-        name=AttentionType.default, backend=AttentionBackendName.torch,
+        name=AttentionType.default,
+        backend=AttentionBackendName.torch,
         dynamic_conv=DynamicConvConfig(),
     )
     with pytest.raises(NotImplementedError, match="dynamic convolution"):

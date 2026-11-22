@@ -191,17 +191,27 @@ def configure_residual_gate_optimizer(config) -> None:
 def configure_gated_residual_optimizer(config) -> None:
     optim = config.train_module.optim
     hc = config.model.hyper_connection
-    if hc is None or not isinstance(
-        optim, (ScheduleFreeAdamWConfig, ScheduleFreePlusAdamWConfig)
-    ):
+    if hc is None or not isinstance(optim, (ScheduleFreeAdamWConfig, ScheduleFreePlusAdamWConfig)):
         return
     replacements = {}
     if not hc.branch_norm:
-        replacements.update({
-            "*.feed_forward_norm.weight": "*.feed_forward_residual_stream.stream_weight" if hc.stream_affine else None,
-            "*.attention_norm.weight": "*.attention_residual_stream.stream_weight" if hc.stream_affine else None,
-        })
+        replacements.update(
+            {
+                "*.feed_forward_norm.weight": "*.feed_forward_residual_stream.stream_weight"
+                if hc.stream_affine
+                else None,
+                "*.attention_norm.weight": "*.attention_residual_stream.stream_weight"
+                if hc.stream_affine
+                else None,
+            }
+        )
     if hc.final_read:
-        replacements["lm_head.norm.weight"] = "final_stream_read.stream_weight" if hc.stream_affine else None
+        replacements["lm_head.norm.weight"] = (
+            "final_stream_read.stream_weight" if hc.stream_affine else None
+        )
     for group in optim.group_overrides or []:
-        group.params = [replacement for name in group.params if (replacement := replacements.get(name, name)) is not None]
+        group.params = [
+            replacement
+            for name in group.params
+            if (replacement := replacements.get(name, name)) is not None
+        ]

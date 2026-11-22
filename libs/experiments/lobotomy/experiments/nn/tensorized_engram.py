@@ -8,10 +8,9 @@ one memory layer, and can optionally be shared across transformer layers.
 
 import math
 from dataclasses import dataclass
-from typing import Optional
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 from lobotomy.config import Config
 from lobotomy.config.exceptions import OLMoConfigurationError
@@ -54,7 +53,7 @@ class TensorizedEngramConfig(Config):
         if any(layer < 0 for layer in self.layers):
             raise OLMoConfigurationError("TN-gram layer indices must be nonnegative")
 
-    def validate_dimensions(self, vocab_size: int, n_layers: Optional[int] = None):
+    def validate_dimensions(self, vocab_size: int, n_layers: int | None = None):
         """Validate vocabulary and optional transformer layer bounds."""
         if not 0 <= self.padding_token_id < vocab_size:
             raise OLMoConfigurationError("TN-gram padding token must be in the vocabulary")
@@ -106,14 +105,14 @@ class TensorizedEngramFactors(EngramMemory):
         TensorizedEngramFactors.reset_parameters(self)
 
     @torch.no_grad()
-    def reset_parameters(self, generator: Optional[torch.Generator] = None):
+    def reset_parameters(self, generator: torch.Generator | None = None):
         """Initialize unit-variance position factors and unit absorption vectors."""
         for factor in self.factors:
             nn.init.normal_(factor.weight, std=1.0, generator=generator)
         nn.init.ones_(self.absorption)
 
     def normalized_token_latents(
-        self, input_ids: torch.Tensor, document_ids: Optional[torch.Tensor] = None
+        self, input_ids: torch.Tensor, document_ids: torch.Tensor | None = None
     ) -> torch.Tensor:
         """Return normalized, unscaled order-2 through order-N latents in float32.
 
@@ -188,7 +187,7 @@ class TensorizedEngram(TensorizedEngramFactors):
         self.reset_parameters()
 
     @torch.no_grad()
-    def reset_parameters(self, generator: Optional[torch.Generator] = None):
+    def reset_parameters(self, generator: torch.Generator | None = None):
         """Initialize local factors if present, reader projections, scales, and convolution."""
         if self.with_factors:
             TensorizedEngramFactors.reset_parameters(self, generator=generator)
@@ -209,7 +208,7 @@ class TensorizedEngram(TensorizedEngramFactors):
         latents = latents * self.log_scales.float().exp().unsqueeze(-1)
         return latents.flatten(-2).to(self.key.weight.dtype)
 
-    def token_latents(self, input_ids: torch.Tensor, document_ids: Optional[torch.Tensor] = None):
+    def token_latents(self, input_ids: torch.Tensor, document_ids: torch.Tensor | None = None):
         """Return normalized, scaled token latents when this reader owns its factors."""
         if not self.with_factors:
             raise ValueError("Shared TN-gram readers do not own token factors")
@@ -219,9 +218,9 @@ class TensorizedEngram(TensorizedEngramFactors):
         self,
         input_ids: torch.Tensor,
         hidden_states: torch.Tensor,
-        document_ids: Optional[torch.Tensor] = None,
+        document_ids: torch.Tensor | None = None,
         *,
-        normalized_latents: Optional[torch.Tensor] = None,
+        normalized_latents: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Compute the memory residual for tokens and ``(batch, sequence, d_model)`` states."""
         if hidden_states.shape != (*input_ids.shape, self.d_model):

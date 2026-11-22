@@ -9,12 +9,12 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 import numpy as np
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 
 from lobotomy.config import Config, StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
@@ -100,10 +100,10 @@ class EngramConfig(Config):
     num_heads: int = 8
     embedding_dim: int = 512
     table_size: int | tuple[int, ...] = 16384
-    token_id_map: Optional[list[int]] = None
+    token_id_map: list[int] | None = None
     hash_seed: int = 0
     rank: int = 1200
-    kernel_size: Optional[int] = None
+    kernel_size: int | None = None
     padding_token_id: int = 0
     eps: float = 1e-6
     signed_sqrt_gate: bool = False
@@ -134,7 +134,7 @@ class EngramConfig(Config):
                 "Token compression and gate override are hashed-only options"
             )
 
-    def validate_dimensions(self, vocab_size: int, n_layers: Optional[int] = None):
+    def validate_dimensions(self, vocab_size: int, n_layers: int | None = None):
         """Validate configuration against the model vocabulary and layer count."""
         self.__post_init__()
         if not 0 <= self.padding_token_id < vocab_size:
@@ -190,7 +190,7 @@ class EngramConfig(Config):
             share_factors=self.share_factors,
         )
 
-    def num_params(self, d_model: int, vocab_size: int, *, layer_idx: Optional[int] = None) -> int:
+    def num_params(self, d_model: int, vocab_size: int, *, layer_idx: int | None = None) -> int:
         """Return parameters for one memory layer (the first layer by default)."""
         if self.type == EngramType.tensorized:
             return self._tensorized_config().num_params(d_model, vocab_size)
@@ -223,7 +223,7 @@ class EngramConfig(Config):
         vocab_size: int,
         init_device: str = "cpu",
         *,
-        layer_idx: Optional[int] = None,
+        layer_idx: int | None = None,
     ):
         """Build the selected memory implementation for one transformer layer."""
         self.validate_dimensions(vocab_size)
@@ -278,7 +278,7 @@ class EngramTables(EngramMemory):
         vocab_size: int,
         config: EngramConfig,
         *,
-        layer_idx: Optional[int] = None,
+        layer_idx: int | None = None,
         init_device: str = "cpu",
     ):
         super().__init__()
@@ -313,7 +313,7 @@ class EngramTables(EngramMemory):
         self.reset_table_parameters()
 
     @torch.no_grad()
-    def reset_table_parameters(self, generator: Optional[torch.Generator] = None):
+    def reset_table_parameters(self, generator: torch.Generator | None = None):
         """Restore addressing buffers and initialize the embedding tables."""
         self.token_id_map.copy_(torch.tensor(self._mapping, device=self.token_id_map.device))
         self.hash_multipliers.copy_(
@@ -322,11 +322,11 @@ class EngramTables(EngramMemory):
         for table in self.tables:
             nn.init.normal_(table.weight, std=0.02, generator=generator)
 
-    def reset_parameters(self, generator: Optional[torch.Generator] = None):
+    def reset_parameters(self, generator: torch.Generator | None = None):
         """Initialize the shared table bank."""
         self.reset_table_parameters(generator)
 
-    def hash_indices(self, input_ids: torch.Tensor, document_ids: Optional[torch.Tensor] = None):
+    def hash_indices(self, input_ids: torch.Tensor, document_ids: torch.Tensor | None = None):
         """Return per-order/head table indices of shape ``(batch, sequence, (N-1)*K)``.
 
         :param input_ids: Raw integer token IDs, shape ``(batch, sequence)``.
@@ -354,7 +354,7 @@ class EngramTables(EngramMemory):
         return torch.stack(indices, dim=-1)
 
     def normalized_token_latents(
-        self, input_ids: torch.Tensor, document_ids: Optional[torch.Tensor] = None
+        self, input_ids: torch.Tensor, document_ids: torch.Tensor | None = None
     ) -> torch.Tensor:
         """Retrieve concatenated embeddings once for all readers (without normalization)."""
         indices = self.hash_indices(input_ids, document_ids)
@@ -377,7 +377,7 @@ class Engram(EngramTables):
         vocab_size: int,
         config: EngramConfig,
         *,
-        layer_idx: Optional[int] = None,
+        layer_idx: int | None = None,
         init_device: str = "cpu",
         with_tables: bool = True,
     ):
@@ -410,7 +410,7 @@ class Engram(EngramTables):
         self.reset_parameters()
 
     @torch.no_grad()
-    def reset_parameters(self, generator: Optional[torch.Generator] = None):
+    def reset_parameters(self, generator: torch.Generator | None = None):
         """Restore deterministic addressing, initialize weights, and zero the convolution."""
         if hasattr(self, "tables"):
             self.reset_table_parameters(generator)
@@ -429,9 +429,9 @@ class Engram(EngramTables):
         self,
         input_ids: torch.Tensor,
         hidden_states: torch.Tensor,
-        document_ids: Optional[torch.Tensor] = None,
+        document_ids: torch.Tensor | None = None,
         *,
-        normalized_latents: Optional[torch.Tensor] = None,
+        normalized_latents: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Compute the original Engram residual for ``(batch, sequence, d_model)`` states."""
         if hidden_states.shape != (*input_ids.shape, self.d_model):

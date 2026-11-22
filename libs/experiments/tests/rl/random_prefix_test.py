@@ -103,7 +103,8 @@ def test_packed_rows_sample_single_documents_and_resume(tmp_path):
     assert {p["input_ids"][0] for p in prompts} == {2, 10}
     for prompt in prompts:
         ids = prompt["input_ids"]
-        assert 1 not in ids and 2 <= len(ids) <= 3
+        assert 1 not in ids
+        assert 2 <= len(ids) <= 3
         assert ids == ([2, 3, 4] if ids[0] == 2 else [10, 11, 12])[: len(ids)]
         assert prompt["metadata"] == {"source": "test"}
     restored = config.build(work_dir=tmp_path / "restored")

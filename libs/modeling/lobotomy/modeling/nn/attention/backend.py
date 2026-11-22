@@ -2,13 +2,13 @@ from abc import abstractmethod
 from functools import lru_cache, partial
 from inspect import signature
 from types import FunctionType
-from typing import ClassVar, Dict, Optional, Tuple, Type, Union
+from typing import ClassVar
 
 import torch
 import torch.distributed as dist
-import torch.nn as nn
 import torch.nn.functional as F
 from packaging.version import Version
+from torch import nn
 from torch.distributed import DeviceMesh
 
 from lobotomy.config import StrEnum
@@ -104,34 +104,33 @@ class AttentionBackendName(StrEnum):
     ➡️ :class:`TEAttentionBackend`.
     """
 
-    def get_class(self) -> Type["AttentionBackend"]:
+    def get_class(self) -> type["AttentionBackend"]:
         if self == self.torch:
             return TorchAttentionBackend
-        elif self == self.flex:
+        if self == self.flex:
             return FlexAttentionBackend
-        elif self == self.flex_flash:
+        if self == self.flex_flash:
             return FlexFlashAttentionBackend
-        elif self == self.flash_2:
+        if self == self.flash_2:
             return FlashAttention2Backend
-        elif self == self.flash_3:
+        if self == self.flash_3:
             return FlashAttention3Backend
-        elif self == self.flash_4:
+        if self == self.flash_4:
             return FlashAttention4Backend
-        elif self == self.te:
+        if self == self.te:
             return TEAttentionBackend
-        else:
-            raise NotImplementedError(self)
+        raise NotImplementedError(self)
 
     def build(
         self,
         *,
         head_dim: int,
         n_heads: int,
-        n_kv_heads: Optional[int] = None,
-        scale: Optional[float] = None,
+        n_kv_heads: int | None = None,
+        scale: float | None = None,
         dropout_p: float = 0.0,
-        window_size: Tuple[int, int] = (-1, -1),
-        cache: Optional[BufferCache] = None,
+        window_size: tuple[int, int] = (-1, -1),
+        cache: BufferCache | None = None,
     ) -> "AttentionBackend":
         return self.get_class()(
             head_dim=head_dim,
@@ -174,7 +173,7 @@ class AttentionBackend(nn.Module):
     supports_kv_cache: bool = False
     supports_attention_sink: bool = False
 
-    CAPABILITY_DESCRIPTIONS: ClassVar[Dict[str, str]] = {
+    CAPABILITY_DESCRIPTIONS: ClassVar[dict[str, str]] = {
         "swa": "sliding window attention",
         "ring_cp": "ring context parallelism",
         "ulysses_cp": "ulysses context parallelism",
@@ -189,11 +188,11 @@ class AttentionBackend(nn.Module):
         *,
         head_dim: int,
         n_heads: int,
-        n_kv_heads: Optional[int] = None,
-        scale: Optional[float] = None,
+        n_kv_heads: int | None = None,
+        scale: float | None = None,
         dropout_p: float = 0.0,
-        window_size: Tuple[int, int] = (-1, -1),
-        cache: Optional[BufferCache] = None,
+        window_size: tuple[int, int] = (-1, -1),
+        cache: BufferCache | None = None,
     ):
         self.assert_supported()
         if window_size != (-1, -1):
@@ -206,7 +205,7 @@ class AttentionBackend(nn.Module):
         self.dropout_p = dropout_p
         self.window_size = window_size
         self.cache = cache
-        self.cp_pg: Optional[dist.ProcessGroup] = None
+        self.cp_pg: dist.ProcessGroup | None = None
         self.cp_enabled = False
         self.head_stride: int = 1
 
@@ -283,7 +282,7 @@ class AttentionBackend(nn.Module):
         """
         del max_seq_len, device
 
-    def _get_local_sink_bias(self, sink_bias: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
+    def _get_local_sink_bias(self, sink_bias: torch.Tensor | None) -> torch.Tensor | None:
         if sink_bias is not None and self.cp_enabled and self.uly is not None:
             assert self.cp_pg is not None
             # Ulysses scatters heads in rank order; select the corresponding sink biases.
@@ -295,16 +294,16 @@ class AttentionBackend(nn.Module):
     @abstractmethod
     def forward(
         self,
-        qkv: Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor, torch.Tensor]],
-        cu_doc_lens: Optional[torch.Tensor] = None,
-        cu_doc_lens_q: Optional[torch.Tensor] = None,
-        cu_doc_lens_k: Optional[torch.Tensor] = None,
-        max_doc_len: Optional[int] = None,
-        max_doc_len_q: Optional[int] = None,
-        max_doc_len_k: Optional[int] = None,
-        local_k_slice: Optional[slice] = None,
-        kv_cache_manager: Optional[KVCacheManager] = None,
-        sink_bias: Optional[torch.Tensor] = None,
+        qkv: torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+        cu_doc_lens: torch.Tensor | None = None,
+        cu_doc_lens_q: torch.Tensor | None = None,
+        cu_doc_lens_k: torch.Tensor | None = None,
+        max_doc_len: int | None = None,
+        max_doc_len_q: int | None = None,
+        max_doc_len_k: int | None = None,
+        local_k_slice: slice | None = None,
+        kv_cache_manager: KVCacheManager | None = None,
+        sink_bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """
         Run the attention operation.
@@ -317,8 +316,8 @@ class AttentionBackend(nn.Module):
     def apply_cp(
         self,
         cp_mesh: DeviceMesh,
-        ring: Optional[RingContextParallelStyle] = None,
-        uly: Optional[UlyssesContextParallelStyle] = None,
+        ring: RingContextParallelStyle | None = None,
+        uly: UlyssesContextParallelStyle | None = None,
     ):
         """
         Apply context parallelism if supported by the backend.
@@ -761,16 +760,16 @@ class TorchAttentionBackend(AttentionBackend):
 
     def forward(
         self,
-        qkv: Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor, torch.Tensor]],
-        cu_doc_lens: Optional[torch.Tensor] = None,
-        cu_doc_lens_q: Optional[torch.Tensor] = None,
-        cu_doc_lens_k: Optional[torch.Tensor] = None,
-        max_doc_len: Optional[int] = None,
-        max_doc_len_q: Optional[int] = None,
-        max_doc_len_k: Optional[int] = None,
-        local_k_slice: Optional[slice] = None,
-        kv_cache_manager: Optional[KVCacheManager] = None,
-        sink_bias: Optional[torch.Tensor] = None,
+        qkv: torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+        cu_doc_lens: torch.Tensor | None = None,
+        cu_doc_lens_q: torch.Tensor | None = None,
+        cu_doc_lens_k: torch.Tensor | None = None,
+        max_doc_len: int | None = None,
+        max_doc_len_q: int | None = None,
+        max_doc_len_k: int | None = None,
+        local_k_slice: slice | None = None,
+        kv_cache_manager: KVCacheManager | None = None,
+        sink_bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
         del local_k_slice
 
@@ -779,7 +778,7 @@ class TorchAttentionBackend(AttentionBackend):
 
         q, k, v = qkv
 
-        attn_mask: Optional[torch.Tensor] = None
+        attn_mask: torch.Tensor | None = None
         if any(
             opt is not None
             for opt in (
@@ -888,7 +887,7 @@ class TorchAttentionBackend(AttentionBackend):
         seq_len_q: int,
         seq_len_kv: int,
         device: torch.device,
-        window_size: Tuple[int, int],
+        window_size: tuple[int, int],
     ) -> torch.Tensor:
         key = f"seq_len_q={seq_len_q},seq_len_kv={seq_len_kv},window_size={window_size}"
         if self.cache is not None:
@@ -918,7 +917,7 @@ class TorchAttentionBackend(AttentionBackend):
         seq_len_q: int,
         seq_len_kv: int,
         device: torch.device,
-        window_size: Tuple[int, int],
+        window_size: tuple[int, int],
     ) -> torch.Tensor:
         causal_mask = torch.tril(torch.ones(seq_len_q, seq_len_kv, device=device, dtype=torch.bool))
 
@@ -971,16 +970,16 @@ class FlashAttention2Backend(AttentionBackend):
 
     def forward(
         self,
-        qkv: Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor, torch.Tensor]],
-        cu_doc_lens: Optional[torch.Tensor] = None,
-        cu_doc_lens_q: Optional[torch.Tensor] = None,
-        cu_doc_lens_k: Optional[torch.Tensor] = None,
-        max_doc_len: Optional[int] = None,
-        max_doc_len_q: Optional[int] = None,
-        max_doc_len_k: Optional[int] = None,
-        local_k_slice: Optional[slice] = None,
-        kv_cache_manager: Optional[KVCacheManager] = None,
-        sink_bias: Optional[torch.Tensor] = None,
+        qkv: torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+        cu_doc_lens: torch.Tensor | None = None,
+        cu_doc_lens_q: torch.Tensor | None = None,
+        cu_doc_lens_k: torch.Tensor | None = None,
+        max_doc_len: int | None = None,
+        max_doc_len_q: int | None = None,
+        max_doc_len_k: int | None = None,
+        local_k_slice: slice | None = None,
+        kv_cache_manager: KVCacheManager | None = None,
+        sink_bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
         if sink_bias is not None:
             self.assert_supports_attention_sink()
@@ -1010,7 +1009,7 @@ class FlashAttention2Backend(AttentionBackend):
                         causal=True,
                         window_size=self.window_size,
                     )
-                elif self.uly is not None:
+                if self.uly is not None:
                     # Transform packed qkv from context-parallel to head-parallel partitioning
                     # [B, T/CP, 3, H, D] -> [B, T, 3, H/CP, D]
                     qkv = all_to_all_single_cp2hp_qkvpacked(qkv, self.cp_pg)
@@ -1033,18 +1032,16 @@ class FlashAttention2Backend(AttentionBackend):
                     # Transform back from head-parallel to context-parallel partitioning
                     # [B, T, H/CP, D] -> [B, T/CP, H, D]
                     return all_to_all_single_hp2cp(out.view(B, T, H_local, D), self.cp_pg)
-                else:
-                    raise RuntimeError("One of ring or uly must be specified")
-            else:
-                return dispatch_flash_attn_qkvpacked(
-                    qkv,
-                    cu_seqlens=cu_doc_lens,
-                    max_seqlen=max_doc_len,
-                    dropout_p=self.dropout_p,
-                    softmax_scale=self.scale,
-                    causal=True,
-                    window_size=self.window_size,
-                )
+                raise RuntimeError("One of ring or uly must be specified")
+            return dispatch_flash_attn_qkvpacked(
+                qkv,
+                cu_seqlens=cu_doc_lens,
+                max_seqlen=max_doc_len,
+                dropout_p=self.dropout_p,
+                softmax_scale=self.scale,
+                causal=True,
+                window_size=self.window_size,
+            )
 
         q, k, v = qkv
 
@@ -1091,7 +1088,7 @@ class FlashAttention2Backend(AttentionBackend):
                     softmax_scale=self.scale,
                     window_size=self.window_size,
                 )
-            elif self.uly is not None:
+            if self.uly is not None:
                 # Transform from context-parallel to head-parallel partitioning
                 # [B, T/CP, H, D] -> [B, T, H/CP, D]
                 q = all_to_all_single_cp2hp(q, self.cp_pg)
@@ -1122,8 +1119,7 @@ class FlashAttention2Backend(AttentionBackend):
                 # Transform back from head-parallel to context-parallel partitioning
                 # [B, T, H/CP, D] -> [B, T/CP, H, D]
                 return all_to_all_single_hp2cp(out.view(B, T, H_local, D), self.cp_pg)
-            else:
-                raise RuntimeError("One of ring or uly must be specified")
+            raise RuntimeError("One of ring or uly must be specified")
 
         return dispatch_flash_attn(
             q,
@@ -1152,11 +1148,11 @@ class FlashAttention3Backend(AttentionBackend):
         *,
         head_dim: int,
         n_heads: int,
-        n_kv_heads: Optional[int] = None,
-        scale: Optional[float] = None,
+        n_kv_heads: int | None = None,
+        scale: float | None = None,
         dropout_p: float = 0.0,
-        window_size: Tuple[int, int] = (-1, -1),
-        cache: Optional[BufferCache] = None,
+        window_size: tuple[int, int] = (-1, -1),
+        cache: BufferCache | None = None,
     ):
         if dropout_p > 0.0:
             raise RuntimeError("dropout_p > 0.0 is not supported for flash-attn 3")
@@ -1184,16 +1180,16 @@ class FlashAttention3Backend(AttentionBackend):
 
     def forward(
         self,
-        qkv: Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor, torch.Tensor]],
-        cu_doc_lens: Optional[torch.Tensor] = None,
-        cu_doc_lens_q: Optional[torch.Tensor] = None,
-        cu_doc_lens_k: Optional[torch.Tensor] = None,
-        max_doc_len: Optional[int] = None,
-        max_doc_len_q: Optional[int] = None,
-        max_doc_len_k: Optional[int] = None,
-        local_k_slice: Optional[slice] = None,
-        kv_cache_manager: Optional[KVCacheManager] = None,
-        sink_bias: Optional[torch.Tensor] = None,
+        qkv: torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+        cu_doc_lens: torch.Tensor | None = None,
+        cu_doc_lens_q: torch.Tensor | None = None,
+        cu_doc_lens_k: torch.Tensor | None = None,
+        max_doc_len: int | None = None,
+        max_doc_len_q: int | None = None,
+        max_doc_len_k: int | None = None,
+        local_k_slice: slice | None = None,
+        kv_cache_manager: KVCacheManager | None = None,
+        sink_bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
         if sink_bias is not None:
             self.assert_supports_attention_sink()
@@ -1215,7 +1211,7 @@ class FlashAttention3Backend(AttentionBackend):
                     raise RuntimeError(
                         f"'{self.__class__.__name__}' doesn't support ring context parallelism"
                     )
-                elif self.uly is not None:
+                if self.uly is not None:
                     # Transform packed qkv from context-parallel to head-parallel partitioning
                     # [B, T/CP, 3, H, D] -> [B, T, 3, H/CP, D]
                     qkv = all_to_all_single_cp2hp_qkvpacked(qkv, self.cp_pg)
@@ -1237,8 +1233,7 @@ class FlashAttention3Backend(AttentionBackend):
                     # Transform back from head-parallel to context-parallel partitioning
                     # [B, T, H/CP, D] -> [B, T/CP, H, D]
                     return all_to_all_single_hp2cp(out.view(B, T, H_local, D), self.cp_pg)
-                else:
-                    raise RuntimeError("One of ring or uly must be specified")
+                raise RuntimeError("One of ring or uly must be specified")
 
             return dispatch_flash_attn_3_qkvpacked(
                 qkv,
@@ -1276,7 +1271,7 @@ class FlashAttention3Backend(AttentionBackend):
                 raise RuntimeError(
                     f"'{self.__class__.__name__}' doesn't support ring context parallelism"
                 )
-            elif self.uly is not None:
+            if self.uly is not None:
                 assert self.cp_pg is not None
 
                 # Transform from context-parallel to head-parallel partitioning
@@ -1308,8 +1303,7 @@ class FlashAttention3Backend(AttentionBackend):
                 # Transform back from head-parallel to context-parallel partitioning
                 # [B, T, H/CP, D] -> [B, T/CP, H, D]
                 return all_to_all_single_hp2cp(out.view(B, T, H_local, D), self.cp_pg)
-            else:
-                raise RuntimeError("One of ring or uly must be specified")
+            raise RuntimeError("One of ring or uly must be specified")
 
         return dispatch_flash_attn_3(
             q,
@@ -1337,11 +1331,11 @@ class FlashAttention4Backend(AttentionBackend):
         *,
         head_dim: int,
         n_heads: int,
-        n_kv_heads: Optional[int] = None,
-        scale: Optional[float] = None,
+        n_kv_heads: int | None = None,
+        scale: float | None = None,
         dropout_p: float = 0.0,
-        window_size: Tuple[int, int] = (-1, -1),
-        cache: Optional[BufferCache] = None,
+        window_size: tuple[int, int] = (-1, -1),
+        cache: BufferCache | None = None,
     ):
         if dropout_p > 0.0:
             raise RuntimeError("dropout_p > 0.0 is not supported for flash-attn 4")
@@ -1376,16 +1370,16 @@ class FlashAttention4Backend(AttentionBackend):
 
     def forward(
         self,
-        qkv: Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor, torch.Tensor]],
-        cu_doc_lens: Optional[torch.Tensor] = None,
-        cu_doc_lens_q: Optional[torch.Tensor] = None,
-        cu_doc_lens_k: Optional[torch.Tensor] = None,
-        max_doc_len: Optional[int] = None,
-        max_doc_len_q: Optional[int] = None,
-        max_doc_len_k: Optional[int] = None,
-        local_k_slice: Optional[slice] = None,
-        kv_cache_manager: Optional[KVCacheManager] = None,
-        sink_bias: Optional[torch.Tensor] = None,
+        qkv: torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+        cu_doc_lens: torch.Tensor | None = None,
+        cu_doc_lens_q: torch.Tensor | None = None,
+        cu_doc_lens_k: torch.Tensor | None = None,
+        max_doc_len: int | None = None,
+        max_doc_len_q: int | None = None,
+        max_doc_len_k: int | None = None,
+        local_k_slice: slice | None = None,
+        kv_cache_manager: KVCacheManager | None = None,
+        sink_bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
         assert isinstance(qkv, tuple), f"'{self.__class__.__name__}' requires unpacked QKV"
         assert local_k_slice is None, f"'{self.__class__.__name__}' doesn't support local_k_slice"
@@ -1421,7 +1415,7 @@ class FlashAttention4Backend(AttentionBackend):
                 raise RuntimeError(
                     f"'{self.__class__.__name__}' doesn't support ring context parallelism"
                 )
-            elif self.uly is not None:
+            if self.uly is not None:
                 assert self.cp_pg is not None
 
                 # Transform from context-parallel to head-parallel partitioning
@@ -1454,8 +1448,7 @@ class FlashAttention4Backend(AttentionBackend):
                 # Transform back from head-parallel to context-parallel partitioning
                 # [B, T, H/CP, D] -> [B, T/CP, H, D]
                 return all_to_all_single_hp2cp(out.view(B, T, H_local, D), self.cp_pg)
-            else:
-                raise RuntimeError("One of ring or uly must be specified")
+            raise RuntimeError("One of ring or uly must be specified")
 
         return dispatch_flash_attn_4(
             q,
@@ -1480,11 +1473,11 @@ class TEAttentionBackend(AttentionBackend):
         *,
         head_dim: int,
         n_heads: int,
-        n_kv_heads: Optional[int] = None,
-        scale: Optional[float] = None,
+        n_kv_heads: int | None = None,
+        scale: float | None = None,
         dropout_p: float = 0.0,
-        window_size: Tuple[int, int] = (-1, -1),
-        cache: Optional[BufferCache] = None,
+        window_size: tuple[int, int] = (-1, -1),
+        cache: BufferCache | None = None,
     ):
         super().__init__(
             head_dim=head_dim,
@@ -1523,8 +1516,8 @@ class TEAttentionBackend(AttentionBackend):
     def apply_cp(
         self,
         cp_mesh: DeviceMesh,
-        ring: Optional[RingContextParallelStyle] = None,
-        uly: Optional[UlyssesContextParallelStyle] = None,
+        ring: RingContextParallelStyle | None = None,
+        uly: UlyssesContextParallelStyle | None = None,
     ):
         super().apply_cp(cp_mesh, ring=ring, uly=uly)
         if self.ring is not None:
@@ -1558,16 +1551,16 @@ class TEAttentionBackend(AttentionBackend):
     )
     def forward(
         self,
-        qkv: Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor, torch.Tensor]],
-        cu_doc_lens: Optional[torch.Tensor] = None,
-        cu_doc_lens_q: Optional[torch.Tensor] = None,
-        cu_doc_lens_k: Optional[torch.Tensor] = None,
-        max_doc_len: Optional[int] = None,
-        max_doc_len_q: Optional[int] = None,
-        max_doc_len_k: Optional[int] = None,
-        local_k_slice: Optional[slice] = None,
-        kv_cache_manager: Optional[KVCacheManager] = None,
-        sink_bias: Optional[torch.Tensor] = None,
+        qkv: torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+        cu_doc_lens: torch.Tensor | None = None,
+        cu_doc_lens_q: torch.Tensor | None = None,
+        cu_doc_lens_k: torch.Tensor | None = None,
+        max_doc_len: int | None = None,
+        max_doc_len_q: int | None = None,
+        max_doc_len_k: int | None = None,
+        local_k_slice: slice | None = None,
+        kv_cache_manager: KVCacheManager | None = None,
+        sink_bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
         if sink_bias is not None:
             self.assert_supports_attention_sink()

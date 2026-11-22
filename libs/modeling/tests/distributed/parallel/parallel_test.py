@@ -37,10 +37,9 @@ def _get_expected_dp_world_size(world_size, tp_degree, cp_degree, pp_degree, ep_
     if pp_degree > 0:
         divisor *= pp_degree
     # For HSDP expert parallel shares the dp_shard dimension, so do not divide by ep_degree.
-    if ep_degree > 0 and not (dp_type == DataParallelType.hsdp):
+    if ep_degree > 0 and dp_type != DataParallelType.hsdp:
         divisor *= ep_degree
-    expected_dp_world = world_size // divisor
-    return expected_dp_world
+    return world_size // divisor
 
 
 def _build_and_check_world_mesh(dp_degree, tp_degree, cp_degree, pp_degree, ep_degree, dp_type):
@@ -65,7 +64,7 @@ def _build_and_check_world_mesh(dp_degree, tp_degree, cp_degree, pp_degree, ep_d
             with pytest.raises(OLMoConfigurationError):
                 build_world_mesh(dp=dp_cfg, tp=tp_cfg, cp=cp_cfg, pp=pp_cfg, ep=ep_cfg)
             return
-        elif dp_cfg is not None and dp_cfg.name == DataParallelType.hsdp:
+        if dp_cfg is not None and dp_cfg.name == DataParallelType.hsdp:
             # Expert parallelism + HSDP requires the same sharding degree
             dp_world_for_hsdp = get_world_size()
             for degree in [pp_degree, cp_degree, tp_degree]:
@@ -86,7 +85,7 @@ def _build_and_check_world_mesh(dp_degree, tp_degree, cp_degree, pp_degree, ep_d
     )
 
     assert mesh.mesh_dim_names is not None
-    dims_map = dict(zip(mesh.mesh_dim_names, mesh.shape))
+    dims_map = dict(zip(mesh.mesh_dim_names, mesh.shape, strict=False))
 
     # Check root device_mesh dimensions exist and have correct values
     if dp_degree > 0:
@@ -147,7 +146,7 @@ PARALLEL_MESH_TESTCONFIGS = [
 
 
 @pytest.mark.parametrize("dp_type", [DataParallelType.fsdp, DataParallelType.hsdp])
-@pytest.mark.parametrize("dp,tp,cp,pp,ep,world_size", PARALLEL_MESH_TESTCONFIGS)
+@pytest.mark.parametrize(("dp", "tp", "cp", "pp", "ep", "world_size"), PARALLEL_MESH_TESTCONFIGS)
 def test_build_world_mesh_cpu(
     dp_type: DataParallelType, dp: int, tp: int, cp: int, pp: int, ep: int, world_size: int
 ):
@@ -162,15 +161,13 @@ def test_build_world_mesh_cpu(
 
 @requires_multi_gpu
 @pytest.mark.parametrize("dp_type", [DataParallelType.fsdp, DataParallelType.hsdp])
-@pytest.mark.parametrize("dp,tp,cp,pp,ep,world_size", PARALLEL_MESH_TESTCONFIGS)
+@pytest.mark.parametrize(("dp", "tp", "cp", "pp", "ep", "world_size"), PARALLEL_MESH_TESTCONFIGS)
 def test_build_world_mesh_gpu(
     dp_type: DataParallelType, dp: int, tp: int, cp: int, pp: int, ep: int, world_size: int
 ):
     if torch.cuda.device_count() < world_size:
         pytest.skip(
-            "Not enough GPUs available for this test (req: {}, avail: {})".format(
-                world_size, torch.cuda.device_count()
-            )
+            f"Not enough GPUs available for this test (req: {world_size}, avail: {torch.cuda.device_count()})"
         )
 
     run_distributed_test(

@@ -121,7 +121,8 @@ def test_mtp_fizz_training(precision, optimizer, monkeypatch):
     module.zero_grads()
     module.train_batch({"input_ids": torch.randint(0, 32, (2, 8))})
     for p in module.model.mtp_modules.parameters():
-        assert p.grad is not None and torch.isfinite(p.grad).all()
+        assert p.grad is not None
+        assert torch.isfinite(p.grad).all()
     metrics = {c.args[0]: c.args[1] for c in trainer.record_metric.call_args_list}
     assert metrics["MTP loss"] > 0
     assert "MTP depth 2 CE loss" in metrics
@@ -309,7 +310,7 @@ def test_hope_yarn_fizz_training(sequence_length, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "overrides,match",
+    ("overrides", "match"),
     [
         (["--recipe.context.scaling=yarn"], "requires recipe.context.original_sequence_length"),
         (["--recipe.context.original_sequence_length=0"], "positive"),
@@ -391,7 +392,7 @@ def test_loop_num_loop_blocks_defaults_to_shape():
 
 
 @pytest.mark.parametrize(
-    "residual_gate,gate_type",
+    ("residual_gate", "gate_type"),
     [
         ("infiloop", InfiLoopResidualGate),
         ("sigmoid", SigmoidResidualGate),
@@ -461,7 +462,8 @@ def test_looped_fizz_training(monkeypatch):
     module.zero_grads()
     module.train_batch({"input_ids": torch.randint(0, 32, (2, 8))})
     for p in gate.parameters():
-        assert p.grad is not None and torch.isfinite(p.grad).all()
+        assert p.grad is not None
+        assert torch.isfinite(p.grad).all()
     metrics = {c.args[0]: c.args[1] for c in trainer.record_metric.call_args_list}
     assert "num loops" in metrics
     assert any(name.startswith("CE loss (") for name in metrics)
@@ -479,7 +481,7 @@ def test_loop_model_overrides_require_the_recipe():
 
 
 @pytest.mark.parametrize(
-    "overrides,match",
+    ("overrides", "match"),
     [
         (["--recipe.engram.token_id_map_path=/tmp/token-ids.json"], "do not support Engram"),
         (["--model.engram.type=hashed"], "do not support Engram"),
@@ -543,7 +545,8 @@ def test_mtp_fizz_ddp_training(tmp_path, monkeypatch):
         module.zero_grads()
         module.train_batch({"input_ids": torch.randint(0, 32, (2, 8))})
         for p in module.model.mtp_modules.parameters():
-            assert p.grad is not None and torch.isfinite(p.grad).all()
+            assert p.grad is not None
+            assert torch.isfinite(p.grad).all()
         module.optim_step()
         assert {p.dtype for p in module.model.parameters()} == {torch.float32}
         assert "MTP loss" in {c.args[0] for c in trainer.record_metric.call_args_list}
@@ -667,7 +670,7 @@ def test_attention_sink_fizz_unsupported_fused():
 
 
 @pytest.mark.parametrize(
-    "precision,param,autocast",
+    ("precision", "param", "autocast"),
     [
         ("bf16-mixed", DType.float32, DType.bfloat16),
         ("fp32", DType.float32, None),
@@ -675,7 +678,7 @@ def test_attention_sink_fizz_unsupported_fused():
     ],
 )
 @pytest.mark.parametrize(
-    "parallelism,world_size",
+    ("parallelism", "world_size"),
     [("single", "1"), ("ddp", "1"), ("ddp", "2"), ("fsdp", "1"), ("fsdp", "4"), ("fsdp", "8")],
 )
 def test_precision_independent_of_parallelism(
@@ -701,7 +704,7 @@ def test_precision_independent_of_parallelism(
     assert "runtime_report" in cfg.trainer.callbacks
 
 
-@pytest.mark.parametrize("world_size,expected", [("1", None), ("2", "ddp")])
+@pytest.mark.parametrize(("world_size", "expected"), [("1", None), ("2", "ddp")])
 def test_auto_parallelism(monkeypatch, world_size, expected):
     monkeypatch.setenv("WORLD_SIZE", world_size)
     cfg = build_train_module(options(), 2048)
@@ -709,7 +712,7 @@ def test_auto_parallelism(monkeypatch, world_size, expected):
 
 
 @pytest.mark.parametrize(
-    "parallelism,field,override",
+    ("parallelism", "field", "override"),
     [
         ("single", "dp_config", "{name: fsdp}"),
         ("ddp", "dp_config.name", "fsdp"),
@@ -738,7 +741,7 @@ def test_fsdp_rejects_unsupported_optimizers(monkeypatch, optimizer):
         build_config(options("--recipe.parallelism=fsdp", f"--train_module.optim.type={optimizer}"))
 
 
-@pytest.mark.parametrize("world_size,microbatch", [(4, 131072), (8, 65536)])
+@pytest.mark.parametrize(("world_size", "microbatch"), [(4, 131072), (8, 65536)])
 def test_fsdp_rambley_batch_settings(monkeypatch, world_size, microbatch):
     monkeypatch.setenv("WORLD_SIZE", str(world_size))
     args = options(
@@ -846,7 +849,7 @@ def test_matrix_optimizer_auxiliary_options(optimizer):
     "optimizer", ["muon", "mousse", "mechanic_adamw", "mechanic_muon", "skip_step_adamw"]
 )
 @pytest.mark.parametrize(
-    "stable,interval,points",
+    ("stable", "interval", "points"),
     [
         (0, 6, [(0, 0.2), (1, 0.6), (2, 1.0), (4, 0.6), (6, 0.2), (7, 0.6)]),
         (2, 8, [(0, 0.2), (1, 0.6), (2, 1.0), (4, 1.0), (6, 0.6), (8, 0.2), (9, 0.6)]),
@@ -944,7 +947,7 @@ def test_mechanic_tuner_cli_options(optimizer):
 
 
 @pytest.mark.parametrize(
-    "load_mode,trainer,optim",
+    ("load_mode", "trainer", "optim"),
     [("continue", False, True), ("resume", True, True), ("weights", False, False)],
 )
 def test_checkpoint_modes(load_mode, trainer, optim):
@@ -994,11 +997,13 @@ def test_explicit_single_rejects_multiple_processes(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "name,width,layers",
+    ("name", "width", "layers"),
     [("50m", 384, 13), ("350m", 896, 18), ("500m", 1024, 20), ("baseline", 512, 16)],
 )
 def test_model_and_data_defaults_preserved(name, width, layers):
-    cfg = build_config(options(f"--recipe.model_shape={name}", "--recipe.data.mix=rambley_16k_pretrain_v2"))
+    cfg = build_config(
+        options(f"--recipe.model_shape={name}", "--recipe.data.mix=rambley_16k_pretrain_v2")
+    )
     assert cfg.model.d_model == width
     assert cfg.model.n_layers == layers
     assert cfg.model.tie_word_embeddings
@@ -1046,7 +1051,7 @@ def test_350m_v3_trained_size_with_vha_and_hyper_connections():
 
 
 @pytest.mark.parametrize(
-    "name,total,non_embedding,budget",
+    ("name", "total", "non_embedding", "budget"),
     [
         ("350m", 348_131_392, 333_451_328, 350_000_000),
         ("500m", 493_946_880, 477_169_664, 500_000_000),
@@ -1056,7 +1061,9 @@ def test_rambley_parameter_budget(name, total, non_embedding, budget):
     """Keep complete Rambley 16k presets below their budgets using actual parameters."""
     from lobotomy.data import TokenizerConfig
 
-    cfg = build_config(options(f"--recipe.model_shape={name}", "--recipe.data.mix=rambley_16k_pretrain_v2"))
+    cfg = build_config(
+        options(f"--recipe.model_shape={name}", "--recipe.data.mix=rambley_16k_pretrain_v2")
+    )
     assert cfg.dataset.tokenizer == TokenizerConfig.rambley_v1_16k()
     assert cfg.model.vocab_size == 16384
     assert 0.98 * budget < cfg.model.num_params < budget
@@ -1137,7 +1144,8 @@ def test_fp32_weights_bf16_compute_and_optimizer_state(optimizer, caplog):
         callback.post_step()
     assert {p.dtype for p in module.model.parameters()} == {torch.float32}
     states = [s for s in module.optim.state.values() if "momentum_buffer" in s]
-    assert states and all(s["momentum_buffer"].dtype == torch.float32 for s in states)
+    assert states
+    assert all(s["momentum_buffer"].dtype == torch.float32 for s in states)
     module.optim.load_state_dict(copy.deepcopy(module.optim.state_dict()))
     assert all(
         s["momentum_buffer"].dtype == torch.float32
@@ -1320,7 +1328,7 @@ def test_shared_download_dir_for_eval():
 
 
 @pytest.mark.parametrize(
-    "selector,expected",
+    ("selector", "expected"),
     [
         ([], None),
         (["--model.engram.type=hashed"], "hashed"),
@@ -1328,7 +1336,7 @@ def test_shared_download_dir_for_eval():
     ],
 )
 @pytest.mark.parametrize(
-    "precision,dtype", [("bf16-mixed", DType.float32), ("bf16-native", DType.bfloat16)]
+    ("precision", "dtype"), [("bf16-mixed", DType.float32), ("bf16-native", DType.bfloat16)]
 )
 def test_engram_cli_selection(selector, expected, precision, dtype):
     cfg = build_config(
@@ -1571,8 +1579,9 @@ def test_bf16_residual_forward_backward_and_optimizer_state():
     assert (actual.float() - expected.float()).norm() / expected.float().norm() < 0.03
     expected.float().square().mean().backward()
     actual.float().square().mean().backward()
-    for p, reference in zip(model.parameters(), baseline.parameters()):
-        assert p.grad is not None and p.grad.dtype == torch.float32
+    for p, reference in zip(model.parameters(), baseline.parameters(), strict=False):
+        assert p.grad is not None
+        assert p.grad.dtype == torch.float32
         assert torch.isfinite(p.grad).all()
         assert (p.grad - reference.grad).norm() / reference.grad.norm().clamp_min(1e-8) < 0.08
     from lobotomy.train.optim import MuonConfig
@@ -1797,7 +1806,7 @@ def test_training_data_modes_configuration(mode):
 
 
 @pytest.mark.parametrize(
-    "mode,strategy",
+    ("mode", "strategy"),
     [("chunk", None), ("truncate", None), ("pack", "truncate"), ("pack", "fragment")],
 )
 def test_training_data_modes_load_documents(tmp_path, monkeypatch, mode, strategy):
@@ -1807,7 +1816,7 @@ def test_training_data_modes_load_documents(tmp_path, monkeypatch, mode, strateg
     from lobotomy.data.utils import get_labels
 
     monkeypatch.setenv("WORLD_SIZE", "1")
-    tokens = list(range(1, 19)) + [0, 21, 22, 0, 23, 24, 25, 0]
+    tokens = [*list(range(1, 19)), 0, 21, 22, 0, 23, 24, 25, 0]
     path = tmp_path / "tokens.npy"
     np.asarray(tokens, dtype=np.uint16).tofile(path)
     config = build_config(
@@ -1870,7 +1879,7 @@ def test_training_data_modes_load_documents(tmp_path, monkeypatch, mode, strateg
 
 
 @pytest.mark.parametrize(
-    "overrides,match",
+    ("overrides", "match"),
     [
         (["--recipe.data.mode=unknown"], "mode"),
         (["--dataset.long_doc_strategy=truncate"], "Unknown configuration field"),
@@ -2100,7 +2109,8 @@ def test_gated_residual_cli_training(precision, ffn, monkeypatch):
     with pytest.raises(OLMoConfigurationError, match="mutually exclusive"):
         build_config(
             options(
-                "--model.hyper_connection.preset=gated_residual", "--model.attention_residual.block_size=1"
+                "--model.hyper_connection.preset=gated_residual",
+                "--model.attention_residual.block_size=1",
             )
         )
 
@@ -2122,19 +2132,25 @@ def test_muon_gated_residual_groups():
     model = config.build()
     groups = MuonConfig().categorize_parameters(model)
     for name, parameter in model.named_parameters():
-        if ".attention_residual_stream." in name or ".feed_forward_residual_stream." in name or name.startswith("final_stream_read."):
+        if (
+            ".attention_residual_stream." in name
+            or ".feed_forward_residual_stream." in name
+            or name.startswith("final_stream_read.")
+        ):
             assert name in groups["matrix" if parameter.ndim == 2 else "vector"]
     assert sum(len(group) for group in groups.values()) == len(list(model.parameters()))
 
 
 def test_virtual_and_hyperconnection_kernel_backend_options():
-    config = build_config(options(
-        "--recipe.model_shape=50m-v2",
-        "--model.block.sequence_mixer.name=virtual",
-        "--model.block.sequence_mixer.virtual_kernel_backend=torch",
-        "--model.hyper_connection.preset=identity_hc",
-        "--model.hyper_connection.kernel_backend=torch",
-    ))
+    config = build_config(
+        options(
+            "--recipe.model_shape=50m-v2",
+            "--model.block.sequence_mixer.name=virtual",
+            "--model.block.sequence_mixer.virtual_kernel_backend=torch",
+            "--model.hyper_connection.preset=identity_hc",
+            "--model.hyper_connection.kernel_backend=torch",
+        )
+    )
     assert config.model.block.sequence_mixer.virtual_kernel_backend == "torch"
     assert config.model.hyper_connection.kernel_backend == "torch"
     model = config.model.build(init_device="meta")

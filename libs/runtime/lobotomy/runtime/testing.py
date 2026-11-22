@@ -12,11 +12,12 @@ process deadlocks or crashes the child. Which tests happened to run earlier woul
 change whether a distributed test passed.
 """
 
-import datetime
+import datetime as dt
 import logging
 import os
 import sys
-from typing import Any, Callable, Dict, Optional, Tuple
+from collections.abc import Callable
+from typing import Any
 
 import torch.distributed as dist
 import torch.multiprocessing as mp
@@ -38,8 +39,8 @@ def _init_process(
     backend: str,
     log_from_all_ranks: bool,
     func: Callable,
-    func_args: Optional[Tuple[Any, ...]] = None,
-    func_kwargs: Optional[Dict[str, Any]] = None,
+    func_args: tuple[Any, ...] | None = None,
+    func_kwargs: dict[str, Any] | None = None,
     primary_addr: str = "127.0.0.1",
     primary_port: int = 29500,
 ):
@@ -51,7 +52,7 @@ def _init_process(
 
     init_distributed(
         backend=backend,
-        timeout=datetime.timedelta(seconds=120),
+        timeout=dt.timedelta(seconds=120),
         init_method=f"tcp://{primary_addr}:{primary_port}",
         world_size=world_size,
         rank=process_rank,
@@ -61,7 +62,7 @@ def _init_process(
 
     def log_record_factory(*args, **kwargs) -> logging.LogRecord:
         record = old_log_record_factory(*args, **kwargs)
-        setattr(record, "local_rank", dist.get_rank())
+        record.local_rank = dist.get_rank()
         return record
 
     handler = logging.StreamHandler(sys.stderr)
@@ -89,10 +90,10 @@ def run_distributed_test(
     log_from_all_ranks: bool = False,
     backend: str = "gloo",
     start_method: str = "spawn",
-    func_args: Optional[Tuple[Any, ...]] = None,
-    func_kwargs: Optional[Dict[str, Any]] = None,
+    func_args: tuple[Any, ...] | None = None,
+    func_kwargs: dict[str, Any] | None = None,
     primary_addr: str = "127.0.0.1",
-    primary_port: Optional[int] = None,
+    primary_port: int | None = None,
 ):
     """
     Run `func` in a simulated distributed environment.

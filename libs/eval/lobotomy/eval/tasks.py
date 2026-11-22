@@ -4,7 +4,8 @@ import math
 import random
 import re
 import string
-from typing import Any, Dict, List, Optional, Sequence, Type, Union, cast
+from collections.abc import Sequence
+from typing import Any, cast
 
 import datasets
 import torch
@@ -25,13 +26,13 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
         self,
         tokenizer: Tokenizer,
         dataset_path: str,
-        dataset_name: Union[str, Sequence[str], None] = None,
+        dataset_name: str | Sequence[str] | None = None,
         model_ctx_len: int = 2048,
         fixed_ctx_len: bool = False,
         fast_mc: bool = False,
         split="validation",
         metric_type=None,  # Override default metric type
-        prompts: Optional[List[Optional[str]]] = None,  # List of prompt variants to use
+        prompts: list[str | None] | None = None,  # List of prompt variants to use
     ):
         super().__init__()
 
@@ -42,20 +43,20 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
         self.fixed_ctx_len = fixed_ctx_len
         self.fast_mc = fast_mc
         self.prompts = prompts or [None]
-        self.current_prompt: Optional[str] = None
+        self.current_prompt: str | None = None
         if metric_type is not None:
             self.metric_type = metric_type
         self.log_instances = 0  # Set to > 0 to log the first few instances as a sanity check
 
-        self.samples: List[Dict[str, Any]] = []
+        self.samples: list[dict[str, Any]] = []
         self.dataset = self.load_dataset(split)
 
         # prep examples
         self.prep_examples()
-        self._max_sequence_length: Optional[int] = None
+        self._max_sequence_length: int | None = None
 
     def load_dataset(self, split: str) -> datasets.Dataset:
-        dataset_names: Sequence[Optional[str]]
+        dataset_names: Sequence[str | None]
         if isinstance(self.dataset_name, str) or self.dataset_name is None:
             dataset_names = [self.dataset_name]
         else:
@@ -96,7 +97,7 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
                         ds_name = ds_name[0]
                     log.info(
                         f"Sample doc from ({self.dataset_path}, {ds_name}, {self.current_prompt}):"
-                        + f"\ndoc_text: {doc_text}\ncontinuations: {continuations}"
+                        f"\ndoc_text: {doc_text}\ncontinuations: {continuations}"
                     )
 
                 for cont_id, continuation_str in enumerate(continuations):
@@ -118,11 +119,11 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
 
         self.samples = new_samples
 
-    def _encode_context(self, doc_text: str) -> List[int]:
+    def _encode_context(self, doc_text: str) -> list[int]:
         """Tokenize a context, prepending BOS when the tokenizer has one."""
         ctx = self.token_encode(doc_text)
         if self.tokenizer.bos_token_id is not None and ctx[0] != self.tokenizer.bos_token_id:
-            ctx = [self.tokenizer.bos_token_id] + ctx
+            ctx = [self.tokenizer.bos_token_id, *ctx]
         return ctx
 
     def _build_sample(
@@ -131,10 +132,10 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
         doc_id: int,
         cont_id: int,
         label_id: Any,
-        ctx: List[int],
+        ctx: list[int],
         continuation_str: str,
-        dc: List[int],
-    ) -> Dict[str, Any]:
+        dc: list[int],
+    ) -> dict[str, Any]:
         """Assemble one ICL sample from an encoded context and one continuation string.
 
         Shared by the doc-based and request-based ``prep_examples`` implementations;
@@ -189,13 +190,15 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
             "label_id": label_id,
         }
 
-    def _fast_mc_samples(self, samples: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def _fast_mc_samples(self, samples: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Fast MCQA: one request per doc, with all continuations grouped as tokens.
 
         Only valid when every continuation tokenizes to exactly one token.
         """
         # Get unique doc IDs
-        unique_doc_ids = {sample["doc_id"] for sample in samples if isinstance(sample["doc_id"], int)}
+        unique_doc_ids = {
+            sample["doc_id"] for sample in samples if isinstance(sample["doc_id"], int)
+        }
 
         # Create new samples list for fast MC
         fast_mc_samples = []
@@ -207,9 +210,7 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
 
             # Sort by continuation ID
             doc_samples.sort(
-                key=lambda x: (
-                    float(x["cont_id"]) if isinstance(x["cont_id"], (int, float)) else 0.0
-                )
+                key=lambda x: float(x["cont_id"]) if isinstance(x["cont_id"], (int, float)) else 0.0
             )
 
             # Create new sample with distractor continuations
@@ -243,31 +244,29 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
         """
         if len(tokens) > self.model_ctx_len:
             return tokens[-self.model_ctx_len :]
-        else:
-            # pad to max_len, but check again if this padding exceeded self.model_ctx_len
-            # this time truncate from right side of the sequence because additional padding caused len(tokens) > self.model_ctx_len
-            tokens = tokens + [self.tokenizer.pad_token_id] * (max_len - len(tokens))
+        # pad to max_len, but check again if this padding exceeded self.model_ctx_len
+        # this time truncate from right side of the sequence because additional padding caused len(tokens) > self.model_ctx_len
+        tokens = tokens + [self.tokenizer.pad_token_id] * (max_len - len(tokens))
 
-            if len(tokens) > self.model_ctx_len:
-                tokens = tokens[: self.model_ctx_len]
+        if len(tokens) > self.model_ctx_len:
+            tokens = tokens[: self.model_ctx_len]
 
-            return tokens
+        return tokens
 
     @property
     def max_sequence_length(self) -> int:
         if self._max_sequence_length is None:
             max_seq_len = 0
             for sample in self.samples:
-                if len(sample["query"]) > max_seq_len:
-                    max_seq_len = len(sample["query"])
+                max_seq_len = max(max_seq_len, len(sample["query"]))
             # Pad to multiple of 128 for efficiency.
             # TODO (epwalsh): make that configurable
             max_seq_len = 128 * math.ceil(max_seq_len / 128)
             self._max_sequence_length = max_seq_len
 
-        assert (
-            self._max_sequence_length != 0
-        ), f'Max sequence length for "{self.dataset_name}" cannot be 0. Found {self.samples} samples.'
+        assert self._max_sequence_length != 0, (
+            f'Max sequence length for "{self.dataset_name}" cannot be 0. Found {self.samples} samples.'
+        )
 
         return self._max_sequence_length
 
@@ -280,17 +279,13 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
         max_dc_query_len = 0
 
         for sample in data:
-            if len(sample["ctx"]) > max_ctx_len:
-                max_ctx_len = len(sample["ctx"])
+            max_ctx_len = max(max_ctx_len, len(sample["ctx"]))
 
-            if len(sample["continuation"]) > max_cont_len:
-                max_cont_len = len(sample["continuation"])
+            max_cont_len = max(max_cont_len, len(sample["continuation"]))
 
-            if len(sample["query"]) > max_query_len:
-                max_query_len = len(sample["query"])
+            max_query_len = max(max_query_len, len(sample["query"]))
 
-            if len(sample["dc_query"]) > max_dc_query_len:
-                max_dc_query_len = len(sample["dc_query"])
+            max_dc_query_len = max(max_dc_query_len, len(sample["dc_query"]))
 
         # Pad to multiple of 128 for efficiency.
         # TODO (epwalsh): make that configurable
@@ -384,10 +379,10 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
 
         return batch
 
-    def token_encode(self, string: str) -> List[int]:
+    def token_encode(self, string: str) -> list[int]:
         return self.tokenizer.encode(string, add_special_tokens=False)
 
-    def token_decode(self, tokens: List[int]) -> str:
+    def token_decode(self, tokens: list[int]) -> str:
         return self.tokenizer.decode(tokens)
 
     @abc.abstractmethod
@@ -398,7 +393,7 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def doc_to_continuations(self, doc) -> List[str]:
+    def doc_to_continuations(self, doc) -> list[str]:
         """Match EAI eval harness
         returns a list of continuations
         """
@@ -500,9 +495,7 @@ class HellaSwag(ICLMultiChoiceTaskDataset):
         # NOTE: Brackets are artifacts of the WikiHow dataset portion of HellaSwag.
         text = text.replace(" [title]", ". ")
         text = re.sub("\\[.*?\\]", "", text)
-        text = text.replace("  ", " ")
-
-        return text
+        return text.replace("  ", " ")
 
     def doc_to_text(self, doc):
         return self.preprocess(
@@ -585,7 +578,7 @@ class WinoGrande(ICLMultiChoiceTaskDataset):
             # tokenize
             continuation = self.token_encode(continuation_str)
 
-            for cont_id, (ctx, dc) in enumerate(zip(ctxs, dcs)):
+            for cont_id, (ctx, dc) in enumerate(zip(ctxs, dcs, strict=False)):
                 ctx = self.token_encode(ctx)
 
                 # Add BOS token if it is exists in the tokenizer
@@ -593,7 +586,7 @@ class WinoGrande(ICLMultiChoiceTaskDataset):
                     self.tokenizer.bos_token_id is not None
                     and ctx[0] != self.tokenizer.bos_token_id
                 ):
-                    ctx = [self.tokenizer.bos_token_id] + ctx
+                    ctx = [self.tokenizer.bos_token_id, *ctx]
 
                 if doc_id == 0:
                     log.info(f"First tokens of in-loop eval context: {ctx[:5]}")
@@ -739,8 +732,7 @@ class BoolQ(ICLMultiChoiceTaskDataset):
         # if doc['answer'] is True, return index of " yes" which is 0
         if doc["answer"]:
             return 0
-        else:
-            return 1
+        return 1
 
     def doc_to_domain_conditional(self, doc):
         del doc
@@ -818,7 +810,7 @@ class ArcEasy(ICLMultiChoiceTaskDataset):
         self,
         tokenizer,
         dataset_path: str = "ai2_arc",
-        dataset_name: Optional[str] = "ARC-Easy",
+        dataset_name: str | None = "ARC-Easy",
         **kwargs,
     ):
         super().__init__(
@@ -903,7 +895,7 @@ class BasicArithmetic(ArcEasy):
         self,
         tokenizer,
         dataset_path="allenai/basic_arithmetic",
-        dataset_name: Optional[str] = None,
+        dataset_name: str | None = None,
         **kwargs,
     ):
         super().__init__(
@@ -1175,9 +1167,7 @@ class MRPC(ICLMultiChoiceTaskDataset):
         string = string.replace('" ', '"')
         string = string.replace(' "', '"')
 
-        string = re.sub(r" (['.,])", r"\1", string)
-
-        return string
+        return re.sub(r" (['.,])", r"\1", string)
 
     def doc_to_text(self, doc):
         return (
@@ -1197,8 +1187,7 @@ class MRPC(ICLMultiChoiceTaskDataset):
         # if doc['label'] is True, return index of " yes" which is 0
         if doc["label"]:
             return 0
-        else:
-            return 1
+        return 1
 
     def doc_to_domain_conditional(self, doc):
         del doc
@@ -1247,9 +1236,7 @@ class SST2(ICLMultiChoiceTaskDataset):
         string = string.replace('" ', '"')
         string = string.replace(' "', '"')
 
-        string = re.sub(r" (['.,])", r"\1", string)
-
-        return string
+        return re.sub(r" (['.,])", r"\1", string)
 
     def doc_to_text(self, doc):
         return (
@@ -1379,7 +1366,7 @@ class MMLU(ICLMultiChoiceTaskDataset):
                     dataset_names.append(name)
         self.dev_set = {}
         self.mc_labels = mc_labels
-        prompts: List[Union[None, str]] = [None]
+        prompts: list[str | None] = [None]
         if prompt_variations is not None:
             if prompt_variations == 1:
                 prompts = [None, "inst", "inst+1", "inst+2", "inst+3", "inst+4", "inst+5"]
@@ -1410,10 +1397,12 @@ class MMLU(ICLMultiChoiceTaskDataset):
             choices = ""
             if self.mc_labels:
                 choices = "".join(
-                    [f"{key}. {choice}\n" for key, choice in zip(keys, doc["choices"])]
+                    [
+                        f"{key}. {choice}\n"
+                        for key, choice in zip(keys, doc["choices"], strict=False)
+                    ]
                 )
-            prompt = f"{question}\n{choices}Answer:"
-            return prompt
+            return f"{question}\n{choices}Answer:"
 
         keys = ["A", "B", "C", "D"]
         output_text = format_example(doc, keys)
@@ -1447,8 +1436,7 @@ class MMLU(ICLMultiChoiceTaskDataset):
         if self.metric_type in ["ce_loss", "bpb"]:
             # Only need correct answer for these metrics
             return [choices[doc["answer"]]]
-        else:
-            return choices
+        return choices
 
     def doc_to_label(self, doc):
         if self.metric_type in ["ce_loss", "bpb"]:
@@ -1682,7 +1670,7 @@ class OEEvalTask(ICLMultiChoiceTaskDataset):
         self,
         tokenizer: Tokenizer,
         dataset_path: str,
-        dataset_name: Union[str, Sequence[str], None] = None,
+        dataset_name: str | Sequence[str] | None = None,
         model_ctx_len: int = 2048,
         fixed_ctx_len: bool = False,
         fast_mc: bool = False,
@@ -1697,8 +1685,8 @@ class OEEvalTask(ICLMultiChoiceTaskDataset):
         self.fast_mc = fast_mc
         self.log_instances = 0  # Set to > 0 to log the first few instances as a sanity check
 
-        self.samples: List[Dict[str, Any]] = []
-        dataset_names: Sequence[Optional[str]]
+        self.samples: list[dict[str, Any]] = []
+        dataset_names: Sequence[str | None]
         if isinstance(dataset_name, str) or dataset_name is None:
             dataset_names = [dataset_name]
         else:
@@ -1719,7 +1707,7 @@ class OEEvalTask(ICLMultiChoiceTaskDataset):
         # prep examples
         self.prep_examples()
 
-        self._max_sequence_length: Optional[int] = None
+        self._max_sequence_length: int | None = None
 
     def prep_examples(self):
         current_doc_id_offset = 0
@@ -1736,8 +1724,7 @@ class OEEvalTask(ICLMultiChoiceTaskDataset):
                     # Hacky implementation of unconditional requests in oe-eval
                     # Not supported here for now
                     continue
-                if doc_id > max_doc_id:
-                    max_doc_id = doc_id
+                max_doc_id = max(max_doc_id, doc_id)
                 assert (
                     request["request_type"] == "loglikelihood"
                     or request["request_type"] == "generate_until_and_loglikelihood"
@@ -1753,10 +1740,9 @@ class OEEvalTask(ICLMultiChoiceTaskDataset):
                     if label_id != cont_id and not isinstance(label_id, (str, list)):
                         # Skip non-target continuations for ce_loss and bpb
                         continue
-                    else:
-                        # Treat as instance with just one continuation
-                        cont_id = 0
-                        label_id = 0
+                    # Treat as instance with just one continuation
+                    cont_id = 0
+                    label_id = 0
                 doc_text = request_dict["context"]
                 ctx = self._encode_context(doc_text)
 
@@ -1771,7 +1757,7 @@ class OEEvalTask(ICLMultiChoiceTaskDataset):
                         ds_name = ds_name[0]
                     log.info(
                         f"Sample doc from ({self.dataset_path}, {ds_name}):"
-                        + f"\ndoc_text: {doc_text}\ncontinuation: {continuation_str}"
+                        f"\ndoc_text: {doc_text}\ncontinuation: {continuation_str}"
                     )
 
                 new_samples.append(
@@ -1794,7 +1780,7 @@ class OEEvalTask(ICLMultiChoiceTaskDataset):
         del doc
         raise NotImplementedError
 
-    def doc_to_continuations(self, doc) -> List[str]:
+    def doc_to_continuations(self, doc) -> list[str]:
         del doc
         raise NotImplementedError
 
@@ -1803,7 +1789,7 @@ class OEEvalTask(ICLMultiChoiceTaskDataset):
         raise NotImplementedError
 
 
-def list_tasks() -> List[str]:
+def list_tasks() -> list[str]:
     from .task_registry import LABEL_TO_TASK_MAP
 
     return list(LABEL_TO_TASK_MAP.keys())
@@ -1814,7 +1800,7 @@ def build_task(
     tokenizer: Tokenizer,
     model_ctx_len: int = 2048,
     fixed_ctx_len: bool = False,
-) -> Union[ICLMultiChoiceTaskDataset, C4English]:
+) -> ICLMultiChoiceTaskDataset | C4English:
     """Build the task registered under ``label`` (see :mod:`lobotomy.eval.task_registry`)."""
     # Imported here because task_registry imports the task classes from this module.
     from .task_registry import LABEL_TO_TASK_MAP
@@ -1828,6 +1814,6 @@ def build_task(
     task_kwargs = {}
     if isinstance(task_class, tuple):
         task_class, task_kwargs = task_class
-    return cast(Type[Union[ICLMultiChoiceTaskDataset, C4English]], task_class)(
+    return cast("type[ICLMultiChoiceTaskDataset | C4English]", task_class)(
         tokenizer=tokenizer, model_ctx_len=model_ctx_len, fixed_ctx_len=fixed_ctx_len, **task_kwargs
     )

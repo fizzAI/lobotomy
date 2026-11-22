@@ -1,6 +1,6 @@
 import gc
 from contextlib import contextmanager
-from typing import Dict, Optional, Union, cast
+from typing import cast
 
 import torch
 import torch.distributed as dist
@@ -21,16 +21,14 @@ def get_default_device() -> torch.device:
         backend = dist.get_backend()
         if backend_supports_cuda(backend):
             return torch.device("cuda")
-        elif backend_supports_cpu(backend):
+        if backend_supports_cpu(backend):
             return torch.device("cpu")
-        else:
-            raise NotImplementedError(backend)
-    elif torch.cuda.is_available():
+        raise NotImplementedError(backend)
+    if torch.cuda.is_available():
         return torch.device("cuda")
-    elif torch.mps.is_available():
+    if torch.mps.is_available():
         return torch.device("mps")
-    else:
-        return torch.device("cpu")
+    return torch.device("cpu")
 
 
 def has_compute_capability(major: int, minor: int) -> bool:
@@ -50,11 +48,11 @@ def gc_cuda():
 
 
 @contextmanager
-def cuda_sync_debug_mode(debug_mode: Union[int, str]):
+def cuda_sync_debug_mode(debug_mode: int | str):
     """
     A context manager for temporarily setting the CUDA sync debug mode.
     """
-    current_mode: Optional[int] = None
+    current_mode: int | None = None
 
     try:
         if torch.cuda.is_available():
@@ -66,7 +64,7 @@ def cuda_sync_debug_mode(debug_mode: Union[int, str]):
             torch.cuda.set_sync_debug_mode(current_mode)
 
 
-_CUDA_STREAMS: Dict[str, torch.cuda.Stream] = {}
+_CUDA_STREAMS: dict[str, torch.cuda.Stream] = {}
 
 
 def get_or_init_stream(id: str, priority: int = 0) -> torch.cuda.Stream:
@@ -76,7 +74,6 @@ def get_or_init_stream(id: str, priority: int = 0) -> torch.cuda.Stream:
     global _CUDA_STREAMS
     if id in _CUDA_STREAMS:
         return _CUDA_STREAMS[id]
-    else:
-        stream = cast(torch.cuda.Stream, torch.cuda.Stream(priority=priority))
-        _CUDA_STREAMS[id] = stream
-        return stream
+    stream = cast("torch.cuda.Stream", torch.cuda.Stream(priority=priority))
+    _CUDA_STREAMS[id] = stream
+    return stream

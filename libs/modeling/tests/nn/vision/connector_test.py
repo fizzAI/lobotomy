@@ -53,7 +53,8 @@ def _row_major_pooled_idx(
     Groups patches into ``pool_h × pool_w`` non-overlapping windows in
     row-major order. No padding (``-1``) entries.
     """
-    assert grid_h % pool_h == 0 and grid_w % pool_w == 0
+    assert grid_h % pool_h == 0
+    assert grid_w % pool_w == 0
     nH, nW = grid_h // pool_h, grid_w // pool_w
     pool_size = pool_h * pool_w
     idx = torch.zeros(nH * nW, pool_size, dtype=torch.long)

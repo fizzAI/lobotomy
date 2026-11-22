@@ -69,14 +69,14 @@ class MixingSourceBase:
                 seed=None if seed is None else seed + i,
                 label=spec.label or spec.source.label,
             )
-            for i, (spec, sample_size) in enumerate(zip(source_specs, sample_sizes))
+            for i, (spec, sample_size) in enumerate(zip(source_specs, sample_sizes, strict=False))
         ]
         self._source = self.concatenated_source_class(*sampled_sources, work_dir=work_dir)
 
         lines = [
             self._summary_line(i, source, sampled_source, spec)
             for i, (source, sampled_source, spec) in enumerate(
-                zip(sources, self.sampled_sources, source_specs)
+                zip(sources, self.sampled_sources, source_specs, strict=False)
             )
         ]
         lines.append(self._summary_total())

@@ -18,19 +18,19 @@ def _assert_bf16_gradient_close(actual, expected):
     rms_reference = expected.square().mean().sqrt()
     max_error = error.abs().max()
     max_reference = expected.abs().max()
-    assert (
-        rms_error <= 0.01 * rms_reference + 1e-7
-    ), f"BF16 gradient RMS error {rms_error.item()} exceeds 1% of {rms_reference.item()}"
-    assert (
-        max_error <= 0.01 * max_reference + 1e-7
-    ), f"BF16 gradient max error {max_error.item()} exceeds 1% of {max_reference.item()}"
+    assert rms_error <= 0.01 * rms_reference + 1e-7, (
+        f"BF16 gradient RMS error {rms_error.item()} exceeds 1% of {rms_reference.item()}"
+    )
+    assert max_error <= 0.01 * max_reference + 1e-7, (
+        f"BF16 gradient max error {max_error.item()} exceeds 1% of {max_reference.item()}"
+    )
 
 
 @requires_gpu
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 @pytest.mark.parametrize("vocab", [257, 16384])
 @pytest.mark.parametrize("reduction", ["sum", "mean"])
-@pytest.mark.parametrize("patch_size,z_multiplier", [(1, 0.0), (4, 0.03), (7, 0.0)])
+@pytest.mark.parametrize(("patch_size", "z_multiplier"), [(1, 0.0), (4, 0.03), (7, 0.0)])
 def test_patch_kernel_identical_logits(dtype, vocab, reduction, patch_size, z_multiplier):
     """Isolate loss/gradient math from GEMM shape, bias, and upstream-scale rounding."""
     import triton
@@ -87,9 +87,9 @@ def test_patch_kernel_identical_logits(dtype, vocab, reduction, patch_size, z_mu
 @requires_gpu
 @pytest.mark.parametrize("precision", ["fp32", "bf16-mixed", "bf16-native"])
 @pytest.mark.parametrize("reduction", ["sum", "mean"])
-@pytest.mark.parametrize("width,vocab", [(64, 257), (896, 16384)])
+@pytest.mark.parametrize(("width", "vocab"), [(64, 257), (896, 16384)])
 @pytest.mark.parametrize(
-    "patch_size,z_multiplier,bias", [(1, 0.0, False), (4, 0.03, True), (7, 0.0, True)]
+    ("patch_size", "z_multiplier", "bias"), [(1, 0.0, False), (4, 0.03, True), (7, 0.0, True)]
 )
 def test_fused_patch_loss_gradients(
     precision, reduction, width, vocab, patch_size, z_multiplier, bias
@@ -161,14 +161,14 @@ def test_fused_patch_head_tied_weights(compiled, all_ignored):
     labels = torch.randint(0, 129, (2, 19, 4), device="cuda")
     if all_ignored:
         labels.fill_(-100)
-    kwargs = dict(labels=labels, z_loss_multiplier=0.02, loss_div_factor=3.0)
+    kwargs = {"labels": labels, "z_loss_multiplier": 0.02, "loss_div_factor": 3.0}
     actual = head(F.embedding(ids, head.w_out.weight), **kwargs)
     expected = reference(F.embedding(ids, reference.w_out.weight), **kwargs)
     for name in ("loss", "ce_loss", "z_loss"):
         torch.testing.assert_close(getattr(actual, name), getattr(expected, name))
     actual.loss.backward()
     expected.loss.backward()
-    for parameter, ref_parameter in zip(head.parameters(), reference.parameters()):
+    for parameter, ref_parameter in zip(head.parameters(), reference.parameters(), strict=False):
         torch.testing.assert_close(parameter.grad, ref_parameter.grad, atol=2e-6, rtol=1e-4)
     with torch.no_grad():
         result = head(F.embedding(ids, head.w_out.weight), **kwargs)
@@ -177,7 +177,7 @@ def test_fused_patch_head_tied_weights(compiled, all_ignored):
 
 @requires_gpu
 @pytest.mark.parametrize(
-    "train_hidden,train_weight,train_bias",
+    ("train_hidden", "train_weight", "train_bias"),
     [(True, False, False), (False, True, False), (False, False, True)],
 )
 def test_fused_patch_frozen_inputs(train_hidden, train_weight, train_bias):
@@ -194,5 +194,5 @@ def test_fused_patch_frozen_inputs(train_hidden, train_weight, train_bias):
     expected = sum(F.cross_entropy(logits, labels[:, k]) for k in range(4)) / 4
     actual.backward()
     expected.backward()
-    for x, ref in zip(inputs, refs):
+    for x, ref in zip(inputs, refs, strict=False):
         torch.testing.assert_close(x.grad, ref.grad, atol=2e-6, rtol=1e-4)

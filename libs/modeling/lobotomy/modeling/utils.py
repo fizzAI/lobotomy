@@ -1,7 +1,7 @@
 import math
 import uuid
 from itertools import cycle, islice
-from typing import Any, Dict, List, Union
+from typing import Any
 
 import torch
 from torch.utils.flop_counter import FlopCounterMode
@@ -32,8 +32,8 @@ def roundrobin(*iterables):
             nexts = cycle(islice(nexts, num_active))
 
 
-def powers_of_2(x: int) -> List[int]:
-    powers: List[int] = []
+def powers_of_2(x: int) -> list[int]:
+    powers: list[int] = []
     i = 1
     while i <= x:
         if i & x:
@@ -42,7 +42,7 @@ def powers_of_2(x: int) -> List[int]:
     return powers
 
 
-def capped_powers_of_2(x: int, cap: int) -> List[int]:
+def capped_powers_of_2(x: int, cap: int) -> list[int]:
     powers = []
     for i in powers_of_2(x):
         if i > cap:
@@ -54,13 +54,13 @@ def capped_powers_of_2(x: int, cap: int) -> List[int]:
     return powers
 
 
-def flatten_dict(d: Dict[str, Any]) -> Dict[str, Any]:
+def flatten_dict(d: dict[str, Any]) -> dict[str, Any]:
     """
     Flatten a nested dictionary with strings keys using dot notation.
     """
     out = {}
 
-    def add_sub_dict(prefix: str, sub_dict: Dict[str, Any]):
+    def add_sub_dict(prefix: str, sub_dict: dict[str, Any]):
         for k, v in sub_dict.items():
             if isinstance(v, dict):
                 add_sub_dict(f"{prefix}.{k}", v)
@@ -82,7 +82,7 @@ def ensure_multiple_of(x: int, of: int) -> int:
 
 def record_flops(
     model: torch.nn.Module,
-    inp: Union[torch.Tensor, tuple],
+    inp: torch.Tensor | tuple,
     with_backward: bool = False,
     display: bool = False,
 ) -> int:

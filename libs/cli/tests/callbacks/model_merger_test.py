@@ -42,7 +42,7 @@ def test_disabled_skips_validation():
 
 
 @pytest.mark.parametrize(
-    "merge_step, merge_last_n_steps",
+    ("merge_step", "merge_last_n_steps"),
     [
         ([100, 250], 100),  # non-overlapping
         ([100, 200], 100),  # exact boundary

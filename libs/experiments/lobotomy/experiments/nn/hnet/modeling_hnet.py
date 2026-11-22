@@ -70,12 +70,12 @@ class HNetForCausalLM(PreTrainedModel, GenerationMixin):
     ):
         if past_key_values is not None and past_key_values.get_seq_length():
             input_ids = input_ids[:, past_key_values.get_seq_length() :]
-        return dict(
-            input_ids=input_ids,
-            past_key_values=past_key_values,
-            attention_mask=attention_mask,
-            use_cache=use_cache,
-        )
+        return {
+            "input_ids": input_ids,
+            "past_key_values": past_key_values,
+            "attention_mask": attention_mask,
+            "use_cache": use_cache,
+        }
 
     def forward(
         self,

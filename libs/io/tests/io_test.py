@@ -2,7 +2,7 @@ from glob import glob
 
 import pytest
 
-import lobotomy.io as io
+from lobotomy import io
 from lobotomy.io import (
     copy_dir,
     copy_file,
@@ -236,7 +236,7 @@ def test_hf_download_failure_preserves_destination(tmp_path, monkeypatch, existi
 
     from types import SimpleNamespace
 
-    monkeypatch.setattr(io._hf_bucket, "get_api", lambda: FailingFileSystem())
+    monkeypatch.setattr(io._hf_bucket, "get_api", FailingFileSystem)
     monkeypatch.setattr(
         io._hf_bucket, "file_info", lambda url: SimpleNamespace(size=8, path="shard.npy")
     )
@@ -262,7 +262,7 @@ def test_hf_download_publishes_completed_file(tmp_path, monkeypatch):
 
     from types import SimpleNamespace
 
-    monkeypatch.setattr(io._hf_bucket, "get_api", lambda: FileSystem())
+    monkeypatch.setattr(io._hf_bucket, "get_api", FileSystem)
     monkeypatch.setattr(
         io._hf_bucket, "file_info", lambda url: SimpleNamespace(size=8, path="shard.npy")
     )

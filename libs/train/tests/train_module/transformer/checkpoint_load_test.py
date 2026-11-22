@@ -68,10 +68,12 @@ def test_checkpoint_state_methods_share_the_module_options(module_class):
 
 def test_legacy_residual_connection_keys_are_requested_from_the_checkpoint():
     """A checkpoint from before the rename stores the tensors under the old names."""
-    metadata = Metadata(state_dict_metadata={
-        "model.blocks.0.attention_hc.read.base": None,
-        "model.blocks.0.attention_norm.weight": None,
-    })
+    metadata = Metadata(
+        state_dict_metadata={
+            "model.blocks.0.attention_hc.read.base": None,
+            "model.blocks.0.attention_norm.weight": None,
+        }
+    )
     state = {
         "model": {
             "blocks.0.attention_residual_stream.read_gate.base": torch.ones(1),

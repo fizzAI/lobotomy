@@ -2,7 +2,6 @@ import dataclasses
 import logging
 import math
 from dataclasses import dataclass
-from typing import List, Optional
 
 import torch
 
@@ -26,12 +25,12 @@ class BatchSizeSchedulerCallback(Callback):
     ``sqrt(new_batch_size / current_batch_size)``.
     """
 
-    batch_sizes: List[int] = dataclasses.field(default_factory=list)
+    batch_sizes: list[int] = dataclasses.field(default_factory=list)
     """
     Defines the batch sizes to apply, in order.
     """
 
-    schedule: List[Duration] = dataclasses.field(default_factory=list)
+    schedule: list[Duration] = dataclasses.field(default_factory=list)
     """
     Defines the schedule at which to apply each batch size.
     """
@@ -56,7 +55,9 @@ class BatchSizeSchedulerCallback(Callback):
         if event_start.value != 0:
             raise OLMoConfigurationError("batch size schedule must start at 0")
 
-        for next_batch_size, next_event_start in zip(self.batch_sizes[1:], self.schedule[1:]):
+        for next_batch_size, next_event_start in zip(
+            self.batch_sizes[1:], self.schedule[1:], strict=False
+        ):
             if next_event_start.value <= event_start.value:
                 raise OLMoConfigurationError(
                     "subsequent events in the batch size schedule must be configured to occur after previous events"
@@ -88,10 +89,10 @@ class BatchSizeSchedulerCallback(Callback):
         if not self.schedule:
             return
 
-        scheduler: Optional[Scheduler] = None
-        if isinstance(self.trainer.train_module, TransformerTrainModule):
-            scheduler = self.trainer.train_module.scheduler
-        elif isinstance(self.trainer.train_module, TransformerPipelineTrainModule):
+        scheduler: Scheduler | None = None
+        if isinstance(
+            self.trainer.train_module, (TransformerTrainModule, TransformerPipelineTrainModule)
+        ):
             scheduler = self.trainer.train_module.scheduler
 
         # If we have an LR scheduler, we need to make sure that the value it uses for `t_max`
@@ -131,7 +132,9 @@ class BatchSizeSchedulerCallback(Callback):
         if not self.enabled:
             return
         # Find latest event in the schedule to apply.
-        for target_batch_size, event_start in reversed(list(zip(self.batch_sizes, self.schedule))):
+        for target_batch_size, event_start in reversed(
+            list(zip(self.batch_sizes, self.schedule, strict=False))
+        ):
             if event_start.due(
                 step=self.trainer.global_step,
                 tokens=self.trainer.global_train_tokens_seen,
@@ -156,8 +159,8 @@ class BatchSizeSchedulerCallback(Callback):
         lr_adjustment_factor = math.sqrt(ratio)
         self.trainer.data_loader.global_batch_size = batch_size
 
-        optimizers: Optional[List[torch.optim.Optimizer]] = None
-        scheduler: Optional[Scheduler] = None
+        optimizers: list[torch.optim.Optimizer] | None = None
+        scheduler: Scheduler | None = None
         if isinstance(self.trainer.train_module, TransformerTrainModule):
             optimizers = [self.trainer.train_module.optim]
             scheduler = self.trainer.train_module.scheduler
@@ -197,7 +200,7 @@ class BatchSizeSchedulerCallback(Callback):
                     group[lr_field] = group[initial_lr_field]
 
                 log.info(
-                    f"Set base LR for optimizer {optim_idx+1}, group {group_idx+1} to {float(group[initial_lr_field]):.8f}"
+                    f"Set base LR for optimizer {optim_idx + 1}, group {group_idx + 1} to {float(group[initial_lr_field]):.8f}"
                 )
 
         for callback in self.trainer.callbacks.values():

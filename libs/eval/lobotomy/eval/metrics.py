@@ -1,5 +1,5 @@
 import logging
-from typing import Any, Dict, List, Optional, Tuple, TypeVar
+from typing import Any, TypeVar
 
 import torch
 import torch.nn.functional as F
@@ -16,7 +16,7 @@ log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 
-def dist_combine_lists(x: List[T]) -> List[T]:
+def dist_combine_lists[T](x: list[T]) -> list[T]:
     all_lists = all_gather_object(x)
     return [item for sublist in all_lists for item in sublist]
 
@@ -43,24 +43,20 @@ class ICLMetric(Metric):
         self.add_state("bpbs_no_leading_space", default=[], dist_reduce_fx=dist_combine_lists)
 
     def reset(self):
-        self.loglikelihoods: List[Tuple[Optional[int], Optional[int], Optional[float]]] = []
-        self.celosses: List[Tuple[Optional[int], Optional[int], Optional[float]]] = []
-        self.bpbs: List[Tuple[Optional[int], Optional[int], Optional[float]]] = []
-        self.labels: List[Tuple[Optional[int], Optional[int], Optional[int]]] = []
+        self.loglikelihoods: list[tuple[int | None, int | None, float | None]] = []
+        self.celosses: list[tuple[int | None, int | None, float | None]] = []
+        self.bpbs: list[tuple[int | None, int | None, float | None]] = []
+        self.labels: list[tuple[int | None, int | None, int | None]] = []
 
-        self.loglikelihoods_no_leading_space: List[
-            Tuple[Optional[int], Optional[int], Optional[float]]
-        ] = []
-        self.celosses_no_leading_space: List[
-            Tuple[Optional[int], Optional[int], Optional[float]]
-        ] = []
-        self.bpbs_no_leading_space: List[Tuple[Optional[int], Optional[int], Optional[float]]] = []
+        self.loglikelihoods_no_leading_space: list[tuple[int | None, int | None, float | None]] = []
+        self.celosses_no_leading_space: list[tuple[int | None, int | None, float | None]] = []
+        self.bpbs_no_leading_space: list[tuple[int | None, int | None, float | None]] = []
 
     def update(
         self,
-        batch: Dict[str, Any],
-        lm_logits: Optional[torch.Tensor] = None,
-        dc_lm_logits: Optional[torch.Tensor] = None,
+        batch: dict[str, Any],
+        lm_logits: torch.Tensor | None = None,
+        dc_lm_logits: torch.Tensor | None = None,
     ):
         # NOTE: `lm_logits` could be none for some ranks if using pipeline parallelism. We still
         # need to add something to these state lists though in order for them to get synchronized
@@ -78,11 +74,13 @@ class ICLMetric(Metric):
             return
 
         if self.metric_type == "pmi_dc":
-            assert (
-                dc_lm_logits is not None
-            ), "PMI_DC acc type selected but no domain conditional logits provided"
+            assert dc_lm_logits is not None, (
+                "PMI_DC acc type selected but no domain conditional logits provided"
+            )
 
-        for idx, (doc_id, cont_id) in enumerate(zip(batch["doc_id"], batch["cont_id"])):
+        for idx, (doc_id, cont_id) in enumerate(
+            zip(batch["doc_id"], batch["cont_id"], strict=False)
+        ):
             doc_id = int(doc_id)
             cont_id = int(cont_id)
 
@@ -145,7 +143,7 @@ class ICLMetric(Metric):
                     log_likelihood_no_leading_space = log_likelihood
                     celoss_no_leading_space = celoss
                     bpb_no_leading_space = bpb
-                elif self.metric_type == "acc" or self.metric_type == "f1":
+                elif self.metric_type in {"acc", "f1"}:
                     # gather log-probs at continuation token indices
                     log_likelihood = cont_log_probs_sum
                     celoss = -cont_log_probs_sum / batch["cont_str_len"][idx]
@@ -192,18 +190,18 @@ class ICLMetric(Metric):
                 )
                 self.bpbs_no_leading_space.append((doc_id, _cont_id, float(bpb_no_leading_space)))
 
-    def compute(self) -> Dict[str, torch.Tensor]:
+    def compute(self) -> dict[str, torch.Tensor]:
         # Task "suffix" -> tensor
 
         # states should have been synced from all accelerators at this point
         # account for duplicates here because of DistributedSampler compensating for drop_last=False
-        loglikelihood_dict: Dict[int, Dict[int, float]] = {}
-        loglikelihood_no_leading_space_dict: Dict[int, Dict[int, float]] = {}
-        label_dict: Dict[int, int] = {}
-        celoss_dict: Dict[int, Dict[int, float]] = {}
-        celoss_no_leading_space_dict: Dict[int, Dict[int, float]] = {}
-        bpb_dict: Dict[int, Dict[int, float]] = {}
-        bpb_no_leading_space_dict: Dict[int, Dict[int, float]] = {}
+        loglikelihood_dict: dict[int, dict[int, float]] = {}
+        loglikelihood_no_leading_space_dict: dict[int, dict[int, float]] = {}
+        label_dict: dict[int, int] = {}
+        celoss_dict: dict[int, dict[int, float]] = {}
+        celoss_no_leading_space_dict: dict[int, dict[int, float]] = {}
+        bpb_dict: dict[int, dict[int, float]] = {}
+        bpb_no_leading_space_dict: dict[int, dict[int, float]] = {}
 
         # collect labels
         for doc_id, cont_id, label_id in self.labels:
@@ -290,9 +288,9 @@ class ICLMetric(Metric):
         soft_log_score = []
         soft_score_no_leading_space = []
         soft_log_score_no_leading_space = []
-        preds: Optional[List[float]] = None
-        preds_no_leading_space: Optional[List[float]] = None
-        labels: Optional[List[int]] = None
+        preds: list[float] | None = None
+        preds_no_leading_space: list[float] | None = None
+        labels: list[int] | None = None
         if self.metric_type == "f1":
             preds = []
             preds_no_leading_space = []
@@ -382,44 +380,47 @@ class ICLMetric(Metric):
                 "f1_v1": torch.tensor(score),
                 "f1_v2": torch.tensor(score_no_leading_space),
             }
-        elif self.metric_type == "ce_loss":
+        if self.metric_type == "ce_loss":
             return {
                 "ce_loss_v1": torch.tensor(
                     sum(celoss_no_leading_space) / len(celoss_no_leading_space)
                 ),
                 "ce_loss_v2": torch.tensor(sum(celoss) / len(celoss)),
             }
-        elif self.metric_type == "bpb":
+        if self.metric_type == "bpb":
             return {
                 "bpb_v1": (sum(bpb_no_leading_space) / len(bpb_no_leading_space)).clone().detach(),
                 "bpb_v2": (sum(bpb) / len(bpb)).clone().detach(),
             }
-        else:
-            return {
-                f"{self.metric_type}_v1": torch.tensor(sum(correct) / len(correct)),
-                f"{self.metric_type}_v2": torch.tensor(sum(correct) / len(correct)),
-                "ce_loss_v1": torch.tensor(
-                    sum(celoss_no_leading_space) / len(celoss_no_leading_space)
-                ),
-                "ce_loss_v2": torch.tensor(sum(celoss) / len(celoss)),
-                "bpb_v1": torch.tensor(sum(bpb_no_leading_space) / len(bpb_no_leading_space)),
-                "bpb_v2": torch.tensor(sum(bpb) / len(bpb)),
-                "soft_v1": torch.tensor(
-                    sum(soft_score_no_leading_space) / len(soft_score_no_leading_space)
-                ),
-                "soft_v2": torch.tensor(sum(soft_score) / len(soft_score)),
-                "soft_log_v1": torch.tensor(
-                    sum(soft_log_score_no_leading_space) / len(soft_log_score_no_leading_space)
-                ),
-                "soft_log_v2": torch.tensor(sum(soft_log_score) / len(soft_log_score)),
-            }
+        return {
+            f"{self.metric_type}_v1": torch.tensor(sum(correct) / len(correct)),
+            f"{self.metric_type}_v2": torch.tensor(sum(correct) / len(correct)),
+            "ce_loss_v1": torch.tensor(sum(celoss_no_leading_space) / len(celoss_no_leading_space)),
+            "ce_loss_v2": torch.tensor(sum(celoss) / len(celoss)),
+            "bpb_v1": torch.tensor(sum(bpb_no_leading_space) / len(bpb_no_leading_space)),
+            "bpb_v2": torch.tensor(sum(bpb) / len(bpb)),
+            "soft_v1": torch.tensor(
+                sum(soft_score_no_leading_space) / len(soft_score_no_leading_space)
+            ),
+            "soft_v2": torch.tensor(sum(soft_score) / len(soft_score)),
+            "soft_log_v1": torch.tensor(
+                sum(soft_log_score_no_leading_space) / len(soft_log_score_no_leading_space)
+            ),
+            "soft_log_v2": torch.tensor(sum(soft_log_score) / len(soft_log_score)),
+        }
 
     def custom_f1_score(self, y_true, y_pred, pos_label=1):
         y_true = list(y_true)
         y_pred = list(y_pred)
-        tp = sum((yt == pos_label) and (yp == pos_label) for yt, yp in zip(y_true, y_pred))
-        fp = sum((yt != pos_label) and (yp == pos_label) for yt, yp in zip(y_true, y_pred))
-        fn = sum((yt == pos_label) and (yp != pos_label) for yt, yp in zip(y_true, y_pred))
+        tp = sum(
+            (yt == pos_label) and (yp == pos_label) for yt, yp in zip(y_true, y_pred, strict=False)
+        )
+        fp = sum(
+            (yt != pos_label) and (yp == pos_label) for yt, yp in zip(y_true, y_pred, strict=False)
+        )
+        fn = sum(
+            (yt == pos_label) and (yp != pos_label) for yt, yp in zip(y_true, y_pred, strict=False)
+        )
 
         if tp + fp == 0 or tp + fn == 0:
             return 0.0

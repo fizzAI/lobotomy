@@ -1,7 +1,7 @@
 import pytest
 import torch
-import torch.nn as nn
 from prejac import Lion
+from torch import nn
 
 from lobotomy.modeling.testing import DEVICES
 from lobotomy.train.optim import LionConfig

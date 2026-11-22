@@ -1,4 +1,4 @@
-from typing import Any, List, Optional, Tuple, Union
+from typing import Any
 
 import torch
 import torch.distributed as dist
@@ -16,10 +16,10 @@ def _is_eligible(x):
 def _cast(x, dtype):
     if isinstance(x, torch.Tensor) and _is_eligible(x):
         return x.to(dtype)
-    elif isinstance(x, dict):
+    if isinstance(x, dict):
         return {_cast(k, dtype): _cast(v, dtype) for k, v in x.items()}
-    elif isinstance(x, (list, tuple)):
-        return type(x)(map(lambda y: _cast(y, dtype), x))
+    if isinstance(x, (list, tuple)):
+        return type(x)(_cast(y, dtype) for y in x)
     return x
 
 
@@ -67,7 +67,7 @@ class ScatterOp(torch.autograd.Function):
         x: torch.Tensor,
         indices: torch.Tensor,
         bin_ids: torch.Tensor,
-        weights: Optional[torch.Tensor],
+        weights: torch.Tensor | None,
         bins: torch.Tensor,
         top_k: int,
     ) -> torch.Tensor:
@@ -116,7 +116,7 @@ def scatter(
     x: torch.Tensor,
     indices: torch.Tensor,
     bin_ids: torch.Tensor,
-    weights: Optional[torch.Tensor],
+    weights: torch.Tensor | None,
     bins: torch.Tensor,
     top_k: int,
 ) -> torch.Tensor:
@@ -162,7 +162,7 @@ class BinnedScatterOp(torch.autograd.Function):
         ctx: Any,
         x: torch.Tensor,
         indices: torch.Tensor,
-        weights: Optional[torch.Tensor],
+        weights: torch.Tensor | None,
         bins: torch.Tensor,
         top_k: int,
     ):
@@ -208,15 +208,15 @@ class BinnedScatterOp(torch.autograd.Function):
 def binned_scatter(
     x: torch.Tensor,
     indices: torch.Tensor,
-    weights: Optional[torch.Tensor],
+    weights: torch.Tensor | None,
     bins: torch.Tensor,
     top_k: int,
 ) -> torch.Tensor:
     return BinnedScatterOp.apply(x, indices, weights, bins, top_k)  # type: ignore
 
 
-def repeat(x: torch.Tensor, tiling: Union[torch.Size, Tuple[int, ...]]) -> torch.Tensor:
-    if all((t == 1 for t in tiling)):
+def repeat(x: torch.Tensor, tiling: torch.Size | tuple[int, ...]) -> torch.Tensor:
+    if all(t == 1 for t in tiling):
         return x
     return x.repeat(*tiling)
 
@@ -226,7 +226,7 @@ class AllToAllOp(torch.autograd.Function):
     def forward(ctx, x, output_split_sizes, input_split_sizes, group, async_op):
         if output_split_sizes is not None:
             out = torch.empty(
-                (sum(output_split_sizes),) + x.shape[1:], device=x.device, dtype=x.dtype
+                (sum(output_split_sizes), *x.shape[1:]), device=x.device, dtype=x.dtype
             )
         else:
             out = torch.empty_like(x)
@@ -266,11 +266,11 @@ class AllToAllOp(torch.autograd.Function):
 
 def all_to_all(
     x: torch.Tensor,
-    output_split_sizes: Optional[List[int]] = None,
-    input_split_sizes: Optional[List[int]] = None,
-    group: Optional[dist.ProcessGroup] = None,
+    output_split_sizes: list[int] | None = None,
+    input_split_sizes: list[int] | None = None,
+    group: dist.ProcessGroup | None = None,
     async_op: bool = False,
-) -> Tuple[torch.Tensor, dist.Work]:
+) -> tuple[torch.Tensor, dist.Work]:
     return AllToAllOp.apply(  # type: ignore
         x,
         output_split_sizes,
@@ -300,5 +300,4 @@ def histc(x: torch.Tensor, num_classes: int) -> torch.Tensor:
     # NOTE: 'torch.histc' not implemented for integers on CPU, so convert to float then back to ints on CPU.
     if x.device.type == "cpu":
         return torch.histc(x.float(), bins=num_classes, min=0, max=num_classes - 1).int()
-    else:
-        return torch.histc(x, bins=num_classes, min=0, max=num_classes - 1)
+    return torch.histc(x, bins=num_classes, min=0, max=num_classes - 1)

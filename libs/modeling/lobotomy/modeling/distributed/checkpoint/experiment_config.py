@@ -14,13 +14,15 @@ those two exceptions explicitly and decide what to do.
 from __future__ import annotations
 
 import json
-from typing import Any, Dict
+from typing import TYPE_CHECKING, Any
 
 from lobotomy.io import download, file_exists
-from lobotomy.io.aliases import PathOrStr
+
+if TYPE_CHECKING:
+    from lobotomy.io.aliases import PathOrStr
 
 
-def load_experiment_config(config_path: PathOrStr) -> Dict[str, Any]:
+def load_experiment_config(config_path: PathOrStr) -> dict[str, Any]:
     """Load and validate an experiment config JSON file.
 
     :param config_path: Path or URL to a ``config.json`` file.
@@ -39,7 +41,7 @@ def load_experiment_config(config_path: PathOrStr) -> Dict[str, Any]:
     return config_dict
 
 
-def load_experiment_config_from_checkpoint(checkpoint_dir: PathOrStr) -> Dict[str, Any]:
+def load_experiment_config_from_checkpoint(checkpoint_dir: PathOrStr) -> dict[str, Any]:
     """Load the experiment config (``config.json``) from a checkpoint directory.
 
     :param checkpoint_dir: Path or URL to a checkpoint directory.

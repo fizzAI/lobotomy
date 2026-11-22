@@ -69,7 +69,9 @@ def test_infiloop_gate_preserves_fp32_aggregation_under_autocast(state_dtype):
 
     actual.float().square().sum().backward()
     expected.float().square().sum().backward()
-    for parameter, expected_parameter in zip(gate.parameters(), reference.parameters()):
+    for parameter, expected_parameter in zip(
+        gate.parameters(), reference.parameters(), strict=False
+    ):
         torch.testing.assert_close(parameter.grad, expected_parameter.grad, rtol=0, atol=0)
 
 
@@ -94,7 +96,8 @@ def test_sigmoid_gate_gates_updates():
     expected = h_prev.double() + g * (h_body.double() - h_prev.double())
     torch.testing.assert_close(out.double(), expected, atol=1e-6, rtol=1e-5)
     out.sum().backward()
-    assert gate.weight.grad is not None and gate.weight.grad.abs().sum() > 0
+    assert gate.weight.grad is not None
+    assert gate.weight.grad.abs().sum() > 0
 
 
 def test_dynamic_sigmoid_starts_constant_and_learns_both_projections():
@@ -147,7 +150,9 @@ def test_dynamic_sigmoid_autocast_matches_fp32_values_and_gradients(state_dtype)
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
     actual.float().square().sum().backward()
     expected.float().square().sum().backward()
-    for parameter, expected_parameter in zip(gate.parameters(), reference.parameters()):
+    for parameter, expected_parameter in zip(
+        gate.parameters(), reference.parameters(), strict=False
+    ):
         torch.testing.assert_close(parameter.grad, expected_parameter.grad, rtol=0, atol=0)
 
 

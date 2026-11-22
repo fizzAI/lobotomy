@@ -10,9 +10,9 @@ import os
 import re
 import shutil
 from collections import deque
+from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Generator, List, Optional
 
 from cached_path import cached_path
 from rich.progress import track
@@ -44,7 +44,7 @@ __all__ = [
 log = logging.getLogger(__name__)
 
 
-def resource_path(folder: PathOrStr, fname: str, local_cache: Optional[PathOrStr] = None) -> Path:
+def resource_path(folder: PathOrStr, fname: str, local_cache: PathOrStr | None = None) -> Path:
     """
     Returns an actual path for local or remote file, potentially downloading it if a copy doesn't
     exist locally yet.
@@ -58,7 +58,7 @@ def resource_path(folder: PathOrStr, fname: str, local_cache: Optional[PathOrStr
     return download(url, local_path=local_path)
 
 
-def download(url: PathOrStr, local_path: Optional[PathOrStr] = None) -> Path:
+def download(url: PathOrStr, local_path: PathOrStr | None = None) -> Path:
     """
     Download a remote file, returning a local path to it.
 
@@ -96,18 +96,16 @@ def get_file_size(path: PathOrStr, use_cache: bool = True) -> int:
         parsed = urlparse(str(path))
         if parsed.scheme == "gs":
             return gcs.file_size(parsed.netloc, parsed.path.strip("/"))
-        elif parsed.scheme in ("s3", "r2", "weka"):
+        if parsed.scheme in ("s3", "r2", "weka"):
             return s3.file_size(parsed.scheme, parsed.netloc, parsed.path.strip("/"))
-        elif parsed.scheme in ("http", "https"):
+        if parsed.scheme in ("http", "https"):
             return http.file_size(str(path))
-        elif parsed.scheme == "hf":
+        if parsed.scheme == "hf":
             return hf.file_size(str(path))
-        elif parsed.scheme == "file":
+        if parsed.scheme == "file":
             return get_file_size(str(path).replace("file://", "", 1))
-        else:
-            raise NotImplementedError(f"file size not implemented for '{parsed.scheme}' files")
-    else:
-        return os.stat(path).st_size
+        raise NotImplementedError(f"file size not implemented for '{parsed.scheme}' files")
+    return os.stat(path).st_size
 
 
 def get_bytes_range(path: PathOrStr, bytes_start: int, num_bytes: int) -> bytes:
@@ -128,22 +126,20 @@ def get_bytes_range(path: PathOrStr, bytes_start: int, num_bytes: int) -> bytes:
             return gcs.get_bytes_range(
                 parsed.netloc, parsed.path.strip("/"), bytes_start, num_bytes
             )
-        elif parsed.scheme in ("s3", "r2", "weka"):
+        if parsed.scheme in ("s3", "r2", "weka"):
             return s3.get_bytes_range(
                 parsed.scheme, parsed.netloc, parsed.path.strip("/"), bytes_start, num_bytes
             )
-        elif parsed.scheme in ("http", "https"):
+        if parsed.scheme in ("http", "https"):
             return http.get_bytes_range(str(path), bytes_start, num_bytes)
-        elif parsed.scheme == "hf":
+        if parsed.scheme == "hf":
             return hf.get_bytes_range(str(path), bytes_start, num_bytes)
-        elif parsed.scheme == "file":
+        if parsed.scheme == "file":
             return get_bytes_range(str(path).replace("file://", "", 1), bytes_start, num_bytes)
-        else:
-            raise NotImplementedError(f"file size not implemented for '{parsed.scheme}' files")
-    else:
-        with open(path, "rb") as f:
-            f.seek(bytes_start)
-            return f.read(num_bytes)
+        raise NotImplementedError(f"file size not implemented for '{parsed.scheme}' files")
+    with open(path, "rb") as f:
+        f.seek(bytes_start)
+        return f.read(num_bytes)
 
 
 def upload(source: PathOrStr, target: str, save_overwrite: bool = False, quiet: bool = False):
@@ -205,8 +201,7 @@ def copy_file(
         if file_exists(target):
             if not save_overwrite:
                 raise FileExistsError(target)
-            else:
-                target.unlink(missing_ok=True)
+            target.unlink(missing_ok=True)
         else:
             target.parent.mkdir(exist_ok=True, parents=True)
         try:
@@ -220,7 +215,7 @@ def copy_dir(
     source: PathOrStr,
     target: PathOrStr,
     save_overwrite: bool = False,
-    num_threads: Optional[int] = None,
+    num_threads: int | None = None,
     quiet: bool = False,
 ):
     """
@@ -335,14 +330,13 @@ def remove_file(path: PathOrStr):
         parsed = urlparse(str(path))
         if parsed.scheme == "gs":
             return gcs.remove_file(parsed.netloc, parsed.path.strip("/"))
-        elif parsed.scheme in ("s3", "r2", "weka"):
+        if parsed.scheme in ("s3", "r2", "weka"):
             return s3.remove_file(parsed.scheme, parsed.netloc, parsed.path.strip("/"))
-        elif parsed.scheme == "hf":
+        if parsed.scheme == "hf":
             return hf.remove_file(str(path))
-        else:
-            raise NotImplementedError(f"remove_file not implemented for '{parsed.scheme}' files")
-    else:
-        Path(path).unlink()
+        raise NotImplementedError(f"remove_file not implemented for '{parsed.scheme}' files")
+    Path(path).unlink()
+    return None
 
 
 def clear_directory(dir: PathOrStr, force: bool = False):
@@ -391,17 +385,15 @@ def clear_directory(dir: PathOrStr, force: bool = False):
         if parsed.scheme == "gs":
             prefix = parsed.path.strip("/")
             return gcs.clear_directory(parsed.netloc, prefix)
-        elif parsed.scheme in ("s3", "r2", "weka"):
+        if parsed.scheme in ("s3", "r2", "weka"):
             prefix = parsed.path.strip("/")
             return s3.clear_directory(parsed.scheme, parsed.netloc, prefix)
-        elif parsed.scheme == "hf":
+        if parsed.scheme == "hf":
             return hf.clear_directory(str(dir))
-        else:
-            raise NotImplementedError(
-                f"clear_directory not implemented for '{parsed.scheme}' folders"
-            )
-    elif Path(dir).is_dir():
+        raise NotImplementedError(f"clear_directory not implemented for '{parsed.scheme}' folders")
+    if Path(dir).is_dir():
         shutil.rmtree(dir, ignore_errors=True)
+    return None
 
 
 def list_directory(
@@ -495,7 +487,7 @@ def glob_directory(pattern: str) -> Generator[str, None, None]:
 
 
 @maybe_cache(condition=is_url)
-def deterministic_glob_directory(pattern: str) -> List[str]:
+def deterministic_glob_directory(pattern: str) -> list[str]:
     """
     Like :func:`glob_directory` but returns a sorted list for deterministic ordering.
 

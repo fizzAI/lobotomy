@@ -1,6 +1,5 @@
 """Tests for publishing locally staged token shards."""
 
-
 import pytest
 
 from lobotomy.tokenize import tokenize_hf_stream as tokenize
@@ -58,12 +57,14 @@ def test_bucket_uploader_publishes_data_before_markers(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         uploader._upload_batch(messages)
     upload.assert_called_once_with(uploader.dest, [(data, "shard.npy")])
-    assert data.exists() and marker.exists()
+    assert data.exists()
+    assert marker.exists()
     upload.reset_mock(side_effect=True)
     uploader._upload_batch(messages)
     assert upload.call_args_list[0].args[1] == [(data, "shard.npy")]
     assert upload.call_args_list[1].args[1] == [(marker, "shard.json")]
-    assert not data.exists() and not marker.exists()
+    assert not data.exists()
+    assert not marker.exists()
 
 
 @pytest.mark.parametrize("failure", [RuntimeError, KeyboardInterrupt, SystemExit])
@@ -100,7 +101,7 @@ def test_worker_pool_sigterm_stops_other_workers():
 
 
 @pytest.mark.parametrize(
-    "name,value",
+    ("name", "value"),
     [("memory.events", "oom 3\noom_kill 1\n"), ("memory/memory.failcnt", "5\n")],
 )
 def test_container_diagnostics_reads_available_counters(tmp_path, name, value):
@@ -120,7 +121,8 @@ def test_worker_failure_reports_baseline_and_resume_constraint(monkeypatch):
         RuntimeError("worker died"), {"memory.events": "oom_kill 3"}
     )
     assert "before=oom_kill 3 | after=oom_kill 4" in message
-    assert "NEW" in message and "--tokenize.prefix" in message
+    assert "NEW" in message
+    assert "--tokenize.prefix" in message
     assert "does not identify the killed process" in message
 
 
@@ -133,7 +135,8 @@ def test_compact_shards_preserve_documents_and_reset(dtype):
     docs = [[1, 2, 3], list(range(15)), [42]]
     for doc in docs:
         builder.add(doc)
-    assert builder.num_docs == 3 and builder.full()
+    assert builder.num_docs == 3
+    assert builder.full()
     chunks, offsets = builder.take()
     expected = np.asarray([token for doc in docs for token in doc], dtype=dtype)
     assert b"".join(chunk.tobytes() for chunk in chunks) == expected.tobytes()
@@ -470,7 +473,7 @@ def test_tiktoken_worker_shards_and_resume(tiktoken_export, monkeypatch):
     expected = [
         token
         for text in texts
-        for token in native.encode(text, add_special_tokens=False).ids + [258]
+        for token in [*native.encode(text, add_special_tokens=False).ids, 258]
     ]
     assert np.fromfile(str(stem) + ".npy", dtype="uint16").tolist() == expected
     marker = json.loads(stem.with_suffix(".json").read_text())

@@ -13,9 +13,10 @@ the tests stay independent of the packaged tokenizer files. Regenerate them with
 """
 
 import json
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Sequence
+from typing import Any
 
 import pytest
 
@@ -26,7 +27,7 @@ from lobotomy.eval.tokenizer import Tokenizer
 class ToyTokenizer(Tokenizer):
     """One token per character: ``ord(c)`` is the token id."""
 
-    def __init__(self, bos_token_id: Optional[int] = None):
+    def __init__(self, bos_token_id: int | None = None):
         self._bos_token_id = bos_token_id
 
     @property
@@ -42,16 +43,18 @@ class ToyTokenizer(Tokenizer):
         return 1
 
     @property
-    def bos_token_id(self) -> Optional[int]:
+    def bos_token_id(self) -> int | None:
         return self._bos_token_id
 
-    def encode_batch(self, inputs: Sequence[str], add_special_tokens: bool = True) -> List[List[int]]:
+    def encode_batch(
+        self, inputs: Sequence[str], add_special_tokens: bool = True
+    ) -> list[list[int]]:
         del add_special_tokens
         return [[ord(c) for c in text] for text in inputs]
 
     def decode_batch(
         self, batch_token_ids: Sequence[Sequence[int]], skip_special_tokens: bool = True
-    ) -> List[str]:
+    ) -> list[str]:
         del skip_special_tokens
         return ["".join(chr(t) for t in ids) for ids in batch_token_ids]
 
@@ -61,7 +64,7 @@ class ToyTask(ICLMultiChoiceTaskDataset):
 
     metric_type = "acc"
 
-    def __init__(self, docs: List[Dict[str, Any]], **kwargs):
+    def __init__(self, docs: list[dict[str, Any]], **kwargs):
         self._docs = docs
         super().__init__(**kwargs)
 
@@ -72,7 +75,7 @@ class ToyTask(ICLMultiChoiceTaskDataset):
     def doc_to_text(self, doc) -> str:
         return doc["text"]
 
-    def doc_to_continuations(self, doc) -> List[str]:
+    def doc_to_continuations(self, doc) -> list[str]:
         return doc["continuations"]
 
     def doc_to_label(self, doc) -> int:
@@ -174,12 +177,12 @@ OE_FAST_MC_REQUESTS = [
 
 
 def build_base_samples(
-    docs: List[Dict[str, Any]],
+    docs: list[dict[str, Any]],
     *,
     model_ctx_len: int = 2048,
     fast_mc: bool = False,
-    bos_token_id: Optional[int] = None,
-) -> List[Dict[str, Any]]:
+    bos_token_id: int | None = None,
+) -> list[dict[str, Any]]:
     task = ToyTask(
         docs,
         tokenizer=ToyTokenizer(bos_token_id=bos_token_id),
@@ -191,7 +194,7 @@ def build_base_samples(
 
 
 @contextmanager
-def stub_oe_requests(requests: List[Dict[str, Any]]) -> Iterator[None]:
+def stub_oe_requests(requests: list[dict[str, Any]]) -> Iterator[None]:
     """Serve synthetic oe-eval requests to ``OEEvalTask`` instead of packaged data."""
     import lobotomy.eval.tasks as tasks_module
 
@@ -204,13 +207,13 @@ def stub_oe_requests(requests: List[Dict[str, Any]]) -> Iterator[None]:
 
 
 def build_oe_samples(
-    requests: List[Dict[str, Any]],
+    requests: list[dict[str, Any]],
     *,
     metric_type: str = "acc",
     model_ctx_len: int = 2048,
     fast_mc: bool = False,
-    bos_token_id: Optional[int] = None,
-) -> List[Dict[str, Any]]:
+    bos_token_id: int | None = None,
+) -> list[dict[str, Any]]:
     with stub_oe_requests(requests):
         task = OEEvalTask(
             tokenizer=ToyTokenizer(bos_token_id=bos_token_id),
@@ -222,7 +225,7 @@ def build_oe_samples(
     return task.samples
 
 
-GOLDENS: Dict[str, Any] = json.loads(
+GOLDENS: dict[str, Any] = json.loads(
     (Path(__file__).parent / "prep_examples_goldens.json").read_text()
 )
 
@@ -268,9 +271,8 @@ def test_oe_eval_task_requires_metric_type():
     # OEEvalTask used to fall back to the oe-eval task config for the metric type, but
     # the fallback crashed (reading self.metric_type before assignment) and every
     # registry entry passes one explicitly, so the parameter is now required.
-    with stub_oe_requests(OE_REQUESTS):
-        with pytest.raises(ValueError, match="metric_type"):
-            OEEvalTask(tokenizer=ToyTokenizer(), dataset_path="toy")
+    with stub_oe_requests(OE_REQUESTS), pytest.raises(ValueError, match="metric_type"):
+        OEEvalTask(tokenizer=ToyTokenizer(), dataset_path="toy")
 
 
 def test_goldens_are_populated():

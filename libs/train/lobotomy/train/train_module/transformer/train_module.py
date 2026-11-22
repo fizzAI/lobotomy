@@ -1,18 +1,17 @@
 import contextlib
 import logging
+from collections.abc import Generator
 from dataclasses import replace
 from functools import cached_property, lru_cache
-from typing import Any, Dict, Generator, List, Literal, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Literal
 
 import torch
 import torch.distributed as dist
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 from prejac import ScheduleFreePlusAdamW
-from torch.distributed import DeviceMesh
 from torch.distributed.fsdp import FSDPModule
 from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
 from torch.nn.parallel import DistributedDataParallel as DDP
-from torch.optim import Optimizer
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data.utils import get_labels, get_patch_labels, split_batch
@@ -67,6 +66,10 @@ from .common import (
 )
 from .patch import PatchTrainingConfig
 
+if TYPE_CHECKING:
+    from torch.distributed import DeviceMesh
+    from torch.optim import Optimizer
+
 log = logging.getLogger(__name__)
 
 
@@ -118,33 +121,31 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         rank_microbatch_size: int,
         max_sequence_length: int,
         compile_model: bool = False,
-        float8_config: Optional[Float8Config] = None,
-        dp_config: Optional[TransformerDataParallelConfig] = None,
-        tp_config: Optional[TransformerTensorParallelConfig] = None,
-        cp_config: Optional[TransformerContextParallelConfig] = None,
-        ep_config: Optional[TransformerExpertParallelConfig] = None,
-        ac_config: Optional[TransformerActivationCheckpointingConfig] = None,
-        z_loss_multiplier: Optional[float] = None,
-        autocast_precision: Optional[torch.dtype] = None,
-        max_grad_norm: Optional[float] = None,
+        float8_config: Float8Config | None = None,
+        dp_config: TransformerDataParallelConfig | None = None,
+        tp_config: TransformerTensorParallelConfig | None = None,
+        cp_config: TransformerContextParallelConfig | None = None,
+        ep_config: TransformerExpertParallelConfig | None = None,
+        ac_config: TransformerActivationCheckpointingConfig | None = None,
+        z_loss_multiplier: float | None = None,
+        autocast_precision: torch.dtype | None = None,
+        max_grad_norm: float | None = None,
         sfplus_diagnostics_interval: int = 0,
         sfplus_diagnostics_prediction_tokens: int = 0,
-        scheduler: Optional[Scheduler] = None,
-        device: Optional[torch.device] = None,
-        state_dict_save_opts: Optional[dist_cp_sd.StateDictOptions] = None,
-        state_dict_load_opts: Optional[dist_cp_sd.StateDictOptions] = None,
-        load_key_mapping: Optional[Dict[str, str]] = None,
+        scheduler: Scheduler | None = None,
+        device: torch.device | None = None,
+        state_dict_save_opts: dist_cp_sd.StateDictOptions | None = None,
+        state_dict_load_opts: dist_cp_sd.StateDictOptions | None = None,
+        load_key_mapping: dict[str, str] | None = None,
         label_ignore_index: int = -100,
         compile_mode: str = "default",
-        patch: Optional[PatchTrainingConfig] = None,
+        patch: PatchTrainingConfig | None = None,
     ):
         super().__init__()
 
         if getattr(model, "hyper_connection", None) is not None:
             if any(value is not None for value in (tp_config, cp_config, ep_config)):
-                raise OLMoConfigurationError(
-                    "Gated residuals support data parallelism only"
-                )
+                raise OLMoConfigurationError("Gated residuals support data parallelism only")
 
         # Validate some options.
         if sfplus_diagnostics_interval < 0 or sfplus_diagnostics_prediction_tokens < 0:
@@ -185,7 +186,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
 
         # Build world mesh.
         self.device = device or get_default_device()
-        self.world_mesh: Optional[DeviceMesh] = None
+        self.world_mesh: DeviceMesh | None = None
         if is_distributed():
             self.world_mesh = build_world_mesh(
                 dp=dp_config, tp=tp_config, cp=cp_config, ep=ep_config, device_type=self.device.type
@@ -226,7 +227,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             ep_config=ep_config,
             ac_config=ac_config,
         )
-        self._model_mode: Optional[Literal["train", "eval"]] = None
+        self._model_mode: Literal["train", "eval"] | None = None
 
         self._dp_config = dp_config
         self._cp_config = cp_config
@@ -276,7 +277,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             self._sfplus_diagnostics = SFPlusDiagnostics(self.model, self.optim)
 
     @property
-    def dp_process_group(self) -> Optional[dist.ProcessGroup]:
+    def dp_process_group(self) -> dist.ProcessGroup | None:
         return None if self.world_mesh is None else get_dp_process_group(self.world_mesh)
 
     @property
@@ -288,7 +289,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         )
 
     @property
-    def dp_config(self) -> Optional[TransformerDataParallelConfig]:
+    def dp_config(self) -> TransformerDataParallelConfig | None:
         return self._dp_config
 
     @property
@@ -342,7 +343,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         if loader.steps != self.trainer.global_step:
             raise OLMoConfigurationError("Patch loader progress disagrees with trainer step")
 
-    def load_state_dict(self, state_dict: Dict[str, Any]) -> None:
+    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
         load_optim = "optim" in state_dict
 
         if self.load_key_mapping is not None:
@@ -376,7 +377,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             )
             gc_cuda()
 
-    def train_batch(self, batch: Dict[str, Any], dry_run: bool = False):
+    def train_batch(self, batch: dict[str, Any], dry_run: bool = False):
         if self._use_stable_grad_buffers:
             # Allocate outside graph capture, including before the trainer's dry run.
             # Otherwise AccumulateGrad can adopt a captured backward output as .grad,
@@ -454,7 +455,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         # Batch losses to record.
         ce_batch_loss = move_to_device(torch.tensor(0.0), self.device)
         objective_batch_loss = move_to_device(torch.tensor(0.0), self.device)
-        z_batch_loss: Optional[torch.Tensor] = None
+        z_batch_loss: torch.Tensor | None = None
         if self.z_loss_multiplier is not None:
             z_batch_loss = move_to_device(torch.tensor(0.0), self.device)
 
@@ -466,14 +467,14 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         micro_batches = split_batch(batch, self.rank_microbatch_size // seq_len)
         num_micro_batches = len(micro_batches)
 
-        loop_generator: Optional[torch.Generator] = None
+        loop_generator: torch.Generator | None = None
         if isinstance(self.model, LoopedTransformer):
             # Seeding per step keeps ranks in sync and reproduces exactly on resume.
             loop_generator = torch.Generator().manual_seed(
                 self.model.loop.sample_seed + self.trainer.global_step
             )
-        loop_counts_seen: List[int] = []
-        ce_loss_by_loop_count: Dict[int, torch.Tensor] = {}
+        loop_counts_seen: list[int] = []
+        ce_loss_by_loop_count: dict[int, torch.Tensor] = {}
 
         # Train one micro-batch at a time.
         for micro_batch_idx, micro_batch in enumerate(micro_batches):
@@ -599,10 +600,10 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
 
     def eval_batch(
         self,
-        batch: Dict[str, Any],
-        labels: Optional[torch.Tensor] = None,
-        num_loops: Optional[int] = None,
-    ) -> Union[torch.Tensor, LMOutputWithLoss]:
+        batch: dict[str, Any],
+        labels: torch.Tensor | None = None,
+        num_loops: int | None = None,
+    ) -> torch.Tensor | LMOutputWithLoss:
         # CP and TP are supported for PPL evals (LMEvaluator) since they only need per-token
         # CE loss. Downstream evals that require full logits will fail naturally if attempted
         # with CP or TP.
@@ -703,8 +704,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
 
         token_phase = self.trainer.global_step > self.patch.patch_steps
         return SimpleNamespace(
-            global_step=self.trainer.global_step
-            - (self.patch.patch_steps if token_phase else 0),
+            global_step=self.trainer.global_step - (self.patch.patch_steps if token_phase else 0),
             max_steps=self.patch.token_steps if token_phase else self.patch.patch_steps,
             global_train_tokens_seen=self.trainer.global_train_tokens_seen
             - (self.patch.patch_tokens if token_phase else 0),
@@ -744,8 +744,8 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         self.optim.zero_grad(set_to_none=not self._use_stable_grad_buffers)
 
     def model_forward(
-        self, input_ids: torch.Tensor, labels: Optional[torch.Tensor] = None, **kwargs
-    ) -> Union[torch.Tensor, LMOutputWithLoss]:
+        self, input_ids: torch.Tensor, labels: torch.Tensor | None = None, **kwargs
+    ) -> torch.Tensor | LMOutputWithLoss:
         """
         Run a forward pass on a micro-batch, returning the logits.
         """
@@ -757,14 +757,14 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             return self.model(input_ids, labels=labels, **kwargs)
 
     @lru_cache
-    def num_flops_per_token(self, seq_len: int) -> Optional[int]:
+    def num_flops_per_token(self, seq_len: int) -> int | None:
         try:
             return self.model.num_flops_per_token(seq_len)
         except NotImplementedError as ex:
             warn_once(f"Unable to estimate num flops per token: {ex}")
             return None
 
-    def global_num_flops_in_batch(self, batch: Dict[str, Any]) -> Optional[int]:
+    def global_num_flops_in_batch(self, batch: dict[str, Any]) -> int | None:
         global_num_tokens = self.trainer.data_loader.global_num_tokens_in_batch(batch)
         if global_num_tokens is None:
             return None
@@ -815,7 +815,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
 
     def _get_state_dict(
         self, sd_options: dist_cp_sd.StateDictOptions, optim: bool = True
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         has_train_eval_swap = isinstance(self.optim, ScheduleFreeOptimizer)
         was_train = has_train_eval_swap and self.optim.train_mode
         if has_train_eval_swap:
@@ -829,7 +829,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             if was_train:
                 self.optim.train()
 
-        state_dict: Dict[str, Any] = {
+        state_dict: dict[str, Any] = {
             "model": model_state_dict,
         }
         if optim:
@@ -839,7 +839,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         return state_dict
 
     def _clip_grad_norm(
-        self, max_grad_norm: float, norm_type: float = 2.0, foreach: Optional[bool] = None
+        self, max_grad_norm: float, norm_type: float = 2.0, foreach: bool | None = None
     ) -> torch.Tensor:
         if isinstance(self.model, FSDP):
             return self.model.clip_grad_norm_(max_grad_norm)
@@ -850,8 +850,8 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         return total_norm
 
     def _prepare_batch(
-        self, batch: Dict[str, Any], labels: Optional[torch.Tensor] = None
-    ) -> Tuple[torch.Tensor, Optional[torch.Tensor], Dict[str, Any]]:
+        self, batch: dict[str, Any], labels: torch.Tensor | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor | None, dict[str, Any]]:
         input_ids = batch.pop("input_ids")
         labels = labels if labels is not None else batch.pop("labels", None)
         if "doc_lens" in batch and "max_doc_lens" in batch:

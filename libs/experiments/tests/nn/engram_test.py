@@ -19,7 +19,7 @@ from lobotomy.runtime.dtypes import DType
 
 
 def small_memory_config(**kwargs):
-    defaults = dict(num_heads=2, embedding_dim=8, table_size=11)
+    defaults = {"num_heads": 2, "embedding_dim": 8, "table_size": 11}
     defaults.update(kwargs)
     return EngramConfig(**defaults)
 
@@ -196,7 +196,11 @@ def test_causal_document_isolation_and_gradients(dtype):
     docs = torch.tensor([[0] * 3 + [1] * 14, [2] * 3 + [3] * 14])
     output = memory(ids, states, docs)
     independent = torch.cat(
-        [memory(x, h) for x, h in zip(ids.split([3, 14], 1), states.split([3, 14], 1))], 1
+        [
+            memory(x, h)
+            for x, h in zip(ids.split([3, 14], 1), states.split([3, 14], 1), strict=False)
+        ],
+        1,
     )
     torch.testing.assert_close(output, independent)
     changed = ids.clone()
@@ -206,12 +210,14 @@ def test_causal_document_isolation_and_gradients(dtype):
     torch.testing.assert_close(output[:, :8], memory(changed, changed_states, docs)[:, :8])
     output.float().square().mean().backward()
     for parameter in memory.parameters():
-        assert parameter.grad is not None and torch.isfinite(parameter.grad).all()
+        assert parameter.grad is not None
+        assert torch.isfinite(parameter.grad).all()
         assert parameter.grad.abs().sum() > 0
     # Only retrieved embedding rows receive gradients.
     for table in memory.tables:
         assert (table.weight.grad.abs().sum(-1) == 0).any()
-    assert states.grad is not None and states.grad.abs().sum() > 0
+    assert states.grad is not None
+    assert states.grad.abs().sum() > 0
 
 
 @pytest.mark.parametrize("implementation", [EngramType.hashed, EngramType.tensorized])
@@ -274,7 +280,7 @@ def test_tensorized_current_checkpoint_roundtrip():
     ],
 )
 def test_invalid_engram_configuration(kwargs):
-    defaults = dict(num_heads=2, embedding_dim=8, table_size=11)
+    defaults = {"num_heads": 2, "embedding_dim": 8, "table_size": 11}
     defaults.update(kwargs)
     with pytest.raises(OLMoConfigurationError):
         EngramConfig(**defaults)
@@ -380,7 +386,7 @@ def test_shared_hashed_packed_documents_and_causality():
     expected = torch.cat(
         [
             reader(tokens, hidden, normalized_latents=bank.normalized_token_latents(tokens))
-            for tokens, hidden in zip(ids.split((4, 5), 1), h.split((4, 5), 1))
+            for tokens, hidden in zip(ids.split((4, 5), 1), h.split((4, 5), 1), strict=False)
         ],
         1,
     )

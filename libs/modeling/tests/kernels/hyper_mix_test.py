@@ -5,13 +5,11 @@ pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA requ
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
-@pytest.mark.parametrize("width,streams", [(48, 4), (896, 3)])
+@pytest.mark.parametrize(("width", "streams"), [(48, 4), (896, 3)])
 def test_scalar_read(dtype, width, streams):
     from lobotomy.modeling.kernels.hyper_mix import scalar_read
 
-    x = torch.randn(
-        2, 7, streams, width, device="cuda", dtype=dtype, requires_grad=True
-    )
+    x = torch.randn(2, 7, streams, width, device="cuda", dtype=dtype, requires_grad=True)
     gate = torch.randn(2, 7, streams, 1, device="cuda", dtype=dtype, requires_grad=True)
     actual = scalar_read(x, gate)
     expected = (x * gate).sum(-2)
@@ -20,12 +18,12 @@ def test_scalar_read(dtype, width, streams):
     expected_grads = torch.autograd.grad(expected, (x, gate), grad)
     tol = 0.04 if dtype == torch.bfloat16 else 1e-5
     torch.testing.assert_close(actual, expected, atol=tol, rtol=tol)
-    for actual_grad, expected_grad in zip(actual_grads, expected_grads):
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=False):
         torch.testing.assert_close(actual_grad, expected_grad, atol=tol, rtol=tol)
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
-@pytest.mark.parametrize("heads,width,rank", [(8, 48, 2), (28, 32, 2)])
+@pytest.mark.parametrize(("heads", "width", "rank"), [(8, 48, 2), (28, 32, 2)])
 @pytest.mark.parametrize("strided", [False, True])
 def test_postmix(dtype, heads, width, rank, strided):
     from lobotomy.modeling.kernels.hyper_mix import postmix
@@ -42,7 +40,7 @@ def test_postmix(dtype, heads, width, rank, strided):
     expected_grads = torch.autograd.grad(expected, (x, a, b), grad)
     tol = 0.2 if dtype == torch.bfloat16 else 1e-4
     torch.testing.assert_close(actual, expected, atol=tol, rtol=tol)
-    for actual_grad, expected_grad in zip(actual_grads, expected_grads):
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=False):
         torch.testing.assert_close(actual_grad, expected_grad, atol=tol, rtol=tol)
 
 
@@ -53,12 +51,8 @@ def test_postmix(dtype, heads, width, rank, strided):
 def test_stream_update(residual_dtype, output_dtype, write_dtype, elementwise):
     from lobotomy.modeling.kernels.hyper_mix import stream_update
 
-    x = torch.randn(
-        2, 7, 4 * 384, device="cuda", dtype=residual_dtype, requires_grad=True
-    )
-    output = torch.randn(
-        2, 7, 384, device="cuda", dtype=output_dtype, requires_grad=True
-    )
+    x = torch.randn(2, 7, 4 * 384, device="cuda", dtype=residual_dtype, requires_grad=True)
+    output = torch.randn(2, 7, 384, device="cuda", dtype=output_dtype, requires_grad=True)
     write = torch.randn(
         2,
         7,
@@ -69,25 +63,17 @@ def test_stream_update(residual_dtype, output_dtype, write_dtype, elementwise):
         requires_grad=True,
     )
     actual = stream_update(x, output, write)
-    expected = (
-        x.unflatten(-1, (4, 384)) + (write * output.unsqueeze(-2)).to(x.dtype)
-    ).flatten(-2)
+    expected = (x.unflatten(-1, (4, 384)) + (write * output.unsqueeze(-2)).to(x.dtype)).flatten(-2)
     grad = torch.randn_like(actual)
-    actual_grads = torch.autograd.grad(
-        actual, (x, output, write), grad, retain_graph=True
-    )
+    actual_grads = torch.autograd.grad(actual, (x, output, write), grad, retain_graph=True)
     expected_grads = torch.autograd.grad(expected, (x, output, write), grad)
-    tol = (
-        0.02 if torch.bfloat16 in (residual_dtype, output_dtype, write_dtype) else 1e-5
-    )
+    tol = 0.02 if torch.bfloat16 in (residual_dtype, output_dtype, write_dtype) else 1e-5
     torch.testing.assert_close(actual, expected, atol=tol, rtol=tol)
-    for actual_grad, expected_grad in zip(actual_grads, expected_grads):
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=False):
         torch.testing.assert_close(actual_grad, expected_grad, atol=tol, rtol=tol)
 
 
-@pytest.mark.parametrize(
-    "dtype,autocast", [(torch.float32, True), (torch.bfloat16, False)]
-)
+@pytest.mark.parametrize(("dtype", "autocast"), [(torch.float32, True), (torch.bfloat16, False)])
 def test_virtual_postmix_module_mixed_precision(dtype, autocast):
     import contextlib
 
@@ -104,46 +90,34 @@ def test_virtual_postmix_module_mixed_precision(dtype, autocast):
     )
     with torch.no_grad():
         module.postmix_b.normal_(std=0.1)
-    x = torch.randn(
-        2, 7, 8, 32, device="cuda", dtype=torch.bfloat16, requires_grad=True
-    )
+    x = torch.randn(2, 7, 8, 32, device="cuda", dtype=torch.bfloat16, requires_grad=True)
     a, b = module.postmix_a, module.postmix_b
-    with (
-        torch.autocast("cuda", dtype=torch.bfloat16)
-        if autocast
-        else contextlib.nullcontext()
-    ):
+    with torch.autocast("cuda", dtype=torch.bfloat16) if autocast else contextlib.nullcontext():
         actual = module._mix_attention(x)
-        expected = x + torch.einsum(
-            "btrd,hr->bthd", torch.einsum("bthd,hr->btrd", x, a), b
-        )
+        expected = x + torch.einsum("btrd,hr->bthd", torch.einsum("bthd,hr->btrd", x, a), b)
     grad = torch.randn_like(actual)
     actual_grads = torch.autograd.grad(actual, (x, a, b), grad, retain_graph=True)
     expected_grads = torch.autograd.grad(expected, (x, a, b), grad)
     torch.testing.assert_close(actual, expected, atol=0.015, rtol=0.015)
-    for actual_grad, expected_grad in zip(actual_grads, expected_grads):
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=False):
         torch.testing.assert_close(actual_grad, expected_grad, atol=0.04, rtol=0.04)
 
 
 @pytest.mark.parametrize(
-    "state_dtype,projection_dtype",
+    ("state_dtype", "projection_dtype"),
     [
         (torch.float32, torch.float32),
         (torch.float32, torch.bfloat16),
         (torch.bfloat16, torch.bfloat16),
     ],
 )
-@pytest.mark.parametrize("width,streams", [(384, 4), (896, 3)])
+@pytest.mark.parametrize(("width", "streams"), [(384, 4), (896, 3)])
 def test_identity_read(state_dtype, projection_dtype, width, streams):
     from lobotomy.modeling.kernels.hyper_mix import identity_read
 
     torch.manual_seed(19)
-    x = torch.randn(
-        2, 7, streams * width, device="cuda", dtype=state_dtype, requires_grad=True
-    )
-    proj = torch.randn(
-        2, 7, 2 * streams, device="cuda", dtype=projection_dtype, requires_grad=True
-    )
+    x = torch.randn(2, 7, streams * width, device="cuda", dtype=state_dtype, requires_grad=True)
+    proj = torch.randn(2, 7, 2 * streams, device="cuda", dtype=projection_dtype, requires_grad=True)
     rb = torch.randn(streams, 1, device="cuda", dtype=state_dtype, requires_grad=True)
     wb = torch.randn_like(rb, requires_grad=True)
     rs = torch.full((1,), 0.3, device="cuda", dtype=state_dtype, requires_grad=True)
@@ -158,24 +132,23 @@ def test_identity_read(state_dtype, projection_dtype, width, streams):
     actual_grads = torch.autograd.grad(actual, inputs, grad, retain_graph=True)
     expected_grads = torch.autograd.grad(expected, inputs, grad)
     tol = 0.04 if torch.bfloat16 in (state_dtype, projection_dtype) else 2e-5
-    for got, want in zip(actual + actual_grads, expected + expected_grads):
+    for got, want in zip(actual + actual_grads, expected + expected_grads, strict=False):
         torch.testing.assert_close(got, want, atol=tol, rtol=tol)
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
-@pytest.mark.parametrize("width,streams", [(384, 4), (896, 3)])
+@pytest.mark.parametrize(("width", "streams"), [(384, 4), (896, 3)])
 def test_identity_mix(dtype, width, streams):
     import torch.nn.functional as F
 
     from lobotomy.modeling.kernels.hyper_mix import identity_mix
 
     torch.manual_seed(23)
-    x = torch.randn(
-        2, 7, streams * width, device="cuda", dtype=dtype, requires_grad=True
+    x = torch.randn(2, 7, streams * width, device="cuda", dtype=dtype, requires_grad=True)
+    weights = (
+        torch.randn(2 * streams, streams * width, device="cuda", dtype=dtype, requires_grad=True)
+        * 0.02
     )
-    weights = torch.randn(
-        2 * streams, streams * width, device="cuda", dtype=dtype, requires_grad=True
-    ) * 0.02
     rb = torch.randn(streams, device="cuda", dtype=dtype, requires_grad=True)
     wb = torch.randn(streams, device="cuda", dtype=dtype, requires_grad=True)
     rs = torch.full((1,), 0.3, device="cuda", dtype=dtype, requires_grad=True)
@@ -199,7 +172,9 @@ def test_identity_mix(dtype, width, streams):
     )
     tol = 0.04 if dtype == torch.bfloat16 else 2e-5
     for got, want in zip(
-        (mixed, write) + actual_grads, (expected_mixed, expected_write) + expected_grads
+        (mixed, write, *actual_grads),
+        (expected_mixed, expected_write, *expected_grads),
+        strict=False,
     ):
         torch.testing.assert_close(got, want, atol=tol, rtol=tol)
 
@@ -231,16 +206,10 @@ def test_identity_hyperconnection_training_gradients(native, monkeypatch):
         module.write_gate.scale.fill_(0.2)
         reference.load_state_dict(module.state_dict())
     residual = torch.randn(2, 7, 1536, device="cuda", dtype=dtype, requires_grad=True)
-    output = torch.randn(
-        2, 7, 384, device="cuda", dtype=torch.bfloat16, requires_grad=True
-    )
+    output = torch.randn(2, 7, 384, device="cuda", dtype=torch.bfloat16, requires_grad=True)
     ref_residual = residual.detach().clone().requires_grad_()
     ref_output = output.detach().clone().requires_grad_()
-    with (
-        torch.autocast("cuda", dtype=torch.bfloat16)
-        if not native
-        else contextlib.nullcontext()
-    ):
+    with torch.autocast("cuda", dtype=torch.bfloat16) if not native else contextlib.nullcontext():
         mixed, handle = module.read(residual)
         updated = module.update(residual, output, handle)
     grad_mixed, grad_updated = torch.randn_like(mixed), torch.randn_like(updated)
@@ -260,17 +229,12 @@ def test_identity_hyperconnection_training_gradients(native, monkeypatch):
     def reference_update(x, branch, write):
         n = write.shape[-2]
         return (
-            x.unflatten(-1, (n, branch.shape[-1]))
-            + (write * branch.unsqueeze(-2)).to(x.dtype)
+            x.unflatten(-1, (n, branch.shape[-1])) + (write * branch.unsqueeze(-2)).to(x.dtype)
         ).flatten(-2)
 
     monkeypatch.setattr(kernels, "identity_read", reference_read)
     monkeypatch.setattr(kernels, "stream_update", reference_update)
-    with (
-        torch.autocast("cuda", dtype=torch.bfloat16)
-        if not native
-        else contextlib.nullcontext()
-    ):
+    with torch.autocast("cuda", dtype=torch.bfloat16) if not native else contextlib.nullcontext():
         ref_mixed, ref_handle = reference.read(ref_residual)
         ref_updated = reference.update(ref_residual, ref_output, ref_handle)
     expected = torch.autograd.grad(
@@ -279,28 +243,24 @@ def test_identity_hyperconnection_training_gradients(native, monkeypatch):
         (grad_mixed, grad_updated),
     )
     for got, want in zip(
-        (mixed, updated) + actual, (ref_mixed, ref_updated) + expected
+        (mixed, updated, *actual), (ref_mixed, ref_updated, *expected), strict=False
     ):
         torch.testing.assert_close(got, want, atol=0.04, rtol=0.04)
 
 
-@pytest.mark.parametrize("heads,expansion", [(4, 2), (4, 7), (20, 2)])
+@pytest.mark.parametrize(("heads", "expansion"), [(4, 2), (4, 7), (20, 2)])
 def test_expand_queries(heads, expansion):
     from lobotomy.modeling.kernels.hyper_mix import expand_queries
 
     torch.manual_seed(43)
-    q = torch.randn(
-        2, 7, heads, 32, device="cuda", dtype=torch.bfloat16, requires_grad=True
-    )
-    w = torch.randn(
-        expansion, 32, 32, device="cuda", dtype=torch.bfloat16, requires_grad=True
-    )
+    q = torch.randn(2, 7, heads, 32, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+    w = torch.randn(expansion, 32, 32, device="cuda", dtype=torch.bfloat16, requires_grad=True)
     actual = expand_queries(q, w)
     expected = torch.einsum("btid,gde->btgie", q, w)
     grad = torch.randn_like(actual)
     actual_grads = torch.autograd.grad(actual, (q, w), grad, retain_graph=True)
     expected_grads = torch.autograd.grad(expected, (q, w), grad)
-    for got, want in zip((actual,) + actual_grads, (expected,) + expected_grads):
+    for got, want in zip((actual, *actual_grads), (expected, *expected_grads), strict=False):
         torch.testing.assert_close(got, want, atol=0.05, rtol=0.05)
 
 
@@ -329,7 +289,7 @@ def test_identity_read_higher_order_gradients():
     )
     actual_second = torch.autograd.grad(sum(t.sum() for t in actual_grad), inputs)
     expected_second = torch.autograd.grad(sum(t.sum() for t in expected_grad), inputs)
-    for got, want in zip(actual_second, expected_second):
+    for got, want in zip(actual_second, expected_second, strict=False):
         torch.testing.assert_close(got, want, atol=5e-4, rtol=5e-4)
 
 
@@ -361,11 +321,7 @@ def test_virtual_attention_training_gradients(native, backend, monkeypatch):
     reference = deepcopy(module)
     x = torch.randn(2, 16, 256, device="cuda", dtype=dtype, requires_grad=True)
     ref_x = x.detach().clone().requires_grad_()
-    with (
-        torch.autocast("cuda", dtype=torch.bfloat16)
-        if not native
-        else contextlib.nullcontext()
-    ):
+    with torch.autocast("cuda", dtype=torch.bfloat16) if not native else contextlib.nullcontext():
         actual = module(x)
     grad = torch.randn_like(actual)
     actual_grads = torch.autograd.grad(actual, (x, *module.parameters()), grad)
@@ -375,20 +331,12 @@ def test_virtual_attention_training_gradients(native, backend, monkeypatch):
     monkeypatch.setattr(
         kernels,
         "postmix",
-        lambda x, a, b: (
-            x + torch.einsum("btrd,hr->bthd", torch.einsum("bthd,hr->btrd", x, a), b)
-        ),
+        lambda x, a, b: x + torch.einsum("btrd,hr->bthd", torch.einsum("bthd,hr->btrd", x, a), b),
     )
-    with (
-        torch.autocast("cuda", dtype=torch.bfloat16)
-        if not native
-        else contextlib.nullcontext()
-    ):
+    with torch.autocast("cuda", dtype=torch.bfloat16) if not native else contextlib.nullcontext():
         expected = reference(ref_x)
-    expected_grads = torch.autograd.grad(
-        expected, (ref_x, *reference.parameters()), grad
-    )
-    for got, want in zip((actual,) + actual_grads, (expected,) + expected_grads):
+    expected_grads = torch.autograd.grad(expected, (ref_x, *reference.parameters()), grad)
+    for got, want in zip((actual, *actual_grads), (expected, *expected_grads), strict=False):
         torch.testing.assert_close(got, want, atol=0.02, rtol=0.04)
 
 
@@ -428,9 +376,7 @@ def test_virtual_attention_float8_flex_ablation(monkeypatch):
         module.postmix_b.normal_(std=0.1)
     Float8Config(ao_recipe=AOFloat8LinearRecipe.tensorwise).apply_float8_linear(module)
     reference = deepcopy(module)
-    x = torch.randn(
-        1, 128, 384, device="cuda", dtype=torch.bfloat16, requires_grad=True
-    )
+    x = torch.randn(1, 128, 384, device="cuda", dtype=torch.bfloat16, requires_grad=True)
     ref_x = x.detach().clone().requires_grad_()
     actual = module(x)
     grad = torch.randn_like(actual)
@@ -441,15 +387,11 @@ def test_virtual_attention_float8_flex_ablation(monkeypatch):
     monkeypatch.setattr(
         kernels,
         "postmix",
-        lambda x, a, b: (
-            x + torch.einsum("btrd,hr->bthd", torch.einsum("bthd,hr->btrd", x, a), b)
-        ),
+        lambda x, a, b: x + torch.einsum("btrd,hr->bthd", torch.einsum("bthd,hr->btrd", x, a), b),
     )
     expected = reference(ref_x)
-    expected_grads = torch.autograd.grad(
-        expected, (ref_x, *reference.parameters()), grad
-    )
-    for got, want in zip((actual,) + actual_grads, (expected,) + expected_grads):
+    expected_grads = torch.autograd.grad(expected, (ref_x, *reference.parameters()), grad)
+    for got, want in zip((actual, *actual_grads), (expected, *expected_grads), strict=False):
         torch.testing.assert_close(got, want, atol=0.05, rtol=0.08)
 
 
@@ -481,9 +423,7 @@ def test_torch_kernel_backends_skip_triton(monkeypatch):
         init_device="cuda",
         virtual_kernel_backend="torch",
     )
-    q = torch.randn(
-        2, 4, attention.n_physical_heads * 32, device="cuda", dtype=torch.bfloat16
-    )
+    q = torch.randn(2, 4, attention.n_physical_heads * 32, device="cuda", dtype=torch.bfloat16)
     att = torch.randn(2, 4, 8, 32, device="cuda", dtype=torch.bfloat16)
     attention._expand_queries(q, 2, 4).sum().backward()
     attention._mix_attention(att).sum().backward()
@@ -521,9 +461,7 @@ def test_auto_kernel_backends_dispatch(monkeypatch):
         dtype=torch.bfloat16,
         init_device="cuda",
     )
-    q = torch.randn(
-        2, 4, attention.n_physical_heads * 32, device="cuda", dtype=torch.bfloat16
-    )
+    q = torch.randn(2, 4, attention.n_physical_heads * 32, device="cuda", dtype=torch.bfloat16)
     att = torch.randn(2, 4, 8, 32, device="cuda", dtype=torch.bfloat16)
     attention._expand_queries(q, 2, 4)
     attention._mix_attention(att)

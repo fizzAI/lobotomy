@@ -1,7 +1,7 @@
 """Coordinate the optimizer reset between patch and token pretraining."""
 
 from dataclasses import dataclass
-from typing import Any, Dict
+from typing import Any
 
 from .callback import Callback
 
@@ -12,12 +12,12 @@ class PatchTrainingCallback(Callback):
 
     transitioned: bool = False
 
-    def state_dict(self) -> Dict[str, Any]:
+    def state_dict(self) -> dict[str, Any]:
         """Save whether the phase boundary has already been applied."""
         patch = self.trainer.train_module.patch
         return {"transitioned": self.transitioned, "schedule": patch.as_dict()}
 
-    def load_state_dict(self, state_dict: Dict[str, Any]):
+    def load_state_dict(self, state_dict: dict[str, Any]):
         """Restore the transition marker and validate the complete schedule."""
         if state_dict["schedule"] != self.trainer.train_module.patch.as_dict():
             raise ValueError("Checkpoint patch schedule differs from the configured schedule")

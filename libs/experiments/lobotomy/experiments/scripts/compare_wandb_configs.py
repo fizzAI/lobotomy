@@ -49,30 +49,20 @@ def main(
 
     left_only_keys = left_config.keys() - right_config.keys()
     if len(left_only_keys) > 0:
-        print("Settings only in left:")
-        print("\n".join(f"\t{k}: {left_config[k]}" for k in sorted(left_only_keys)))
-        print()
+        pass
 
     right_only_keys = right_config.keys() - left_config.keys()
     if len(right_only_keys) > 0:
-        print("Settings only in right:")
-        print("\n".join(f"\t{k}: {right_config[k]}" for k in sorted(right_only_keys)))
-        print()
+        pass
 
     keys_with_differences = {
         k for k in left_config.keys() & right_config.keys() if left_config[k] != right_config[k]
     }
     if len(keys_with_differences) > 0:
         if len(left_only_keys) > 0 or len(right_only_keys) > 0:
-            print("Settings with differences:")
-        print(
-            "\n".join(
-                f"{k}\n\t{left_config[k]}\n\t{right_config[k]}\n"
-                for k in sorted(keys_with_differences)
-            )
-        )
+            pass
     else:
-        print("No differences in shared settings.")
+        pass
 
 
 if __name__ == "__main__":

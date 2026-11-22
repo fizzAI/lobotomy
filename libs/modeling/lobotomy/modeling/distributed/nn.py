@@ -28,7 +28,7 @@ def all_to_all_single(
         output = torch.empty_like(input_)
     else:
         output = input_.new_empty(
-            size=[sum(output_split_sizes)] + list(input_.size()[1:]),
+            size=[sum(output_split_sizes), *list(input_.size()[1:])],
             dtype=input_.dtype,
             device=input_.device,
         )

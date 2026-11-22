@@ -264,7 +264,7 @@ def test_kl_soap_auxiliary_routing_matches_muon_and_adam(config_cls, tied, aux_l
     assert len(grouped) == len({id(p) for p in grouped})
     assert {id(p) for p in grouped} == {id(p) for p in model.parameters() if p.requires_grad}
     references = []
-    for group, muon_group in zip(optim.param_groups, muon_groups):
+    for group, muon_group in zip(optim.param_groups, muon_groups, strict=False):
         assert [id(p) for p in group["params"]] == [id(p) for p in muon_group["params"]]
         matrix = muon_group["algorithm"] == "muon"
         assert group["algorithm"] == ("kl_soap" if matrix else "adamw")
@@ -295,10 +295,10 @@ def test_kl_soap_auxiliary_routing_matches_muon_and_adam(config_cls, tied, aux_l
                         torch.testing.assert_close(p, before[id(p)], rtol=0, atol=0)
         for group, params, reference in references:
             reference.param_groups[0]["lr"] = group["lr"]
-            for p, ref in zip(group["params"], params):
+            for p, ref in zip(group["params"], params, strict=False):
                 ref.grad = p.grad.clone()
             reference.step()
-            for p, ref in zip(group["params"], params):
+            for p, ref in zip(group["params"], params, strict=False):
                 torch.testing.assert_close(p, ref)
                 assert not any("soap" in key for key in optim.state[p])
 

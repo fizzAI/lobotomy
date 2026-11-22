@@ -50,7 +50,7 @@ def reference_mix(module, sources):
         ]
     )
     weights = scores.softmax(0)
-    return sum(w.unsqueeze(-1) * v for w, v in zip(weights, sources)).to(dtype)
+    return sum(w.unsqueeze(-1) * v for w, v in zip(weights, sources, strict=False)).to(dtype)
 
 
 def reference_forward(model, inputs, block_size, block_name):
@@ -101,8 +101,11 @@ def test_model_reference_and_checkpoint(block_size, block_name):
     other = checkpointed(inputs)
     other.square().mean().backward()
     torch.testing.assert_close(actual, other)
-    for p, q, expected_grad in zip(model.parameters(), checkpointed.parameters(), expected_grads):
-        assert p.grad is not None and torch.isfinite(p.grad).all()
+    for p, q, expected_grad in zip(
+        model.parameters(), checkpointed.parameters(), expected_grads, strict=False
+    ):
+        assert p.grad is not None
+        assert torch.isfinite(p.grad).all()
         torch.testing.assert_close(p.grad, q.grad)
         torch.testing.assert_close(p.grad, expected_grad, atol=5e-5, rtol=1e-4)
     torch.testing.assert_close(model(inputs), actual)
@@ -128,7 +131,7 @@ def test_uniform_and_normalized_keys(dtype):
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=GPU_MARKS)])
 @pytest.mark.parametrize("dtype", [torch.float64, torch.float32, torch.bfloat16, torch.float16])
-@pytest.mark.parametrize("depth,width", [(1, 7), (5, 193)])
+@pytest.mark.parametrize(("depth", "width"), [(1, 7), (5, 193)])
 def test_mix_outputs_and_all_gradients(device, dtype, depth, width):
     """Factoring preserves the normalized-key attention equation and its derivatives."""
     torch.manual_seed(123)
@@ -151,7 +154,7 @@ def test_mix_outputs_and_all_gradients(device, dtype, depth, width):
     grad = torch.randn_like(actual)
     actual_grads = torch.autograd.grad(actual, differentiable, grad)
     expected_grads = torch.autograd.grad(expected, differentiable, grad)
-    for actual_grad, expected_grad in zip(actual_grads, expected_grads):
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=False):
         # The FP32 parameter gradients sum over tokens and hidden dimensions;
         # factoring changes their reduction order. Keep low-precision and FP64
         # comparisons at their dtype defaults.
@@ -194,7 +197,7 @@ def test_inductor_mix_dynamic_depth_and_gradients():
             differentiable = (values, module.query, module.key_scale)
             actual_grads = torch.autograd.grad(actual, differentiable, grad)
             expected_grads = torch.autograd.grad(expected, differentiable, grad)
-            for actual_grad, expected_grad in zip(actual_grads, expected_grads):
+            for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=False):
                 tolerance = (
                     {"atol": 2e-4, "rtol": 1e-4} if actual_grad.dtype == torch.float32 else {}
                 )
@@ -226,7 +229,7 @@ def test_autocast_preserves_residual_precision(block_size, block_name, residual_
         expected.float().square().mean(), tuple(model.parameters())
     )
     actual_grads = torch.autograd.grad(actual.float().square().mean(), tuple(model.parameters()))
-    for actual_grad, expected_grad in zip(actual_grads, expected_grads):
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=False):
         torch.testing.assert_close(actual_grad, expected_grad, atol=2e-5, rtol=0.02)
 
 
@@ -343,7 +346,7 @@ def test_compiled_depth_reuses_graphs(monkeypatch, block_size, checkpoint):
                 torch.testing.assert_close(actual, expected)
                 actual.square().mean().backward()
                 expected.square().mean().backward()
-                for p, q in zip(model.parameters(), reference.parameters()):
+                for p, q in zip(model.parameters(), reference.parameters(), strict=False):
                     torch.testing.assert_close(p.grad, q.grad)
                 if warm_graphs is None:
                     warm_graphs = len(graphs)

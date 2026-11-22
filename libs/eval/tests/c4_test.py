@@ -60,8 +60,9 @@ def test_uniform_logits_corpus_weighting_and_reset(tokenizer, c4_loader):
     metric.reset()
     assert metric.total_tokens.item() == 0
     assert metric.total_nll.item() == 0
-    with pytest.warns(UserWarning, match="before the.*update"), pytest.raises(
-        ValueError, match="scored tokens"
+    with (
+        pytest.warns(UserWarning, match="before the.*update"),
+        pytest.raises(ValueError, match="scored tokens"),
     ):
         metric.compute()
 

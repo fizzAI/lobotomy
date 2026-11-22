@@ -108,5 +108,5 @@ def test_migration_preserves_checkpoint_and_training(tmp_path, flatten, writer, 
     )
     torch.testing.assert_close(model(ids), restored(ids))
     torch.testing.assert_close(_step(model, optim, ids), _step(restored, restored_optim, ids))
-    for original, converted in zip(model.parameters(), restored.parameters()):
+    for original, converted in zip(model.parameters(), restored.parameters(), strict=False):
         torch.testing.assert_close(original, converted)

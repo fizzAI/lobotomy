@@ -1,11 +1,10 @@
 import copy
 from itertools import product
-from typing import Optional
 
 import pytest
 import torch
-import torch.nn as nn
 from prejac import SkipStepAdamW
+from torch import nn
 
 from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
@@ -45,7 +44,7 @@ def test_adamw_config_to_optim():
 
 def test_adamw_config_to_optim_with_group_overrides():
     config = AdamWConfig(
-        group_overrides=[OptimGroupOverride(params=["wte.*"], opts=dict(weight_decay=0.0))]
+        group_overrides=[OptimGroupOverride(params=["wte.*"], opts={"weight_decay": 0.0})]
     )
 
     model = MyModel()
@@ -87,7 +86,7 @@ def test_adamw(device: torch.device, tmp_path):
 
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("dtype", [None, DType.bfloat16])
-def test_skip_step_adamw(device: torch.device, dtype: Optional[DType]):
+def test_skip_step_adamw(device: torch.device, dtype: DType | None):
     if dtype == DType.bfloat16 and device.type == "cpu":
         pytest.skip("bfloat16 dtype requires cuda")
 
@@ -111,7 +110,7 @@ _BETAS = [(0.9, 0.999), (0.7, 0.95)]
 
 
 @pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("lr, wd, betas", list(product(_LRS, _WDS, _BETAS)))
+@pytest.mark.parametrize(("lr", "wd", "betas"), list(product(_LRS, _WDS, _BETAS)))
 def test_adamw_equivalence(
     device: torch.device,
     lr: float,
@@ -126,12 +125,12 @@ def test_adamw_equivalence(
     model2 = copy.deepcopy(model1).to(device)
     group_overrides = [OptimGroupOverride(params=["wte.*"], opts={"weight_decay": 0.0})]
 
-    cfg_common = dict(
-        lr=lr,
-        betas=betas,
-        weight_decay=wd,
-        group_overrides=group_overrides,
-    )
+    cfg_common = {
+        "lr": lr,
+        "betas": betas,
+        "weight_decay": wd,
+        "group_overrides": group_overrides,
+    }
 
     optim1 = AdamWConfig(foreach=False, **cfg_common).build(model1)  # type: ignore[arg-type]
     optim2 = SkipStepAdamWConfig(**cfg_common).build(model2)  # type: ignore[arg-type]
@@ -150,10 +149,10 @@ def test_adamw_equivalence(
         # Compare parameters
         atol = 1e-5
         rtol = 1e-7
-        for p1, p2 in zip(model1.parameters(), model2.parameters()):
+        for p1, p2 in zip(model1.parameters(), model2.parameters(), strict=False):
             assert torch.allclose(p1, p2, atol=atol, rtol=rtol)
         # Compare optimizer state
-        for t1, t2 in zip(model1.parameters(), model2.parameters()):
+        for t1, t2 in zip(model1.parameters(), model2.parameters(), strict=False):
             st1, st2 = optim1.state[t1], optim2.state[t2]
             for key in ("exp_avg", "exp_avg_sq", "step"):
                 prejac_key = {"exp_avg": "moment1_ema", "exp_avg_sq": "moment2_ema"}.get(key, key)

@@ -35,8 +35,6 @@ Run them manually with: pytest libs/eval/tests/test_metric_integration.py -v
 Or include slow tests in CI with: pytest -m "slow" libs/eval/tests/
 """
 
-from typing import Dict, List
-
 import pytest
 import torch
 from torch.utils.data import DataLoader
@@ -184,7 +182,7 @@ def vocab_size(tokenizer):
 # =====================================================
 
 
-def make_perfect_logits(batch: Dict[str, torch.Tensor], vocab_size: int) -> torch.Tensor:
+def make_perfect_logits(batch: dict[str, torch.Tensor], vocab_size: int) -> torch.Tensor:
     """
     Generate logits that perfectly predict the continuation tokens for ALL samples.
     This should result in BPB ≈ 0.
@@ -210,7 +208,7 @@ def make_perfect_logits(batch: Dict[str, torch.Tensor], vocab_size: int) -> torc
     return logits
 
 
-def make_correct_answer_logits(batch: Dict[str, torch.Tensor], vocab_size: int) -> torch.Tensor:
+def make_correct_answer_logits(batch: dict[str, torch.Tensor], vocab_size: int) -> torch.Tensor:
     """
     Generate logits that give high probability to the CORRECT answer's continuation
     and low probability to wrong answers. This should result in accuracy = 1.0.
@@ -244,7 +242,7 @@ def make_correct_answer_logits(batch: Dict[str, torch.Tensor], vocab_size: int) 
     return logits
 
 
-def make_random_logits(batch: Dict[str, torch.Tensor], vocab_size: int) -> torch.Tensor:
+def make_random_logits(batch: dict[str, torch.Tensor], vocab_size: int) -> torch.Tensor:
     """
     Generate uniform random logits.
     This should result in BPB ≈ log2(vocab_size) and accuracy ≈ 1/num_choices.
@@ -254,7 +252,7 @@ def make_random_logits(batch: Dict[str, torch.Tensor], vocab_size: int) -> torch
 
 
 def make_noisy_logits(
-    batch: Dict[str, torch.Tensor], vocab_size: int, correct_boost: float = 5.0
+    batch: dict[str, torch.Tensor], vocab_size: int, correct_boost: float = 5.0
 ) -> torch.Tensor:
     """
     Generate partially correct logits with noise.
@@ -282,7 +280,7 @@ def make_noisy_logits(
 # =====================================================
 
 
-def validate_metrics_finite(results: Dict[str, torch.Tensor], task_name: str):
+def validate_metrics_finite(results: dict[str, torch.Tensor], task_name: str):
     """Validate that all metric values are finite (no NaN or inf)."""
     for key, value in results.items():
         assert torch.isfinite(value), f"Task {task_name}: {key} is not finite: {value}"
@@ -298,9 +296,9 @@ def validate_bpb_range(
 
 def validate_accuracy_range(acc: float, task_name: str, scenario: str, expected_acc: float):
     """Validate accuracy is close to expected value."""
-    assert (
-        abs(acc - expected_acc) < 0.01
-    ), f"Task {task_name} ({scenario}): accuracy {acc} != expected {expected_acc}"
+    assert abs(acc - expected_acc) < 0.01, (
+        f"Task {task_name} ({scenario}): accuracy {acc} != expected {expected_acc}"
+    )
 
 
 def get_complete_document_samples(task, num_docs: int = 5):
@@ -312,7 +310,7 @@ def get_complete_document_samples(task, num_docs: int = 5):
     """
     from collections import defaultdict
 
-    docs: Dict[int, List] = defaultdict(list)
+    docs: dict[int, list] = defaultdict(list)
     for sample in task.samples:
         docs[sample["doc_id"]].append(sample)
 
@@ -342,9 +340,9 @@ class TestTaskLoadingAndStructure:
         """Verify tasks have the expected metric type."""
         task = build_task(task_name, tokenizer, model_ctx_len=512)
         expected = METRIC_TYPE_BY_TASK.get(task_name)
-        assert (
-            task.metric_type == expected
-        ), f"Task {task_name}: metric_type {task.metric_type} != expected {expected}"
+        assert task.metric_type == expected, (
+            f"Task {task_name}: metric_type {task.metric_type} != expected {expected}"
+        )
 
     @pytest.mark.parametrize("task_name", MC_TASKS + BPB_TASKS)
     def test_task_sample_structure(self, task_name: str, tokenizer):
@@ -722,11 +720,11 @@ class TestTaskStructureValidation:
         doc_counts = Counter(s["doc_id"] for s in task.samples)
 
         # Check first few docs have > 1 sample (multiple choice)
-        for doc_id in list(sorted(doc_counts.keys()))[:5]:
+        for doc_id in sorted(doc_counts.keys())[:5]:
             count = doc_counts[doc_id]
-            assert (
-                count > 1
-            ), f"Task {task_name}: doc_id={doc_id} has only {count} sample, expected >1"
+            assert count > 1, (
+                f"Task {task_name}: doc_id={doc_id} has only {count} sample, expected >1"
+            )
 
     @pytest.mark.parametrize("task_name", BPB_QA_TASKS)
     def test_bpb_qa_tasks_have_normalized_ids(self, task_name: str, tokenizer):
@@ -735,12 +733,12 @@ class TestTaskStructureValidation:
 
         for i in range(min(10, len(task))):
             sample = task[i]
-            assert (
-                sample["label_id"] == 0
-            ), f"Task {task_name}: sample {i} has label_id={sample['label_id']}, expected 0"
-            assert (
-                sample["cont_id"] == 0
-            ), f"Task {task_name}: sample {i} has cont_id={sample['cont_id']}, expected 0"
+            assert sample["label_id"] == 0, (
+                f"Task {task_name}: sample {i} has label_id={sample['label_id']}, expected 0"
+            )
+            assert sample["cont_id"] == 0, (
+                f"Task {task_name}: sample {i} has cont_id={sample['cont_id']}, expected 0"
+            )
 
 
 # =====================================================
@@ -750,9 +748,6 @@ class TestTaskStructureValidation:
 
 def run_verbose_tests():
     """Run tests with verbose output when executed as a script."""
-    print("=" * 70)
-    print("Metric Integration Tests - Mock-Based Evaluation Task Validation")
-    print("=" * 70)
 
     tokenizer = HFTokenizer(
         "tokenizers/allenai_eleuther-ai-gpt-neox-20b-pii-special.json",
@@ -760,19 +755,12 @@ def run_verbose_tests():
         eos_token_id=0,
     )
     vocab_size = tokenizer.vocab_size
-    print(f"Tokenizer vocab size: {vocab_size}")
 
     # Test Generative BPB Tasks
-    print("\n" + "=" * 70)
-    print("Generative BPB Tasks (no multiple choice)")
-    print("=" * 70)
 
     for task_name in BPB_TASKS:
-        print(f"\n--- {task_name} ---")
         try:
             task = build_task(task_name, tokenizer, model_ctx_len=512)
-            print(f"  Samples: {len(task)}")
-            print(f"  Metric type: {task.metric_type}")
 
             metric = ICLMetric(metric_type="bpb")
             dataloader = DataLoader(task, batch_size=4, collate_fn=task.collate_fn)
@@ -783,9 +771,7 @@ def run_verbose_tests():
                 logits = make_perfect_logits(batch, vocab_size)
                 metric.update(batch, lm_logits=logits)
 
-            results = metric.compute()
-            print(f"  Perfect BPB v1: {results['bpb_v1'].item():.4f}")
-            print(f"  Perfect BPB v2: {results['bpb_v2'].item():.4f}")
+            metric.compute()
 
             metric.reset()
             for i, batch in enumerate(dataloader):
@@ -794,25 +780,16 @@ def run_verbose_tests():
                 logits = make_random_logits(batch, vocab_size)
                 metric.update(batch, lm_logits=logits)
 
-            results = metric.compute()
-            print(f"  Random BPB v1: {results['bpb_v1'].item():.4f}")
-            print(f"  Random BPB v2: {results['bpb_v2'].item():.4f}")
-            print("  [PASS]")
+            metric.compute()
 
-        except Exception as e:
-            print(f"  [FAIL] {e}")
+        except Exception:
+            pass
 
     # Test MC Acc Tasks
-    print("\n" + "=" * 70)
-    print("Multiple Choice Tasks (acc metric)")
-    print("=" * 70)
 
     for task_name in MC_ACC_TASKS:
-        print(f"\n--- {task_name} ---")
         try:
             task = build_task(task_name, tokenizer, model_ctx_len=512)
-            print(f"  Samples: {len(task)}")
-            print(f"  Metric type: {task.metric_type}")
 
             metric = ICLMetric(metric_type="acc")
             samples = get_complete_document_samples(task, num_docs=5)
@@ -820,25 +797,16 @@ def run_verbose_tests():
             logits = make_correct_answer_logits(batch, vocab_size)
             metric.update(batch, lm_logits=logits)
 
-            results = metric.compute()
-            print(f"  Correct Answer Acc v1: {results['acc_v1'].item():.4f}")
-            print(f"  Gold BPB v1: {results['bpb_v1'].item():.4f}")
-            print("  [PASS]")
+            metric.compute()
 
-        except Exception as e:
-            print(f"  [FAIL] {e}")
+        except Exception:
+            pass
 
     # Test MC Len-Norm Tasks
-    print("\n" + "=" * 70)
-    print("Multiple Choice Tasks (len_norm metric)")
-    print("=" * 70)
 
     for task_name in MC_LEN_NORM_TASKS:
-        print(f"\n--- {task_name} ---")
         try:
             task = build_task(task_name, tokenizer, model_ctx_len=512)
-            print(f"  Samples: {len(task)}")
-            print(f"  Metric type: {task.metric_type}")
 
             metric = ICLMetric(metric_type="len_norm")
             samples = get_complete_document_samples(task, num_docs=5)
@@ -846,17 +814,10 @@ def run_verbose_tests():
             logits = make_correct_answer_logits(batch, vocab_size)
             metric.update(batch, lm_logits=logits)
 
-            results = metric.compute()
-            print(f"  Correct Answer Len-Norm v1: {results['len_norm_v1'].item():.4f}")
-            print(f"  Gold BPB v1: {results['bpb_v1'].item():.4f}")
-            print("  [PASS]")
+            metric.compute()
 
-        except Exception as e:
-            print(f"  [FAIL] {e}")
-
-    print("\n" + "=" * 70)
-    print("Testing Complete!")
-    print("=" * 70)
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

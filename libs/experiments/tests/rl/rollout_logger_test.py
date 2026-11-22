@@ -45,11 +45,13 @@ def test_samples_preserve_boundaries_and_share_metric_step(caplog):
     with caplog.at_level(logging.INFO):
         callback.pre_step({"rollout": rollout})
     table = wb.wandb.Table.call_args.kwargs
-    rows = [dict(zip(table["columns"], row)) for row in table["data"]]
+    rows = [dict(zip(table["columns"], row, strict=False)) for row in table["data"]]
     assert rows[0]["prompt"] == "0 2 0"
     assert rows[0]["completion"] == "4 0 1"
-    assert rows[0]["truncated"] and rows[0]["teacher_logp"] is None
-    assert rows[1]["prompt"] == "5" and rows[1]["completion"] == "6 1"
+    assert rows[0]["truncated"]
+    assert rows[0]["teacher_logp"] is None
+    assert rows[1]["prompt"] == "5"
+    assert rows[1]["completion"] == "6 1"
     assert rows[1]["student_logp"] == -0.5
     assert rows[1]["teacher_logp"] == -1.0
     assert rows[1]["sampled_reverse_kl"] == 0.5
@@ -67,7 +69,7 @@ def test_samples_preserve_boundaries_and_share_metric_step(caplog):
     assert not wb._pending_tables
 
 
-@pytest.mark.parametrize("interval,samples", [(0, 2), (10, 0)])
+@pytest.mark.parametrize(("interval", "samples"), [(0, 2), (10, 0)])
 def test_disabled_logging_does_not_decode(interval, samples):
     callback, wb = setup_logger(interval=interval, num_samples=samples)
     callback.pre_step({"rollout": make_rollout()})
@@ -84,7 +86,8 @@ def test_interval_limits_console_only_and_legacy_checkpoint(caplog):
     callback.trainer.global_step = 10
     with caplog.at_level(logging.INFO):
         callback.pre_step({"rollout": make_rollout()})
-    assert "group=0 sample=0" in caplog.text and "group=1" not in caplog.text
+    assert "group=0 sample=0" in caplog.text
+    assert "group=1" not in caplog.text
     wb.wandb.Table.assert_not_called()
     # Recover the boundary from the training mask in an older pending rollout.
     rollout = make_rollout().select_groups([1])
@@ -92,8 +95,9 @@ def test_interval_limits_console_only_and_legacy_checkpoint(caplog):
     wb.enabled = True
     callback.pre_step({"rollout": rollout})
     table = wb.wandb.Table.call_args.kwargs
-    row = dict(zip(table["columns"], table["data"][0]))
-    assert row["prompt"] == "5" and row["completion"] == "6 1"
+    row = dict(zip(table["columns"], table["data"][0], strict=False))
+    assert row["prompt"] == "5"
+    assert row["completion"] == "6 1"
 
 
 def test_prompt_lengths_survive_rollout_selection_and_concatenation():

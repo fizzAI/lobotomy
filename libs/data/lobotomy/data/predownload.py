@@ -58,10 +58,6 @@ def _predownload_files(
             raise ValueError(f"Different sources map to the same local path: {local}")
         destinations[local] = remote
     todo = [(remote, local) for local, remote in destinations.items() if not os.path.exists(local)]
-    print(
-        f"[predownload] {len(destinations) - len(todo)}/{len(destinations)} already downloaded",
-        flush=True,
-    )
     bucket_pairs = [(remote, local) for remote, local in todo if remote.startswith("hf://buckets/")]
     if bucket_pairs:
         from pathlib import Path
@@ -71,15 +67,13 @@ def _predownload_files(
         download_files(
             [(remote, Path(local)) for remote, local in bucket_pairs], batch_size=batch_size
         )
-        print(f"[predownload] {len(bucket_pairs)} HF bucket files ready", flush=True)
     other_pairs = [
         (remote, local) for remote, local in todo if not remote.startswith("hf://buckets/")
     ]
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         futures = [pool.submit(_download_file, remote, local) for remote, local in other_pairs]
-        for done, future in enumerate(as_completed(futures), start=1):
+        for _done, future in enumerate(as_completed(futures), start=1):
             future.result()
-            print(f"[predownload {done}/{len(other_pairs)} non-bucket files] finished", flush=True)
 
 
 def predownload_eval_data(
@@ -123,7 +117,7 @@ def predownload_data(
     """
     local_paths, _ = mix.build(local_dir, tokenizer_id, override_roots=True)
     remote_paths, _ = mix.build(data_root, tokenizer_id)
-    _predownload_files(list(zip(remote_paths, local_paths)), max_workers, batch_size)
+    _predownload_files(list(zip(remote_paths, local_paths, strict=False)), max_workers, batch_size)
     return local_dir
 
 

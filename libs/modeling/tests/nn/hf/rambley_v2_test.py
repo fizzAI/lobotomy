@@ -36,14 +36,22 @@ def _config(**kwargs):
 def test_post_norm_matches_olmo3():
     from transformers import Olmo3Config, Olmo3ForCausalLM
 
-    reference = Olmo3ForCausalLM(Olmo3Config(
-        vocab_size=31, hidden_size=32, intermediate_size=64, num_hidden_layers=3,
-        num_attention_heads=4, num_key_value_heads=2, rms_norm_eps=1e-6,
-        layer_types=["full_attention"] * 3, max_position_embeddings=16,
-        rope_parameters={"full_attention": {"rope_type": "default", "rope_theta": 10000.0}},
-        eos_token_id=None,
-        attn_implementation="eager",
-    )).eval()
+    reference = Olmo3ForCausalLM(
+        Olmo3Config(
+            vocab_size=31,
+            hidden_size=32,
+            intermediate_size=64,
+            num_hidden_layers=3,
+            num_attention_heads=4,
+            num_key_value_heads=2,
+            rms_norm_eps=1e-6,
+            layer_types=["full_attention"] * 3,
+            max_position_embeddings=16,
+            rope_parameters={"full_attention": {"rope_type": "default", "rope_theta": 10000.0}},
+            eos_token_id=None,
+            attn_implementation="eager",
+        )
+    ).eval()
     config = _config(attn_implementation="eager")
     for cfg in config.block_configs:
         cfg["post_norm"] = True
@@ -79,7 +87,8 @@ def test_backbone_interfaces_and_remote_loading(tmp_path, tie_embeddings):
     restored, info = AutoModelForCausalLM.from_pretrained(
         tmp_path / "lm", trust_remote_code=True, output_loading_info=True
     )
-    assert not info["missing_keys"] and not info["unexpected_keys"]
+    assert not info["missing_keys"]
+    assert not info["unexpected_keys"]
     bare, info = AutoModel.from_pretrained(
         tmp_path / "lm", trust_remote_code=True, output_loading_info=True
     )
@@ -142,9 +151,7 @@ def test_sdpa_sink_gradients_match_eager():
     for cfg in config.block_configs:
         cfg["use_attention_sink"] = True
     sdpa = RambleyV2ForCausalLM(config)
-    eager = RambleyV2ForCausalLM(
-        RambleyV2Config(**config.to_dict(), attn_implementation="eager")
-    )
+    eager = RambleyV2ForCausalLM(RambleyV2Config(**config.to_dict(), attn_implementation="eager"))
     eager.load_state_dict(sdpa.state_dict())
     ids = torch.tensor([[0, 2, 3, 4], [2, 3, 4, 5]])
     mask = ids.ne(0)
@@ -154,7 +161,9 @@ def test_sdpa_sink_gradients_match_eager():
         sdpa(ids, attention_mask=mask, use_cache=False).logits.square().sum().backward()
         assert attention.call_count == config.num_hidden_layers
     eager(ids, attention_mask=mask, use_cache=False).logits.square().sum().backward()
-    for (name, parameter), (_, reference) in zip(sdpa.named_parameters(), eager.named_parameters()):
+    for (name, parameter), (_, reference) in zip(
+        sdpa.named_parameters(), eager.named_parameters(), strict=False
+    ):
         torch.testing.assert_close(parameter.grad, reference.grad, rtol=2e-3, atol=1e-5, msg=name)
 
 
@@ -172,9 +181,11 @@ def test_cuda_sdpa_sink_gradients_match_eager():
     for cfg in config.block_configs:
         cfg["use_attention_sink"] = True
     sdpa = RambleyV2ForCausalLM(config).cuda().bfloat16()
-    eager = RambleyV2ForCausalLM(
-        RambleyV2Config(**config.to_dict(), attn_implementation="eager")
-    ).cuda().bfloat16()
+    eager = (
+        RambleyV2ForCausalLM(RambleyV2Config(**config.to_dict(), attn_implementation="eager"))
+        .cuda()
+        .bfloat16()
+    )
     eager.load_state_dict(sdpa.state_dict())
     ids = torch.tensor([[0, 2, 3, 4], [2, 3, 4, 5]], device="cuda")
     mask = ids.ne(0)
@@ -183,7 +194,9 @@ def test_cuda_sdpa_sink_gradients_match_eager():
     torch.testing.assert_close(actual, expected, rtol=3e-2, atol=3e-3)
     actual.float().square().sum().backward()
     expected.float().square().sum().backward()
-    for (name, parameter), (_, reference) in zip(sdpa.named_parameters(), eager.named_parameters()):
+    for (name, parameter), (_, reference) in zip(
+        sdpa.named_parameters(), eager.named_parameters(), strict=False
+    ):
         torch.testing.assert_close(parameter.grad, reference.grad, rtol=1e-1, atol=3e-3, msg=name)
 
 
@@ -195,9 +208,7 @@ def test_flex_attention_matches_eager_with_cache(sinks):
     config.block_configs[1]["window"] = 2
     config.block_configs[0]["softmax_scale"] = 0.3
     flex = RambleyV2ForCausalLM(config)
-    eager = RambleyV2ForCausalLM(
-        RambleyV2Config(**config.to_dict(), attn_implementation="eager")
-    )
+    eager = RambleyV2ForCausalLM(RambleyV2Config(**config.to_dict(), attn_implementation="eager"))
     eager.load_state_dict(flex.state_dict())
     ids = torch.tensor([[0, 0, 2, 3, 4, 5], [2, 3, 4, 5, 6, 7]])
     mask = ids.ne(0)
@@ -206,7 +217,9 @@ def test_flex_attention_matches_eager_with_cache(sinks):
         actual = flex(ids, attention_mask=mask, use_cache=False).logits
         torch.testing.assert_close(actual, expected, rtol=1e-4, atol=1e-5)
         prefix = flex(ids[:, :3], attention_mask=mask[:, :3])
-        suffix = flex(ids[:, 3:5], attention_mask=mask[:, :5], past_key_values=prefix.past_key_values)
+        suffix = flex(
+            ids[:, 3:5], attention_mask=mask[:, :5], past_key_values=prefix.past_key_values
+        )
         last = flex(ids[:, 5:], attention_mask=mask, past_key_values=suffix.past_key_values)
         torch.testing.assert_close(suffix.logits, expected[:, 3:5], rtol=1e-4, atol=1e-5)
         torch.testing.assert_close(last.logits, expected[:, 5:], rtol=1e-4, atol=1e-5)
@@ -255,7 +268,9 @@ def test_flex_attention_gradients_match_eager(sinks):
     mask = ids.ne(0)
     flex(ids, attention_mask=mask, use_cache=False).logits.square().sum().backward()
     eager(ids, attention_mask=mask, use_cache=False).logits.square().sum().backward()
-    for (name, parameter), (_, reference) in zip(flex.named_parameters(), eager.named_parameters()):
+    for (name, parameter), (_, reference) in zip(
+        flex.named_parameters(), eager.named_parameters(), strict=False
+    ):
         torch.testing.assert_close(parameter.grad, reference.grad, rtol=2e-3, atol=1e-5, msg=name)
 
 
@@ -273,9 +288,11 @@ def test_cuda_flex_short_gqa_with_padding_and_sinks():
     )
     config.block_configs[0]["use_attention_sink"] = True
     flex = RambleyV2ForCausalLM(config).cuda().bfloat16()
-    eager = RambleyV2ForCausalLM(
-        RambleyV2Config(**config.to_dict(), attn_implementation="eager")
-    ).cuda().bfloat16()
+    eager = (
+        RambleyV2ForCausalLM(RambleyV2Config(**config.to_dict(), attn_implementation="eager"))
+        .cuda()
+        .bfloat16()
+    )
     eager.load_state_dict(flex.state_dict())
     ids = torch.randint(1, 31, (2, 36), device="cuda")
     ids[0, :2] = 0
@@ -285,7 +302,9 @@ def test_cuda_flex_short_gqa_with_padding_and_sinks():
     torch.testing.assert_close(actual, expected, rtol=3e-2, atol=5e-3)
     actual.float().square().sum().backward()
     expected.float().square().sum().backward()
-    for (name, parameter), (_, reference) in zip(flex.named_parameters(), eager.named_parameters()):
+    for (name, parameter), (_, reference) in zip(
+        flex.named_parameters(), eager.named_parameters(), strict=False
+    ):
         torch.testing.assert_close(parameter.grad, reference.grad, rtol=1e-1, atol=5e-3, msg=name)
 
 
@@ -432,15 +451,24 @@ def test_bf16_sdpa_sink_bias_matches_query_dtype_and_eager():
     for cfg in config.block_configs:
         cfg["use_attention_sink"] = True
     sdpa = RambleyV2ForCausalLM(config).bfloat16().eval()
-    eager = RambleyV2ForCausalLM(RambleyV2Config(**config.to_dict(), attn_implementation="eager")).bfloat16().eval()
+    eager = (
+        RambleyV2ForCausalLM(RambleyV2Config(**config.to_dict(), attn_implementation="eager"))
+        .bfloat16()
+        .eval()
+    )
     eager.load_state_dict(sdpa.state_dict())
     ids = torch.tensor([[0, 2, 3, 4], [2, 3, 4, 5]])
     mask = ids.ne(0)
     native_sdpa = F.scaled_dot_product_attention
+
     def check_dtype(q, k, v, **kwargs):
         assert kwargs["attn_mask"].dtype == q.dtype
         return native_sdpa(q, k, v, **kwargs)
-    with torch.no_grad(), patch("torch.nn.functional.scaled_dot_product_attention", side_effect=check_dtype):
+
+    with (
+        torch.no_grad(),
+        patch("torch.nn.functional.scaled_dot_product_attention", side_effect=check_dtype),
+    ):
         actual = sdpa(ids, attention_mask=mask, use_cache=False).logits
     with torch.no_grad():
         expected = eager(ids, attention_mask=mask, use_cache=False).logits
@@ -508,7 +536,8 @@ def test_bottleneck_gate_end_to_end_and_remote_loading(tmp_path):
     restored, info = AutoModelForCausalLM.from_pretrained(
         tmp_path / "lm", trust_remote_code=True, output_loading_info=True
     )
-    assert not info["missing_keys"] and not info["unexpected_keys"]
+    assert not info["missing_keys"]
+    assert not info["unexpected_keys"]
     with torch.no_grad():
         actual = restored(ids, use_cache=False).logits
     torch.testing.assert_close(actual, expected)

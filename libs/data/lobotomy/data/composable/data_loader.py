@@ -2,10 +2,11 @@ import dataclasses
 import functools as ft
 import logging
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional, Tuple
+from typing import Any
 
 import numpy as np
 import torch
@@ -69,19 +70,19 @@ class ComposableDataLoaderConfig(DataLoaderConfig["ComposableDataLoader"]):
     A configuration class for building :class:`ComposableDataLoader` data loaders.
     """
 
-    tokenizer: Optional[TokenizerConfig] = None
-    global_batch_size: Optional[int] = None
+    tokenizer: TokenizerConfig | None = None
+    global_batch_size: int | None = None
     seed: int = dataclasses.field(default_factory=lambda: resolve_seed(SEED_NOT_SET))
-    work_dir: Optional[str] = None
+    work_dir: str | None = None
     shuffle: bool = True
-    shuffle_strategy: Optional[ShuffleStrategy] = None
+    shuffle_strategy: ShuffleStrategy | None = None
     sources_per_epoch: int = -1
-    num_threads: Optional[int] = None
+    num_threads: int | None = None
     num_workers: int = 0
-    prefetch_factor: Optional[int] = None
-    target_device_type: Optional[str] = None
+    prefetch_factor: int | None = None
+    target_device_type: str | None = None
     generate_doc_lengths: bool = False
-    instance_filter_config: Optional[InstanceFilterConfig] = None
+    instance_filter_config: InstanceFilterConfig | None = None
     display_source_visualization: bool = True
 
     def __post_init__(self, *args):
@@ -96,12 +97,12 @@ class ComposableDataLoaderConfig(DataLoaderConfig["ComposableDataLoader"]):
     def build(
         self,
         *sources: InstanceSource,
-        collator: Optional[DataCollator] = None,
-        work_dir: Optional[PathOrStr] = None,
-        mesh: Optional[dist.DeviceMesh] = None,
-        dp_process_group: Optional[dist.ProcessGroup] = None,
-        tokenizer: Optional[TokenizerConfig] = None,
-        global_batch_size: Optional[int] = None,
+        collator: DataCollator | None = None,
+        work_dir: PathOrStr | None = None,
+        mesh: dist.DeviceMesh | None = None,
+        dp_process_group: dist.ProcessGroup | None = None,
+        tokenizer: TokenizerConfig | None = None,
+        global_batch_size: int | None = None,
     ) -> "ComposableDataLoader":
         """
         Construct the :class:`ComposableDataLoader`.
@@ -201,17 +202,17 @@ class ComposableDataLoader(TextDataLoaderBase):
         global_batch_size: int,
         dp_world_size: int = 1,
         dp_rank: int = 0,
-        fs_local_rank: Optional[int] = None,
+        fs_local_rank: int | None = None,
         seed: int = SEED_NOT_SET,
         shuffle: bool = True,
-        shuffle_strategy: Optional[ShuffleStrategy] = None,
+        shuffle_strategy: ShuffleStrategy | None = None,
         sources_per_epoch: int = -1,
-        num_threads: Optional[int] = None,
+        num_threads: int | None = None,
         num_workers: int = 0,
-        prefetch_factor: Optional[int] = None,
+        prefetch_factor: int | None = None,
         target_device_type: str = "cpu",
         generate_doc_lengths: bool = False,
-        instance_filter_config: Optional[InstanceFilterConfig] = None,
+        instance_filter_config: InstanceFilterConfig | None = None,
         display_source_visualization: bool = True,
     ):
         if not sources:
@@ -288,19 +289,17 @@ class ComposableDataLoader(TextDataLoaderBase):
         self.num_threads = num_threads
         self.generate_doc_lengths = generate_doc_lengths
         self.instance_filter_config = instance_filter_config
-        self._global_indices: Optional[np.ndarray] = None
+        self._global_indices: np.ndarray | None = None
 
         if display_source_visualization and dist_utils.get_rank() == 0:
-            print()
             for source in sources:
                 source.visualize()
-                print()
 
     @property
-    def sources_for_this_epoch(self) -> Tuple[InstanceSource, ...]:
+    def sources_for_this_epoch(self) -> tuple[InstanceSource, ...]:
         return self.sources_for_epoch(self._epoch or 1)
 
-    def sources_for_epoch(self, epoch: int) -> Tuple[InstanceSource, ...]:
+    def sources_for_epoch(self, epoch: int) -> tuple[InstanceSource, ...]:
         assert self.sources_per_epoch > 0
         assert len(self.sources) % self.sources_per_epoch == 0
         num_groups = len(self.sources) // self.sources_per_epoch
@@ -308,7 +307,7 @@ class ComposableDataLoader(TextDataLoaderBase):
         return self.sources[start_offset : start_offset + self.sources_per_epoch]
 
     @ft.cached_property
-    def source_fingerprints(self) -> Tuple[str, ...]:
+    def source_fingerprints(self) -> tuple[str, ...]:
         return tuple(source.fingerprint for source in self.sources)
 
     @property
@@ -323,40 +322,39 @@ class ComposableDataLoader(TextDataLoaderBase):
             # across all sources and multiply by the number of sources.
             min_length = min(len(source) for source in sources_in_epoch)
             return min_length * len(sources_in_epoch)
-        else:
-            return sum(len(source) for source in sources_in_epoch)
+        return sum(len(source) for source in sources_in_epoch)
 
     @property
     def total_tokens(self) -> int:
         return self.total_instances * self.sequence_length
 
     @property
-    def total_batches(self) -> Optional[int]:
+    def total_batches(self) -> int | None:
         return self.batches_in_epoch(self._epoch or 1)
 
-    def batches_in_epoch(self, epoch: int) -> Optional[int]:
+    def batches_in_epoch(self, epoch: int) -> int | None:
         return self.instances_in_epoch(epoch) // (self.global_batch_size // self.sequence_length)
 
     @property
     def worker_info(self):
         return torch.utils.data.get_worker_info()
 
-    def state_dict(self) -> Dict[str, Any]:
-        return dict(
-            source_fingerprints=self.source_fingerprints,
-            batches_processed=self.batches_processed,
-            tokens_processed=self.tokens_processed,
-            global_batch_size=self.global_batch_size,
-            sequence_length=self.sequence_length,
-            max_sequence_length=self.max_sequence_length,
-            shuffle=self.shuffle,
-            shuffle_strategy=self.shuffle_strategy,
-            sources_per_epoch=self.sources_per_epoch,
-            seed=self.seed,
-            epoch=self._epoch,
-        )
+    def state_dict(self) -> dict[str, Any]:
+        return {
+            "source_fingerprints": self.source_fingerprints,
+            "batches_processed": self.batches_processed,
+            "tokens_processed": self.tokens_processed,
+            "global_batch_size": self.global_batch_size,
+            "sequence_length": self.sequence_length,
+            "max_sequence_length": self.max_sequence_length,
+            "shuffle": self.shuffle,
+            "shuffle_strategy": self.shuffle_strategy,
+            "sources_per_epoch": self.sources_per_epoch,
+            "seed": self.seed,
+            "epoch": self._epoch,
+        }
 
-    def load_state_dict(self, state_dict: Dict[str, Any]):
+    def load_state_dict(self, state_dict: dict[str, Any]):
         if state_dict["sources_per_epoch"] != self.sources_per_epoch:
             raise RuntimeError(
                 "Restoring data loader state with a different 'sources_per_epoch' is not supported!"
@@ -415,7 +413,7 @@ class ComposableDataLoader(TextDataLoaderBase):
             f"based on batch size of {self.global_batch_size:,d} tokens"
         )
 
-    def reshuffle(self, epoch: Optional[int] = None, **kwargs):
+    def reshuffle(self, epoch: int | None = None, **kwargs):
         del kwargs
         if epoch is None:
             epoch = 1 if self._epoch is None else self._epoch + 1
@@ -427,14 +425,14 @@ class ComposableDataLoader(TextDataLoaderBase):
     def _batch_iterable(self) -> torch.utils.data.IterableDataset:
         return _IterableDataLoaderWrapper(self)
 
-    def get_mock_batch(self) -> Dict[str, Any]:
+    def get_mock_batch(self) -> dict[str, Any]:
         rng = get_rng(self.seed + self.dp_rank)
         num_instances = self.rank_batch_size // self.sequence_length
         indices = rng.integers(0, self.total_instances, num_instances)
         instances = [self.get_instance(idx) for idx in indices]
         return self.collator(instances)
 
-    def get_instance(self, idx: int) -> Dict[str, Any]:
+    def get_instance(self, idx: int) -> dict[str, Any]:
         if idx < 0:
             idx = self.total_instances + idx
         source_start_offset = 0
@@ -442,7 +440,7 @@ class ComposableDataLoader(TextDataLoaderBase):
             source_end_offset = source_start_offset + len(source)
 
             if source_start_offset <= idx < source_end_offset:
-                out: Dict[str, Any] = {"index": idx}
+                out: dict[str, Any] = {"index": idx}
                 if source.label is not None:
                     out["metadata"] = {"source": source.label}
 
@@ -523,9 +521,7 @@ class ComposableDataLoader(TextDataLoaderBase):
             indices = indices[worker_info.id :: worker_info.num_workers]
 
         # Finally slice batches into micro batches for the local DP rank.
-        indices = indices[:, self.dp_rank :: self.dp_world_size].reshape((-1,))
-
-        return indices
+        return indices[:, self.dp_rank :: self.dp_world_size].reshape((-1,))
 
     def build_and_save_global_indices(self):
         self._global_indices = memoize_global_indices(
@@ -546,7 +542,7 @@ class ComposableDataLoader(TextDataLoaderBase):
                 seed=(self.seed + self.epoch) if self.shuffle else None,
                 dtype=dtype,
             )
-        elif self.shuffle_strategy == ShuffleStrategy.intra_source:
+        if self.shuffle_strategy == ShuffleStrategy.intra_source:
             indices_per_source = []
             offset = 0
             for i, source in enumerate(self.sources_for_this_epoch):
@@ -560,7 +556,7 @@ class ComposableDataLoader(TextDataLoaderBase):
                 indices_per_source.append(indices + offset)
                 offset += len(source)
             return np.concatenate(indices_per_source)
-        elif self.shuffle_strategy == ShuffleStrategy.interleaved_source:
+        if self.shuffle_strategy == ShuffleStrategy.interleaved_source:
             source_size = min(len(source) for source in self.sources_for_this_epoch)
             num_sources = len(self.sources_for_this_epoch)
             interleaved_indices = np.empty((num_sources * source_size,), dtype=np.uint32)
@@ -576,17 +572,16 @@ class ComposableDataLoader(TextDataLoaderBase):
                 interleaved_indices[i::num_sources] = indices + offset
                 offset += len(source)
             return interleaved_indices
-        elif self.shuffle_strategy is None:
+        if self.shuffle_strategy is None:
             raise NotImplementedError(f"Unknown shuffle strategy: {self.shuffle_strategy}")
-        else:
-            raise RuntimeError("shouldn't get here")
+        raise RuntimeError("shouldn't get here")
 
 
-class _IterableDataLoaderWrapper(torch.utils.data.IterableDataset[Dict[str, Any]]):
+class _IterableDataLoaderWrapper(torch.utils.data.IterableDataset[dict[str, Any]]):
     def __init__(self, data_loader: ComposableDataLoader):
         self.data_loader = data_loader
 
-    def __iter__(self) -> Iterator[Dict[str, Any]]:
+    def __iter__(self) -> Iterator[dict[str, Any]]:
         """
         Iterate over the local rank+worker instances.
         """
@@ -597,7 +592,7 @@ class _IterableDataLoaderWrapper(torch.utils.data.IterableDataset[Dict[str, Any]
             num_threads = 4
 
         # Potentially slice by threads.
-        instance_iterator: Iterator[Dict[str, Any]]
+        instance_iterator: Iterator[dict[str, Any]]
         if num_threads:
             # In order to stay ahead of training the total queue size (sum across all threads)
             # should be bigger than the maximum number of instances per batch locally.

@@ -4,13 +4,16 @@ import threading
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import torch
 from torch.utils.checkpoint import detach_variable
 from torch.utils.cpp_extension import load_inline
 
 from ..doc_utils import beta_feature
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 __all__ = ["OutputDiscardCheckpoint"]
 
@@ -30,7 +33,7 @@ class _SharedStorageLoader:
     """
 
     _ext: Any = None
-    _build_error: Optional[Exception] = None
+    _build_error: Exception | None = None
     _fallback_warned: bool = False
     _lock: Any = field(default_factory=threading.Lock)
 
@@ -40,7 +43,7 @@ class _SharedStorageLoader:
         else:
             self._fallback(dst, src)
 
-    def _load(self) -> Optional[Callable[[torch.Tensor, torch.Tensor], None]]:
+    def _load(self) -> Callable[[torch.Tensor, torch.Tensor], None] | None:
         if self._ext is not None:
             return self._ext.share_storage
         if self._build_error is not None:
@@ -124,7 +127,7 @@ class _OutputDiscardCheckpointFunction(torch.autograd.Function):
     def forward(  # type: ignore[override]
         ctx: Any,
         run_function: Callable[..., Any],
-        checkpoint_obj: "OutputDiscardCheckpoint",
+        checkpoint_obj: OutputDiscardCheckpoint,
         *args: Any,
     ):
         with torch.no_grad():
@@ -132,7 +135,7 @@ class _OutputDiscardCheckpointFunction(torch.autograd.Function):
 
         arg_is_tensor = tuple(isinstance(arg, torch.Tensor) for arg in args)
         tensor_args = tuple(
-            cast(torch.Tensor, arg) for arg in args if isinstance(arg, torch.Tensor)
+            cast("torch.Tensor", arg) for arg in args if isinstance(arg, torch.Tensor)
         )
         non_tensor_args = tuple(arg for arg in args if not isinstance(arg, torch.Tensor))
         ctx.save_for_backward(*detach_variable(tensor_args))
@@ -157,14 +160,14 @@ class _OutputDiscardCheckpointFunction(torch.autograd.Function):
                 "Make sure backward hook triggers before consumers need them."
             )
 
-        outputs = cast(tuple[torch.Tensor, ...], ctx.outputs)
-        grad_outputs_tensors = cast(tuple[torch.Tensor, ...], grad_outputs)
+        outputs = cast("tuple[torch.Tensor, ...]", ctx.outputs)
+        grad_outputs_tensors = cast("tuple[torch.Tensor, ...]", grad_outputs)
         torch.autograd.backward(outputs, grad_outputs_tensors)
 
-        tensor_inputs = cast(tuple[torch.Tensor, ...], ctx.inputs)
+        tensor_inputs = cast("tuple[torch.Tensor, ...]", ctx.inputs)
         tensor_input_iter = iter(tensor_inputs)
-        grads: list[Optional[torch.Tensor]] = []
-        for is_tensor in cast(tuple[bool, ...], ctx.arg_is_tensor):
+        grads: list[torch.Tensor | None] = []
+        for is_tensor in cast("tuple[bool, ...]", ctx.arg_is_tensor):
             if is_tensor:
                 inp = next(tensor_input_iter)
                 grads.append(inp.grad)
@@ -173,7 +176,7 @@ class _OutputDiscardCheckpointFunction(torch.autograd.Function):
 
         ctx.outputs = None
         ctx.inputs = None
-        return (None, None) + tuple(grads)
+        return (None, None, *tuple(grads))
 
 
 @beta_feature
@@ -236,10 +239,10 @@ class OutputDiscardCheckpoint:
     """
 
     def __init__(self):
-        self.run_function: Optional[Callable[..., Any]] = None
-        self._ctx: Optional[Any] = None
-        self.outputs: Optional[tuple[torch.Tensor, ...]] = None
-        self._hook_handle: Optional[torch.utils.hooks.RemovableHandle] = None
+        self.run_function: Callable[..., Any] | None = None
+        self._ctx: Any | None = None
+        self.outputs: tuple[torch.Tensor, ...] | None = None
+        self._hook_handle: torch.utils.hooks.RemovableHandle | None = None
 
     def checkpoint(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         """
@@ -303,13 +306,13 @@ class OutputDiscardCheckpoint:
             raise RuntimeError("Invalid state: missing forward outputs.")
 
         ctx = self._ctx
-        saved_tensors = tuple(cast(tuple[torch.Tensor, ...], ctx.saved_tensors))
+        saved_tensors = tuple(cast("tuple[torch.Tensor, ...]", ctx.saved_tensors))
         tensor_iter = iter(saved_tensors)
-        non_tensor_iter = iter(cast(tuple[Any, ...], ctx.non_tensor_args))
+        non_tensor_iter = iter(cast("tuple[Any, ...]", ctx.non_tensor_args))
 
         recompute_args: list[Any] = []
         recompute_tensor_inputs: list[torch.Tensor] = []
-        for is_tensor in cast(tuple[bool, ...], ctx.arg_is_tensor):
+        for is_tensor in cast("tuple[bool, ...]", ctx.arg_is_tensor):
             if is_tensor:
                 src = next(tensor_iter)
                 inp = src.detach()
@@ -329,7 +332,9 @@ class OutputDiscardCheckpoint:
                 f"{len(recompute_outputs_tensors)} != {len(self.outputs)}"
             )
 
-        for output, recomputation_output in zip(self.outputs, recompute_outputs_tensors):
+        for output, recomputation_output in zip(
+            self.outputs, recompute_outputs_tensors, strict=False
+        ):
             _SHARED_STORAGE_LOADER.share(output, recomputation_output)
 
         ctx.outputs = recompute_outputs_tensors

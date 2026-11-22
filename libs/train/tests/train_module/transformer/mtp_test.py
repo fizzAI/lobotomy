@@ -33,7 +33,7 @@ def test_mtp_microbatch_gradients_metrics_and_optimizer_step():
     expected.loss.backward()
     module.zero_grads()
     module.train_batch({"input_ids": inputs, "labels": labels})
-    for p, q in zip(module.model.parameters(), reference.parameters()):
+    for p, q in zip(module.model.parameters(), reference.parameters(), strict=False):
         torch.testing.assert_close(p.grad, q.grad, atol=1e-6, rtol=1e-4)
     metrics = {c.args[0]: c.args[1] for c in trainer.record_metric.call_args_list}
     torch.testing.assert_close(metrics["MTP loss"], expected.loss.detach() - expected.ce_loss)

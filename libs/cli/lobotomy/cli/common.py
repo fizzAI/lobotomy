@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Optional
 
 from lobotomy.config import StrEnum
 from lobotomy.runtime.logging import format_float, format_int, format_timedelta
@@ -111,12 +110,12 @@ class Duration:
         """
         if self.unit == DurationUnit.steps:
             return step >= self.value
-        elif self.unit == DurationUnit.tokens:
+        if self.unit == DurationUnit.tokens:
             return tokens >= self.value
-        elif self.unit == DurationUnit.epochs:
+        if self.unit == DurationUnit.epochs:
             return epoch > self.value
-        else:
-            raise NotImplementedError
+        raise NotImplementedError
+
 
 class LoadStrategy(StrEnum):
     """
@@ -140,33 +139,34 @@ class LoadStrategy(StrEnum):
     The trainer will never load a checkpoint even if one exists in the save folder or load path.
     """
 
+
 @dataclass
 class TrainingProgress:
     current_step: int
     """
     The current training step.
     """
-    current_tokens: Optional[int] = None
+    current_tokens: int | None = None
     """
     The current number of tokens processed during training.
     """
-    total_steps: Optional[int] = None
+    total_steps: int | None = None
     """
     The step that training will stop at.
     """
-    time_remaining: Optional[timedelta] = None
+    time_remaining: timedelta | None = None
     """
     Estimated time remaining.
     """
-    bps: Optional[float] = None
+    bps: float | None = None
     """
     The average training speed in batches per second.
     """
-    tps: Optional[float] = None
+    tps: float | None = None
     """
     The average training speed in tokens per second per device.
     """
-    mfu: Optional[float] = None
+    mfu: float | None = None
     """
     The average model flops utilization (MFU) percentage.
     """
@@ -195,6 +195,7 @@ class TrainingProgress:
             progress_str += f", {format_float(self.mfu)}% MFU"
 
         return progress_str
+
 
 @dataclass
 class StepSkipRange:

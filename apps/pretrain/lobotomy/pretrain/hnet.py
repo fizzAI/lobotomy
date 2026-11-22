@@ -64,12 +64,12 @@ def build_hnet_experiment(recipe, overrides: Overrides):
         backbone_width=width,
         dtype=precision_dtypes(recipe.precision)[0],
         backbone=[
-            dict(
-                kind="attention",
-                n_heads=shape["n_heads"],
-                n_kv_heads=shape["n_kv_heads"],
-                head_dim=32,
-            )
+            {
+                "kind": "attention",
+                "n_heads": shape["n_heads"],
+                "n_kv_heads": shape["n_kv_heads"],
+                "head_dim": 32,
+            }
             for _ in range(shape["n_layers"])
         ],
     )

@@ -3,7 +3,7 @@ import logging
 import os
 import shutil
 import time
-from typing import Any, Dict, List
+from typing import Any
 
 import click
 import torch
@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 
 
 def merge_checkpoints(
-    model_paths: List[str],
+    model_paths: list[str],
     output_path: str,
     skip_optimizer_state: bool = False,
 ) -> None:
@@ -52,14 +52,14 @@ def merge_checkpoints(
                 extra_in_current = current_keys - first_keys
                 error_msg = f"Checkpoint {i} has different keys than checkpoint 0:\n"
                 if missing_in_current:
-                    error_msg += f"  Missing keys: {sorted(list(missing_in_current))[:5]}...\n"
+                    error_msg += f"  Missing keys: {sorted(missing_in_current)[:5]}...\n"
                 if extra_in_current:
-                    error_msg += f"  Extra keys: {sorted(list(extra_in_current))[:5]}...\n"
+                    error_msg += f"  Extra keys: {sorted(extra_in_current)[:5]}...\n"
                 raise ValueError(error_msg)
 
-    merged_state_dict: Dict[str, Any] = {}
-    original_dtypes: Dict[str, torch.dtype] = {}
-    for i, (path, metadata) in enumerate(zip(checkpoint_paths, checkpoint_metadata)):
+    merged_state_dict: dict[str, Any] = {}
+    original_dtypes: dict[str, torch.dtype] = {}
+    for i, (path, metadata) in enumerate(zip(checkpoint_paths, checkpoint_metadata, strict=False)):
         # Separate non-tensor and tensor keys upfront
         non_tensor_keys = []
         tensor_keys = []
@@ -74,7 +74,7 @@ def merge_checkpoints(
 
         # Load all non-tensor keys in one chunk
         if non_tensor_keys:
-            non_tensor_batch_dict: Dict[str, Any] = {}
+            non_tensor_batch_dict: dict[str, Any] = {}
             for key, meta in non_tensor_keys:
                 if key in merged_state_dict:
                     log.info(
@@ -99,7 +99,7 @@ def merge_checkpoints(
         for batch in chunked(tensor_keys, 128):
             # New tensors take the checkpoint's dtype and shape. Existing tensors keep the
             # accumulated float32 buffer, so a shape mismatch fails during the load.
-            tensor_batch_dict: Dict[str, Any] = {
+            tensor_batch_dict: dict[str, Any] = {
                 key: (
                     torch.empty(meta.size, dtype=meta.properties.dtype)
                     if key not in merged_state_dict
@@ -181,8 +181,7 @@ def merge_checkpoints(
     def ignore_subdir(path: str, files):
         if os.path.basename(path) == "model_and_optim":
             return files
-        else:
-            return []
+        return []
 
     shutil.copytree(model_paths[0], output_path, ignore=ignore_subdir)
     save_state_dict(join_path(output_path, "model_and_optim"), merged_state_dict)

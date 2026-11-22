@@ -1,7 +1,8 @@
 import dataclasses
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import ClassVar, Iterable, List, Optional, Type
+from typing import ClassVar
 
 from lobotomy.config import Config
 from lobotomy.io.aliases import PathOrStr
@@ -26,7 +27,7 @@ class MixingDocumentSourceSpecConfig(MixingSpecValidation, Config):
     source: DocumentSourceConfig
     ratio: float
     max_repetition_factor: float = 1.0
-    label: Optional[str] = None
+    label: str | None = None
 
     def build(self, work_dir: PathOrStr) -> "MixingDocumentSourceSpec":
         sources = self.source.build(work_dir)
@@ -47,16 +48,16 @@ class MixingDocumentSourceSpecConfig(MixingSpecValidation, Config):
 class MixingDocumentSourceConfig(DocumentSourceConfig):
     """A config for :class:`MixingDocumentSource`."""
 
-    source_specs: List[MixingDocumentSourceSpecConfig]
+    source_specs: list[MixingDocumentSourceSpecConfig]
     """Mixing source specs."""
-    seed: Optional[int] = dataclasses.field(default_factory=lambda: resolve_seed(SEED_NOT_SET))
+    seed: int | None = dataclasses.field(default_factory=lambda: resolve_seed(SEED_NOT_SET))
     """A random seed for sampling."""
-    label: Optional[str] = None
+    label: str | None = None
     """An optional label for this source."""
-    num_tokens: Optional[int] = None
+    num_tokens: int | None = None
     """An optional target number of tokens for the mixed source."""
 
-    def build(self, work_dir: PathOrStr) -> List["MixingDocumentSource"]:  # type: ignore[override]
+    def build(self, work_dir: PathOrStr) -> list["MixingDocumentSource"]:  # type: ignore[override]
         source_specs = [spec.build(work_dir) for spec in self.source_specs]
         return [
             MixingDocumentSource(
@@ -73,7 +74,7 @@ class MixingDocumentSourceConfig(DocumentSourceConfig):
 class MixingDocumentSourceSpec(MixingSpecValidation):
     """Defines a source and its associated mixing ratio for :class:`MixingDocumentSource`."""
 
-    Config: ClassVar[Type["MixingDocumentSourceSpecConfig"]] = MixingDocumentSourceSpecConfig
+    Config: ClassVar[type["MixingDocumentSourceSpecConfig"]] = MixingDocumentSourceSpecConfig
     """The config class for this spec."""
 
     source: DocumentSource
@@ -89,7 +90,7 @@ class MixingDocumentSourceSpec(MixingSpecValidation):
     A factor of 1.0 means no repetition is allowed. A factor of 2.0 means each document could be
     repeated at most once (i.e., seen twice).
     """
-    label: Optional[str] = None
+    label: str | None = None
     """An optional label for this source."""
 
 
@@ -137,14 +138,12 @@ class MixingDocumentSource(MixingSourceBase, DocumentSource):
         self,
         *source_specs: MixingDocumentSourceSpec,
         work_dir: PathOrStr,
-        seed: Optional[int] = SEED_NOT_SET,
-        label: Optional[str] = None,
-        num_tokens: Optional[int] = None,
+        seed: int | None = SEED_NOT_SET,
+        label: str | None = None,
+        num_tokens: int | None = None,
     ):
         super().__init__(work_dir=work_dir, label=label)
-        self._build_mixed_source(
-            source_specs, work_dir=work_dir, seed=seed, num_tokens=num_tokens
-        )
+        self._build_mixed_source(source_specs, work_dir=work_dir, seed=seed, num_tokens=num_tokens)
 
     @property
     def num_tokens(self) -> int:

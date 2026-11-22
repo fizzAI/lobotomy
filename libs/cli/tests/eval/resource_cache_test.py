@@ -101,7 +101,8 @@ def test_downstream_inputs_shared_with_fresh_metrics_and_loaders(tmp_path, mock_
     assert mock_tasks["tokenizer"] == 1
     if lazy:
         assert mock_tasks["task"] == 0
-        assert first.metric is None and second.metric is None
+        assert first.metric is None
+        assert second.metric is None
     batches = list(first)
     first.update_metrics(batches[0], None, torch.zeros(1))
     assert first.compute_metrics()["task (BPB v2)"] == 1
@@ -186,4 +187,5 @@ def test_lm_dataset_prepared_once_and_loader_metric_state_is_fresh(tmp_path, mon
     assert "resource_cache" not in config.as_config_dict()
     # Packing or source-content metadata changes must prepare a different dataset.
     changed = cache.lm_dataset(replace(dataset_config, sequence_length=32))
-    assert changed is not dataset and len(prepared) == 2
+    assert changed is not dataset
+    assert len(prepared) == 2

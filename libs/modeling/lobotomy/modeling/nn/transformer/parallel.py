@@ -1,6 +1,6 @@
 import logging
 from dataclasses import dataclass
-from typing import List, Optional, TypeVar, cast
+from typing import TypeVar, cast
 
 import torch
 from torch.distributed import DeviceMesh
@@ -75,7 +75,7 @@ class TransformerContextParallelConfig(ContextParallelConfig):
                 "Only one of ring or ulysses can be specified. While not technically "
                 "mutually exclusive, a combined context parallel style is not yet supported."
             )
-        elif self.ring is None and self.uly is None:
+        if self.ring is None and self.uly is None:
             raise OLMoConfigurationError("One of ring or uly must be specified")
 
     @classmethod
@@ -125,18 +125,18 @@ class TransformerActivationCheckpointingConfig(Config):
     The activation checkpointing mode.
     """
 
-    block_interval: Optional[int] = None
+    block_interval: int | None = None
     """
     Required when :data:`mode` is "selected_blocks". Determines which blocks are wrapped.
     """
 
-    modules: Optional[List[str]] = None
+    modules: list[str] | None = None
     """
     Required when :data:`mode` is "selected_modules". A list of modules names to wrap for
     activation checkpointing. Globs are supported.
     """
 
-    activation_memory_budget: Optional[float] = None
+    activation_memory_budget: float | None = None
     """
     Required when :data:`mode` is "budget". Memory budget for activation checkpointing in range [0, 1].
     0 = recompute all activations, 1 = recompute none (default). Requires compilation to be enabled.
@@ -159,7 +159,7 @@ class TransformerActivationCheckpointingConfig(Config):
             raise OLMoConfigurationError(
                 "'block_interval' is required for 'selected_blocks' activation checkpointing"
             )
-        elif (
+        if (
             self.mode == TransformerActivationCheckpointingMode.selected_modules
             and self.modules is None
         ):
@@ -168,17 +168,17 @@ class TransformerActivationCheckpointingConfig(Config):
             )
 
 
-M = TypeVar("M", Transformer, List[Transformer])
+M = TypeVar("M", Transformer, list[Transformer])
 
 
-def reject_unsupported_parallelism(
+def reject_unsupported_parallelism[M: (Transformer, list[Transformer])](
     model: M,
     *,
-    tp_config: Optional[TransformerTensorParallelConfig],
-    cp_config: Optional[TransformerContextParallelConfig],
-    ep_config: Optional[TransformerExpertParallelConfig],
+    tp_config: TransformerTensorParallelConfig | None,
+    cp_config: TransformerContextParallelConfig | None,
+    ep_config: TransformerExpertParallelConfig | None,
     pp_enabled: bool,
-    float8_config: Optional[Float8Config],
+    float8_config: Float8Config | None,
 ) -> None:
     """Fail before a parallel or precision strategy is applied to a model that rejects it.
 
@@ -200,21 +200,21 @@ def reject_unsupported_parallelism(
                 )
 
 
-def parallelize_model(
+def parallelize_model[M: (Transformer, list[Transformer])](
     model: M,
     *,
-    world_mesh: Optional[DeviceMesh],
+    world_mesh: DeviceMesh | None,
     device: torch.device,
-    max_sequence_length: Optional[int] = None,
-    rank_microbatch_size: Optional[int] = None,
+    max_sequence_length: int | None = None,
+    rank_microbatch_size: int | None = None,
     compile_model: bool = False,
     compile_mode: str = "default",
-    float8_config: Optional[Float8Config] = None,
-    dp_config: Optional[TransformerDataParallelConfig] = None,
-    tp_config: Optional[TransformerTensorParallelConfig] = None,
-    cp_config: Optional[TransformerContextParallelConfig] = None,
-    ep_config: Optional[TransformerExpertParallelConfig] = None,
-    ac_config: Optional[TransformerActivationCheckpointingConfig] = None,
+    float8_config: Float8Config | None = None,
+    dp_config: TransformerDataParallelConfig | None = None,
+    tp_config: TransformerTensorParallelConfig | None = None,
+    cp_config: TransformerContextParallelConfig | None = None,
+    ep_config: TransformerExpertParallelConfig | None = None,
+    ac_config: TransformerActivationCheckpointingConfig | None = None,
     pp_enabled: bool = False,
 ) -> M:
     reject_unsupported_parallelism(
@@ -227,7 +227,7 @@ def parallelize_model(
     )
     model_parts = model if isinstance(model, list) else [model]
 
-    pp_mesh: Optional[DeviceMesh] = None
+    pp_mesh: DeviceMesh | None = None
     if pp_enabled:
         assert world_mesh is not None
         pp_mesh = get_pp_mesh(world_mesh)
@@ -266,7 +266,7 @@ def parallelize_model(
         for m in model_parts:
             if not m.is_moe:
                 raise OLMoConfigurationError("Expert parallelism is only valid for MoE models")
-            cast(MoETransformer, m).apply_ep(ep_mesh)
+            cast("MoETransformer", m).apply_ep(ep_mesh)
         log.info(f"Applied expert parallelism to the model with {get_device_mesh_info(ep_mesh)}")
 
     # Maybe apply activation checkpointing.
@@ -298,7 +298,7 @@ def parallelize_model(
         if dp_config.name in (DataParallelType.fsdp, DataParallelType.hsdp):
             for m in model_parts:
                 if m.is_moe:
-                    cast(MoETransformer, m).prepare_experts_for_fsdp(
+                    cast("MoETransformer", m).prepare_experts_for_fsdp(
                         world_mesh,
                         param_dtype=param_dtype,
                         reduce_dtype=dp_config.reduce_dtype.as_pt(),
@@ -316,7 +316,7 @@ def parallelize_model(
         elif dp_config.name == DataParallelType.ddp:
             for m in model_parts:
                 if m.is_moe:
-                    cast(MoETransformer, m).prepare_experts_for_ddp(world_mesh)
+                    cast("MoETransformer", m).prepare_experts_for_ddp(world_mesh)
                 m.apply_ddp(dp_mesh=dp_mesh, compile_enabled=compile_model, param_dtype=param_dtype)
             log.info(f"Applied DDP to the model with {get_device_mesh_info(dp_mesh)}")
         else:

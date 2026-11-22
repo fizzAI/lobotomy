@@ -37,10 +37,12 @@ class RetrievalTask(NamedTuple):
 
 def embed_texts(encode, texts, batch_size):
     """One normalized embedding per text, encoded in batches."""
-    return torch.cat([
-        F.normalize(encode(texts[start:start + batch_size]).float(), dim=-1)
-        for start in range(0, len(texts), batch_size)
-    ])
+    return torch.cat(
+        [
+            F.normalize(encode(texts[start : start + batch_size]).float(), dim=-1)
+            for start in range(0, len(texts), batch_size)
+        ]
+    )
 
 
 def load_sts_pairs(dataset=STS_DATASET, split=STS_SPLIT, cache_dir=None):
@@ -120,11 +122,13 @@ def ndcg(retrieved, relevance, k=10):
     ``relevance`` maps document id to gain; documents it does not mention are irrelevant.
     """
     discounts = 1 / torch.log2(torch.arange(2, k + 2, dtype=torch.float64))
-    gains = torch.tensor([relevance.get(document, 0.0) for document in retrieved[:k]], dtype=torch.float64)
+    gains = torch.tensor(
+        [relevance.get(document, 0.0) for document in retrieved[:k]], dtype=torch.float64
+    )
     ideal = torch.tensor(sorted(relevance.values(), reverse=True)[:k], dtype=torch.float64)
     if ideal.numel() == 0:
         return 0.0
-    return float((gains * discounts[:len(gains)]).sum() / (ideal * discounts[:len(ideal)]).sum())
+    return float((gains * discounts[: len(gains)]).sum() / (ideal * discounts[: len(ideal)]).sum())
 
 
 def retrieval_ndcg(encode, task, batch_size=32, k=10):
@@ -137,7 +141,7 @@ def retrieval_ndcg(encode, task, batch_size=32, k=10):
     ranked = (queries @ documents.T).topk(min(k, len(documents)), dim=-1).indices.tolist()
     scores = [
         ndcg([task.corpus_ids[index] for index in row], relevance[query_id], k)
-        for query_id, row in zip(task.query_ids, ranked)
+        for query_id, row in zip(task.query_ids, ranked, strict=False)
         if query_id in relevance
     ]
     return sum(scores) / len(scores)

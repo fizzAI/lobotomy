@@ -72,8 +72,13 @@ metric = PalomaMetric().to(device)
 # Use the same DataLoader and evaluation loop as the C4 example above.
 
 # Select sources, split, and document limit directly:
-task = Paloma(tokenizer, dataset_name=["ptb", "wikitext_103"],
-              split="test", num_samples=100, model_ctx_len=2048)
+task = Paloma(
+    tokenizer,
+    dataset_name=["ptb", "wikitext_103"],
+    split="test",
+    num_samples=100,
+    model_ctx_len=2048,
+)
 ```
 
 Paloma is gated: accept its access terms on Hugging Face and authenticate with

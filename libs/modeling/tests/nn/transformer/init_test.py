@@ -25,7 +25,7 @@ from lobotomy.modeling.nn.transformer.init import InitMethod
 
 @pytest.mark.parametrize("d_model", [256, 512])
 @pytest.mark.parametrize(
-    "init_device, device",
+    ("init_device", "device"),
     [
         pytest.param("cpu", "cpu", id="cpu->cpu"),
         pytest.param("meta", "cpu", id="meta->cpu"),
@@ -60,9 +60,9 @@ def test_fan_in_init_dense(d_model, init_device, device):
     assert hasattr(block.attention, "w_q"), "Expected non-fused attention"
     for name in ("w_q", "w_k", "w_v", "w_out"):
         actual = getattr(block.attention, name).weight.std().item()
-        assert (
-            abs(actual - expected_d) < tol_d
-        ), f"attention.{name} std: expected ~{expected_d:.5f}, got {actual:.5f}"
+        assert abs(actual - expected_d) < tol_d, (
+            f"attention.{name} std: expected ~{expected_d:.5f}, got {actual:.5f}"
+        )
 
     # Feed-forward weights (w1/w3 fan-in = d_model, w2 fan-in = hidden_size)
     for name, expected, tol in [
@@ -71,20 +71,20 @@ def test_fan_in_init_dense(d_model, init_device, device):
         ("w3", expected_d, tol_d),
     ]:
         actual = getattr(block.feed_forward, name).weight.std().item()
-        assert (
-            abs(actual - expected) < tol
-        ), f"feed_forward.{name} std: expected ~{expected:.5f}, got {actual:.5f}"
+        assert abs(actual - expected) < tol, (
+            f"feed_forward.{name} std: expected ~{expected:.5f}, got {actual:.5f}"
+        )
 
     # LM head (fan-in = d_model)
     lm_head_std = model.lm_head.w_out.weight.std().item()
-    assert (
-        abs(lm_head_std - expected_d) < tol_d
-    ), f"LM head std: expected ~{expected_d:.5f}, got {lm_head_std:.5f}"
+    assert abs(lm_head_std - expected_d) < tol_d, (
+        f"LM head std: expected ~{expected_d:.5f}, got {lm_head_std:.5f}"
+    )
 
 
 @pytest.mark.parametrize("d_model", [256, 512])
 @pytest.mark.parametrize(
-    "init_device, device",
+    ("init_device", "device"),
     [
         pytest.param("cpu", "cpu", id="cpu->cpu"),
         pytest.param("meta", "cpu", id="meta->cpu"),
@@ -134,14 +134,14 @@ def test_fan_in_init_moe(d_model, init_device, device):
         ("w3", w3_std, expected_d),
     ]:
         tolerance = expected * 0.3
-        assert (
-            abs(actual - expected) < tolerance
-        ), f"MoE {name} std: expected ~{expected:.5f}, got {actual:.5f}"
+        assert abs(actual - expected) < tolerance, (
+            f"MoE {name} std: expected ~{expected:.5f}, got {actual:.5f}"
+        )
 
 
 @pytest.mark.parametrize("d_model", [256, 512])
 @pytest.mark.parametrize(
-    "init_device, device",
+    ("init_device", "device"),
     [
         pytest.param("cpu", "cpu", id="cpu->cpu"),
         pytest.param("meta", "cpu", id="meta->cpu"),

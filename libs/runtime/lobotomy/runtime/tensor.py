@@ -1,5 +1,6 @@
 import dataclasses
-from typing import Any, Optional, Sequence, TypeVar, Union
+from collections.abc import Sequence
+from typing import Any, TypeVar
 
 import torch
 
@@ -28,7 +29,7 @@ def apply_to_tensors(fn, container: Any) -> None:
             apply_to_tensors(fn, x)
 
 
-def move_to_device(o: T, device: torch.device, non_blocking: Optional[bool] = None) -> T:
+def move_to_device[T](o: T, device: torch.device, non_blocking: bool | None = None) -> T:
     """
     Move a tensor or container of tensors to the given device.
 
@@ -39,18 +40,17 @@ def move_to_device(o: T, device: torch.device, non_blocking: Optional[bool] = No
         non_blocking = device.type not in ("cpu", "mps")
     if isinstance(o, torch.Tensor):
         return o.to(device, non_blocking=non_blocking)  # type: ignore[return-value]
-    elif isinstance(o, dict):
+    if isinstance(o, dict):
         return {k: move_to_device(v, device) for k, v in o.items()}  # type: ignore[return-value]
-    elif isinstance(o, list):
+    if isinstance(o, list):
         return [move_to_device(x, device) for x in o]  # type: ignore[return-value]
-    elif isinstance(o, tuple):
-        return tuple((move_to_device(x, device) for x in o))  # type: ignore[return-value]
-    else:
-        return o
+    if isinstance(o, tuple):
+        return tuple(move_to_device(x, device) for x in o)  # type: ignore[return-value]
+    return o
 
 
 @torch.compiler.disable
-def mark_dynamic(x: torch.Tensor, dim: Union[int, Sequence[int]], strict: bool = True):
+def mark_dynamic(x: torch.Tensor, dim: int | Sequence[int], strict: bool = True):
     """
     Mark a tensor as having dynamic sizes for ``torch.compile()``.
     """

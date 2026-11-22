@@ -1,6 +1,6 @@
 from abc import ABCMeta, abstractmethod
+from collections.abc import Sequence
 from pathlib import Path
-from typing import List, Optional, Sequence
 
 from .util import get_data_path, is_data_file
 
@@ -38,13 +38,13 @@ class Tokenizer(metaclass=ABCMeta):
         raise NotImplementedError
 
     @property
-    def bos_token_id(self) -> Optional[int]:
+    def bos_token_id(self) -> int | None:
         """
         The tokenizer's begin-of-sentence token ID.
         """
         return None
 
-    def encode(self, input: str, add_special_tokens: bool = True) -> List[int]:
+    def encode(self, input: str, add_special_tokens: bool = True) -> list[int]:
         """
         Encode a string into token IDs.
 
@@ -57,7 +57,7 @@ class Tokenizer(metaclass=ABCMeta):
     @abstractmethod
     def encode_batch(
         self, inputs: Sequence[str], add_special_tokens: bool = True
-    ) -> List[List[int]]:
+    ) -> list[list[int]]:
         """
         Encode a batch of inputs into token IDs.
 
@@ -79,7 +79,7 @@ class Tokenizer(metaclass=ABCMeta):
     @abstractmethod
     def decode_batch(
         self, batch_token_ids: Sequence[Sequence[int]], skip_special_tokens: bool = True
-    ) -> List[str]:
+    ) -> list[str]:
         """
         Decode a batch of token IDs into a strings.
 
@@ -101,8 +101,8 @@ class HFTokenizer(Tokenizer):
         *,
         pad_token_id: int,
         eos_token_id: int,
-        bos_token_id: Optional[int] = None,
-        vocab_size: Optional[int] = None,
+        bos_token_id: int | None = None,
+        vocab_size: int | None = None,
     ):
         from tokenizers import Tokenizer as BaseTokenizer
 
@@ -134,10 +134,10 @@ class HFTokenizer(Tokenizer):
         return self._eos_token_id
 
     @property
-    def bos_token_id(self) -> Optional[int]:
+    def bos_token_id(self) -> int | None:
         return self._bos_token_id
 
-    def _add_special_tokens(self, token_ids: List[int]) -> List[int]:
+    def _add_special_tokens(self, token_ids: list[int]) -> list[int]:
         if len(token_ids) == 0 or token_ids[-1] != self.eos_token_id:
             token_ids.append(self.eos_token_id)
         if self.bos_token_id is not None and token_ids[0] != self.bos_token_id:
@@ -146,18 +146,17 @@ class HFTokenizer(Tokenizer):
 
     def encode_batch(
         self, inputs: Sequence[str], add_special_tokens: bool = True
-    ) -> List[List[int]]:
+    ) -> list[list[int]]:
         batch_encoding = self._base_tokenizer.encode_batch(
             inputs, add_special_tokens=add_special_tokens
         )
         if add_special_tokens:
             return [self._add_special_tokens(encoding.ids) for encoding in batch_encoding]
-        else:
-            return [encoding.ids for encoding in batch_encoding]
+        return [encoding.ids for encoding in batch_encoding]
 
     def decode_batch(
         self, batch_token_ids: Sequence[Sequence[int]], skip_special_tokens: bool = True
-    ) -> List[str]:
+    ) -> list[str]:
         return self._base_tokenizer.decode_batch(
             batch_token_ids, skip_special_tokens=skip_special_tokens
         )

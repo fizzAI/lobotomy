@@ -7,7 +7,7 @@ from .recipe import Recipe
 
 def get_parser() -> DottedParser:
     """Describe recipe choices and native experiment overrides."""
-    parser = DottedParser(
+    return DottedParser(
         "Fizz pretraining: --recipe.model_shape=10m --trainer.save_folder=PATH. "
         "Native roots: model, dataset, data_loader, train_module, trainer. "
         "Select --train_module.optim.type=muon and "
@@ -21,4 +21,3 @@ def get_parser() -> DottedParser:
         "Use --dry-run to inspect the complete resolved experiment.",
         epilog=config_help(Recipe(), "recipe"),
     )
-    return parser

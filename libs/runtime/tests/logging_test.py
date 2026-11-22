@@ -46,7 +46,7 @@ def _installed_filters():
 
 
 @pytest.mark.parametrize(
-    "log_filter_type, rank, local_rank, level, expected",
+    ("log_filter_type", "rank", "local_rank", "level", "expected"),
     [
         (LogFilterType.rank0_only, 0, 1, logging.INFO, 1),
         (LogFilterType.rank0_only, 1, 1, logging.INFO, 0),

@@ -31,11 +31,13 @@ class HyperGate(nn.Module):
         input_size = width if config.context == "per_stream" else streams * width
         self.base = (
             nn.Parameter(torch.zeros(streams, self.channels, device=device, dtype=dtype))
-            if config.learned_base else None
+            if config.learned_base
+            else None
         )
         self.scale = (
             nn.Parameter(torch.full((1,), 0.01, device=device, dtype=dtype))
-            if config.generator != "static" and config.scale_mode == "learned" else None
+            if config.generator != "static" and config.scale_mode == "learned"
+            else None
         )
         self.down = None
         self.projection = None

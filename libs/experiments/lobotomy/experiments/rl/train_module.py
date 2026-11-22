@@ -131,7 +131,7 @@ class RLTrainModuleConfig(TrainModuleConfig):
         buffer, weight = self.overlong
         if (
             not (0 < low < 1)
-            or not (0 < high)
+            or not (high > 0)
             or not all(math.isfinite(v) and v >= 0 for v in (self.kl_coef, weight, high))
         ):
             raise OLMoConfigurationError("invalid clipping, KL, or overlong coefficient")
@@ -484,7 +484,7 @@ class RLTrainModule(BasicTrainModule):
                             completions_only=True,
                             log_timing=False,
                         )
-                    for record, response in zip(chunk, tokens.cpu().tolist()):
+                    for record, response in zip(chunk, tokens.cpu().tolist(), strict=False):
                         reason = "length"
                         for j, token in enumerate(response):
                             if token == g.eos_token_id or token in (g.stop_token_ids or []):
@@ -524,7 +524,7 @@ class RLTrainModule(BasicTrainModule):
         )
         if not torch.isfinite(rewards).all():
             raise RuntimeError("combined RL rewards are nonfinite; check reward weights")
-        full_ids = [p + c for p, c in zip(prompt_ids, completion_ids)]
+        full_ids = [p + c for p, c in zip(prompt_ids, completion_ids, strict=False)]
         width = max(map(len, full_ids))
         ids_tensor = torch.full(
             (len(groups), width), g.pad_token_id, dtype=torch.long, device="cpu"

@@ -62,10 +62,19 @@ class RambleyV2Config(PretrainedConfig):
         self.residual_dtype = residual_dtype
         if gated_residual is not None:
             if attention_residual_eps is not None or mtp_configs:
-                raise ValueError("Gated residuals cannot be combined with attention residuals or MTP")
-            if gated_residual.get("preset", "gated_residual") not in ("gated_residual", "identity_hc"):
+                raise ValueError(
+                    "Gated residuals cannot be combined with attention residuals or MTP"
+                )
+            if gated_residual.get("preset", "gated_residual") not in (
+                "gated_residual",
+                "identity_hc",
+            ):
                 raise ValueError("Unsupported hyperconnection preset")
-            names = ("num_streams", "rank") if gated_residual.get("preset", "gated_residual") == "gated_residual" else ("num_streams",)
+            names = (
+                ("num_streams", "rank")
+                if gated_residual.get("preset", "gated_residual") == "gated_residual"
+                else ("num_streams",)
+            )
             for name in names:
                 value = gated_residual.get(name)
                 if type(value) is not int or value < 1:
@@ -129,7 +138,9 @@ class RambleyV2Config(PretrainedConfig):
                 raise ValueError("window must be -1 (full attention) or non-negative")
             if cfg.get("reordered_norm", False):
                 raise ValueError("rambley_v2 requires default pre-norm blocks")
-            if cfg.get("post_norm", False) and (gated_residual is not None or attention_residual_eps is not None):
+            if cfg.get("post_norm", False) and (
+                gated_residual is not None or attention_residual_eps is not None
+            ):
                 raise ValueError("Post-norm blocks cannot use gated or attention residuals")
         # Transformers validates serialized rope_parameters during its initializer,
         # so all dimensions used by that validation must already be available.

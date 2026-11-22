@@ -3,7 +3,6 @@ import functools as ft
 import hashlib
 import warnings
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
 
 import numpy as np
 
@@ -20,12 +19,12 @@ from .utils import SEED_NOT_SET, build_global_indices, resolve_seed
 class SamplingInstanceSourceConfig(InstanceSourceConfig):
     """Config for :class:`SamplingInstanceSource`."""
 
-    sources: List[InstanceSourceConfig]
-    max_tokens: Optional[int] = None
-    max_instances: Optional[int] = None
-    factor: Optional[float] = None
-    seed: Optional[int] = dataclasses.field(default_factory=lambda: resolve_seed(SEED_NOT_SET))
-    label: Optional[str] = None
+    sources: list[InstanceSourceConfig]
+    max_tokens: int | None = None
+    max_instances: int | None = None
+    factor: float | None = None
+    seed: int | None = dataclasses.field(default_factory=lambda: resolve_seed(SEED_NOT_SET))
+    label: str | None = None
 
     def __post_init__(self):
         if (
@@ -88,11 +87,11 @@ class SamplingInstanceSource(InstanceSource):
     def __init__(
         self,
         *sources: InstanceSource,
-        max_tokens: Optional[int] = None,
-        max_instances: Optional[int] = None,
+        max_tokens: int | None = None,
+        max_instances: int | None = None,
         work_dir: PathOrStr,
-        seed: Optional[int] = SEED_NOT_SET,
-        label: Optional[str] = None,
+        seed: int | None = SEED_NOT_SET,
+        label: str | None = None,
     ):
         if not sources:
             raise OLMoConfigurationError("At least one source must be provided.")
@@ -104,7 +103,7 @@ class SamplingInstanceSource(InstanceSource):
             raise OLMoConfigurationError(
                 "Either max_tokens or max_instances must be set, but not both."
             )
-        elif max_tokens is not None:
+        if max_tokens is not None:
             assert max_tokens > 0
             max_instances = max_tokens // sequence_length
         elif max_instances is not None:
@@ -127,13 +126,14 @@ class SamplingInstanceSource(InstanceSource):
             warnings.warn(
                 "No seed provided for SamplingInstanceSource. "
                 "It's recommended to set a seed to ensure that the distribution of instances in "
-                "child sources are preserved."
+                "child sources are preserved.",
+                stacklevel=2,
             )
 
         # Determine how many instances to sample from each source.
         total_instances = sum(len(source) for source in sources)
         chunk_size = self.max_sequence_length // self.sequence_length
-        source_sample_sizes: List[int] = []
+        source_sample_sizes: list[int] = []
         for source in sources:
             if source.sequence_length != sequence_length:
                 raise OLMoConfigurationError("All sources must have the same sequence length.")
@@ -151,8 +151,10 @@ class SamplingInstanceSource(InstanceSource):
         self._source_sample_sizes = tuple(source_sample_sizes)
 
         # Sample indices from each source.
-        source_sample_paths: List[PathOrStr] = []
-        for i, (source, sample_size) in enumerate(zip(self.sources, source_sample_sizes)):
+        source_sample_paths: list[PathOrStr] = []
+        for i, (source, sample_size) in enumerate(
+            zip(self.sources, source_sample_sizes, strict=False)
+        ):
             source_sample_path = (
                 self.work_dir / f"{self.fingerprint}-{source.fingerprint}-indices.npy"
             )
@@ -176,7 +178,7 @@ class SamplingInstanceSource(InstanceSource):
         dist_utils.barrier()
 
     @property
-    def sources(self) -> Tuple[InstanceSource, ...]:
+    def sources(self) -> tuple[InstanceSource, ...]:
         return self._sources
 
     @property
@@ -184,11 +186,11 @@ class SamplingInstanceSource(InstanceSource):
         return self._max_instances
 
     @property
-    def seed(self) -> Optional[int]:
+    def seed(self) -> int | None:
         return self._seed
 
     @property
-    def source_sample_sizes(self) -> Tuple[int, ...]:
+    def source_sample_sizes(self) -> tuple[int, ...]:
         return self._source_sample_sizes
 
     @ft.cached_property
@@ -199,7 +201,7 @@ class SamplingInstanceSource(InstanceSource):
     def fingerprint(self) -> str:
         sha256_hash = hashlib.sha256()
         sha256_hash.update((f"class={self.__class__.__name__},{self.seed=},").encode())
-        for source, sample_size in zip(self.sources, self.source_sample_sizes):
+        for source, sample_size in zip(self.sources, self.source_sample_sizes, strict=False):
             chunk_size = self.max_sequence_length // self.sequence_length
             sample_size_chunk_size_ratio = sample_size // chunk_size
             sha256_hash.update(
@@ -218,7 +220,7 @@ class SamplingInstanceSource(InstanceSource):
 
         source_start_offset = 0
         for source, source_sample_size, source_sample_indices_path in zip(
-            self.sources, self.source_sample_sizes, self._source_sample_paths
+            self.sources, self.source_sample_sizes, self._source_sample_paths, strict=False
         ):
             source_end_offset = source_start_offset + source_sample_size
             if source_start_offset <= idx < source_end_offset:

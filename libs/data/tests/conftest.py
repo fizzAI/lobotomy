@@ -6,7 +6,7 @@ stream the concatenation and packing tests both need.
 """
 
 from pathlib import Path
-from typing import List, NamedTuple
+from typing import NamedTuple
 
 import numpy as np
 import pytest
@@ -15,7 +15,7 @@ from lobotomy.data import TokenizerConfig
 from lobotomy.data.composable import NumpyDocumentSource
 
 #: Token streams of the four shards in :func:`four_shard_sources`, as raw arrays.
-FOUR_SHARD_TOKENS: List[List[int]] = [
+FOUR_SHARD_TOKENS: list[list[int]] = [
     [1, 2, 3, 0, 11, 12, 13, 14, 15, 0, 21, 22, 23, 24, 25, 0, 31, 32, 33, 0, 41, 42, 0],
     [51, 52, 0, 61, 62, 63, 64, 65, 66, 67, 0],
     [71, 72, 73, 74, 75, 76, 77, 78, 79, 0, 81, 82, 0],
@@ -27,7 +27,7 @@ class FourShard(NamedTuple):
     """Four single-shard sources, with the token streams and tokenizer behind them."""
 
     sources: tuple[NumpyDocumentSource, ...]
-    tokens: List[List[int]]
+    tokens: list[list[int]]
     tokenizer: TokenizerConfig
 
 

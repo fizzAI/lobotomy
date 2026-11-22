@@ -6,7 +6,7 @@ from lobotomy.modeling.testing import GPU_MARKS
 from lobotomy.modeling.testing.flex import flex_math_backend  # noqa: F401
 
 
-@pytest.mark.parametrize("batch_size,max_seq_len", [(2, 4), (1, 8)])
+@pytest.mark.parametrize(("batch_size", "max_seq_len"), [(2, 4), (1, 8)])
 def test_loop_cache_reset_and_resize(batch_size, max_seq_len):
     manager = KVCacheManager(2, 4, 1, 4, torch.device("cpu"), dtype=torch.float32)
     manager.prepare_loop_caches(3)
@@ -34,8 +34,8 @@ def test_loop_cache_reset_and_resize(batch_size, max_seq_len):
 
 @pytest.mark.parametrize("backend_name", ["torch", "flex"])
 @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=GPU_MARKS)])
-@pytest.mark.parametrize("heads,kv_heads", [(4, 2), (28, 7)])
-@pytest.mark.parametrize("window_size,sinks", [((-1, -1), False), ((2, 0), True)])
+@pytest.mark.parametrize(("heads", "kv_heads"), [(4, 2), (28, 7)])
+@pytest.mark.parametrize(("window_size", "sinks"), [((-1, -1), False), ((2, 0), True)])
 def test_cached_prefill_and_decode_match_unpadded_attention(
     request, backend_name, device, heads, kv_heads, window_size, sinks
 ):

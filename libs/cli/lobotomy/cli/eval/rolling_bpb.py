@@ -130,7 +130,7 @@ class RollingBPBMetric(nn.Module):
     def update(self, batch: dict[str, Any], ce_loss: torch.Tensor) -> None:
         """Record each window's summed negative log likelihood."""
         losses = ce_loss.detach().double().sum(-1).cpu().tolist()
-        for metadata, loss in zip(batch["metadata"], losses):
+        for metadata, loss in zip(batch["metadata"], losses, strict=False):
             self.scores[(metadata["doc_id"], metadata["window"])] = (
                 loss,
                 metadata["num_windows"],

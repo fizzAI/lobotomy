@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from itertools import islice
+from typing import TYPE_CHECKING
 
 import datasets
 
 from .c4 import C4English, C4Metric
-from .tokenizer import Tokenizer
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from .tokenizer import Tokenizer
 
 PALOMA_SOURCES = (
     "4chan_meta_sep",

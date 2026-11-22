@@ -7,6 +7,7 @@ import os
 import pickle
 import tempfile
 import traceback
+from collections.abc import Sequence
 from concurrent.futures import (
     Executor,
     ProcessPoolExecutor,
@@ -17,7 +18,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple, cast
+from typing import cast
 
 import torch
 import torch.distributed as dist
@@ -91,14 +92,14 @@ def _item_size(item: WriteItem) -> int:
     return size * get_element_size(dtype)
 
 
-def _split_by_size_and_type(bins: int, items: List[WriteItem]) -> List[List[WriteItem]]:
+def _split_by_size_and_type(bins: int, items: list[WriteItem]) -> list[list[WriteItem]]:
     if bins == 1:
         return [items]
 
     bytes_w = [wi for wi in items if wi.type == WriteItemType.BYTE_IO]
     tensor_w = [wi for wi in items if wi.type != WriteItemType.BYTE_IO]
 
-    buckets: List[List[WriteItem]] = [[] for _ in range(bins)]
+    buckets: list[list[WriteItem]] = [[] for _ in range(bins)]
     bucket_sizes = [0 for _ in range(bins)]
 
     tensor_w.sort(key=_item_size, reverse=True)
@@ -116,9 +117,9 @@ def _split_by_size_and_type(bins: int, items: List[WriteItem]) -> List[List[Writ
 
 
 def _write_items(
-    path: str, storage_key: str, items: List[WriteItem], planner: SavePlanner
-) -> List[WriteResult]:
-    results: List[WriteResult] = []
+    path: str, storage_key: str, items: list[WriteItem], planner: SavePlanner
+) -> list[WriteResult]:
+    results: list[WriteResult] = []
 
     tmp_file = tempfile.NamedTemporaryFile(
         mode="w+b", suffix=".distcp", dir=None if is_url(path) else Path(path).parent, delete=False
@@ -174,10 +175,10 @@ def _write_items(
 
 
 def _write_buckets(
-    buckets: List[List[WriteItem]], paths: List[str], planner: dist_cp.SavePlanner
-) -> List[WriteResult]:
-    results: List[WriteResult] = []
-    for bucket, path in zip(buckets, paths):
+    buckets: list[list[WriteItem]], paths: list[str], planner: dist_cp.SavePlanner
+) -> list[WriteResult]:
+    results: list[WriteResult] = []
+    for bucket, path in zip(buckets, paths, strict=False):
         key = os.path.basename(path)
         try:
             results.extend(_write_items(path, key, bucket, planner))
@@ -196,7 +197,7 @@ def _narrow_tensor_by_index(
     Narrow the tensor according to ``offsets`` and ``sizes``.
     """
     narrowed_tensor = tensor
-    for idx, (offset, size) in enumerate(zip(offsets, sizes)):
+    for idx, (offset, size) in enumerate(zip(offsets, sizes, strict=False)):
         if size < tensor.size(idx):
             # Reshape to get shard for this rank and we don't want autograd
             # recording here for the narrow op and 'local_shard' should be a
@@ -214,9 +215,9 @@ class RemoteFileSystemWriter(dist_cp.StorageWriter):
     def __init__(
         self,
         path: PathOrStr,
-        thread_count: Optional[int] = None,
-        process_count: Optional[int] = None,
-        process_group: Optional[dist.ProcessGroup] = None,
+        thread_count: int | None = None,
+        process_count: int | None = None,
+        process_group: dist.ProcessGroup | None = None,
         throttle_uploads: bool = False,
     ) -> None:
         super().__init__()
@@ -229,7 +230,7 @@ class RemoteFileSystemWriter(dist_cp.StorageWriter):
         self.throttle_uploads = throttle_uploads
         self.save_id = generate_uuid()
 
-    def reset(self, checkpoint_id: Optional[PathOrStr] = None) -> None:
+    def reset(self, checkpoint_id: PathOrStr | None = None) -> None:
         if checkpoint_id:
             self.path = normalize_path(checkpoint_id)
         self.save_id = generate_uuid()
@@ -243,18 +244,17 @@ class RemoteFileSystemWriter(dist_cp.StorageWriter):
             path.mkdir(exist_ok=True, parents=True)
         return plan
 
-    def prepare_global_plan(self, plans: List[SavePlan]) -> List[SavePlan]:
-        new_plans = [
+    def prepare_global_plan(self, plans: list[SavePlan]) -> list[SavePlan]:
+        return [
             dataclasses.replace(plan, storage_data=_StoragePrefix(f"__{i}_"))
             for i, plan in enumerate(plans)
         ]
-        return new_plans
 
     def write_data(
         self,
         plan: dist_cp.SavePlan,
         planner: dist_cp.SavePlanner,
-    ) -> Future[List[WriteResult]]:
+    ) -> Future[list[WriteResult]]:
         if is_url(self.path):
             # Create the global S3 client up front to work around a threading issue in boto.
             init_client(self.path)
@@ -268,7 +268,7 @@ class RemoteFileSystemWriter(dist_cp.StorageWriter):
             file_count += 1
             return f"{self.path}/{file_name}"
 
-        results: List[WriteResult]
+        results: list[WriteResult]
         if self.throttle_uploads and is_url(self.path):
             buckets = _split_by_size_and_type(1, plan.items)
             paths = [gen_file_name() for _ in buckets]
@@ -295,17 +295,17 @@ class RemoteFileSystemWriter(dist_cp.StorageWriter):
                     )
 
                 futures = []
-                for bucket, path in zip(buckets, paths):
+                for bucket, path in zip(buckets, paths, strict=False):
                     futures.append(executor.submit(_write_buckets, [bucket], [path], planner))
                 for f in as_completed(futures):
                     results.extend(f.result())
 
-        fut: Future[List[WriteResult]] = Future()
+        fut: Future[list[WriteResult]] = Future()
         fut.set_result(results)
         return fut
 
-    def finish(self, metadata: Metadata, results: List[List[WriteResult]]) -> None:
-        storage_md = dict()
+    def finish(self, metadata: Metadata, results: list[list[WriteResult]]) -> None:
+        storage_md = {}
         for wr_list in results:
             storage_md.update({wr.index: wr.storage_data for wr in wr_list})
         metadata.storage_data = storage_md
@@ -336,7 +336,7 @@ class RemoteFileSystemWriter(dist_cp.StorageWriter):
             tmp_file.close()
             tmp_path.unlink(missing_ok=True)
 
-    def storage_meta(self) -> Optional[StorageMeta]:
+    def storage_meta(self) -> StorageMeta | None:
         return StorageMeta(checkpoint_id=self.checkpoint_id, save_id=self.save_id)
 
     @property
@@ -369,9 +369,9 @@ class RemoteFileSystemReader(dist_cp.StorageReader):
         self,
         path: PathOrStr,
         *,
-        thread_count: Optional[int] = None,
+        thread_count: int | None = None,
         pre_download: bool = False,
-        work_dir: Optional[PathOrStr] = None,
+        work_dir: PathOrStr | None = None,
     ):
         super().__init__()
         if thread_count is not None and thread_count <= 0:
@@ -380,9 +380,9 @@ class RemoteFileSystemReader(dist_cp.StorageReader):
         self.thread_count = thread_count or get_default_thread_count()
         self.pre_download = pre_download
         self.work_dir = normalize_path(work_dir) if work_dir is not None else None
-        self.storage_data: Dict[MetadataIndex, _StorageInfo] = dict()
+        self.storage_data: dict[MetadataIndex, _StorageInfo] = {}
         self.load_id = generate_uuid()
-        self._metadata: Optional[Metadata] = None
+        self._metadata: Metadata | None = None
 
     @property
     def _cache_dir(self) -> Path | None:
@@ -398,7 +398,7 @@ class RemoteFileSystemReader(dist_cp.StorageReader):
             full_path = f"{self.path}/{relative_path}"
         return get_bytes_range(full_path, offset, length)
 
-    def _get_content_for_read(self, read_item: ReadItem) -> Tuple[ReadItem, bytes]:
+    def _get_content_for_read(self, read_item: ReadItem) -> tuple[ReadItem, bytes]:
         try:
             sinfo = self.storage_data[read_item.storage_index]
             content = self._get_bytes(sinfo.relative_path, sinfo.offset, sinfo.length)
@@ -409,8 +409,8 @@ class RemoteFileSystemReader(dist_cp.StorageReader):
             # sure we're raising a simple error type that can be pickled.
             raise OLMoCheckpointError(f"Original error:\n{traceback.format_exc()}")
 
-    def reset(self, checkpoint_id: Optional[PathOrStr] = None) -> None:
-        self.storage_data = dict()
+    def reset(self, checkpoint_id: PathOrStr | None = None) -> None:
+        self.storage_data = {}
         self._metadata = None
         if checkpoint_id:
             self.path = normalize_path(checkpoint_id)
@@ -437,16 +437,16 @@ class RemoteFileSystemReader(dist_cp.StorageReader):
             else:
                 # NOTE: 'weights_only=False' needed to load torchao's float8 linear layer checkpoints
                 tensor = cast(
-                    torch.Tensor, torch.load(bytes, map_location="cpu", weights_only=False)
+                    "torch.Tensor", torch.load(bytes, map_location="cpu", weights_only=False)
                 )
                 tensor = _narrow_tensor_by_index(
                     tensor, read_item.storage_offsets, read_item.lengths
                 )
                 target_tensor = planner.resolve_tensor(read_item).detach()
 
-                assert (
-                    target_tensor.size() == tensor.size()
-                ), f"req {read_item.storage_index} mismatch sizes {target_tensor.size()} vs {tensor.size()}"
+                assert target_tensor.size() == tensor.size(), (
+                    f"req {read_item.storage_index} mismatch sizes {target_tensor.size()} vs {tensor.size()}"
+                )
                 target_tensor.copy_(tensor)
                 planner.commit_tensor(read_item, target_tensor)
                 del tensor
@@ -491,7 +491,7 @@ class RemoteFileSystemReader(dist_cp.StorageReader):
     def prepare_local_plan(self, plan: dist_cp.LoadPlan) -> dist_cp.LoadPlan:
         return plan
 
-    def prepare_global_plan(self, global_plan: List[dist_cp.LoadPlan]) -> List[dist_cp.LoadPlan]:
+    def prepare_global_plan(self, global_plan: list[dist_cp.LoadPlan]) -> list[dist_cp.LoadPlan]:
         return global_plan
 
     @property

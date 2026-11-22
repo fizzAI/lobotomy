@@ -1,9 +1,8 @@
 from dataclasses import dataclass
-from typing import Optional
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 
 from lobotomy.config import StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
@@ -12,13 +11,13 @@ from lobotomy.runtime.dtypes import DType
 from .config import ModuleConfig
 
 __all__ = [
-    "LayerNormType",
-    "LayerNormConfig",
-    "LayerNorm",
-    "RMSNorm",
-    "QwenRMSNorm",
     "CuTeRMSNorm",
     "FusedRMSNorm",
+    "LayerNorm",
+    "LayerNormConfig",
+    "LayerNormType",
+    "QwenRMSNorm",
+    "RMSNorm",
     "UnitSphereNorm",
 ]
 
@@ -66,11 +65,11 @@ class LayerNormConfig(ModuleConfig):
     """
     The name of the implementation.
     """
-    eps: Optional[float] = None
-    elementwise_affine: Optional[bool] = None
-    bias: Optional[bool] = None
-    full_precision: Optional[bool] = None
-    dtype: Optional[DType] = None
+    eps: float | None = None
+    elementwise_affine: bool | None = None
+    bias: bool | None = None
+    full_precision: bool | None = None
+    dtype: DType | None = None
 
     def num_params(self, size: int) -> int:
         """
@@ -106,18 +105,17 @@ class LayerNormConfig(ModuleConfig):
         try:
             if self.name == LayerNormType.default:
                 return LayerNorm(size=size, init_device=init_device, **kwargs)
-            elif self.name == LayerNormType.rms:
+            if self.name == LayerNormType.rms:
                 return RMSNorm(size=size, init_device=init_device, **kwargs)
-            elif self.name == LayerNormType.qwen_rms:
+            if self.name == LayerNormType.qwen_rms:
                 return QwenRMSNorm(size=size, init_device=init_device, **kwargs)
-            elif self.name == LayerNormType.cute_rms:
+            if self.name == LayerNormType.cute_rms:
                 return CuTeRMSNorm(size=size, init_device=init_device, **kwargs)
-            elif self.name == LayerNormType.fused_rms:
+            if self.name == LayerNormType.fused_rms:
                 return FusedRMSNorm(size=size, init_device=init_device, **kwargs)
-            elif self.name == LayerNormType.unit_sphere_norm:
+            if self.name == LayerNormType.unit_sphere_norm:
                 return UnitSphereNorm(**kwargs)
-            else:
-                raise NotImplementedError(self.name)
+            raise NotImplementedError(self.name)
         except TypeError as e:
             raise OLMoConfigurationError(
                 f"invalid options for '{self.name}' {self.__class__.__name__}, {e}"
@@ -180,10 +178,9 @@ class LayerNorm(nn.Module):
     def extra_repr(self):
         if self.weight is not None and self.bias is not None:
             return f"{tuple(self.weight.shape)}, bias=True, eps={self.eps}"
-        elif self.weight is not None:
+        if self.weight is not None:
             return f"{tuple(self.weight.shape)}, eps={self.eps}"
-        else:
-            return f"eps={self.eps}"
+        return f"eps={self.eps}"
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
@@ -373,6 +370,7 @@ class UnitSphereNorm(nn.Module):
     Unit Sphere Norm, a parameter-free theoretical replacement for RMSNorm
     that normalizes onto the unit sphere rather than the RMS.
     """
+
     def __init__(self, eps: float = 1e-6, full_precision: bool = True):
         super().__init__()
         self.eps = eps

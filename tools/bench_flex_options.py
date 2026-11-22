@@ -82,7 +82,18 @@ def main():
     parser.add_argument("--mask-block", type=int, default=64)
     args = parser.parse_args()
     torch.manual_seed(0)
-    bench(args.config, args.window, args.batch, args.seq, args.heads, args.kv_heads, args.dim, args.warmup, args.steps, args.mask_block)
+    bench(
+        args.config,
+        args.window,
+        args.batch,
+        args.seq,
+        args.heads,
+        args.kv_heads,
+        args.dim,
+        args.warmup,
+        args.steps,
+        args.mask_block,
+    )
 
 
 if __name__ == "__main__":

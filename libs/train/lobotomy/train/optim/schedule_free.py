@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import Optional, Tuple, Type
 
 from prejac import (
     ScheduleFreeAdamW,
@@ -17,9 +16,9 @@ __all__ = [
     "ScheduleFreeAdamW",
     "ScheduleFreeAdamWConfig",
     "ScheduleFreeOptimizer",
-    "schedule_free_adamw_step",
     "ScheduleFreePlusAdamW",
     "ScheduleFreePlusAdamWConfig",
+    "schedule_free_adamw_step",
 ]
 
 
@@ -31,7 +30,7 @@ class ScheduleFreeAdamWConfig(OptimConfig[ScheduleFreeAdamW]):
     lr: float = 0.0025
     """The peak value of the linear warmup schedule."""
 
-    betas: Tuple[float, float] = (0.9, 0.95)
+    betas: tuple[float, float] = (0.9, 0.95)
     """The Adam first- and second-moment coefficients."""
 
     eps: float = 1e-8
@@ -63,7 +62,7 @@ class ScheduleFreeAdamWConfig(OptimConfig[ScheduleFreeAdamW]):
     weight_lr_power: float = 2.0
     """The learning-rate power used in the schedule-free averaging weights."""
 
-    dtype: Optional[DType] = None
+    dtype: DType | None = None
     """The dtype to use for the first- and second-moment buffers."""
 
     rolling_interval_length: int = 128
@@ -73,7 +72,7 @@ class ScheduleFreeAdamWConfig(OptimConfig[ScheduleFreeAdamW]):
     """The number of standard deviations above the mean at which to skip a step."""
 
     @classmethod
-    def optimizer(cls) -> Type[ScheduleFreeAdamW]:
+    def optimizer(cls) -> type[ScheduleFreeAdamW]:
         """Get the optimizer class associated with this config."""
         return ScheduleFreeAdamW
 
@@ -89,10 +88,10 @@ class ScheduleFreePlusAdamWConfig(ScheduleFreeAdamWConfig):
     polyak_beta: float = 0.9
     """Decay coefficient for the Polyak loss estimate."""
 
-    max_eta: Optional[float] = None
+    max_eta: float | None = None
     """Optional upper bound on the adaptive step size."""
 
     @classmethod
-    def optimizer(cls) -> Type[ScheduleFreePlusAdamW]:
+    def optimizer(cls) -> type[ScheduleFreePlusAdamW]:
         """Get the optimizer class associated with this config."""
         return ScheduleFreePlusAdamW

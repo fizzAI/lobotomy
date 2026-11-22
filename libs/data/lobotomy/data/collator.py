@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any
 
 import torch
 import torch.nn.functional as F
 
 from lobotomy.config import StrEnum
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 __all__ = ["DataCollator"]
 
@@ -24,7 +27,9 @@ def _value(item: Any, key: str) -> Any:
     return item.get(key) if isinstance(item, dict) else None
 
 
-def _pad(value: Any, pad_shape: tuple[int, ...], *, dtype: Optional[torch.dtype] = None, pad_value: Any):
+def _pad(
+    value: Any, pad_shape: tuple[int, ...], *, dtype: torch.dtype | None = None, pad_value: Any
+):
     tensor = value if isinstance(value, torch.Tensor) else torch.tensor(value)
     if dtype is not None:
         tensor = tensor.to(dtype=dtype)
@@ -48,24 +53,23 @@ class DataCollator:
     pad_token_id: int
     pad_direction: PaddingDirection = PaddingDirection.right
     label_ignore_index: int = -100
-    vocab_size: Optional[int] = None
+    vocab_size: int | None = None
 
-    def __call__(
-        self, items: Union[Sequence[Dict[str, Any]], Sequence[torch.Tensor]]
-    ) -> Dict[str, Any]:
+    def __call__(self, items: Sequence[dict[str, Any]] | Sequence[torch.Tensor]) -> dict[str, Any]:
         """
         Create a batch from a sequence of instances.
         """
         assert items
         max_len = max(len(item["input_ids"] if isinstance(item, dict) else item) for item in items)
         max_docs = max(
-            (len(item["doc_lens"]) if isinstance(item, dict) and "doc_lens" in item else 0 for item in items)
+            len(item["doc_lens"]) if isinstance(item, dict) and "doc_lens" in item else 0
+            for item in items
         )
 
         input_ids = []
         # Each optional field keeps its declaration order so the collated dict has a
         # stable key order regardless of which fields the instances provide.
-        optional: Dict[str, list[Any]] = {
+        optional: dict[str, list[Any]] = {
             "attention_mask": [],
             "attention_bias": [],
             "label_mask": [],
@@ -93,7 +97,11 @@ class DataCollator:
 
             attention_bias = _value(item, "attention_bias")
             if attention_bias is not None:
-                tensor = attention_bias if isinstance(attention_bias, torch.Tensor) else torch.tensor(attention_bias)
+                tensor = (
+                    attention_bias
+                    if isinstance(attention_bias, torch.Tensor)
+                    else torch.tensor(attention_bias)
+                )
                 while tensor.ndim < 3:
                     tensor = tensor.unsqueeze(0)
                 pad_value = False if tensor.dtype == torch.bool else float("-inf")
@@ -123,7 +131,7 @@ class DataCollator:
             if item_metadata is not None:
                 metadata.append(item_metadata)
 
-        out: Dict[str, Any] = {"input_ids": torch.stack(input_ids)}
+        out: dict[str, Any] = {"input_ids": torch.stack(input_ids)}
 
         if self.vocab_size is not None:
             input_ids_batch = out["input_ids"]

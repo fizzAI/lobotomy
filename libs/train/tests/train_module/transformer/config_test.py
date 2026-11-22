@@ -69,9 +69,9 @@ def _run_pp_num_flops_per_token():
     train_module = train_module_config.build(model, device=device)
 
     actual_flops = train_module.num_flops_per_token(seq_len)
-    assert (
-        actual_flops == expected_flops
-    ), f"PP train module reported {actual_flops} FLOPs/token but full model has {expected_flops}"
+    assert actual_flops == expected_flops, (
+        f"PP train module reported {actual_flops} FLOPs/token but full model has {expected_flops}"
+    )
 
 
 def test_pp_num_flops_per_token():

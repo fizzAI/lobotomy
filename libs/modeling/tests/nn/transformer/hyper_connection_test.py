@@ -19,21 +19,42 @@ from lobotomy.modeling.nn.transformer import TransformerConfig
 def residual_connection_parameters(model):
     """The parameters that a block's hyperconnections and the final read own."""
     return {
-        name: parameter for name, parameter in model.named_parameters()
+        name: parameter
+        for name, parameter in model.named_parameters()
         if ".attention_residual_stream." in name
         or ".feed_forward_residual_stream." in name
         or name.startswith("final_stream_read.")
     }
 
 
-@pytest.mark.parametrize("read_granularity,write_granularity", [("scalar", "elementwise"), ("elementwise", "scalar")])
-@pytest.mark.parametrize("generator,context", [("static", "all_streams"), ("linear", "per_stream"), ("low_rank_mlp", "all_streams")])
-@pytest.mark.parametrize("mixer,mixer_context", [("identity", "all_streams"), ("unconstrained", "per_stream"), ("unconstrained", "all_streams")])
-def test_composition_forward_backward(read_granularity, write_granularity, generator, context, mixer, mixer_context):
+@pytest.mark.parametrize(
+    ("read_granularity", "write_granularity"),
+    [("scalar", "elementwise"), ("elementwise", "scalar")],
+)
+@pytest.mark.parametrize(
+    ("generator", "context"),
+    [("static", "all_streams"), ("linear", "per_stream"), ("low_rank_mlp", "all_streams")],
+)
+@pytest.mark.parametrize(
+    ("mixer", "mixer_context"),
+    [
+        ("identity", "all_streams"),
+        ("unconstrained", "per_stream"),
+        ("unconstrained", "all_streams"),
+    ],
+)
+def test_composition_forward_backward(
+    read_granularity, write_granularity, generator, context, mixer, mixer_context
+):
     config = HyperConnectionConfig(
         streams=3,
         read=HyperGateConfig(granularity=read_granularity, generator=generator, context=context),
-        write=HyperGateConfig(granularity=write_granularity, generator=generator, context=context, activation="sigmoid_x2"),
+        write=HyperGateConfig(
+            granularity=write_granularity,
+            generator=generator,
+            context=context,
+            activation="sigmoid_x2",
+        ),
         mixer=HyperMixerConfig(kind=mixer, context=mixer_context),
     )
     module = HyperConnection(8, config)
@@ -44,24 +65,33 @@ def test_composition_forward_backward(read_granularity, write_granularity, gener
     actual = module.update(x, output, handle)
     streams = x.unflatten(-1, (3, 8))
     normed = F.rms_norm(x, (24,), eps=config.eps).unflatten(-1, (3, 8))
-    expected_read = torch.stack([module.read_gate(normed)[..., i, :] * streams[..., i, :] for i in range(3)], -2).sum(-2)
+    expected_read = torch.stack(
+        [module.read_gate(normed)[..., i, :] * streams[..., i, :] for i in range(3)], -2
+    ).sum(-2)
     torch.testing.assert_close(mixed, expected_read)
     expected_state = (
-        streams if handle.matrix is None
+        streams
+        if handle.matrix is None
         else torch.einsum("...ij,...id->...jd", handle.matrix.expand(2, 4, 3, 3), streams)
     )
     expected = (expected_state + handle.gate * output.unsqueeze(-2)).flatten(-2)
     torch.testing.assert_close(actual, expected)
     (mixed.square().mean() + actual.square().mean()).backward()
-    assert torch.isfinite(x.grad).all() and torch.isfinite(output.grad).all()
+    assert torch.isfinite(x.grad).all()
+    assert torch.isfinite(output.grad).all()
     assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in module.parameters())
 
 
 @pytest.mark.parametrize("preset", ["hc", "dhc", "identity_hc"])
 def test_model_training_resume_and_parameter_count(preset):
     config = TransformerConfig.llama_like(
-        d_model=16, vocab_size=32, n_layers=2, n_heads=2, n_kv_heads=1,
-        hidden_size_multiple_of=16, attn_backend=AttentionBackendName.torch,
+        d_model=16,
+        vocab_size=32,
+        n_layers=2,
+        n_heads=2,
+        n_kv_heads=1,
+        hidden_size_multiple_of=16,
+        attn_backend=AttentionBackendName.torch,
         hyper_connection=HyperConnectionConfig.preset(preset),
     )
     model = config.build()
@@ -93,14 +123,20 @@ def test_dhc_matches_original_equations():
         hc.write_gate.scale.fill_(0.2)
     residual = torch.randn(2, 4, 32)
     state = residual.unflatten(-1, (4, 8))
-    normalized = F.layer_norm(state, (8,), hc.gate_layer_norm.weight, hc.gate_layer_norm.bias, config.eps)
-    read = hc.read_gate.base + hc.read_gate.scale * F.linear(
-        normalized, hc.read_gate.projection.weight
-    ).tanh()
-    write = hc.write_gate.base + hc.write_gate.scale * F.linear(normalized, hc.write_gate.projection.weight).tanh()
-    matrix = hc.mixer_base + hc.read_gate.scale * F.linear(
-        normalized, hc.mixer_projection.weight
-    ).tanh()
+    normalized = F.layer_norm(
+        state, (8,), hc.gate_layer_norm.weight, hc.gate_layer_norm.bias, config.eps
+    )
+    read = (
+        hc.read_gate.base
+        + hc.read_gate.scale * F.linear(normalized, hc.read_gate.projection.weight).tanh()
+    )
+    write = (
+        hc.write_gate.base
+        + hc.write_gate.scale * F.linear(normalized, hc.write_gate.projection.weight).tanh()
+    )
+    matrix = (
+        hc.mixer_base + hc.read_gate.scale * F.linear(normalized, hc.mixer_projection.weight).tanh()
+    )
     expected_read = (state * read).sum(-2)
     actual_read, handle = hc.read(residual)
     torch.testing.assert_close(actual_read, expected_read)
@@ -114,16 +150,24 @@ def test_dhc_matches_original_equations():
 def test_fp8_exclusions_and_checkpointing():
     from lobotomy.modeling.float8 import AOFloat8LinearRecipe, Float8Config
     from lobotomy.modeling.nn.transformer import TransformerActivationCheckpointingMode
+
     config = TransformerConfig.llama_like(
-        d_model=16, vocab_size=32, n_layers=2, n_heads=2, n_kv_heads=1,
-        hidden_size_multiple_of=16, attn_backend=AttentionBackendName.torch,
+        d_model=16,
+        vocab_size=32,
+        n_layers=2,
+        n_heads=2,
+        n_kv_heads=1,
+        hidden_size_multiple_of=16,
+        attn_backend=AttentionBackendName.torch,
         hyper_connection=HyperConnectionConfig.preset("dhc"),
     )
     model = config.build()
     model.init_weights()
+
     class RecordingFloat8Config(Float8Config):
         def apply_float8_linear(self, model, *, modules_to_ignore=None):
             self.ignored = modules_to_ignore
+
     float8 = RecordingFloat8Config(ao_recipe=AOFloat8LinearRecipe.tensorwise)
     model.apply_fp8(float8)
     for name, module in model.named_modules():
@@ -147,9 +191,9 @@ def test_gate_context_controls_cross_stream_influence(context):
     with torch.no_grad():
         hc.read_gate.projection.weight.fill_(1)
         hc.read_gate.scale.fill_(1)
-    state = torch.tensor([[[1., 0., 0., 0.], [1., 0., 0., 0.], [1., 0., 0., 0.]]])
+    state = torch.tensor([[[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]]])
     changed = state.clone()
-    changed[:, 1] = torch.tensor([0., 1., 1., 1.])
+    changed[:, 1] = torch.tensor([0.0, 1.0, 1.0, 1.0])
     first = hc.read_gate(F.rms_norm(state, (4,), eps=config.eps))
     second = hc.read_gate(F.rms_norm(changed, (4,), eps=config.eps))
     if context == "per_stream":
@@ -179,7 +223,9 @@ def test_autocast_preserves_residual_dtype_with_mixing():
 
 @pytest.mark.parametrize("context", ["per_stream", "all_streams"])
 @pytest.mark.parametrize("autocast", [False, True])
-@pytest.mark.parametrize("read_granularity,write_granularity", [("scalar", "scalar"), ("elementwise", "scalar")])
+@pytest.mark.parametrize(
+    ("read_granularity", "write_granularity"), [("scalar", "scalar"), ("elementwise", "scalar")]
+)
 def test_combined_projection_matches_separate_forward_and_backward(
     context, autocast, read_granularity, write_granularity
 ):
@@ -221,7 +267,9 @@ def test_combined_projection_matches_separate_forward_and_backward(
     torch.testing.assert_close(updated, updated_ref, **tolerance)
     torch.testing.assert_close(x.grad, reference_x.grad, **tolerance)
     torch.testing.assert_close(output.grad, reference_output.grad, **tolerance)
-    for parameter, reference_parameter in zip(actual.parameters(), reference.parameters()):
+    for parameter, reference_parameter in zip(
+        actual.parameters(), reference.parameters(), strict=False
+    ):
         torch.testing.assert_close(parameter.grad, reference_parameter.grad, **tolerance)
     assert hooks == ["read", "write"]
 
@@ -229,8 +277,10 @@ def test_combined_projection_matches_separate_forward_and_backward(
 def test_static_generators_skip_gate_normalization(monkeypatch):
     config = HyperConnectionConfig.preset("hc")
     module = HyperConnection(8, config)
+
     def unexpected_normalization(*args, **kwargs):
         raise AssertionError("Static gates do not use normalized inputs")
+
     monkeypatch.setattr(F, "rms_norm", unexpected_normalization)
     mixed, handle = module.read(torch.randn(2, 5, 32))
     assert mixed.shape == (2, 5, 8)
@@ -239,35 +289,50 @@ def test_static_generators_skip_gate_normalization(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "preset,expected,expected_without_write",
+    ("preset", "expected", "expected_without_write"),
     [
         ("hc", {"read_gate.base", "write_gate.base", "mixer_base"}, {"read_gate.base"}),
         (
             "identity_hc",
             {
-                "read_gate.base", "read_gate.scale", "read_gate.projection.weight",
-                "write_gate.base", "write_gate.scale", "write_gate.projection.weight",
+                "read_gate.base",
+                "read_gate.scale",
+                "read_gate.projection.weight",
+                "write_gate.base",
+                "write_gate.scale",
+                "write_gate.projection.weight",
             },
             {"read_gate.base", "read_gate.scale", "read_gate.projection.weight"},
         ),
         (
             "dhc",
             {
-                "read_gate.base", "read_gate.projection.weight",
-                "write_gate.base", "write_gate.scale", "write_gate.projection.weight",
-                "mixer_base", "mixer_scale", "mixer_projection.weight",
-                "gate_layer_norm.weight", "gate_layer_norm.bias",
+                "read_gate.base",
+                "read_gate.projection.weight",
+                "write_gate.base",
+                "write_gate.scale",
+                "write_gate.projection.weight",
+                "mixer_base",
+                "mixer_scale",
+                "mixer_projection.weight",
+                "gate_layer_norm.weight",
+                "gate_layer_norm.bias",
             },
             {
-                "read_gate.base", "read_gate.scale", "read_gate.projection.weight",
-                "gate_layer_norm.weight", "gate_layer_norm.bias",
+                "read_gate.base",
+                "read_gate.scale",
+                "read_gate.projection.weight",
+                "gate_layer_norm.weight",
+                "gate_layer_norm.bias",
             },
         ),
         (
             "gated_residual",
             {
-                "read_gate.down.weight", "read_gate.projection.weight",
-                "write_gate.projection.weight", "stream_weight",
+                "read_gate.down.weight",
+                "read_gate.projection.weight",
+                "write_gate.projection.weight",
+                "stream_weight",
             },
             {"read_gate.down.weight", "read_gate.projection.weight", "stream_weight"},
         ),
@@ -310,8 +375,13 @@ def test_checkpoint_from_before_the_rename_loads():
     from lobotomy.modeling.nn.transformer.legacy import legacy_key
 
     config = TransformerConfig.llama_like(
-        d_model=16, vocab_size=32, n_layers=2, n_heads=2, n_kv_heads=1,
-        hidden_size_multiple_of=16, attn_backend=AttentionBackendName.torch,
+        d_model=16,
+        vocab_size=32,
+        n_layers=2,
+        n_heads=2,
+        n_kv_heads=1,
+        hidden_size_multiple_of=16,
+        attn_backend=AttentionBackendName.torch,
         hyper_connection=HyperConnectionConfig.preset("gated_residual"),
     )
     model = config.build()

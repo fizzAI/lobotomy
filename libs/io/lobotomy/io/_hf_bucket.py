@@ -5,10 +5,11 @@ import logging
 import os
 import tempfile
 import time
-from contextlib import ExitStack
+from collections.abc import Callable
+from contextlib import ExitStack, suppress
 from functools import lru_cache, partial
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Tuple, TypeVar
+from typing import Any, TypeVar
 from urllib.parse import quote
 
 from filelock import FileLock
@@ -18,7 +19,7 @@ T = TypeVar("T")
 PREFIX = "hf://buckets/"
 
 
-def parse_bucket_url(url: str) -> Tuple[str, str]:
+def parse_bucket_url(url: str) -> tuple[str, str]:
     """Return the bucket ID and relative path, rejecting malformed bucket URLs."""
     if not url.startswith(PREFIX):
         raise ValueError(f"Expected an HF bucket URL, got {url!r}")
@@ -36,7 +37,7 @@ def get_api() -> Any:
     return HfApi()
 
 
-def call(operation: Callable[[], T]) -> T:
+def call[T](operation: Callable[[], T]) -> T:
     """Retry transient HF failures and expose missing objects as FileNotFoundError."""
     import httpx
 
@@ -58,10 +59,8 @@ def call(operation: Callable[[], T]) -> T:
                 raise
             delay = min(5.0 * 2**attempt, 60.0)
             if response is not None:
-                try:
+                with suppress(TypeError, ValueError):
                     delay = min(max(float(response.headers.get("retry-after", delay)), 0.0), 60.0)
-                except (TypeError, ValueError):
-                    pass
             log.warning("HF request failed; retrying in %.0fs: %s", delay, exc)
             time.sleep(delay)
     raise AssertionError("unreachable")
@@ -113,7 +112,7 @@ def ensure_bucket(bucket_id: str) -> None:
     call(lambda: get_api().create_bucket(bucket_id=bucket_id, exist_ok=True))
 
 
-def upload_files(dest: str, files: List[Tuple[Path, str]]) -> None:
+def upload_files(dest: str, files: list[tuple[Path, str]]) -> None:
     """Upload files relative to a bucket URL; a batch is not transactional."""
     bucket_id, prefix = parse_bucket_url(dest)
     if not files:
@@ -127,7 +126,7 @@ def upload_files(dest: str, files: List[Tuple[Path, str]]) -> None:
     call(lambda: get_api().batch_bucket_files(bucket_id, add=additions))
 
 
-def list_entries(url: str, recurse: bool) -> List[Tuple[str, bool]]:
+def list_entries(url: str, recurse: bool) -> list[tuple[str, bool]]:
     """List files and virtual directories with fresh metadata and exact prefix boundaries."""
     bucket_id, prefix = parse_bucket_url(url)
     entries = call(
@@ -163,7 +162,7 @@ def clear_directory(url: str) -> None:
         call(lambda: get_api().batch_bucket_files(bucket_id, delete=files))
 
 
-def download(url: str, local_path: Optional[Path] = None) -> Path:
+def download(url: str, local_path: Path | None = None) -> Path:
     """Download atomically, caching unspecified destinations by URL and content hash."""
     from huggingface_hub.constants import HF_HUB_CACHE
 

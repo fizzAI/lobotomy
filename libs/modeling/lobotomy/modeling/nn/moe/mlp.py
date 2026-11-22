@@ -1,12 +1,11 @@
 import logging
 import math
 import warnings
-from typing import List, Optional
 
 import torch
 import torch.distributed as dist
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 from torch.distributed import DeviceMesh
 from torch.distributed.fsdp import fully_shard
 from torch.distributed.tensor import Placement, Shard, distribute_tensor
@@ -23,7 +22,7 @@ try:
 except ImportError:
     gmm = None
 
-__all__ = ["MoEMLP", "DroplessMoEMLP"]
+__all__ = ["DroplessMoEMLP", "MoEMLP"]
 
 
 log = logging.getLogger(__name__)
@@ -44,8 +43,8 @@ class MoEMLPBase(nn.Module):
 
         self.num_local_experts = num_experts
         self.hidden_sharding_degree = 1
-        self.ep_mesh: Optional[DeviceMesh] = None
-        self.ep_pg: Optional[dist.ProcessGroup] = None
+        self.ep_mesh: DeviceMesh | None = None
+        self.ep_pg: dist.ProcessGroup | None = None
 
     def apply_ep(self, ep_mesh: DeviceMesh):
         """
@@ -79,7 +78,7 @@ class MoEMLPBase(nn.Module):
         self.ep_pg = mesh.get_group()
         self.num_local_experts = self.num_experts // num_shards
 
-        placements: List[Placement] = [Shard(0)]
+        placements: list[Placement] = [Shard(0)]
         self.register_parameter("w1", nn.Parameter(distribute_tensor(self.w1, mesh, placements)))  # type: ignore
         self.register_parameter("w2", nn.Parameter(distribute_tensor(self.w2, mesh, placements)))  # type: ignore
         self.register_parameter("w3", nn.Parameter(distribute_tensor(self.w3, mesh, placements)))  # type: ignore
@@ -117,7 +116,6 @@ class MoEMLPBase(nn.Module):
         """
         # TODO: do we need to do anything special here like with FSDP?
         del world_mesh
-        pass
 
 
 class MoEMLP(MoEMLPBase):
@@ -242,7 +240,8 @@ class DroplessMoEMLP(MoEMLPBase):
             warnings.warn(
                 "Grouped GEMM not available, so the MoE will be substantially slower. "
                 "Please install the 'grouped_gemm' package if possible.\n"
-                "https://github.com/tgale96/grouped_gemm"
+                "https://github.com/tgale96/grouped_gemm",
+                stacklevel=2,
             )
         self.reset_parameters()
 
@@ -259,15 +258,16 @@ class DroplessMoEMLP(MoEMLPBase):
     ) -> torch.Tensor:
         if self._gmm is not None:
             # grouped-gemm only accepts BF16
-            return self._gmm(x.to(torch.bfloat16), w.to(torch.bfloat16), batch_sizes, trans_b=trans_b)  # type: ignore
-        else:
-            out = []
-            start = 0
-            for i, size in enumerate(batch_sizes.cpu().numpy()):
-                rhs = w[i, :, :].t() if trans_b else w[i, :, :]
-                out.append(x[start : start + size, :] @ rhs)
-                start += size
-            return torch.cat(out)
+            return self._gmm(
+                x.to(torch.bfloat16), w.to(torch.bfloat16), batch_sizes, trans_b=trans_b
+            )  # type: ignore
+        out = []
+        start = 0
+        for i, size in enumerate(batch_sizes.cpu().numpy()):
+            rhs = w[i, :, :].t() if trans_b else w[i, :, :]
+            out.append(x[start : start + size, :] @ rhs)
+            start += size
+        return torch.cat(out)
 
     def forward(self, x: torch.Tensor, batch_size_per_expert: torch.Tensor) -> torch.Tensor:
         """

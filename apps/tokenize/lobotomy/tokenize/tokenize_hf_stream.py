@@ -60,10 +60,9 @@ import sys
 import tempfile
 import threading
 from array import array
-from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -73,6 +72,9 @@ from lobotomy.modeling.byte_tokenizer import ByteTokenizer
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.tokenize.templating import ChatTemplate, MissingTemplateTokenError
 from lobotomy.tokenize.tokenize_config import TokenizeConfig, parse_config
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Sequence
 
 log = logging.getLogger(__name__)
 
@@ -1028,7 +1030,6 @@ def run_worker(
     # swallowed during generator cleanup, leaving a supposedly terminated worker alive.
     log.info("[rank %d] worker up (pid %d)", rank, os.getpid())
     if opts.tokenizer_backend == "bytes":
-
         adapter = ByteTokenizerAdapter(opts.special_tokens)
     else:
         adapter_class = (
@@ -1263,11 +1264,10 @@ def run_worker(
 
 def get_parser() -> DottedParser:
     """Describe the tokenizer's dotted configuration fields."""
-    parser = DottedParser(
+    return DottedParser(
         __doc__ or "Tokenize a streaming dataset",
         epilog=config_help(TokenizeConfig(), "tokenize"),
     )
-    return parser
 
 
 def finalize_opts(opts: TokenizeConfig) -> TokenizeConfig:
@@ -1531,7 +1531,7 @@ def main() -> None:
                     raise uploader_error from worker_error
                 raise
     else:
-        totals, all_stats = run_workers(opts, shard_names=shard_names)
+        _totals, all_stats = run_workers(opts, shard_names=shard_names)
 
     # The manifest is built from the destination rather than from this run's writes, so a resumed
     # run still describes every shard in the prefix instead of only its own additions.
@@ -1546,15 +1546,6 @@ def main() -> None:
     else:
         log.warning("no completed shards found at '%s'", join_path(opts.dest, opts.prefix))
 
-    print(
-        f"\nwrote {totals.get('shards_written', 0)} shard(s) "
-        f"({totals.get('tokens_written', 0):,} tokens, {totals.get('docs_written', 0):,} documents)\n"
-        f"-> '{join_path(opts.dest, opts.prefix)}'\n"
-        f"skipped: {totals.get('skipped_empty', 0):,} empty, "
-        f"{totals.get('skipped_short', 0):,} short, {totals.get('skipped_long', 0):,} long, "
-        f"{totals.get('skipped_invalid', 0):,} invalid\n"
-        f"manifest: {manifest_path}"
-    )
     if not all_stats:
         raise SystemExit("nothing was written; check the filters and the dataset fields")
 

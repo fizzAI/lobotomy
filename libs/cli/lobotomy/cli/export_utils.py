@@ -1,9 +1,9 @@
 """Shared helpers for tools that publish model exports (native or HF format)."""
 
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Iterator
 
 import click
 

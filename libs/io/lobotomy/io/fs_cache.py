@@ -6,8 +6,9 @@ import os
 import pickle
 import tempfile
 import typing
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, TypeVar
+from typing import TypeVar
 
 from dataclass_extensions import encode
 from filelock import FileLock
@@ -80,7 +81,7 @@ def maybe_cache(*, condition: Callable[..., bool] | None = None) -> Callable[[F]
             else:
                 return user_function(*args, **kwargs)
 
-        return typing.cast(F, wrapper)
+        return typing.cast("F", wrapper)
 
     return decorator
 

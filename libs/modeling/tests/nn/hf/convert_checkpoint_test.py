@@ -48,10 +48,18 @@ def test_bf16_export_validates_without_losing_weight_mismatch_detection(tmp_path
     from lobotomy.modeling.nn.rope import HoPEConfig
 
     config = TransformerConfig.llama_like(
-        d_model=64, n_layers=3, n_heads=4, n_kv_heads=2, head_dim=16, vocab_size=512,
-        dtype=DType.bfloat16, gate=GateConfig(), qk_norm=True,
+        d_model=64,
+        n_layers=3,
+        n_heads=4,
+        n_kv_heads=2,
+        head_dim=16,
+        vocab_size=512,
+        dtype=DType.bfloat16,
+        gate=GateConfig(),
+        qk_norm=True,
         sliding_window=SlidingWindowAttentionConfig(pattern=[128, 128, -1]),
-        attn_backend=AttentionBackendName.torch, tie_word_embeddings=True,
+        attn_backend=AttentionBackendName.torch,
+        tie_word_embeddings=True,
     )
     config.block.sequence_mixer.use_attention_sink = True
     config.block.sequence_mixer.rope.hope = HoPEConfig(training_sequence_length=2048)
@@ -60,8 +68,13 @@ def test_bf16_export_validates_without_losing_weight_mismatch_detection(tmp_path
     output = tmp_path / "hf"
     tokenizer = TokenizerConfig(vocab_size=512, eos_token_id=1, pad_token_id=0)
     convert_checkpoint_to_hf(
-        None, output, config.as_config_dict(), tokenizer.as_config_dict(),
-        model_state_dict=model.state_dict(), validate=True, max_sequence_length=128,
+        None,
+        output,
+        config.as_config_dict(),
+        tokenizer.as_config_dict(),
+        model_state_dict=model.state_dict(),
+        validate=True,
+        max_sequence_length=128,
     )
     weights_path = output / "model.safetensors"
     weights = load_file(weights_path)
@@ -78,8 +91,12 @@ def test_export_preserves_diverged_checkpoint_embedding_and_head(tmp_path: Path)
     from transformers import AutoConfig, AutoModelForCausalLM
 
     config = TransformerConfig.llama_like(
-        d_model=32, n_layers=2, n_heads=2, vocab_size=64,
-        dtype=DType.bfloat16, tie_word_embeddings=True,
+        d_model=32,
+        n_layers=2,
+        n_heads=2,
+        vocab_size=64,
+        dtype=DType.bfloat16,
+        tie_word_embeddings=True,
     )
     model = config.build(init_device="cpu")
     model.init_weights()
@@ -90,13 +107,20 @@ def test_export_preserves_diverged_checkpoint_embedding_and_head(tmp_path: Path)
     output = tmp_path / "hf"
     tokenizer = TokenizerConfig(vocab_size=64, eos_token_id=1, pad_token_id=0)
     convert_checkpoint_to_hf(
-        None, output, config.as_config_dict(), tokenizer.as_config_dict(),
-        model_state_dict=model.state_dict(), validate=True, max_sequence_length=128,
+        None,
+        output,
+        config.as_config_dict(),
+        tokenizer.as_config_dict(),
+        model_state_dict=model.state_dict(),
+        validate=True,
+        max_sequence_length=128,
     )
     hf_config = AutoConfig.from_pretrained(output, trust_remote_code=True)
     assert not hf_config.tie_word_embeddings
     hf_model = AutoModelForCausalLM.from_pretrained(output, trust_remote_code=True, dtype="auto")
-    torch.testing.assert_close(hf_model.model.embed_tokens.weight, model.embeddings.weight, rtol=0, atol=0)
+    torch.testing.assert_close(
+        hf_model.model.embed_tokens.weight, model.embeddings.weight, rtol=0, atol=0
+    )
     torch.testing.assert_close(hf_model.lm_head.weight, model.lm_head.w_out.weight, rtol=0, atol=0)
 
 
@@ -109,9 +133,15 @@ def test_gated_residual_bf16_export_validation(tmp_path: Path):
     from lobotomy.modeling.nn.hyper_connection import HyperConnectionConfig
 
     config = TransformerConfig.llama_like(
-        d_model=64, n_layers=4, n_heads=4, n_kv_heads=2, vocab_size=512,
-        dtype=DType.bfloat16, residual_dtype=DType.bfloat16,
-        hyper_connection=HyperConnectionConfig.preset("gated_residual"), attn_backend=AttentionBackendName.torch,
+        d_model=64,
+        n_layers=4,
+        n_heads=4,
+        n_kv_heads=2,
+        vocab_size=512,
+        dtype=DType.bfloat16,
+        residual_dtype=DType.bfloat16,
+        hyper_connection=HyperConnectionConfig.preset("gated_residual"),
+        attn_backend=AttentionBackendName.torch,
     )
     config.block.feed_forward.name = "bottleneck_gated"
     config.block.feed_forward.bottleneck_rank = 16
@@ -120,9 +150,14 @@ def test_gated_residual_bf16_export_validation(tmp_path: Path):
     tokenizer = TokenizerConfig(vocab_size=512, eos_token_id=1, pad_token_id=0)
     output = tmp_path / "hf"
     convert_checkpoint_to_hf(
-        None, output, config.as_config_dict(), tokenizer.as_config_dict(),
-        model_state_dict=model.state_dict(), dtype=DType.bfloat16,
-        validate=True, max_sequence_length=128,
+        None,
+        output,
+        config.as_config_dict(),
+        tokenizer.as_config_dict(),
+        model_state_dict=model.state_dict(),
+        dtype=DType.bfloat16,
+        validate=True,
+        max_sequence_length=128,
     )
     assert AutoConfig.from_pretrained(output, trust_remote_code=True).residual_dtype == "bfloat16"
     validate_conversion(output, model, tokenizer.vocab_size, dtype=DType.bfloat16)

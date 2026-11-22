@@ -1,7 +1,7 @@
 import dataclasses
 import logging
 from dataclasses import dataclass
-from typing import ClassVar, List, Optional, Type
+from typing import ClassVar
 
 from lobotomy.config import Config
 from lobotomy.config.exceptions import OLMoConfigurationError
@@ -27,7 +27,7 @@ class MixingInstanceSourceSpecConfig(MixingSpecValidation, Config):
     source: InstanceSourceConfig
     ratio: float
     max_repetition_factor: float = 1.0
-    label: Optional[str] = None
+    label: str | None = None
 
     def build(self, work_dir: PathOrStr) -> "MixingInstanceSourceSpec":
         return MixingInstanceSourceSpec(
@@ -42,15 +42,15 @@ class MixingInstanceSourceSpecConfig(MixingSpecValidation, Config):
 class MixingInstanceSourceConfig(InstanceSourceConfig):
     """A config for :class:`MixingInstanceSource`."""
 
-    source_specs: List[MixingInstanceSourceSpecConfig]
+    source_specs: list[MixingInstanceSourceSpecConfig]
     """Mixing source specs."""
-    seed: Optional[int] = dataclasses.field(default_factory=lambda: resolve_seed(SEED_NOT_SET))
+    seed: int | None = dataclasses.field(default_factory=lambda: resolve_seed(SEED_NOT_SET))
     """A random seed for sampling."""
-    label: Optional[str] = None
+    label: str | None = None
     """An optional label for this source."""
-    num_tokens: Optional[int] = None
+    num_tokens: int | None = None
     """An optional target number of tokens for the mixed source."""
-    num_instances: Optional[int] = None
+    num_instances: int | None = None
     """An optional target number of instances for the mixed source."""
 
     def build(self, work_dir: PathOrStr) -> "MixingInstanceSource":  # type: ignore[override]
@@ -69,7 +69,7 @@ class MixingInstanceSourceConfig(InstanceSourceConfig):
 class MixingInstanceSourceSpec(MixingSpecValidation):
     """Defines a source and its associated mixing ratio for :class:`MixingInstanceSource`."""
 
-    Config: ClassVar[Type["MixingInstanceSourceSpecConfig"]] = MixingInstanceSourceSpecConfig
+    Config: ClassVar[type["MixingInstanceSourceSpecConfig"]] = MixingInstanceSourceSpecConfig
     """The config class for this spec."""
 
     source: InstanceSource
@@ -85,7 +85,7 @@ class MixingInstanceSourceSpec(MixingSpecValidation):
     A factor of 1.0 means no repetition is allowed. A factor of 2.0 means each instance could be
     repeated at most once (i.e., seen twice).
     """
-    label: Optional[str] = None
+    label: str | None = None
     """An optional label for this source."""
 
 
@@ -120,7 +120,7 @@ class MixingInstanceSource(MixingSourceBase, InstanceSource):
         Mutually exclusive with ``num_tokens``.
     """
 
-    Config: ClassVar[Type[MixingInstanceSourceConfig]] = MixingInstanceSourceConfig
+    Config: ClassVar[type[MixingInstanceSourceConfig]] = MixingInstanceSourceConfig
     """The config class for this source."""
 
     Spec = MixingInstanceSourceSpec
@@ -136,10 +136,10 @@ class MixingInstanceSource(MixingSourceBase, InstanceSource):
         self,
         *source_specs: MixingInstanceSourceSpec,
         work_dir: PathOrStr,
-        seed: Optional[int] = SEED_NOT_SET,
-        label: Optional[str] = None,
-        num_tokens: Optional[int] = None,
-        num_instances: Optional[int] = None,
+        seed: int | None = SEED_NOT_SET,
+        label: str | None = None,
+        num_tokens: int | None = None,
+        num_instances: int | None = None,
     ):
         if not source_specs:
             raise OLMoConfigurationError("At least one source spec must be provided.")
@@ -158,12 +158,10 @@ class MixingInstanceSource(MixingSourceBase, InstanceSource):
             and num_tokens != num_instances * self.sequence_length
         ):
             raise OLMoConfigurationError("`num_tokens` and `num_instances` are mutually exclusive")
-        elif num_instances is not None:
+        if num_instances is not None:
             num_tokens = num_instances * self.sequence_length
 
-        self._build_mixed_source(
-            source_specs, work_dir=work_dir, seed=seed, num_tokens=num_tokens
-        )
+        self._build_mixed_source(source_specs, work_dir=work_dir, seed=seed, num_tokens=num_tokens)
 
     def _validate_sources(self, sources) -> None:
         sequence_length = sources[0].sequence_length

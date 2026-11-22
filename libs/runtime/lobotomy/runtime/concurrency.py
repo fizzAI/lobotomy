@@ -1,8 +1,8 @@
 import os
 import time
+from collections.abc import Callable
 from queue import Queue
 from threading import Thread
-from typing import Callable, Optional
 
 from lobotomy.utils.exceptions import OLMoEnvironmentError
 
@@ -35,7 +35,7 @@ def wait_for(condition: Callable[[], bool], description: str, timeout: float = 1
             raise TimeoutError(f"timed out {description}")
 
 
-def threaded_generator(g, maxsize: int = 16, thread_name: Optional[str] = None):
+def threaded_generator(g, maxsize: int = 16, thread_name: str | None = None):
     """
     Wraps a generator ``g`` and runs it in a thread.
     """

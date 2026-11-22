@@ -43,7 +43,7 @@ class RLTrainerConfig(TrainerConfig):
         self, train_module: TrainModule, data_loader: DataLoaderBase, **kwargs
     ) -> "RLTrainer":
         """Build the RL subclass using shared callback and checkpointer setup."""
-        return cast(RLTrainer, super().build(train_module, data_loader, **kwargs))
+        return cast("RLTrainer", super().build(train_module, data_loader, **kwargs))
 
 
 @dataclass
@@ -90,7 +90,7 @@ class RLTrainer(Trainer):
     @property
     def rl_module(self) -> RLTrainModule:
         """The attached policy train module."""
-        return cast(RLTrainModule, self.train_module)
+        return cast("RLTrainModule", self.train_module)
 
     @property
     def steps_per_epoch(self) -> int | None:
@@ -100,7 +100,7 @@ class RLTrainer(Trainer):
     def state_dict(self) -> TrainerStateDict:
         """Snapshot pending rollout data along with the normal trainer state."""
         state = super().state_dict()
-        cast(dict[str, Any], state)["rl"] = {
+        cast("dict[str, Any]", state)["rl"] = {
             "pending": (
                 None if self._pending_rollout is None else self._pending_rollout.state_dict()
             ),
@@ -121,11 +121,11 @@ class RLTrainer(Trainer):
 
     def load_state_dict(self, state_dict: TrainerStateDict):
         """Resume updates before reading any new prompts or invoking rewards."""
-        rl = cast(dict[str, Any], state_dict).get("rl")
+        rl = cast("dict[str, Any]", state_dict).get("rl")
         if rl is None:
             raise OLMoConfigurationError("RL trainer resume requires RL checkpoint state")
         self.rl_module.validate_checkpoint_resume()
-        expected = cast(dict[str, Any], self.state_dict())["rl"]
+        expected = cast("dict[str, Any]", self.state_dict())["rl"]
         # These change execution and the sampling RNG stream, not the objective.
         # Pending rollouts keep their original tokens/log-probs on resume.
         resume_configs = []

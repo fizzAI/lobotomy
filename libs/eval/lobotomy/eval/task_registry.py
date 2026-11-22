@@ -10,7 +10,7 @@ task class; :mod:`lobotomy.eval.tasks` imports them lazily so the class definiti
 stay importable on their own.
 """
 
-from typing import Any, Dict
+from typing import Any
 
 from .c4 import C4English
 from .paloma import PALOMA_SOURCES, Paloma
@@ -1144,7 +1144,7 @@ LABEL_TO_TASK_MAP_EXPANDED = {
 }
 
 
-LABEL_TO_TASK_MAP: Dict[str, Any] = {
+LABEL_TO_TASK_MAP: dict[str, Any] = {
     "c4_en": C4English,
     "paloma_bpb": Paloma,
     **{f"paloma_{source}_bpb": (Paloma, {"dataset_name": source}) for source in PALOMA_SOURCES},

@@ -1,7 +1,7 @@
 import random
 import sys
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import numpy as np
 import torch
@@ -26,7 +26,7 @@ def seed_all(seed: int):
 
 @dataclass
 class LibRngState:
-    version: Tuple[int, int]
+    version: tuple[int, int]
     state: Any
 
 
@@ -35,7 +35,7 @@ class EnvRngStates(Config):
     python: LibRngState
     numpy: LibRngState
     torch: LibRngState
-    cuda: Optional[LibRngState] = None
+    cuda: LibRngState | None = None
 
     def restore(self) -> bool:
         all_restored = True
@@ -71,15 +71,13 @@ class EnvRngStates(Config):
         python_rng = LibRngState(version=_get_python_version(), state=random.getstate())
         numpy_rng = LibRngState(version=_get_numpy_version(), state=np.random.get_state())
         torch_rng = LibRngState(version=_get_torch_version(), state=torch.random.get_rng_state())
-        cuda_rng: Optional[LibRngState] = None
+        cuda_rng: LibRngState | None = None
         if (cuda_version := _get_cuda_version()) is not None:
             cuda_rng = LibRngState(version=cuda_version, state=torch.cuda.get_rng_state())
         return cls(python=python_rng, numpy=numpy_rng, torch=torch_rng, cuda=cuda_rng)
 
     @classmethod
-    def from_dict(
-        cls, data: Dict[str, Any], overrides: Optional[List[str]] = None
-    ) -> "EnvRngStates":
+    def from_dict(cls, data: dict[str, Any], overrides: list[str] | None = None) -> "EnvRngStates":
         # overriding this from the base class since omegaconf doesn't like whatever objects
         # we get for the states, like numpy ndarrays.
         assert overrides is None
@@ -91,24 +89,23 @@ class EnvRngStates(Config):
         )
 
 
-def _get_python_version() -> Tuple[int, int]:
+def _get_python_version() -> tuple[int, int]:
     return sys.version_info[0:2]
 
 
-def _get_numpy_version() -> Tuple[int, int]:
+def _get_numpy_version() -> tuple[int, int]:
     version = parse_version(np.version.short_version)
     return (version.major, version.minor)
 
 
-def _get_torch_version() -> Tuple[int, int]:
+def _get_torch_version() -> tuple[int, int]:
     version = parse_version(torch.__version__)
     return (version.major, version.minor)
 
 
-def _get_cuda_version() -> Optional[Tuple[int, int]]:
+def _get_cuda_version() -> tuple[int, int] | None:
     if torch.cuda.is_available() and torch.cuda.is_initialized():
         assert torch.version.cuda is not None
         version = parse_version(torch.version.cuda)
         return (version.major, version.minor)
-    else:
-        return None
+    return None

@@ -7,8 +7,6 @@ or FLA_GLUON=1 to measure the public Gluon backend.
 
 import argparse
 import contextlib
-import os
-import statistics
 import time
 from collections import defaultdict
 
@@ -47,9 +45,7 @@ def main():
         "--hc-backend", choices=("default", "triton", "fla", "projection"), default="default"
     )
     parser.add_argument("--profile", action="store_true")
-    parser.add_argument(
-        "--attention-backend", choices=("torch", "flex", "flash_4"), default="flex"
-    )
+    parser.add_argument("--attention-backend", choices=("torch", "flex", "flash_4"), default="flex")
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--sequence-length", type=int, default=2048)
     parser.add_argument("--accumulation-steps", type=int, default=1)
@@ -72,9 +68,7 @@ def main():
     kv_heads = args.n_kv_heads or kv_heads
     native = args.precision in ("native", "float8-native")
     if args.hc_backend == "triton" and args.ablation and not native:
-        parser.error(
-            "the Triton identityHC benchmark requires matching residual and gate dtypes"
-        )
+        parser.error("the Triton identityHC benchmark requires matching residual and gate dtypes")
     sliding = (
         SlidingWindowAttentionConfig(
             pattern=[128, 128, -1],
@@ -120,20 +114,11 @@ def main():
 
     if args.mode in ("baseline", "read", "update"):
 
-        def reference_identity_read(
-            x, projections, read_base, write_base, read_scale, write_scale
-        ):
+        def reference_identity_read(x, projections, read_base, write_base, read_scale, write_scale):
             n = read_base.numel()
             read_logits, write_logits = projections.split(n, dim=-1)
-            read = (
-                read_logits.unflatten(-1, (n, 1)) * read_scale + read_base
-            ).sigmoid()
-            write = (
-                2
-                * (
-                    write_logits.unflatten(-1, (n, 1)) * write_scale + write_base
-                ).sigmoid()
-            )
+            read = (read_logits.unflatten(-1, (n, 1)) * read_scale + read_base).sigmoid()
+            write = 2 * (write_logits.unflatten(-1, (n, 1)) * write_scale + write_base).sigmoid()
             return (read * x.unflatten(-1, (n, x.shape[-1] // n))).sum(-2), write
 
         mix.identity_read = reference_identity_read
@@ -145,13 +130,11 @@ def main():
             + (write * output.unsqueeze(-2)).to(residual.dtype)
         ).flatten(-2)
     if args.mode in ("baseline", "postmix"):
-        VirtualHeadAttention._expand_queries = lambda self, q, batch_size, seq_len: (
-            torch.einsum(
-                "btid,gde->btgie",
-                q.reshape(batch_size, seq_len, self.n_physical_heads, self.head_dim),
-                self.premix,
-            ).reshape(batch_size, seq_len, -1)
-        )
+        VirtualHeadAttention._expand_queries = lambda self, q, batch_size, seq_len: torch.einsum(
+            "btid,gde->btgie",
+            q.reshape(batch_size, seq_len, self.n_physical_heads, self.head_dim),
+            self.premix,
+        ).reshape(batch_size, seq_len, -1)
     if args.mode in ("baseline", "premix"):
         VirtualHeadAttention._mix_attention = lambda self, att: (
             att
@@ -177,18 +160,13 @@ def main():
                     "FLA's HC kernels require a newer flash-linear-attention revision "
                     "than the project's current optional dependency pin"
                 ) from exc
-            print(
-                "FLA HC:",
-                f"dispatch_disabled={os.environ.get('FLA_DISABLE_BACKEND_DISPATCH', '0')}",
-                f"gluon={os.environ.get('FLA_GLUON', '0')}",
-                flush=True,
-            )
 
         def hc_read(self, residual):
             n, d = self.config.streams, self.d_model
             normalized = (
-                residual if args.hc_backend == "projection" else
-                F.rms_norm(residual.float(), (n * d,), eps=self.config.eps)
+                residual
+                if args.hc_backend == "projection"
+                else F.rms_norm(residual.float(), (n * d,), eps=self.config.eps)
             )
             weights = torch.cat(
                 (self.read_gate.projection.weight, self.write_gate.projection.weight), 0
@@ -235,7 +213,6 @@ def main():
         config.block.feed_forward.hidden_size = args.hidden_size
     if args.virtual_expansion is not None:
         config.block.sequence_mixer.virtual_expansion = args.virtual_expansion
-    print(config, flush=True)
     model = config.build(init_device="cuda")
     model.init_weights()
     model.train()
@@ -246,7 +223,6 @@ def main():
         converted = sum(type(m).__name__ == "Float8Linear" for m in model.modules())
         if not converted:
             raise RuntimeError("No linear layers were converted to float8")
-        print(f"float8 linear layers: {converted}", flush=True)
     if args.compile:
         model.apply_compile(mode=args.compile_mode)
     if args.ablation:
@@ -314,7 +290,7 @@ def main():
         return loss
 
     for _ in range(args.warmup):
-        loss = step()
+        step()
     torch.cuda.synchronize()
     if args.profile:
         with torch.profiler.profile(
@@ -327,38 +303,22 @@ def main():
             torch.cuda.synchronize()
         totals = defaultdict(lambda: [0.0, 0])
         for event in prof.events():
-            if (
-                event.device_type == torch.autograd.DeviceType.CUDA
-                and event.name
-                not in ("model_forward", "model_backward", "optimizer_step")
+            if event.device_type == torch.autograd.DeviceType.CUDA and event.name not in (
+                "model_forward",
+                "model_backward",
+                "optimizer_step",
             ):
                 totals[event.name][0] += event.time_range.elapsed_us()
                 totals[event.name][1] += 1
-        print("GPU kernels by total time:", flush=True)
-        for name, (elapsed, count) in sorted(
-            totals.items(), key=lambda item: -item[1][0]
-        )[:45]:
-            print(f"{elapsed / 1000:9.3f} ms {count:6d} {name}", flush=True)
-        print(
-            prof.key_averages().table(sort_by="self_cuda_time_total", row_limit=30),
-            flush=True,
-        )
+        for _name, (_elapsed, _count) in sorted(totals.items(), key=lambda item: -item[1][0])[:45]:
+            pass
         return
     samples = []
     for _ in range(args.steps):
         start = time.perf_counter()
-        loss = step()
+        step()
         torch.cuda.synchronize()
         samples.append((time.perf_counter() - start) * 1000)
-    print(
-        f"{args.shape} {args.variant} {args.mode} {args.precision} {args.attention_backend} "
-        f"compiled={args.compile} ablation={args.ablation} hc_backend={args.hc_backend} "
-        f"batch={args.batch_size} sequence={args.sequence_length} "
-        f"accumulation={args.accumulation_steps} median_ms={statistics.median(samples):.2f} "
-        f"mean_ms={statistics.mean(samples):.2f} loss={loss.item():.4f} "
-        f"peak_gib={torch.cuda.max_memory_allocated() / 1024**3:.2f}",
-        flush=True,
-    )
 
 
 if __name__ == "__main__":

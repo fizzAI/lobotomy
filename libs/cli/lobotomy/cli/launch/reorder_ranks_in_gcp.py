@@ -50,7 +50,6 @@ def main():
             if not isinstance(e, NameResolutionError):
                 raise
             # Seems we called this outside of GCP, so we do nothing and just print our original rank.
-            print(args.rank)
             sys.exit(0)
 
     # Find the index of our host id
@@ -92,12 +91,8 @@ def main():
     assert ranks[0] == 0
 
     if args.verbose and args.rank == 0:
-        for rank in ranks:
-            print(
-                f"Initial rank: {rank}, Final rank: {ranks.index(rank)}, Hostids: {all_host_ids[rank]}",
-                file=sys.stderr,
-            )
-    print(ranks.index(args.rank))
+        for _rank in ranks:
+            pass
 
     # Make sure we're all done before exiting
     store.set(f"node_{args.rank}_done", host_id)

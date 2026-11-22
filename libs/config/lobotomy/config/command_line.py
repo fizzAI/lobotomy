@@ -6,9 +6,9 @@ any one of them. It depends only on the standard library.
 """
 
 import argparse
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, fields, is_dataclass
-from typing import Any, Callable, Iterable, Optional
+from typing import Any
 
 from .config import Config
 
@@ -66,7 +66,7 @@ class Overrides(Mapping[str, str]):
     * :meth:`related` -- either of those, or an ancestor of this field was set.
     """
 
-    def __init__(self, values: Optional[Mapping[str, str]] = None):
+    def __init__(self, values: Mapping[str, str] | None = None):
         self._values: dict[str, str] = dict(values or {})
 
     @classmethod
@@ -98,9 +98,7 @@ class Overrides(Mapping[str, str]):
     def related(self, path: str) -> bool:
         """Whether the caller set this field, something beneath it, or an ancestor."""
         path = path.rstrip(".")
-        return any(
-            _is_under(key, path) or _is_under(path, key) for key in self._values
-        )
+        return any(_is_under(key, path) or _is_under(path, key) for key in self._values)
 
     def outside(self, prefix: str) -> list[str]:
         """The keys that do not belong to ``prefix``, for a rejection message."""
@@ -129,11 +127,7 @@ class Overrides(Mapping[str, str]):
         """A copy holding only the assignments under ``prefix``, with it stripped."""
         head = prefix.rstrip(".") + "."
         return Overrides(
-            {
-                key[len(head) :]: value
-                for key, value in self._values.items()
-                if key.startswith(head)
-            }
+            {key[len(head) :]: value for key, value in self._values.items() if key.startswith(head)}
         )
 
 

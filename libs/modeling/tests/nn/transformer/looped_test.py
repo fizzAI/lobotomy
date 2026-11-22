@@ -70,7 +70,7 @@ def test_matches_standard_transformer_at_one_loop():
     plain = plain_config.build(init_device="meta")
     looped.init_weights(device=torch.device("cpu"), max_seq_len=8)
     plain.init_weights(device=torch.device("cpu"), max_seq_len=8)
-    for looped_param, plain_param in zip(looped.parameters(), plain.parameters()):
+    for looped_param, plain_param in zip(looped.parameters(), plain.parameters(), strict=False):
         torch.testing.assert_close(looped_param, plain_param)
     inputs = torch.tensor([[1, 2, 3, 4, 5]])
     torch.testing.assert_close(looped(inputs), plain(inputs))
@@ -152,7 +152,8 @@ def test_loop_with_mtp():
     output.loss.backward()
     for name, parameter in model.named_parameters():
         if name.startswith(("blocks.1.", "blocks.2.")):
-            assert parameter.grad is not None and parameter.grad.abs().sum() > 0
+            assert parameter.grad is not None
+            assert parameter.grad.abs().sum() > 0
 
 
 def test_sigmoid_gate_zero_blocks_loop_updates():
@@ -209,7 +210,8 @@ def test_infiloop_gate_applies_each_iteration_and_trains():
     output = model(inputs, labels=labels, num_loops=3)
     output.loss.backward()
     for parameter in gate.parameters():
-        assert parameter.grad is not None and parameter.grad.abs().sum() > 0
+        assert parameter.grad is not None
+        assert parameter.grad.abs().sum() > 0
 
 
 @pytest.mark.parametrize("residual_gate", [None, DynamicSigmoidResidualGateConfig(rank=3)])
@@ -252,7 +254,7 @@ def test_activation_checkpointing(mode, residual_gate):
     torch.testing.assert_close(actual.loss, expected.loss)
     expected.loss.backward()
     actual.loss.backward()
-    for p, q in zip(model.parameters(), checkpointed.parameters()):
+    for p, q in zip(model.parameters(), checkpointed.parameters(), strict=False):
         torch.testing.assert_close(p.grad, q.grad)
 
 
@@ -309,7 +311,7 @@ def test_looping_preserves_causality(residual_gate):
 
 @pytest.mark.parametrize("residual_gate", RESIDUAL_GATES)
 @pytest.mark.parametrize("num_loops", [1, 2, 4])
-@pytest.mark.parametrize("prelude,coda", [(0, 0), (1, 1)])
+@pytest.mark.parametrize(("prelude", "coda"), [(0, 0), (1, 1)])
 @pytest.mark.parametrize("left_padding", [False, True])
 @torch.inference_mode()
 def test_cached_loop_iterations_match_full_forward(
@@ -325,7 +327,7 @@ def test_cached_loop_iterations_match_full_forward(
     inputs = torch.tensor([[1, 2, 3, 4, 5, 6], [5, 6, 7, 8, 9, 10]])
     pads = [2, 0] if left_padding else [0, 0]
     inputs[0, : pads[0]] = 0
-    expected = [model(row[None, pad:]) for row, pad in zip(inputs, pads)]
+    expected = [model(row[None, pad:]) for row, pad in zip(inputs, pads, strict=False)]
     checkpoint_keys = set(model.state_dict())
     for block in model.blocks.values():
         block.attention.init_kv_cache_manager(2, 6)
@@ -397,11 +399,11 @@ def test_looped_generation_cache_lifecycle():
         module.generate_batch(inputs, return_logits=True, return_logprobs=True, log_timing=False)
         for inputs in input_batches
     ]
-    for inputs, cached in zip(input_batches, cached_outputs):
+    for inputs, cached in zip(input_batches, cached_outputs, strict=False):
         uncached = module.generate_batch(
             inputs, use_cache=False, return_logits=True, return_logprobs=True, log_timing=False
         )
-        for actual, expected in zip(cached, uncached):
+        for actual, expected in zip(cached, uncached, strict=False):
             torch.testing.assert_close(actual, expected, atol=1e-6, rtol=1e-5)
         assert not any(isinstance(child, KVCacheManager) for child in module.model.modules())
 
@@ -497,7 +499,7 @@ def run_looped_with_fsdp():
         torch.testing.assert_close(actual.loss, expected.loss)
         expected.loss.backward()
         actual.loss.backward()
-        for p, q in zip(sharded.parameters(), reference.parameters()):
+        for p, q in zip(sharded.parameters(), reference.parameters(), strict=False):
             torch.testing.assert_close(p.grad.full_tensor(), q.grad, atol=1e-6, rtol=1e-4)
         reference.zero_grad()
         sharded.zero_grad()

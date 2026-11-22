@@ -48,12 +48,12 @@ from .scheduler import (
 )
 
 __all__ = [
+    "AIR",
     "INITIAL_LR_FIELD",
     "KLSOAP",
     "LR_FIELD",
     "WSD",
     "WSDS",
-    "AIR",
     "AdamConfig",
     "AdamWConfig",
     "ConstantScheduler",

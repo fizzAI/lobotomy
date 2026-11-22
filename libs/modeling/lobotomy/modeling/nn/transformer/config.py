@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from itertools import cycle, islice
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from lobotomy.config import UNSET, Config, StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
@@ -167,15 +167,15 @@ class TransformerBlockConfig(ModuleConfig):
     """
     The sequence mixer config (e.g. attention, recurrent, convolution, etc.).
     """
-    layer_norm: Optional[LayerNormConfig] = None
+    layer_norm: LayerNormConfig | None = None
     """
     The layer norm config.
     """
-    feed_forward: Optional[FeedForwardConfig] = None
+    feed_forward: FeedForwardConfig | None = None
     """
     The feed-forward config, required for non-MoE blocks.
     """
-    feed_forward_moe: Optional[MoEConfig] = None
+    feed_forward_moe: MoEConfig | None = None
     """
     The config for the MoE feed-forward layer. Required for MoE blocks.
     """
@@ -183,15 +183,15 @@ class TransformerBlockConfig(ModuleConfig):
     """
     The block type.
     """
-    dropout: Optional[float] = None
+    dropout: float | None = None
     """
     Dropout probability.
     """
-    attention_residual_alpha: Optional[float] = None
+    attention_residual_alpha: float | None = None
     """
     A scaling factor applied to the attention/recurrent output before adding it to the residual stream.
     """
-    feed_forward_residual_alpha: Optional[float] = None
+    feed_forward_residual_alpha: float | None = None
     """
     A scaling factor applied to the feed-forward (MLP) output before adding it to the residual stream.
     """
@@ -209,8 +209,8 @@ class TransformerBlockConfig(ModuleConfig):
         block_idx: int,
         n_layers: int,
         init_device: str = "cpu",
-        cache: Optional[BufferCache] = None,
-        attention_residual: Optional[AttentionResidualConfig] = None,
+        cache: BufferCache | None = None,
+        attention_residual: AttentionResidualConfig | None = None,
         hyper_connection: HyperConnectionConfig | None = None,
     ) -> "TransformerBlockBase":
         from .block import (
@@ -263,24 +263,23 @@ class TransformerBlockConfig(ModuleConfig):
         try:
             if self.name == TransformerBlockType.default:
                 return TransformerBlock(**kwargs)
-            elif self.name == TransformerBlockType.default_scaled:
+            if self.name == TransformerBlockType.default_scaled:
                 return LayerNormScaledTransformerBlock(**kwargs)
-            elif self.name == TransformerBlockType.reordered_norm:
+            if self.name == TransformerBlockType.reordered_norm:
                 return ReorderedNormTransformerBlock(**kwargs)
-            elif self.name == TransformerBlockType.peri_norm:
+            if self.name == TransformerBlockType.peri_norm:
                 return PeriNormTransformerBlock(**kwargs)
-            elif self.name == TransformerBlockType.normalized:
+            if self.name == TransformerBlockType.normalized:
                 return NormalizedTransformerBlock(**kwargs)
-            elif self.name == TransformerBlockType.moe:
+            if self.name == TransformerBlockType.moe:
                 return MoETransformerBlock(**kwargs)
-            elif self.name == TransformerBlockType.moe_reordered_norm:
+            if self.name == TransformerBlockType.moe_reordered_norm:
                 return MoEReorderedNormTransformerBlock(**kwargs)
-            elif self.name == TransformerBlockType.moe_hybrid:
+            if self.name == TransformerBlockType.moe_hybrid:
                 return MoEHybridTransformerBlock(**kwargs)
-            elif self.name == TransformerBlockType.moe_hybrid_reordered_norm:
+            if self.name == TransformerBlockType.moe_hybrid_reordered_norm:
                 return MoEHybridReorderedNormTransformerBlock(**kwargs)
-            else:
-                raise NotImplementedError(self.name)
+            raise NotImplementedError(self.name)
         except TypeError as e:
             raise OLMoConfigurationError(
                 f"invalid options for '{self.name}' {self.__class__.__name__}, {e}"
@@ -361,7 +360,7 @@ class MTPConfig(Config):
             raise OLMoConfigurationError("MTP norm_eps must be finite and positive")
 
 
-def _validate_loop_counts(counts: List[int], name: str) -> None:
+def _validate_loop_counts(counts: list[int], name: str) -> None:
     if not counts or any(isinstance(c, bool) or not isinstance(c, int) or c < 1 for c in counts):
         raise OLMoConfigurationError(
             f"LoopConfig '{name}' must be a non-empty list of positive integers"
@@ -403,17 +402,17 @@ class LoopConfig(Config):
         update. When ``None`` the loop body's update is added to the residual unchanged.
     """
 
-    loop_counts: List[int]
+    loop_counts: list[int]
     num_prelude_blocks: int = 0
     num_loop_blocks: int = 1
     num_coda_blocks: int = 0
-    prelude_block: Optional[TransformerBlockConfig] = None
-    loop_block: Optional[TransformerBlockConfig] = None
-    coda_block: Optional[TransformerBlockConfig] = None
-    loop_count_weights: Optional[List[float]] = None
-    eval_loop_counts: Optional[List[int]] = None
+    prelude_block: TransformerBlockConfig | None = None
+    loop_block: TransformerBlockConfig | None = None
+    coda_block: TransformerBlockConfig | None = None
+    loop_count_weights: list[float] | None = None
+    eval_loop_counts: list[int] | None = None
     sample_seed: int = 0
-    residual_gate: Optional[LoopResidualGateConfig] = None
+    residual_gate: LoopResidualGateConfig | None = None
 
     def __post_init__(self):
         _validate_loop_counts(self.loop_counts, "loop_counts")
@@ -445,7 +444,7 @@ class LoopConfig(Config):
                 )
 
     @property
-    def resolved_eval_loop_counts(self) -> List[int]:
+    def resolved_eval_loop_counts(self) -> list[int]:
         """The loop counts evaluated at during each evaluation cycle."""
         return (
             list(self.eval_loop_counts)
@@ -464,11 +463,14 @@ class LoopConfig(Config):
         if self.loop_count_weights is None:
             return sum(self.loop_counts) / len(self.loop_counts)
         total = sum(self.loop_count_weights)
-        return sum(c * w for c, w in zip(self.loop_counts, self.loop_count_weights)) / total
+        return (
+            sum(c * w for c, w in zip(self.loop_counts, self.loop_count_weights, strict=False))
+            / total
+        )
 
-    def segment_block_overrides(self) -> Dict[int, "TransformerBlockConfig"]:
+    def segment_block_overrides(self) -> dict[int, "TransformerBlockConfig"]:
         """The flat block indices to override with segment-specific block configs."""
-        overrides: Dict[int, "TransformerBlockConfig"] = {}
+        overrides: dict[int, TransformerBlockConfig] = {}
         block_idx = 0
         for block, count in (
             (self.prelude_block, self.num_prelude_blocks),
@@ -487,84 +489,130 @@ class LoopConfig(Config):
 # the preset method. Values here were validated against the original hand-written
 # presets by the golden tests in libs/modeling/tests/nn/transformer/presets_test.py.
 
-_OLMO2_FAMILY_DEFAULTS = dict(
-    block_name=TransformerBlockType.reordered_norm,
-    qk_norm=True,
-    rope_theta=500_000,
-    layer_norm_eps=1e-6,
-)
+_OLMO2_FAMILY_DEFAULTS = {
+    "block_name": TransformerBlockType.reordered_norm,
+    "qk_norm": True,
+    "rope_theta": 500_000,
+    "layer_norm_eps": 1e-6,
+}
 
 #: name -> (factory, per-size parameters). The OLMo2 ladder.
-_OLMO2_SIZES: Dict[str, Tuple[str, Dict[str, Any]]] = {
-    "1M": ("llama_like", dict(d_model=12, hidden_size_multiplier=1.0, n_layers=4, n_heads=4, head_dim=4)),
-    "14M": ("llama_like", dict(d_model=128, n_layers=4, n_heads=8)),
-    "30M": ("llama_like", dict(d_model=256, n_layers=4, n_heads=8)),
-    "60M": ("llama_like", dict(d_model=384, hidden_size_multiplier=1.5, n_layers=8, n_heads=8)),
-    "100M": ("llama_like", dict(d_model=512, hidden_size_multiplier=1.5, n_layers=12, n_heads=8)),
-    "190M": ("llama_like", dict(d_model=768, hidden_size_multiplier=1.5, n_layers=12, n_heads=12)),
-    "370M": ("llama_like", dict(d_model=1024, hidden_size_multiplier=1.5, n_layers=16, n_heads=16)),
-    "600M": ("llama_like", dict(d_model=1344, hidden_size_multiplier=1.5, n_layers=16, n_heads=16)),
-    "760M": ("llama_like", dict(d_model=1536, hidden_size_multiplier=1.5, n_layers=16, n_heads=16)),
-    "1B": ("llama2_1B", dict(hidden_size_multiplier=1.5)),
-    "1B_v2": ("llama2_1B", dict(n_layers=16, hidden_size_multiplier=1.5)),
-    "3B": ("llama_like", dict(d_model=3328, hidden_size_multiplier=1.5, n_layers=16, n_heads=16)),
+_OLMO2_SIZES: dict[str, tuple[str, dict[str, Any]]] = {
+    "1M": (
+        "llama_like",
+        {"d_model": 12, "hidden_size_multiplier": 1.0, "n_layers": 4, "n_heads": 4, "head_dim": 4},
+    ),
+    "14M": ("llama_like", {"d_model": 128, "n_layers": 4, "n_heads": 8}),
+    "30M": ("llama_like", {"d_model": 256, "n_layers": 4, "n_heads": 8}),
+    "60M": (
+        "llama_like",
+        {"d_model": 384, "hidden_size_multiplier": 1.5, "n_layers": 8, "n_heads": 8},
+    ),
+    "100M": (
+        "llama_like",
+        {"d_model": 512, "hidden_size_multiplier": 1.5, "n_layers": 12, "n_heads": 8},
+    ),
+    "190M": (
+        "llama_like",
+        {"d_model": 768, "hidden_size_multiplier": 1.5, "n_layers": 12, "n_heads": 12},
+    ),
+    "370M": (
+        "llama_like",
+        {"d_model": 1024, "hidden_size_multiplier": 1.5, "n_layers": 16, "n_heads": 16},
+    ),
+    "600M": (
+        "llama_like",
+        {"d_model": 1344, "hidden_size_multiplier": 1.5, "n_layers": 16, "n_heads": 16},
+    ),
+    "760M": (
+        "llama_like",
+        {"d_model": 1536, "hidden_size_multiplier": 1.5, "n_layers": 16, "n_heads": 16},
+    ),
+    "1B": ("llama2_1B", {"hidden_size_multiplier": 1.5}),
+    "1B_v2": ("llama2_1B", {"n_layers": 16, "hidden_size_multiplier": 1.5}),
+    "3B": (
+        "llama_like",
+        {"d_model": 3328, "hidden_size_multiplier": 1.5, "n_layers": 16, "n_heads": 16},
+    ),
     "7B": ("llama2_7B", {}),
     "13B": ("llama2_13B", {}),
     # hidden_size_multiplier keeps the FFN at 27648 for the 8/3 expansion of d_model.
     "32B": (
         "llama_like",
-        dict(
-            d_model=5120,
-            n_layers=64,
-            n_heads=40,
-            n_kv_heads=8,
-            hidden_size_multiple_of=512,
-            hidden_size_multiplier=27648 / (8 * 5120 / 3),
-        ),
+        {
+            "d_model": 5120,
+            "n_layers": 64,
+            "n_heads": 40,
+            "n_kv_heads": 8,
+            "hidden_size_multiple_of": 512,
+            "hidden_size_multiplier": 27648 / (8 * 5120 / 3),
+        },
     ),
 }
 
 #: name -> parameters. The Llama2-like ladder (rope_theta 10_000).
-_LLAMA2_SIZES: Dict[str, Dict[str, Any]] = {
-    "271M": dict(d_model=1024, n_layers=16, n_heads=8),
-    "1B": dict(d_model=2048, n_layers=18, n_heads=16),
-    "7B": dict(d_model=4096, n_layers=32, n_heads=32),
-    "13B": dict(d_model=5120, n_layers=40, n_heads=40),
-    "26B": dict(d_model=5120, n_layers=80, n_heads=40),
-    "70B": dict(
-        d_model=8192, n_layers=80, n_heads=64, n_kv_heads=8,
-        hidden_size_multiplier=1.3, hidden_size_multiple_of=4096,
-    ),
+_LLAMA2_SIZES: dict[str, dict[str, Any]] = {
+    "271M": {"d_model": 1024, "n_layers": 16, "n_heads": 8},
+    "1B": {"d_model": 2048, "n_layers": 18, "n_heads": 16},
+    "7B": {"d_model": 4096, "n_layers": 32, "n_heads": 32},
+    "13B": {"d_model": 5120, "n_layers": 40, "n_heads": 40},
+    "26B": {"d_model": 5120, "n_layers": 80, "n_heads": 40},
+    "70B": {
+        "d_model": 8192,
+        "n_layers": 80,
+        "n_heads": 64,
+        "n_kv_heads": 8,
+        "hidden_size_multiplier": 1.3,
+        "hidden_size_multiple_of": 4096,
+    },
 }
 
 #: name -> parameters. The Llama3-like ladder (rope_theta 500_000).
-_LLAMA3_SIZES: Dict[str, Dict[str, Any]] = {
-    "1B": dict(d_model=2048, n_layers=16, n_heads=32, n_kv_heads=8, hidden_size_multiplier=1.5),
-    "8B": dict(
-        d_model=4096, n_layers=32, n_heads=32, n_kv_heads=8,
-        hidden_size_multiplier=1.3, hidden_size_multiple_of=1024,
-    ),
-    "70B": dict(
-        d_model=8196, n_layers=80, n_heads=64, n_kv_heads=8,
-        hidden_size_multiplier=1.3, hidden_size_multiple_of=4096,
-    ),
-    "405B": dict(
-        d_model=16384, n_layers=126, n_heads=128, n_kv_heads=8,
-        hidden_size_multiplier=1.2, hidden_size_multiple_of=4096,
-    ),
+_LLAMA3_SIZES: dict[str, dict[str, Any]] = {
+    "1B": {
+        "d_model": 2048,
+        "n_layers": 16,
+        "n_heads": 32,
+        "n_kv_heads": 8,
+        "hidden_size_multiplier": 1.5,
+    },
+    "8B": {
+        "d_model": 4096,
+        "n_layers": 32,
+        "n_heads": 32,
+        "n_kv_heads": 8,
+        "hidden_size_multiplier": 1.3,
+        "hidden_size_multiple_of": 1024,
+    },
+    "70B": {
+        "d_model": 8196,
+        "n_layers": 80,
+        "n_heads": 64,
+        "n_kv_heads": 8,
+        "hidden_size_multiplier": 1.3,
+        "hidden_size_multiple_of": 4096,
+    },
+    "405B": {
+        "d_model": 16384,
+        "n_layers": 126,
+        "n_heads": 128,
+        "n_kv_heads": 8,
+        "hidden_size_multiplier": 1.2,
+        "hidden_size_multiple_of": 4096,
+    },
 }
 
 #: name -> parameters. The Gemma 3 ladder.
-_GEMMA3_SIZES: Dict[str, Dict[str, Any]] = {
-    "1B": dict(d_model=2304, n_layers=26, n_heads=8, n_kv_heads=4, hidden_size=9216),
-    "4B": dict(d_model=2560, n_layers=34, n_heads=16, n_kv_heads=4, hidden_size=10240),
-    "12B": dict(d_model=3840, n_layers=48, n_heads=24, n_kv_heads=8, hidden_size=15360),
-    "27B": dict(d_model=5376, n_layers=62, n_heads=32, n_kv_heads=16, hidden_size=21504),
+_GEMMA3_SIZES: dict[str, dict[str, Any]] = {
+    "1B": {"d_model": 2304, "n_layers": 26, "n_heads": 8, "n_kv_heads": 4, "hidden_size": 9216},
+    "4B": {"d_model": 2560, "n_layers": 34, "n_heads": 16, "n_kv_heads": 4, "hidden_size": 10240},
+    "12B": {"d_model": 3840, "n_layers": 48, "n_heads": 24, "n_kv_heads": 8, "hidden_size": 15360},
+    "27B": {"d_model": 5376, "n_layers": 62, "n_heads": 32, "n_kv_heads": 16, "hidden_size": 21504},
 }
 
 #: name -> (d_model, n_layers, n_heads, feed-forward hidden size, tie_word_embeddings).
 #: The Qwen3 ladder (all share n_kv_heads=8, head_dim=128 and Qwen-style RMS norms).
-_QWEN3_SIZES: Dict[str, Tuple[int, int, int, int, bool]] = {
+_QWEN3_SIZES: dict[str, tuple[int, int, int, int, bool]] = {
     "0_6B": (1024, 28, 16, 3072, True),
     "1_7B": (2048, 28, 16, 6144, True),
     "4B": (2560, 36, 32, 9728, True),
@@ -575,11 +623,39 @@ _QWEN3_SIZES: Dict[str, Tuple[int, int, int, int, bool]] = {
 
 #: name -> parameters. The Qwen3.5 hybrid ladder (all share head_dim=256 and
 #: linear_num_key_heads=16).
-_QWEN3_5_SIZES: Dict[str, Dict[str, Any]] = {
-    "0_8B": dict(d_model=1024, n_layers=24, n_heads=8, n_kv_heads=2, intermediate_size=3584, linear_num_value_heads=16),
-    "4B": dict(d_model=2560, n_layers=32, n_heads=16, n_kv_heads=4, intermediate_size=9216, linear_num_value_heads=32),
-    "9B": dict(d_model=4096, n_layers=32, n_heads=16, n_kv_heads=4, intermediate_size=12288, linear_num_value_heads=32),
-    "27B": dict(d_model=5120, n_layers=64, n_heads=24, n_kv_heads=4, intermediate_size=17408, linear_num_value_heads=48),
+_QWEN3_5_SIZES: dict[str, dict[str, Any]] = {
+    "0_8B": {
+        "d_model": 1024,
+        "n_layers": 24,
+        "n_heads": 8,
+        "n_kv_heads": 2,
+        "intermediate_size": 3584,
+        "linear_num_value_heads": 16,
+    },
+    "4B": {
+        "d_model": 2560,
+        "n_layers": 32,
+        "n_heads": 16,
+        "n_kv_heads": 4,
+        "intermediate_size": 9216,
+        "linear_num_value_heads": 32,
+    },
+    "9B": {
+        "d_model": 4096,
+        "n_layers": 32,
+        "n_heads": 16,
+        "n_kv_heads": 4,
+        "intermediate_size": 12288,
+        "linear_num_value_heads": 32,
+    },
+    "27B": {
+        "d_model": 5120,
+        "n_layers": 64,
+        "n_heads": 24,
+        "n_kv_heads": 4,
+        "intermediate_size": 17408,
+        "linear_num_value_heads": 48,
+    },
 }
 
 
@@ -598,30 +674,30 @@ class TransformerConfig(ModelConfig):
     n_layers: int
     block: TransformerBlockConfig | dict[str, TransformerBlockConfig]
     lm_head: LMHeadConfig
-    embedding_norm: Optional[LayerNormConfig] = None
+    embedding_norm: LayerNormConfig | None = None
     name: TransformerType = TransformerType.default
     dtype: DType = DType.float32
     hyper_connection: HyperConnectionConfig | None = None
-    attention_residual: Optional[AttentionResidualConfig] = None
+    attention_residual: AttentionResidualConfig | None = None
     """Optional Full/Block AttnRes for dense pre-norm or reordered-norm transformers."""
     residual_dtype: DType | None = None
     """Optional residual activation dtype for standard transformers, independent of weights."""
     init_method: InitMethod = InitMethod.normal
     init_seed: int = 0
     init_std: float = 0.02
-    embedding_init_std: Optional[float] = None
-    freeze_params: Optional[List[str]] = None
-    block_pattern: Optional[List[str]] = None
-    block_overrides: Optional[Dict[int, TransformerBlockConfig]] = None
-    embed_scale: Optional[float] = None
+    embedding_init_std: float | None = None
+    freeze_params: list[str] | None = None
+    block_pattern: list[str] | None = None
+    block_overrides: dict[int, TransformerBlockConfig] | None = None
+    embed_scale: float | None = None
     tie_word_embeddings: bool = False
-    engram: Optional[Any] = None
+    engram: Any | None = None
     """Optional extra memory attached to blocks (e.g. experimental Engram, provided by
     the ``lobotomy.experiments`` package). Decoded as an opaque sub-config; see the
     experiments package for the concrete configuration type."""
     mtp: MTPConfig | None = None
     """Optional sequential multi-token prediction training objective."""
-    loop: Optional[LoopConfig] = None
+    loop: LoopConfig | None = None
     """Optional traditional looped transformer with prelude, looped, and coda blocks."""
 
     def __post_init__(self):
@@ -635,7 +711,8 @@ class TransformerConfig(ModelConfig):
                     "Hyperconnections, gated residuals and attention residuals are mutually exclusive"
                 )
             if self.name != TransformerType.default or any(
-                value is not None for value in (self.loop, self.engram, self.mtp, self.embedding_norm)
+                value is not None
+                for value in (self.loop, self.engram, self.mtp, self.embedding_norm)
             ):
                 raise OLMoConfigurationError(
                     "Hyperconnections require a standard transformer without loop, Engram, MTP, or embedding norm"
@@ -830,7 +907,7 @@ class TransformerConfig(ModelConfig):
                 d_model=self.d_model,
                 vocab_size=self.vocab_size,
                 n_layers=self.n_layers,
-                block=cast(TransformerBlockConfig, self.block),
+                block=cast("TransformerBlockConfig", self.block),
                 embedding_norm=self.embedding_norm,
                 lm_head=self.lm_head,
                 dtype=self.dtype.as_pt(),
@@ -948,7 +1025,7 @@ class TransformerConfig(ModelConfig):
         return num_params
 
     @property
-    def num_params_with_vha_folded(self) -> Optional[int]:
+    def num_params_with_vha_folded(self) -> int | None:
         """Estimate the model size if all virtual attention layers are folded into GQA.
 
         This retains all other model parameters, including MTP layers. It is a shape
@@ -971,7 +1048,7 @@ class TransformerConfig(ModelConfig):
         )
 
     @property
-    def num_params_with_vha_folded_without_mtp(self) -> Optional[int]:
+    def num_params_with_vha_folded_without_mtp(self) -> int | None:
         folded_params = self.num_params_with_vha_folded
         if folded_params is None or self.mtp is None:
             return folded_params
@@ -1036,7 +1113,10 @@ class TransformerConfig(ModelConfig):
         config = self.hyper_connection
         count = 2 * self.n_layers * config.num_params(self.d_model)
         if not config.branch_norm:
-            count -= sum(2 * block.layer_norm.num_params(self.d_model) for block in self.resolved_block_configs)
+            count -= sum(
+                2 * block.layer_norm.num_params(self.d_model)
+                for block in self.resolved_block_configs
+            )
         if config.final_read:
             count += config.num_params(self.d_model, write=False)
             if self.lm_head.layer_norm is not None:
@@ -1059,7 +1139,7 @@ class TransformerConfig(ModelConfig):
 
     @classmethod
     def _preset(
-        cls, factory: str, vocab_size: int, overrides: Dict[str, Any], **defaults: Any
+        cls, factory: str, vocab_size: int, overrides: dict[str, Any], **defaults: Any
     ) -> "TransformerConfig":
         """Build a config by calling ``factory`` (a ``*_like`` factory or another
         preset) with ``defaults`` merged under the caller's ``overrides``.
@@ -1069,12 +1149,14 @@ class TransformerConfig(ModelConfig):
         return getattr(cls, factory)(vocab_size=vocab_size, **{**defaults, **overrides})
 
     @classmethod
-    def _olmo2(cls, size: str, vocab_size: int, overrides: Dict[str, Any]) -> "TransformerConfig":
+    def _olmo2(cls, size: str, vocab_size: int, overrides: dict[str, Any]) -> "TransformerConfig":
         factory, params = _OLMO2_SIZES[size]
         return cls._preset(factory, vocab_size, overrides, **{**_OLMO2_FAMILY_DEFAULTS, **params})
 
     @classmethod
-    def _olmo3(cls, base_preset: str, vocab_size: int, overrides: Dict[str, Any]) -> "TransformerConfig":
+    def _olmo3(
+        cls, base_preset: str, vocab_size: int, overrides: dict[str, Any]
+    ) -> "TransformerConfig":
         """An OLMo3 preset is its OLMo2 counterpart with sliding-window attention defaults."""
         return cls._preset(
             base_preset,
@@ -1089,9 +1171,9 @@ class TransformerConfig(ModelConfig):
         )
 
     @classmethod
-    def _qwen3(cls, size: str, vocab_size: int, overrides: Dict[str, Any]) -> "TransformerConfig":
+    def _qwen3(cls, size: str, vocab_size: int, overrides: dict[str, Any]) -> "TransformerConfig":
         d_model, n_layers, n_heads, ff_hidden_size, tie_word_embeddings = _QWEN3_SIZES[size]
-        params: Dict[str, Any] = {
+        params: dict[str, Any] = {
             "d_model": d_model,
             "n_layers": n_layers,
             "n_heads": n_heads,
@@ -1375,7 +1457,9 @@ class TransformerConfig(ModelConfig):
         """
         A 271M Llama2-like model config.
         """
-        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["271M"])
+        return cls._preset(
+            "llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["271M"]
+        )
 
     @classmethod
     def llama2_1B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
@@ -1384,63 +1468,81 @@ class TransformerConfig(ModelConfig):
 
         Note: Llama2 doesn't have a 1B. We made this up.
         """
-        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["1B"])
+        return cls._preset(
+            "llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["1B"]
+        )
 
     @classmethod
     def llama2_7B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 7B Llama2-like model config.
         """
-        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["7B"])
+        return cls._preset(
+            "llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["7B"]
+        )
 
     @classmethod
     def llama2_13B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 13B Llama2-like model config.
         """
-        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["13B"])
+        return cls._preset(
+            "llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["13B"]
+        )
 
     @classmethod
     def llama2_26B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 26B Llama2-like model config.
         """
-        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["26B"])
+        return cls._preset(
+            "llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["26B"]
+        )
 
     @classmethod
     def llama2_70B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 70B Llama2-like model config.
         """
-        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["70B"])
+        return cls._preset(
+            "llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["70B"]
+        )
 
     @classmethod
     def llama3_1B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 1B Llama3-like model config.
         """
-        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=500_000, **_LLAMA3_SIZES["1B"])
+        return cls._preset(
+            "llama_like", vocab_size, kwargs, rope_theta=500_000, **_LLAMA3_SIZES["1B"]
+        )
 
     @classmethod
     def llama3_8B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         An 8B Llama3-like model config.
         """
-        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=500_000, **_LLAMA3_SIZES["8B"])
+        return cls._preset(
+            "llama_like", vocab_size, kwargs, rope_theta=500_000, **_LLAMA3_SIZES["8B"]
+        )
 
     @classmethod
     def llama3_70B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 70B Llama3-like model config.
         """
-        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=500_000, **_LLAMA3_SIZES["70B"])
+        return cls._preset(
+            "llama_like", vocab_size, kwargs, rope_theta=500_000, **_LLAMA3_SIZES["70B"]
+        )
 
     @classmethod
     def llama3_405B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 405B Llama3-like model config.
         """
-        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=500_000, **_LLAMA3_SIZES["405B"])
+        return cls._preset(
+            "llama_like", vocab_size, kwargs, rope_theta=500_000, **_LLAMA3_SIZES["405B"]
+        )
 
     @classmethod
     def gemma3_1B(cls, vocab_size: int = 262208, **kwargs) -> "TransformerConfig":
@@ -1558,7 +1660,7 @@ class TransformerConfig(ModelConfig):
         partial_rotary_factor: float = 0.25,
         layer_norm_eps: float = 1e-6,
         fused_ops: bool = False,
-        attn_backend: Optional[AttentionBackendName] = None,
+        attn_backend: AttentionBackendName | None = None,
         dtype: DType = DType.float32,
         **kwargs,
     ) -> "TransformerConfig":
@@ -1637,30 +1739,29 @@ class TransformerConfig(ModelConfig):
         vocab_size: int,
         n_layers: int,
         n_heads: int,
-        n_kv_heads: Optional[int] = None,
-        head_dim: Optional[int] = None,
-        gate: Optional[GateConfig] = None,
+        n_kv_heads: int | None = None,
+        head_dim: int | None = None,
+        gate: GateConfig | None = None,
         qk_norm: bool = False,
         use_head_qk_norm: bool = False,
         layer_norm_eps: float = 1e-5,
-        layer_norm_name: Optional[LayerNormType] = None,
+        layer_norm_name: LayerNormType | None = None,
         rope_theta: int = 500_000,
-        rope_type: Optional[RoPEType] = None,
+        rope_type: RoPEType | None = None,
         rope_full_precision: bool = True,
         no_global_rope: bool = False,
         hidden_size_multiple_of: int = 256,
-        hidden_size_multiplier: Optional[float] = None,
+        hidden_size_multiplier: float | None = None,
         fused_ops: bool = False,
-        attn_backend: Optional[AttentionBackendName] = None,
-        sliding_window: Optional[SlidingWindowAttentionConfig] = None,
+        attn_backend: AttentionBackendName | None = None,
+        sliding_window: SlidingWindowAttentionConfig | None = None,
         block_name: TransformerBlockType = TransformerBlockType.default,
-        block_mods: Optional[
-            Dict[int, Callable[[TransformerBlockConfig], TransformerBlockConfig]]
-        ] = None,
+        block_mods: dict[int, Callable[[TransformerBlockConfig], TransformerBlockConfig]]
+        | None = None,
         dtype: DType = DType.float32,
-        rope_scaling: Optional[RoPEScalingConfig] = None,
-        feed_forward: Optional[FeedForwardConfig] = None,
-        feed_forward_moe: Optional[MoEConfig] = None,
+        rope_scaling: RoPEScalingConfig | None = None,
+        feed_forward: FeedForwardConfig | None = None,
+        feed_forward_moe: MoEConfig | None = None,
         **kwargs,
     ) -> "TransformerConfig":
         """
@@ -1763,11 +1864,11 @@ class TransformerConfig(ModelConfig):
         num_experts: int,
         top_k: int,
         expert_hidden_size: int,
-        shared_expert_hidden_size: Optional[int] = None,
+        shared_expert_hidden_size: int | None = None,
         dropless: bool = False,
-        capacity_factor: Optional[float] = None,
+        capacity_factor: float | None = None,
         lb_loss_weight: float = 0.01,
-        z_loss_weight: Optional[float] = 0.001,
+        z_loss_weight: float | None = 0.001,
         reordered_norm: bool = False,
         hybrid: bool = False,
         **kwargs,
@@ -1814,12 +1915,12 @@ class TransformerConfig(ModelConfig):
         vocab_size: int,
         n_layers: int,
         n_heads: int,
-        n_kv_heads: Optional[int] = None,
+        n_kv_heads: int | None = None,
         qk_norm: bool = True,
         rope_theta: int = 500_000,
         hidden_size_multiple_of: int = 256,
-        hidden_size_multiplier: Optional[float] = None,
-        attn_backend: Optional[AttentionBackendName] = None,
+        hidden_size_multiplier: float | None = None,
+        attn_backend: AttentionBackendName | None = None,
         dtype: DType = DType.float32,
         **kwargs,
     ) -> "TransformerConfig":
@@ -1839,7 +1940,9 @@ class TransformerConfig(ModelConfig):
                 name=AttentionType.normalized,
                 n_heads=n_heads,
                 n_kv_heads=n_kv_heads,
-                qk_norm=None if not qk_norm else LayerNormConfig(name=LayerNormType.unit_sphere_norm),
+                qk_norm=None
+                if not qk_norm
+                else LayerNormConfig(name=LayerNormType.unit_sphere_norm),
                 rope=RoPEConfig(name=RoPEType.default, theta=rope_theta),
                 backend=attn_backend,
                 dtype=dtype,
@@ -1871,8 +1974,8 @@ class TransformerConfig(ModelConfig):
         n_heads: int,
         n_kv_heads: int,
         hidden_size: int,
-        head_dim: Optional[int] = None,
-        gate: Optional[GateConfig] = None,
+        head_dim: int | None = None,
+        gate: GateConfig | None = None,
         activation: ActivationFunction = ActivationFunction.gelu_tanh,
         local_window_size: int = 1024,
         local_rope_theta: int = 10_000,
@@ -1880,7 +1983,7 @@ class TransformerConfig(ModelConfig):
         global_layer_interval: int = 6,
         layer_norm_eps: float = 1e-6,
         fused_ops: bool = False,
-        attn_backend: Optional[AttentionBackendName] = None,
+        attn_backend: AttentionBackendName | None = None,
         dtype: DType = DType.float32,
         **kwargs,
     ) -> "TransformerConfig":
@@ -1935,7 +2038,7 @@ class TransformerConfig(ModelConfig):
         )
 
         global_block = local_block.copy()
-        sequence_mixer = cast(AttentionConfig, global_block.sequence_mixer.copy())
+        sequence_mixer = cast("AttentionConfig", global_block.sequence_mixer.copy())
         sequence_mixer.rope = RoPEConfig(name=RoPEType.default, theta=global_rope_theta)
         sequence_mixer.sliding_window = None
         global_block.sequence_mixer = sequence_mixer
@@ -1966,9 +2069,9 @@ class TransformerConfig(ModelConfig):
             raise OLMoConfigurationError(
                 "Cannot use `with_rope_scaling` with a hybrid model with named blocks."
             )
-        assert isinstance(
-            new_config.block.sequence_mixer, AttentionConfig
-        ), "Sequence mixer must be an attention config for RoPE scaling"
+        assert isinstance(new_config.block.sequence_mixer, AttentionConfig), (
+            "Sequence mixer must be an attention config for RoPE scaling"
+        )
         if new_config.block.sequence_mixer.rope is None:
             raise ValueError("Cannot apply RoPE scaling to a model without RoPE.")
         if new_config.block_overrides:
@@ -1989,7 +2092,7 @@ class TransformerConfig(ModelConfig):
 
         # Add rope scaling only to layers that do not use sliding window attention
         # We supply "block_overrides" for the layers we want to scale.
-        overrides: Dict[int, TransformerBlockConfig] = {}
+        overrides: dict[int, TransformerBlockConfig] = {}
         for i in range(new_config.n_layers):
             sliding_window_cfg = new_config.block.sequence_mixer.sliding_window
             if sliding_window_cfg and sliding_window_cfg.should_use_swa(i, new_config.n_layers):

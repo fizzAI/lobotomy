@@ -61,8 +61,8 @@ def test_moe(moe_type: MoEType, shared: bool, dtype: torch.dtype):
         num_params += p.numel()
     if config.num_params(d_model) != num_params:
         # For debugging...
-        for n, p in moe.named_parameters():
-            print(f"{n}: {p.shape}")
+        for _n, p in moe.named_parameters():
+            pass
     assert config.num_params(d_model) == num_params
 
     # Run forward pass.

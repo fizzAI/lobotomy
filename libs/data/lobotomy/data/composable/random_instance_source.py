@@ -3,7 +3,6 @@ import functools as ft
 import hashlib
 import typing
 from dataclasses import dataclass
-from typing import Optional, Sequence
 
 import numpy as np
 
@@ -16,6 +15,9 @@ from ..utils import get_rng
 from .instance_source import Instance, InstanceSource, InstanceSourceConfig
 from .utils import SEED_NOT_SET, resolve_seed
 
+if typing.TYPE_CHECKING:
+    from collections.abc import Sequence
+
 
 @dataclass
 class RandomInstanceSourceConfig(InstanceSourceConfig):
@@ -25,10 +27,10 @@ class RandomInstanceSourceConfig(InstanceSourceConfig):
     sequence_length: int
     avg_document_length: int
     seed: int = dataclasses.field(default_factory=lambda: resolve_seed(SEED_NOT_SET))
-    num_instances: Optional[int] = None
-    num_tokens: Optional[int] = None
-    max_sequence_length: Optional[int] = None
-    label: Optional[str] = None
+    num_instances: int | None = None
+    num_tokens: int | None = None
+    max_sequence_length: int | None = None
+    label: str | None = None
 
     def build(self, work_dir: PathOrStr) -> "RandomInstanceSource":
         return RandomInstanceSource(
@@ -53,17 +55,17 @@ class RandomInstanceSource(InstanceSource):
         sequence_length: int,
         avg_document_length: int,
         seed: int = SEED_NOT_SET,
-        num_instances: Optional[int] = None,
-        num_tokens: Optional[int] = None,
-        max_sequence_length: Optional[int] = None,
-        label: Optional[str] = None,
+        num_instances: int | None = None,
+        num_tokens: int | None = None,
+        max_sequence_length: int | None = None,
+        label: str | None = None,
         work_dir: PathOrStr,
     ):
         if (num_tokens is None) == (num_instances is None):
             raise OLMoConfigurationError(
                 "Either num_tokens or num_instances must be set, but not both."
             )
-        elif num_tokens is not None:
+        if num_tokens is not None:
             assert num_tokens > 0
             num_instances = num_tokens // sequence_length
         elif num_instances is not None:
@@ -98,7 +100,7 @@ class RandomInstanceSource(InstanceSource):
         return self._tokenizer.eos_token_id
 
     @property
-    def bos_token_id(self) -> Optional[int]:
+    def bos_token_id(self) -> int | None:
         return self._tokenizer.bos_token_id
 
     @property
@@ -190,7 +192,7 @@ class RandomInstanceSource(InstanceSource):
             ) * self.sequence_length
             tokens = tokens[start_offset : start_offset + self.sequence_length]
 
-        return {"input_ids": typing.cast(Sequence[int], tokens)}
+        return {"input_ids": typing.cast("Sequence[int]", tokens)}
 
     def children(self):
         return []

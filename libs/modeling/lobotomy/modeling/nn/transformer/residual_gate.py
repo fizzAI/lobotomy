@@ -2,7 +2,6 @@
 
 import math
 from dataclasses import dataclass
-from typing import Optional
 
 import torch
 from torch import nn
@@ -40,9 +39,8 @@ class LoopResidualGate(nn.Module):
 
     def reset(self) -> None:
         """Release any cross-iteration state. Called after every forward pass."""
-        pass
 
-    def reset_parameters(self, generator: Optional[torch.Generator] = None) -> None:
+    def reset_parameters(self, generator: torch.Generator | None = None) -> None:
         """Initialize the gate parameters."""
         raise NotImplementedError
 
@@ -84,7 +82,7 @@ class InfiLoopResidualGate(LoopResidualGate):
         eps: float = 1e-6,
         clamp: float = 8.0,
         init_device: str = "cpu",
-        dtype: Optional[torch.dtype] = None,
+        dtype: torch.dtype | None = None,
     ):
         super().__init__()
         InfiLoopResidualGateConfig(beta_init=beta_init, eps=eps, clamp=clamp)
@@ -93,11 +91,11 @@ class InfiLoopResidualGate(LoopResidualGate):
         self.clamp = clamp
         self.score_weight = nn.Parameter(torch.zeros(d_model, device=init_device, dtype=dtype))
         self.beta_logit = nn.Parameter(torch.zeros((), device=init_device, dtype=dtype))
-        self._numerator: Optional[torch.Tensor] = None
-        self._denominator: Optional[torch.Tensor] = None
+        self._numerator: torch.Tensor | None = None
+        self._denominator: torch.Tensor | None = None
         self.reset_parameters()
 
-    def reset_parameters(self, generator: Optional[torch.Generator] = None):
+    def reset_parameters(self, generator: torch.Generator | None = None):
         del generator
         nn.init.zeros_(self.score_weight)
         nn.init.constant_(self.beta_logit, math.log(self.beta_init / (1 - self.beta_init)))
@@ -154,7 +152,7 @@ class SigmoidResidualGate(LoopResidualGate):
         d_model: int,
         init_value: float = 0.99,
         init_device: str = "cpu",
-        dtype: Optional[torch.dtype] = None,
+        dtype: torch.dtype | None = None,
     ):
         super().__init__()
         SigmoidResidualGateConfig(init_value=init_value)
@@ -162,7 +160,7 @@ class SigmoidResidualGate(LoopResidualGate):
         self.weight = nn.Parameter(torch.empty(d_model, device=init_device, dtype=dtype))
         self.reset_parameters()
 
-    def reset_parameters(self, generator: Optional[torch.Generator] = None):
+    def reset_parameters(self, generator: torch.Generator | None = None):
         del generator
         nn.init.constant_(self.weight, math.log(self.init_value / (1 - self.init_value)))
 
@@ -196,7 +194,7 @@ class DynamicSigmoidResidualGate(LoopResidualGate):
         init_value: float = 0.5,
         eps: float = 1e-6,
         init_device: str = "cpu",
-        dtype: Optional[torch.dtype] = None,
+        dtype: torch.dtype | None = None,
     ):
         super().__init__()
         DynamicSigmoidResidualGateConfig(rank=rank, init_value=init_value, eps=eps)
@@ -209,7 +207,7 @@ class DynamicSigmoidResidualGate(LoopResidualGate):
         self.bias = nn.Parameter(torch.empty(d_model, device=init_device, dtype=dtype))
         self.reset_parameters()
 
-    def reset_parameters(self, generator: Optional[torch.Generator] = None) -> None:
+    def reset_parameters(self, generator: torch.Generator | None = None) -> None:
         """Initialize a constant gate with a trainable dynamic branch."""
         _apply_init(
             nn.init.normal_,
@@ -259,7 +257,7 @@ class LoopResidualGateConfig(ModuleConfig, Registrable):
         d_model: int,
         *,
         init_device: str = "cpu",
-        dtype: Optional[torch.dtype] = None,
+        dtype: torch.dtype | None = None,
     ) -> LoopResidualGate:
         """
         Build the gate corresponding to this config.
@@ -309,7 +307,7 @@ class InfiLoopResidualGateConfig(LoopResidualGateConfig):
         d_model: int,
         *,
         init_device: str = "cpu",
-        dtype: Optional[torch.dtype] = None,
+        dtype: torch.dtype | None = None,
     ) -> InfiLoopResidualGate:
         return InfiLoopResidualGate(
             d_model,
@@ -347,7 +345,7 @@ class SigmoidResidualGateConfig(LoopResidualGateConfig):
         d_model: int,
         *,
         init_device: str = "cpu",
-        dtype: Optional[torch.dtype] = None,
+        dtype: torch.dtype | None = None,
     ) -> SigmoidResidualGate:
         return SigmoidResidualGate(
             d_model, init_value=self.init_value, init_device=init_device, dtype=dtype
@@ -392,7 +390,7 @@ class DynamicSigmoidResidualGateConfig(LoopResidualGateConfig):
         d_model: int,
         *,
         init_device: str = "cpu",
-        dtype: Optional[torch.dtype] = None,
+        dtype: torch.dtype | None = None,
     ) -> DynamicSigmoidResidualGate:
         return DynamicSigmoidResidualGate(
             d_model,

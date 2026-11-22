@@ -17,14 +17,14 @@ def one_thread():
 
 
 def tiny_model(stages=2):
-    mixer = dict(kind="mamba2", state_size=4, head_dim=8, backend="torch")
+    mixer = {"kind": "mamba2", "state_size": 4, "head_dim": 8, "backend": "torch"}
     config = HNetConfig(
         stages=[
             HNetStageConfig(16, 2.0, encoder=[dict(mixer)], decoder=[dict(mixer)])
             for _ in range(stages)
         ],
         backbone_width=16,
-        backbone=[dict(kind="attention", n_heads=2, window=3)],
+        backbone=[{"kind": "attention", "n_heads": 2, "window": 3}],
     )
     model = config.build()
     model.init_weights()
@@ -91,7 +91,7 @@ def test_microbatch_objective_and_resume():
             loss_reduction="sum",
             loss_div_factor=denominator,
         ).loss.backward()
-    for p, q in zip(model.parameters(), other.parameters()):
+    for p, q in zip(model.parameters(), other.parameters(), strict=False):
         if p.grad is not None:
             torch.testing.assert_close(p.grad, q.grad, atol=1e-5, rtol=1e-4)
     optimizer = torch.optim.AdamW(model.parameters(), lr=0.001)
@@ -104,7 +104,7 @@ def test_microbatch_objective_and_resume():
         optim.zero_grad()
         m(ids, labels=labels).loss.backward()
         optim.step()
-    for p, q in zip(model.parameters(), resumed.parameters()):
+    for p, q in zip(model.parameters(), resumed.parameters(), strict=False):
         torch.testing.assert_close(p, q)
 
 

@@ -1,18 +1,17 @@
 from dataclasses import dataclass, field
-from typing import Tuple
+from typing import Self
 
-import torch.nn as nn
-from typing_extensions import Self
+from torch import nn
 
 from lobotomy.config import StrEnum
 from lobotomy.modeling.nn.config import ModuleConfig
 from lobotomy.runtime.dtypes import DType
 
 __all__ = [
-    "VisionEncoderType",
-    "VisionBlockType",
     "VisionBlockConfig",
+    "VisionBlockType",
     "VisionEncoderConfig",
+    "VisionEncoderType",
 ]
 
 
@@ -84,8 +83,7 @@ class VisionBlockConfig(ModuleConfig):
 
         if self.name == VisionBlockType.standard:
             return ViTBlock(cfg, init_device=init_device)
-        else:
-            raise NotImplementedError(self.name)
+        raise NotImplementedError(self.name)
 
 
 @dataclass
@@ -122,7 +120,7 @@ class VisionEncoderConfig(ModuleConfig):
     name: VisionEncoderType = VisionEncoderType.openai
     """The vision encoder architecture."""
 
-    image_default_input_size: Tuple[int, int] = (336, 336)
+    image_default_input_size: tuple[int, int] = (336, 336)
     """Default (height, width) of input images in pixels."""
 
     image_patch_size: int = 14
@@ -199,7 +197,7 @@ class VisionEncoderConfig(ModuleConfig):
     """Default parameter dtype."""
 
     @property
-    def image_num_patch(self) -> Tuple[int, int]:
+    def image_num_patch(self) -> tuple[int, int]:
         """Number of patches along (height, width) for the default input size."""
         h, w = self.image_default_input_size
         return h // self.image_patch_size, w // self.image_patch_size

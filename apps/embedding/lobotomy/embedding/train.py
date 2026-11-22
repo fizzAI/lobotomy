@@ -78,8 +78,10 @@ def checkpoint_config(config):
 def tokenize_texts(tokenizer, tokenizer_config, texts, max_length, pad_to_multiple_of=1):
     """One padded batch of token IDs, one EOS per text, and each text's own length."""
     encoded = [
-        tokenizer.encode(text, add_special_tokens=False)[: max_length - 1]
-        + [tokenizer_config.eos_token_id]
+        [
+            *tokenizer.encode(text, add_special_tokens=False)[: max_length - 1],
+            tokenizer_config.eos_token_id,
+        ]
         for text in texts
     ]
     length = max(map(len, encoded))
@@ -290,7 +292,9 @@ def load_pairs(
 
     name = dataset_repo(dataset_type)
     dataset_dir = snapshot_download(
-        repo_id=name, repo_type="dataset", local_dir=str(Path(work_dir) / dataset_type),
+        repo_id=name,
+        repo_type="dataset",
+        local_dir=str(Path(work_dir) / dataset_type),
         max_workers=download_workers,
     )
     files = parquet_splits(dataset_dir)
@@ -513,9 +517,7 @@ def save_checkpoint(path, model, config):
     log.info("Saved checkpoint to %s", path)
 
 
-_hard_negative_count = int_at_least(
-    0, "hard negatives must be a nonnegative integer or 'all'"
-)
+_hard_negative_count = int_at_least(0, "hard negatives must be a nonnegative integer or 'all'")
 
 
 def hard_negative_count(value):
@@ -533,9 +535,7 @@ def parse_arguments(argv=None):
         "checkpoint", help="lobotomy checkpoint directory (local path or supported URL)"
     )
     parser.add_argument("output", help="Directory for the trained native checkpoint")
-    parser.add_argument(
-        "--dataset", choices=("unsupervised", "supervised"), default="unsupervised"
-    )
+    parser.add_argument("--dataset", choices=("unsupervised", "supervised"), default="unsupervised")
     parser.add_argument(
         "--hard-negatives",
         type=hard_negative_count,
@@ -619,9 +619,7 @@ def parse_arguments(argv=None):
         default=0.0,
         help="Share of spectral mass SVR lets stay concentrated, in [0, 1) (default: 0)",
     )
-    parser.add_argument(
-        "--shuffle-buffer", type=int_at_least(1, "must be positive"), default=10000
-    )
+    parser.add_argument("--shuffle-buffer", type=int_at_least(1, "must be positive"), default=10000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", default=None)
     parser.add_argument("--compile-model", action="store_true")
@@ -892,9 +890,7 @@ def train(setup: TrainingSetup):
         args.loss, args.temperature, args.svr_weight, args.svr_directions, args.svr_leakage
     )
     collate = make_collate(args, checkpoint.tokenizer, checkpoint.tokenizer_config)
-    encode = make_encode(
-        args, model, checkpoint.tokenizer, checkpoint.tokenizer_config, device
-    )
+    encode = make_encode(args, model, checkpoint.tokenizer, checkpoint.tokenizer_config, device)
 
     model.train()
     completed = 0
@@ -945,9 +941,7 @@ def train(setup: TrainingSetup):
                 with phase("forward"), context:
                     query_embeddings = embed(model, query)
                     document_embeddings = embed(model, document)
-                    negative_embeddings = (
-                        embed(model, negative) if negative is not None else None
-                    )
+                    negative_embeddings = embed(model, negative) if negative is not None else None
                 # Scores stay outside the autocast block: bfloat16 logits lose the
                 # negative contrasts that carry the learning signal.
                 with phase("scoring"):
@@ -1002,7 +996,7 @@ def train(setup: TrainingSetup):
     except BaseException as exc:
         log.exception("Embedding training failed at optimizer step %d", completed + 1)
         if isinstance(exc, torch.cuda.OutOfMemoryError):
-            log.error(
+            log.exception(
                 "CUDA out of memory after %d completed optimizer steps during %s; "
                 "batch shapes=%s; memory=%s",
                 completed,

@@ -37,7 +37,9 @@ def all_to_all_single_cp2hp(
     assert input_.dim() in (
         3,
         4,
-    ), "all_to_all_single_cp2hp expects 3-d input shape [B, T/CP, H] or 4-d input shape [B, T/CP, H, D]."
+    ), (
+        "all_to_all_single_cp2hp expects 3-d input shape [B, T/CP, H] or 4-d input shape [B, T/CP, H, D]."
+    )
 
     input_was_3d = input_.dim() == 3
     if input_was_3d:
@@ -146,7 +148,9 @@ def all_to_all_single_hp2cp(
     assert input_.dim() in (
         3,
         4,
-    ), "all_to_all_single_hp2cp expects 3-d input shape [B, T, H/CP] or 4-d input shape [B, T, H/CP, D]."
+    ), (
+        "all_to_all_single_hp2cp expects 3-d input shape [B, T, H/CP] or 4-d input shape [B, T, H/CP, D]."
+    )
 
     input_was_3d = input_.dim() == 3
     if input_was_3d:
@@ -251,9 +255,9 @@ def all_to_all_single_cp2hp_qkvpacked(
     :returns: The output tensor with shape ``[B, T, 3, H/CP, D]``, partitioned along
         the head dimension.
     """
-    assert (
-        input_.dim() == 5
-    ), "all_to_all_single_cp2hp_qkvpacked expects 5-d input shape [B, T/CP, 3, H, D]."
+    assert input_.dim() == 5, (
+        "all_to_all_single_cp2hp_qkvpacked expects 5-d input shape [B, T/CP, 3, H, D]."
+    )
     world_size = get_world_size(cp_group)
 
     B, t_local, three, h_in, d_in = input_.shape
@@ -268,8 +272,7 @@ def all_to_all_single_cp2hp_qkvpacked(
 
     # [CP, B, T/CP, 3, H/CP, D] -> [B, CP, T/CP, 3, H/CP, D] -> [B, T, 3, H/CP, D]
     exchanged = exchanged.view(world_size, B, t_local, three, h_out, d_in).permute(1, 0, 2, 3, 4, 5)
-    exchanged = exchanged.reshape(B, t_local * world_size, three, h_out, d_in)
-    return exchanged
+    return exchanged.reshape(B, t_local * world_size, three, h_out, d_in)
 
 
 def all_to_all_single_hp2cp_qkvpacked(
@@ -284,9 +287,9 @@ def all_to_all_single_hp2cp_qkvpacked(
     :returns: The output tensor with shape ``[B, T/CP, 3, H, D]``, partitioned along
         the sequence dimension but with full head dimension.
     """
-    assert (
-        input_.dim() == 5
-    ), "all_to_all_single_hp2cp_qkvpacked expects 5-d input shape [B, T, 3, H/CP, D]."
+    assert input_.dim() == 5, (
+        "all_to_all_single_hp2cp_qkvpacked expects 5-d input shape [B, T, 3, H/CP, D]."
+    )
     world_size = get_world_size(cp_group)
 
     B, t_full, three, h_in, d_in = input_.shape
@@ -301,5 +304,4 @@ def all_to_all_single_hp2cp_qkvpacked(
 
     # [CP, B, T/CP, 3, H/CP, D] -> [B, T/CP, CP, 3, H/CP, D] -> [B, T/CP, 3, H, D]
     exchanged = exchanged.view(world_size, B, t_out, three, h_in, d_in).permute(1, 2, 0, 3, 4, 5)
-    exchanged = exchanged.reshape(B, t_out, three, h_in * world_size, d_in)
-    return exchanged
+    return exchanged.reshape(B, t_out, three, h_in * world_size, d_in)

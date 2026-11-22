@@ -1,7 +1,7 @@
 import copy
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Union, cast
+from typing import TYPE_CHECKING, Any, Union, cast
 
 import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
@@ -53,7 +53,7 @@ class TransformerPipelineParallelConfig(PipelineParallelConfig):
     Transformer-specific pipeline parallel config.
     """
 
-    split_points: Optional[List[int]] = None
+    split_points: list[int] | None = None
     """
     A list of unique, increasing block indices that define how to split the model into stages.
 
@@ -64,7 +64,7 @@ class TransformerPipelineParallelConfig(PipelineParallelConfig):
     If not specified the split points are determined automatically based on the schedule type.
     """
 
-    def get_split_points(self, n_layers: int) -> List[int]:
+    def get_split_points(self, n_layers: int) -> list[int]:
         if self.split_points is not None:
             return self.split_points
 
@@ -79,25 +79,24 @@ class TransformerPipelineParallelConfig(PipelineParallelConfig):
         base_interval = num_layers // total_stages
         extra_layers = num_layers % total_stages
 
-        splits: List[int] = []
+        splits: list[int] = []
         current_layer = 0
         for i in range(total_stages - 1):
             if i == 0:
                 current_layer += base_interval
+            # Middle stages get an extra layer if there are any remaining
+            elif extra_layers > 0:
+                current_layer += base_interval + 1
+                extra_layers -= 1
             else:
-                # Middle stages get an extra layer if there are any remaining
-                if extra_layers > 0:
-                    current_layer += base_interval + 1
-                    extra_layers -= 1
-                else:
-                    current_layer += base_interval
+                current_layer += base_interval
             splits.append(current_layer)
         log.info(f"Auto generated pipeline split points will be {splits}")
         return splits
 
     def split_model(
         self, model: Transformer, *, pp_mesh: DeviceMesh, device: torch.device
-    ) -> Tuple[List[PipelineStage], List[Transformer]]:
+    ) -> tuple[list[PipelineStage], list[Transformer]]:
         if model.mtp is not None:
             raise NotImplementedError("MTP does not yet support pipeline parallelism")
         if isinstance(model, LoopedTransformer):
@@ -116,11 +115,11 @@ class TransformerPipelineParallelConfig(PipelineParallelConfig):
 
         def build_stage(
             stage_idx: int,
-            start_layer: Optional[int],
-            stop_layer: Optional[int],
+            start_layer: int | None,
+            stop_layer: int | None,
             is_first: bool = False,
             is_last: bool = False,
-        ) -> Tuple[PipelineStage, Transformer]:
+        ) -> tuple[PipelineStage, Transformer]:
             model_chunk = copy.deepcopy(model)
             if not is_first:
                 model_chunk.embeddings = None  # type: ignore
@@ -188,13 +187,13 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
     # Optimizer settings.
 
     optim: OptimConfig
-    max_grad_norm: Optional[float] = None
+    max_grad_norm: float | None = None
     sfplus_diagnostics_interval: int = 0
     """Sample SF+ Adam denominator and iterate diagnostics every N trainer steps; 0 disables."""
     sfplus_diagnostics_prediction_tokens: int = 0
     """Also compare predictions on this many prefix tokens per rank; 0 disables extra forwards."""
-    scheduler: Optional[Scheduler] = None
-    patch: Optional[PatchTrainingConfig] = None
+    scheduler: Scheduler | None = None
+    patch: PatchTrainingConfig | None = None
     """Optional resolved patch pretraining schedule."""
 
     # Model settings.
@@ -202,33 +201,33 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
     compile_model: bool = False
     compile_mode: str = "default"
     """Mode passed to :func:`torch.compile` when model compilation is enabled."""
-    float8_config: Optional[Float8Config] = None
-    pp_config: Optional[TransformerPipelineParallelConfig] = None
-    dp_config: Optional[TransformerDataParallelConfig] = None
-    tp_config: Optional[TransformerTensorParallelConfig] = None
-    cp_config: Optional[TransformerContextParallelConfig] = None
-    ep_config: Optional[TransformerExpertParallelConfig] = None
-    ac_config: Optional[TransformerActivationCheckpointingConfig] = None
+    float8_config: Float8Config | None = None
+    pp_config: TransformerPipelineParallelConfig | None = None
+    dp_config: TransformerDataParallelConfig | None = None
+    tp_config: TransformerTensorParallelConfig | None = None
+    cp_config: TransformerContextParallelConfig | None = None
+    ep_config: TransformerExpertParallelConfig | None = None
+    ac_config: TransformerActivationCheckpointingConfig | None = None
 
     # Loss function settings.
 
-    z_loss_multiplier: Optional[float] = None
+    z_loss_multiplier: float | None = None
 
     # Checkpoint settings.
 
-    state_dict_save_opts: Optional[Dict[str, Any]] = None
-    state_dict_load_opts: Optional[Dict[str, Any]] = None
-    load_key_mapping: Optional[Dict[str, str]] = None
+    state_dict_save_opts: dict[str, Any] | None = None
+    state_dict_load_opts: dict[str, Any] | None = None
+    load_key_mapping: dict[str, str] | None = None
 
     # Other train settings.
 
-    autocast_precision: Optional[DType] = None
+    autocast_precision: DType | None = None
     label_ignore_index: int = -100
 
     def build(
         self,
         model: Transformer,
-        device: Optional[torch.device] = None,
+        device: torch.device | None = None,
     ) -> Union["TransformerTrainModule", "TransformerPipelineTrainModule"]:
         """
         Build the corresponding :class:`TransformerTrainModule` or :class:`TransformerPipelineTrainModule.
@@ -240,31 +239,22 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
         from .train_module import TransformerTrainModule
 
         if self.patch is not None and not getattr(model, "supports_patch_training", True):
-            raise ValueError(
-                f"{type(model).__name__} does not support patch training"
+            raise ValueError(f"{type(model).__name__} does not support patch training")
+        if self.pp_config is not None and not getattr(model, "supports_pipeline_parallel", True):
+            raise ValueError(f"{type(model).__name__} does not support pipeline parallelism")
+        if getattr(model, "hyper_connection", None) is not None and any(
+            value is not None
+            for value in (
+                self.pp_config,
+                self.tp_config,
+                self.cp_config,
+                self.ep_config,
             )
-        if self.pp_config is not None and not getattr(
-            model, "supports_pipeline_parallel", True
         ):
-            raise ValueError(
-                f"{type(model).__name__} does not support pipeline parallelism"
-            )
-        if getattr(model, "hyper_connection", None) is not None:
-            if any(
-                value is not None
-                for value in (
-                    self.pp_config,
-                    self.tp_config,
-                    self.cp_config,
-                    self.ep_config,
-                )
-            ):
-                raise OLMoConfigurationError(
-                    "Gated residuals support data parallelism only"
-                )
+            raise OLMoConfigurationError("Gated residuals support data parallelism only")
         kwargs = self.as_dict(exclude_none=True, recurse=False)
         if (autocast_precision := kwargs.pop("autocast_precision", None)) is not None:
-            kwargs["autocast_precision"] = cast(DType, autocast_precision).as_pt()
+            kwargs["autocast_precision"] = cast("DType", autocast_precision).as_pt()
         if (state_dict_save_opts := kwargs.pop("state_dict_save_opts", None)) is not None:
             kwargs["state_dict_save_opts"] = dist_cp_sd.StateDictOptions(**state_dict_save_opts)
         if (state_dict_load_opts := kwargs.pop("state_dict_load_opts", None)) is not None:
@@ -283,12 +273,11 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
                 device=device,
                 **kwargs,
             )
-        else:
-            return TransformerTrainModule(
-                model=model,
-                device=device,
-                **kwargs,
-            )
+        return TransformerTrainModule(
+            model=model,
+            device=device,
+            **kwargs,
+        )
 
 
 @beta_feature

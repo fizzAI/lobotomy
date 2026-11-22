@@ -75,7 +75,7 @@ def load_first_request(dataset_path: str, dataset_name: str) -> dict:
             with gzip.open(data_file, "rt", encoding="utf-8") as f:
                 return json.loads(f.readline().strip())
         else:
-            with open(data_file, "r") as f:
+            with open(data_file) as f:
                 return json.loads(f.readline().strip())
 
 
@@ -107,7 +107,7 @@ def load_first_doc_requests(dataset_path: str, dataset_name: str) -> dict:
                     else:
                         break  # doc_id=0 requests are contiguous at the start
         else:
-            with open(data_file, "r") as f:
+            with open(data_file) as f:
                 for line in f:
                     req = json.loads(line.strip())
                     if req["doc_id"] == 0:
@@ -316,7 +316,7 @@ class TestStringLabelTasks:
         assert request["label"] == "0"
 
     @pytest.mark.parametrize(
-        "lang,expected_func_name",
+        ("lang", "expected_func_name"),
         [
             ("bash", "remove_Occ"),
             ("c", "remove_Oc"),  # truncated in label preview

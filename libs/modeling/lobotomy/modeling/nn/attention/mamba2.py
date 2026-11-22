@@ -1,3 +1,4 @@
+import itertools
 from dataclasses import dataclass
 
 import torch
@@ -20,7 +21,7 @@ class Mamba2(SequenceMixer):
         cuts = cu_doc_lens.tolist()
         pieces = [
             self.mixer(flat[:, start:end])[0]
-            for start, end in zip(cuts[:-1], cuts[1:])
+            for start, end in itertools.pairwise(cuts)
             if end > start
         ]
         return torch.cat(pieces, 1).view_as(x) if pieces else x

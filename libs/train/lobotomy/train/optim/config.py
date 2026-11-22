@@ -1,28 +1,20 @@
 import logging
 from abc import ABCMeta, abstractmethod
 from collections import OrderedDict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from fnmatch import fnmatch
 from typing import (
     Any,
-    Dict,
-    Generic,
-    Iterable,
-    List,
-    Optional,
-    Set,
-    Tuple,
-    Type,
     TypeVar,
-    Union,
     cast,
 )
 
 import torch
-import torch.nn as nn
 from prejac import MechanicOptimizer as PrejacMechanicOptimizer
 from prejac import ScheduleFreeOptimizer as PrejacScheduleFreeOptimizer
 from prejac import SkipStepOptimizer as PrejacSkipStepOptimizer
+from torch import nn
 
 from lobotomy.config import Config, Registrable
 from lobotomy.config.exceptions import OLMoConfigurationError
@@ -48,7 +40,7 @@ _PREJAC_RUNNING_STATS_KEYS = (
 )
 
 
-def _strip_prejac_running_stats(optim: torch.optim.Optimizer, state_dict: Dict[str, Any]) -> None:
+def _strip_prejac_running_stats(optim: torch.optim.Optimizer, state_dict: dict[str, Any]) -> None:
     """Remove state that PyTorch's flattened optimizer format cannot encode."""
     del optim
     for state in state_dict["state"].values():
@@ -57,7 +49,7 @@ def _strip_prejac_running_stats(optim: torch.optim.Optimizer, state_dict: Dict[s
 
 
 def _prepare_prejac_checkpoint_state(
-    optim: torch.optim.Optimizer, args: Tuple[Any, ...], kwargs: Dict[str, Any]
+    optim: torch.optim.Optimizer, args: tuple[Any, ...], kwargs: dict[str, Any]
 ) -> None:
     """Allow PyTorch distributed checkpointing to initialize schedule-free state."""
     del args, kwargs
@@ -86,7 +78,7 @@ def _prepare_prejac_checkpoint_state(
 
 
 def _restore_prejac_peak_lr(
-    optim: torch.optim.Optimizer, args: Tuple[Any, ...], kwargs: Dict[str, Any]
+    optim: torch.optim.Optimizer, args: tuple[Any, ...], kwargs: dict[str, Any]
 ) -> None:
     """Restore the peak LR after distributed checkpoint state initialization."""
     del args, kwargs
@@ -111,24 +103,24 @@ def _register_prejac_hooks(optim: torch.optim.Optimizer) -> None:
 
 @dataclass
 class OptimGroupOverride(Config):
-    params: List[str]
+    params: list[str]
     """
     A list of fully qualified parameter names (FQNs) or wild card to match FQNs.
     """
 
-    opts: Dict[str, Any]
+    opts: dict[str, Any]
     """
     Options to set in the corresponding param group.
     """
 
 
 @dataclass
-class OptimConfig(Config, Registrable, Generic[Opt], metaclass=ABCMeta):
+class OptimConfig[Opt: torch.optim.Optimizer](Config, Registrable, metaclass=ABCMeta):
     """
     Base class for :class:`~torch.optim.Optimizer` configs.
     """
 
-    group_overrides: Optional[List[OptimGroupOverride]] = None
+    group_overrides: list[OptimGroupOverride] | None = None
     """
     Use this to pull out groups parameters into a separate param groups with their own options.
     """
@@ -144,7 +136,7 @@ class OptimConfig(Config, Registrable, Generic[Opt], metaclass=ABCMeta):
         due to the LR being restored to a float instead of a tensor.
     """
 
-    fixed_fields: Tuple[str, ...] = (INITIAL_LR_FIELD,)
+    fixed_fields: tuple[str, ...] = (INITIAL_LR_FIELD,)
     """
     These are fields that should not be overridden by the value in a checkpoint after
     loading optimizer state.
@@ -157,12 +149,12 @@ class OptimConfig(Config, Registrable, Generic[Opt], metaclass=ABCMeta):
     def _expand_param_globs(
         self,
         go: OptimGroupOverride,
-        all_params: Dict[str, Any],
-        frozen_param_names: Set[str],
+        all_params: dict[str, Any],
+        frozen_param_names: set[str],
         g_idx: int,
         strict: bool = True,
     ) -> OptimGroupOverride:
-        param_names: List[str] = []
+        param_names: list[str] = []
         for pattern in go.params:
             matches = 0
             for name in list(all_params.keys()):
@@ -181,14 +173,13 @@ class OptimConfig(Config, Registrable, Generic[Opt], metaclass=ABCMeta):
                     msg = f"optim group {g_idx} override pattern '{pattern}' does not match any parameters"
                     if strict:
                         raise OLMoConfigurationError(msg)
-                    else:
-                        log.warning(msg)
+                    log.warning(msg)
 
         return OptimGroupOverride(param_names, go.opts.copy())
 
     def build_groups(
         self, model: nn.Module, strict: bool = True
-    ) -> Union[Iterable[torch.Tensor], List[Dict[str, Any]]]:
+    ) -> Iterable[torch.Tensor] | list[dict[str, Any]]:
         """
         Build parameters groups.
 
@@ -199,9 +190,9 @@ class OptimConfig(Config, Registrable, Generic[Opt], metaclass=ABCMeta):
         return self._build_groups(model, self.group_overrides or [], strict=strict)
 
     def _build_groups(
-        self, model: nn.Module, overrides: List[OptimGroupOverride], strict: bool
-    ) -> List[Dict[str, Any]]:
-        all_params: Dict[str, torch.Tensor] = OrderedDict()
+        self, model: nn.Module, overrides: list[OptimGroupOverride], strict: bool
+    ) -> list[dict[str, Any]]:
+        all_params: dict[str, torch.Tensor] = OrderedDict()
         frozen_params: set = set()
         for n, p in model.named_parameters():
             if p.requires_grad:
@@ -217,7 +208,7 @@ class OptimConfig(Config, Registrable, Generic[Opt], metaclass=ABCMeta):
         # Treat no overrides as its own override group
         overridden_param_names = {name for go in group_overrides for name in go.params}
         default_override = OptimGroupOverride(
-            [name for name in all_params.keys() if name not in overridden_param_names], {}
+            [name for name in all_params if name not in overridden_param_names], {}
         )
         no_decay = [
             name
@@ -258,7 +249,7 @@ class OptimConfig(Config, Registrable, Generic[Opt], metaclass=ABCMeta):
 
     @classmethod
     @abstractmethod
-    def optimizer(cls) -> Type[Opt]:
+    def optimizer(cls) -> type[Opt]:
         """
         Get the optimizer class associated with this config.
         """
@@ -275,7 +266,7 @@ class OptimConfig(Config, Registrable, Generic[Opt], metaclass=ABCMeta):
         optim = self.create_optimizer(model, strict=strict, **self._optimizer_kwargs())
         return self._configure_optimizer(optim)
 
-    def _optimizer_kwargs(self) -> Dict[str, Any]:
+    def _optimizer_kwargs(self) -> dict[str, Any]:
         kwargs = self.as_dict(exclude_private_fields=True)
         for key in ("group_overrides", "compile", "fixed_fields"):
             kwargs.pop(key)
@@ -290,9 +281,9 @@ class OptimConfig(Config, Registrable, Generic[Opt], metaclass=ABCMeta):
 
     def _configure_optimizer(self, optim: Opt) -> Opt:
         # Set 'lr' and 'initial_lr' in each group if needed.
-        fixed_fields_per_group: List[Dict[str, Any]] = [{} for _ in optim.param_groups]
-        for fixed_fields, group in zip(fixed_fields_per_group, optim.param_groups):
-            lr: Optional[float] = None
+        fixed_fields_per_group: list[dict[str, Any]] = [{} for _ in optim.param_groups]
+        for fixed_fields, group in zip(fixed_fields_per_group, optim.param_groups, strict=False):
+            lr: float | None = None
             if LR_FIELD in group:
                 lr = group[LR_FIELD]
             elif hasattr(self, LR_FIELD):
@@ -332,7 +323,7 @@ class OptimConfig(Config, Registrable, Generic[Opt], metaclass=ABCMeta):
 
         # Register hook to reset fixed fields after loading a checkpoint.
         def reset_fixed_fields(opt: torch.optim.Optimizer):
-            for fixed_fields, group in zip(fixed_fields_per_group, opt.param_groups):
+            for fixed_fields, group in zip(fixed_fields_per_group, opt.param_groups, strict=False):
                 group.update(fixed_fields)
 
         optim.register_load_state_dict_post_hook(reset_fixed_fields)
@@ -341,20 +332,20 @@ class OptimConfig(Config, Registrable, Generic[Opt], metaclass=ABCMeta):
             # the base's newly loaded groups. Restore fixed fields on those groups too.
             optim.base_optimizer.register_load_state_dict_post_hook(reset_fixed_fields)
 
-        return cast(Opt, optim)
+        return cast("Opt", optim)
 
 
 @dataclass
-class MatrixAwareOptimConfig(OptimConfig, Generic[Opt]):
+class MatrixAwareOptimConfig[Opt: torch.optim.Optimizer](OptimConfig):
     """
     Configuration class for building a matrix-aware optimizer.
     """
 
     @classmethod
-    def optimizer(cls) -> Type[Opt]:
+    def optimizer(cls) -> type[Opt]:
         raise NotImplementedError
 
-    def categorize_parameters(self, model: nn.Module) -> Dict[str, List[str]]:
+    def categorize_parameters(self, model: nn.Module) -> dict[str, list[str]]:
         assert getattr(model, "supports_matrix_optim", False), (
             f"{type(model).__name__} does not declare a parameter layout this optimizer "
             "can split into matrix and vector groups"
@@ -362,7 +353,7 @@ class MatrixAwareOptimConfig(OptimConfig, Generic[Opt]):
 
         # Iterate once over the model's deduplicated parameters. Tied embeddings belong to
         # their first name (embeddings.weight), rather than also appearing in the LM head.
-        categories: Dict[str, List[str]] = {
+        categories: dict[str, list[str]] = {
             key: [] for key in ("embed", "matrix", "vector", "lm_head")
         }
         for name, param in model.named_parameters():
@@ -375,7 +366,11 @@ class MatrixAwareOptimConfig(OptimConfig, Generic[Opt]):
                 or component == "final_stream_read"
             ):
                 hc = getattr(model, "hyper_connection", None)
-                category = "matrix" if hc is not None and hc.stream_affine and param.ndim == 2 else "vector"
+                category = (
+                    "matrix"
+                    if hc is not None and hc.stream_affine and param.ndim == 2
+                    else "vector"
+                )
                 categories[category].append(name)
                 continue
             if component == "hierarchy":
@@ -429,7 +424,7 @@ class MatrixAwareOptimConfig(OptimConfig, Generic[Opt]):
             categories[category].append(name)
         return categories
 
-    def default_group_overrides(self, model: nn.Module) -> List[OptimGroupOverride]:
+    def default_group_overrides(self, model: nn.Module) -> list[OptimGroupOverride]:
         """
         Default group overrides for matrix-aware optimizers.
         """
@@ -437,7 +432,7 @@ class MatrixAwareOptimConfig(OptimConfig, Generic[Opt]):
 
     def build_groups(
         self, model: torch.nn.Module, strict: bool = True
-    ) -> Union[Iterable[torch.Tensor], list[dict[str, Any]]]:
+    ) -> Iterable[torch.Tensor] | list[dict[str, Any]]:
         """
         Build parameters groups.
 

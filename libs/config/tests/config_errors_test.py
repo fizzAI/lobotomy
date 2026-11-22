@@ -30,7 +30,8 @@ def test_invalid_enum_value_reports_path_and_choices():
 
     message = str(exc_info.value)
     assert "sub.color" in message
-    assert "'red'" in message and "'green'" in message
+    assert "'red'" in message
+    assert "'green'" in message
 
 
 def test_invalid_enum_value_suggests_close_match():

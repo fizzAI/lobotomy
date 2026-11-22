@@ -74,7 +74,8 @@ def test_causality_and_gradients(dtype):
         assert parameter.grad is not None
         assert torch.isfinite(parameter.grad).all()
         assert parameter.grad.abs().sum() > 0
-    assert hidden.grad is not None and torch.isfinite(hidden.grad).all()
+    assert hidden.grad is not None
+    assert torch.isfinite(hidden.grad).all()
 
 
 @pytest.mark.parametrize("lengths", [(1, 2), (4, 13)])
@@ -86,7 +87,9 @@ def test_packed_documents_match_independent_sequences(lengths):
     expected = torch.cat(
         [
             memory(tokens, states)
-            for tokens, states in zip(ids.split(lengths, dim=1), hidden.split(lengths, dim=1))
+            for tokens, states in zip(
+                ids.split(lengths, dim=1), hidden.split(lengths, dim=1), strict=False
+            )
         ],
         dim=1,
     )

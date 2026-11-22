@@ -7,18 +7,21 @@ import math
 import os
 import random
 import socket
+from collections.abc import Callable
 from datetime import timedelta
-from typing import Callable, List, Optional, TypeVar, Union, cast
+from typing import TYPE_CHECKING, TypeVar, cast
 
 import torch
 import torch.distributed as dist
-from torch.distributed.device_mesh import DeviceMesh
 from torch.distributed.tensor import DTensor, distribute_tensor
 
 from lobotomy.runtime.environment import set_env_var
 from lobotomy.runtime.logging import log_or_print
 from lobotomy.runtime.tensor import move_to_device
 from lobotomy.utils.exceptions import OLMoEnvironmentError
+
+if TYPE_CHECKING:
+    from torch.distributed.device_mesh import DeviceMesh
 
 OLMO_SHARED_FS_ENV_VAR = "OLMO_SHARED_FS"
 OLMO_FS_LOCAL_RANK_ENV_VAR = "FS_LOCAL_RANK"
@@ -114,7 +117,7 @@ def _bootstrap_single_process_distributed_env() -> None:
 def init_distributed(
     backend: str = "nccl",
     timeout: timedelta = timedelta(minutes=30),
-    shared_filesytem: Optional[bool] = True,
+    shared_filesytem: bool | None = True,
     **kwargs,
 ):
     """
@@ -208,7 +211,7 @@ def is_distributed() -> bool:
     return dist.is_available() and dist.is_initialized()
 
 
-def barrier(group: Optional[dist.ProcessGroup] = None) -> None:
+def barrier(group: dist.ProcessGroup | None = None) -> None:
     """
     Wait for all ranks in the group.
     """
@@ -216,24 +219,22 @@ def barrier(group: Optional[dist.ProcessGroup] = None) -> None:
         dist.barrier(group)
 
 
-def get_rank(group: Optional[dist.ProcessGroup] = None) -> int:
+def get_rank(group: dist.ProcessGroup | None = None) -> int:
     """
     Get the rank within the process group.
     """
     if is_distributed():
         return dist.get_rank(group)
-    else:
-        return 0
+    return 0
 
 
-def get_global_rank(group_rank: int, group: Optional[dist.ProcessGroup] = None) -> int:
+def get_global_rank(group_rank: int, group: dist.ProcessGroup | None = None) -> int:
     """
     Translate a rank within a group into it's global rank.
     """
     if group is None or not is_distributed():
         return group_rank
-    else:
-        return dist.get_global_rank(group, group_rank)
+    return dist.get_global_rank(group, group_rank)
 
 
 def get_local_rank() -> int:
@@ -248,11 +249,10 @@ def get_local_rank() -> int:
     """
     if is_distributed():
         return int(os.environ.get(OLMO_LOCAL_RANK_ENV_VAR) or 0)
-    else:
-        return 0
+    return 0
 
 
-def get_fs_local_rank(group: Optional[dist.ProcessGroup] = None) -> int:
+def get_fs_local_rank(group: dist.ProcessGroup | None = None) -> int:
     """
     Get the local rank per filesystem, meaning that, regardless of the number of nodes,
     if all ranks share the same filesystem then :func:`get_fs_local_rank()` will be equivalent
@@ -270,13 +270,12 @@ def get_fs_local_rank(group: Optional[dist.ProcessGroup] = None) -> int:
     """
     if not is_distributed():
         return 0
-    elif os.environ.get(OLMO_SHARED_FS_ENV_VAR) == "1":
+    if os.environ.get(OLMO_SHARED_FS_ENV_VAR) == "1":
         return int(os.environ.get(OLMO_FS_LOCAL_RANK_ENV_VAR) or get_rank(group))
-    else:
-        return int(os.environ.get(OLMO_FS_LOCAL_RANK_ENV_VAR) or get_local_rank())
+    return int(os.environ.get(OLMO_FS_LOCAL_RANK_ENV_VAR) or get_local_rank())
 
 
-def get_world_size(group: Optional[dist.ProcessGroup] = None) -> int:
+def get_world_size(group: dist.ProcessGroup | None = None) -> int:
     """
     Get the world size of the default distributed process group.
 
@@ -285,8 +284,7 @@ def get_world_size(group: Optional[dist.ProcessGroup] = None) -> int:
     """
     if is_distributed():
         return dist.get_world_size(group)
-    else:
-        return 1
+    return 1
 
 
 def get_local_world_size() -> int:
@@ -301,8 +299,7 @@ def get_local_world_size() -> int:
     """
     if not is_distributed():
         return 1
-    else:
-        return int(os.environ[OLMO_LOCAL_WORLD_SIZE_ENV_VAR])
+    return int(os.environ[OLMO_LOCAL_WORLD_SIZE_ENV_VAR])
 
 
 def get_num_nodes() -> int:
@@ -317,17 +314,16 @@ def get_num_nodes() -> int:
     """
     if not is_distributed():
         return 1
-    elif OLMO_NUM_NODES_ENV_VAR in os.environ:
+    if OLMO_NUM_NODES_ENV_VAR in os.environ:
         return int(os.environ[OLMO_NUM_NODES_ENV_VAR])
-    else:
-        return get_world_size() // get_local_world_size()
+    return get_world_size() // get_local_world_size()
 
 
 V = TypeVar("V", bool, int, float, torch.Tensor)
 
 
-def synchronize_value(
-    value: V, device: torch.device, src: int = 0, group: Optional[dist.ProcessGroup] = None
+def synchronize_value[V: (bool, int, float, torch.Tensor)](
+    value: V, device: torch.device, src: int = 0, group: dist.ProcessGroup | None = None
 ) -> V:
     """
     Synchronize a value across the distributed process group.
@@ -341,12 +337,11 @@ def synchronize_value(
         )  # type: ignore
         dist.broadcast(value_tensor, src, group=group)
         return value_tensor if is_tensor else value_tensor.item()  # type: ignore
-    else:
-        return value
+    return value
 
 
 def synchronize_flag(
-    flag: bool, device: torch.device, group: Optional[dist.ProcessGroup] = None
+    flag: bool, device: torch.device, group: dist.ProcessGroup | None = None
 ) -> bool:
     """
     Synchronize a boolean across the distributed process group.
@@ -354,8 +349,8 @@ def synchronize_flag(
     return synchronize_value(flag, device, group=group)
 
 
-def all_reduce_value(
-    value: V, device: torch.device, op=dist.ReduceOp.SUM, group: Optional[dist.ProcessGroup] = None
+def all_reduce_value[V: (bool, int, float, torch.Tensor)](
+    value: V, device: torch.device, op=dist.ReduceOp.SUM, group: dist.ProcessGroup | None = None
 ) -> V:
     """
     All reduce a value across the distributed process group.
@@ -369,14 +364,13 @@ def all_reduce_value(
         )  # type: ignore
         dist.all_reduce(value_tensor, op=op, group=group)
         return value_tensor if is_tensor else value_tensor.item()  # type: ignore
-    else:
-        return value
+    return value
 
 
 T = TypeVar("T")
 
 
-def broadcast_object(obj: T, src: int = 0, group: Optional[dist.ProcessGroup] = None) -> T:
+def broadcast_object[T](obj: T, src: int = 0, group: dist.ProcessGroup | None = None) -> T:
     """
     Broadcast an object using pickle to all ranks in the process group.
     """
@@ -388,9 +382,7 @@ def broadcast_object(obj: T, src: int = 0, group: Optional[dist.ProcessGroup] = 
     return object_list[0]
 
 
-def all_gather(
-    tensor: torch.Tensor, group: Optional[dist.ProcessGroup] = None
-) -> List[torch.Tensor]:
+def all_gather(tensor: torch.Tensor, group: dist.ProcessGroup | None = None) -> list[torch.Tensor]:
     """
     All-gather tensors from the whole group into a list.
     """
@@ -405,7 +397,7 @@ def all_gather(
     return output_list
 
 
-def all_gather_object(obj: T, group: Optional[dist.ProcessGroup] = None) -> List[T]:
+def all_gather_object[T](obj: T, group: dist.ProcessGroup | None = None) -> list[T]:
     """
     All-gather an object using pickle to all ranks in a process group.
     """
@@ -417,7 +409,7 @@ def all_gather_object(obj: T, group: Optional[dist.ProcessGroup] = None) -> List
     return output_list
 
 
-def get_mesh_coordinates(mesh: "DeviceMesh", rank: Optional[int] = None) -> Optional[List[int]]:
+def get_mesh_coordinates(mesh: "DeviceMesh", rank: int | None = None) -> list[int] | None:
     """
     Calculate the coordinates of a global rank on a device mesh.
 
@@ -432,7 +424,7 @@ def get_mesh_coordinates(mesh: "DeviceMesh", rank: Optional[int] = None) -> Opti
     return rank_coords[0].tolist() if rank_coords.size(0) > 0 else None
 
 
-def backend_supports_cuda(backend: Optional[str] = None) -> bool:
+def backend_supports_cuda(backend: str | None = None) -> bool:
     """
     Check if a distributed backend supports CUDA tensors.
     """
@@ -440,13 +432,10 @@ def backend_supports_cuda(backend: Optional[str] = None) -> bool:
         return torch.cuda.is_available()
 
     backend = backend or dist.get_backend()
-    if "nccl" in backend:
-        return True
-    else:
-        return False
+    return "nccl" in backend
 
 
-def backend_supports_cpu(backend: Optional[str] = None) -> bool:
+def backend_supports_cpu(backend: str | None = None) -> bool:
     """
     Check if a distributed backend supports CPU tensors.
     """
@@ -454,10 +443,7 @@ def backend_supports_cpu(backend: Optional[str] = None) -> bool:
         return True
 
     backend = backend or dist.get_backend()
-    if "gloo" in backend or "mpi" in backend:
-        return True
-    else:
-        return False
+    return bool("gloo" in backend or "mpi" in backend)
 
 
 def get_reduce_divide_factor(world_size: int) -> float:
@@ -475,17 +461,14 @@ def get_local_tensor(x: torch.Tensor) -> torch.Tensor:
         # to wait the local tensor to be ready.
         if hasattr(x, "wait"):
             return x.wait()  # type: ignore
-        else:
-            return x
-    else:
         return x
+    return x
 
 
 def get_full_tensor(x: torch.Tensor) -> torch.Tensor:
     if isinstance(x, DTensor):
         return x.full_tensor()
-    else:
-        return x
+    return x
 
 
 def distribute_like(source: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
@@ -495,19 +478,18 @@ def distribute_like(source: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
     if isinstance(target, DTensor):
         if target.device_mesh == source.device_mesh and target.placements == source.placements:
             return target
-        else:
-            return target.redistribute(device_mesh=source.device_mesh, placements=source.placements)
+        return target.redistribute(device_mesh=source.device_mesh, placements=source.placements)
 
     return distribute_tensor(target, device_mesh=source.device_mesh, placements=source.placements)
 
 
-def do_n_at_a_time(
+def do_n_at_a_time[T](
     f: Callable[[], T],
     *,
-    n: Optional[int] = None,
-    process_group: Optional[dist.ProcessGroup] = None,
-    world_size: Optional[int] = None,
-    local_rank: Optional[int] = None,
+    n: int | None = None,
+    process_group: dist.ProcessGroup | None = None,
+    world_size: int | None = None,
+    local_rank: int | None = None,
 ) -> T:
     """
     Call a function ``f`` in a distributed context from at most ``n`` ranks at a time.
@@ -526,12 +508,12 @@ def do_n_at_a_time(
     n = n if n is not None else get_num_nodes()
     group_count = math.ceil(world_size / n)
     group_rank = local_rank % group_count
-    result: Optional[T] = None
+    result: T | None = None
     for active_group in range(group_count):
         if group_rank == active_group:
             result = f()
         barrier(process_group)
-    return cast(T, result)
+    return cast("T", result)
 
 
 class _HiddenTensor:
@@ -550,8 +532,7 @@ def hide_from_torch(x: torch.Tensor) -> _HiddenTensor:
     return _HiddenTensor(x)
 
 
-def unhide_from_torch(x: Union[torch.Tensor, _HiddenTensor]) -> torch.Tensor:
+def unhide_from_torch(x: torch.Tensor | _HiddenTensor) -> torch.Tensor:
     if isinstance(x, _HiddenTensor):
         return x.x
-    else:
-        return x
+    return x

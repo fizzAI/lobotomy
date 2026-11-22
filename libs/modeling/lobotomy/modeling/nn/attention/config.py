@@ -1,7 +1,7 @@
 """Configuration for the attention sequence mixer."""
 
 from dataclasses import dataclass
-from typing import List, Literal, Optional
+from typing import Literal
 
 from lobotomy.config import Config, StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
@@ -56,7 +56,7 @@ class GateConfig(Config):
 
 @dataclass
 class SlidingWindowAttentionConfig(Config):
-    pattern: List[int]
+    pattern: list[int]
     """
     The pattern of window sizes to use for attention, repeated to cover all layers.
     A value of -1 indicates full attention. For example, a pattern of ``[4096, 4096, 4096, -1]``
@@ -146,31 +146,31 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
     The name of the implementation.
     """
     n_heads: int = 16
-    n_kv_heads: Optional[int] = None
-    head_dim: Optional[int] = None
-    bias: Optional[bool] = None
-    gate: Optional[GateConfig] = None
-    rope: Optional[RoPEConfig] = None
-    clip_qkv: Optional[float] = None
-    qk_norm: Optional[LayerNormConfig] = None
-    dropout: Optional[float] = None
-    backend: Optional[AttentionBackendName] = None
+    n_kv_heads: int | None = None
+    head_dim: int | None = None
+    bias: bool | None = None
+    gate: GateConfig | None = None
+    rope: RoPEConfig | None = None
+    clip_qkv: float | None = None
+    qk_norm: LayerNormConfig | None = None
+    dropout: float | None = None
+    backend: AttentionBackendName | None = None
     dtype: DType = DType.float32
-    sliding_window: Optional[SlidingWindowAttentionConfig] = None
-    use_head_qk_norm: Optional[bool] = None
+    sliding_window: SlidingWindowAttentionConfig | None = None
+    use_head_qk_norm: bool | None = None
     use_attention_sink: bool = False
     """
     Include a learned, zero-initialized softmax sink bias for each query head. The sink
     contributes only to the softmax denominator, allowing attention weights to sum to
     less than one. Supported by the torch and flash_4 backends with unfused attention.
     """
-    virtual_expansion: Optional[int] = None
+    virtual_expansion: int | None = None
     """Number of virtual heads produced per physical query head; defaults to the KV head count."""
-    postmix_rank: Optional[int] = None
+    postmix_rank: int | None = None
     """Postmix bottleneck rank; defaults to half the physical query head count, at least one."""
     virtual_kernel_backend: Literal["auto", "torch"] = "auto"
     """Select automatic Triton dispatch or PyTorch for virtual-head mixing."""
-    dynamic_conv: Optional[DynamicConvConfig] = None
+    dynamic_conv: DynamicConvConfig | None = None
 
     def _virtual_dimensions(self) -> tuple[int, int, int]:
         kv_heads = self.n_kv_heads if self.n_kv_heads is not None else self.n_heads
@@ -276,7 +276,7 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
         layer_idx: int,
         n_layers: int,
         init_device: str = "cpu",
-        cache: Optional[BufferCache] = None,
+        cache: BufferCache | None = None,
     ) -> "SequenceMixer":
         """
         Build the corresponding attention module.
@@ -298,7 +298,7 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
         else:
             self._virtual_dimensions()
 
-        sliding_window_config: Optional[SlidingWindowAttentionConfig] = kwargs.pop(
+        sliding_window_config: SlidingWindowAttentionConfig | None = kwargs.pop(
             "sliding_window", None
         )
         if sliding_window_config is not None and sliding_window_config.should_use_swa(
@@ -306,7 +306,7 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
         ):
             kwargs["window_size"] = sliding_window_config.get_window_size(layer_idx, n_layers)
         else:  # global (non-SWA) layer
-            rope_config: Optional[RoPEConfig] = kwargs.get("rope")
+            rope_config: RoPEConfig | None = kwargs.get("rope")
             if rope_config is not None and rope_config.no_global_rope:
                 kwargs["rope"] = None
 
@@ -323,9 +323,9 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
         try:
             if self.name == "default":
                 return Attention(**kwargs)
-            elif self.name == "virtual":
+            if self.name == "virtual":
                 return VirtualHeadAttention(**kwargs)
-            elif self.name == "fused":
+            if self.name == "fused":
                 if kwargs.pop("use_attention_sink"):
                     raise OLMoConfigurationError(
                         "'use_attention_sink' is not supported with fused attention"
@@ -335,14 +335,13 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
                         "'window_size' is not supported with fused attention"
                     )
                 return FusedAttention(**kwargs)
-            elif self.name == "normalized":
+            if self.name == "normalized":
                 if "window_size" in kwargs:
                     raise OLMoConfigurationError(
                         "'window_size' is not supported with normalized attention"
                     )
                 return NormalizedAttention(**kwargs)
-            else:
-                raise NotImplementedError(self.name)
+            raise NotImplementedError(self.name)
         except TypeError as e:
             raise OLMoConfigurationError(
                 f"invalid options for '{self.name}' {self.__class__.__name__}, {e}"

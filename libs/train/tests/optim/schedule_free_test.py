@@ -3,8 +3,8 @@ import math
 
 import pytest
 import torch
-import torch.nn as nn
 from prejac import ScheduleFreeAdamW
+from torch import nn
 
 from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
@@ -121,7 +121,7 @@ def test_schedule_free_adamw_state_dict_roundtrip(device: torch.device, config_c
     assert optim2._gamma_max == pytest.approx(optim1._gamma_max)
     assert optim2._weight_sum == pytest.approx(optim1._weight_sum)
 
-    for p1, p2 in zip(model1.parameters(), model2.parameters()):
+    for p1, p2 in zip(model1.parameters(), model2.parameters(), strict=False):
         s1, s2 = optim1.state[p1], optim2.state[p2]
         for key in ("z", "x", "moment1_ema", "moment2_ema"):
             assert torch.allclose(s1[key], s2[key], atol=1e-6, rtol=1e-6)
@@ -150,7 +150,7 @@ def test_schedule_free_adamw_checkpoint_roundtrip(device: torch.device, tmp_path
     assert optim2._gamma_max == pytest.approx(optim1._gamma_max)
     assert optim2._weight_sum == pytest.approx(optim1._weight_sum)
 
-    for p1, p2 in zip(model1.parameters(), model2.parameters()):
+    for p1, p2 in zip(model1.parameters(), model2.parameters(), strict=False):
         assert torch.allclose(p1, p2, atol=1e-6, rtol=1e-6)
 
 

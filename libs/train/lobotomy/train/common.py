@@ -1,4 +1,4 @@
-from typing import Any, Dict, Tuple
+from typing import Any
 
 import torch
 
@@ -55,9 +55,10 @@ class MetricMergeStrategy(StrEnum):
     Take the minimum value of the duplicates.
     """
 
+
 def reshape_inputs_for_loss(
     logits: torch.Tensor, labels: torch.Tensor
-) -> Tuple[torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor]:
     # shape: (B * S, V)
     logits_for_loss = logits.view(-1, logits.size(-1))
     # shape: (B, S) -> (B * S,)
@@ -66,8 +67,8 @@ def reshape_inputs_for_loss(
 
 
 def get_inputs_for_loss(
-    batch: Dict[str, Any], logits: torch.Tensor, label_ignore_index: int = -100
-) -> Tuple[torch.Tensor, torch.Tensor]:
+    batch: dict[str, Any], logits: torch.Tensor, label_ignore_index: int = -100
+) -> tuple[torch.Tensor, torch.Tensor]:
     return reshape_inputs_for_loss(
         logits, batch.get("labels", get_labels(batch, label_ignore_index=label_ignore_index))
     )

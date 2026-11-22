@@ -43,8 +43,8 @@ def test_missing_transition_callback_rejected():
     patch = PatchTrainingConfig(size=4, patch_steps=2, token_steps=3, batch_size=1)
     module = _module(patch)
     trainer = _trainer(module, {})
-    trainer._validate_patch_training_callback = (
-        lambda: Trainer._validate_patch_training_callback(trainer)
+    trainer._validate_patch_training_callback = lambda: Trainer._validate_patch_training_callback(
+        trainer
     )
     with pytest.raises(OLMoConfigurationError, match="PatchTrainingCallback"):
         trainer._validate_patch_training_callback()

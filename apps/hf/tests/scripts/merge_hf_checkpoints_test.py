@@ -1,10 +1,11 @@
 """
 Tests for the merge_hf_checkpoints.py script.
 """
+
 import gc
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import pytest
 import torch
@@ -95,7 +96,7 @@ def create_hf_checkpoint_with_seed(
         json.dump(tokenizer_config, f, indent=2)
 
     # Create a minimal tokenizer.json for PreTrainedTokenizerFast
-    tokenizer_json: Dict[str, Any] = {
+    tokenizer_json: dict[str, Any] = {
         "version": "1.0",
         "truncation": None,
         "padding": None,
@@ -165,9 +166,9 @@ def create_hf_checkpoint_with_seed(
 
 
 def run_merge_hf_cli(
-    model_paths: List[str],
+    model_paths: list[str],
     output_path: str,
-    revisions: Optional[List[str]] = None,
+    revisions: list[str] | None = None,
     device: str = "cpu",
 ):
     """
@@ -200,8 +201,7 @@ def run_merge_hf_cli(
     # Add device
     args.extend(["--device", device])
 
-    result = runner.invoke(merge_module.main, args)
-    return result
+    return runner.invoke(merge_module.main, args)
 
 
 def load_hf_checkpoint(checkpoint_dir: Path) -> tuple:
@@ -224,7 +224,7 @@ def load_hf_checkpoint(checkpoint_dir: Path) -> tuple:
 
 def verify_averaged_weights_hf(
     merged_checkpoint: Path,
-    source_checkpoints: List[Path],
+    source_checkpoints: list[Path],
     tolerance: float = 1e-5,
 ) -> None:
     """
@@ -248,7 +248,7 @@ def verify_averaged_weights_hf(
         gc.collect()
 
     # Verify each parameter is correctly averaged
-    for param_name in merged_state_dict.keys():
+    for param_name in merged_state_dict:
         merged_value = merged_state_dict[param_name]
 
         # Compute expected average
@@ -338,7 +338,7 @@ def test_single_checkpoint(tmp_path):
     merged_model, _, _ = load_hf_checkpoint(output)
 
     for (n1, p1), (n2, p2) in zip(
-        original_model.named_parameters(), merged_model.named_parameters()
+        original_model.named_parameters(), merged_model.named_parameters(), strict=False
     ):
         assert n1 == n2
         torch.testing.assert_close(p1, p2)
@@ -381,8 +381,8 @@ def test_dtype_preservation(tmp_path):
     original_model = AutoModelForCausalLM.from_pretrained(ckpt1)
     merged_model = AutoModelForCausalLM.from_pretrained(output)
 
-    for (n1, p1), (n2, p2) in zip(
-        original_model.named_parameters(), merged_model.named_parameters()
+    for (n1, p1), (_n2, p2) in zip(
+        original_model.named_parameters(), merged_model.named_parameters(), strict=False
     ):
         assert p1.dtype == p2.dtype, f"Dtype mismatch for {n1}: {p1.dtype} vs {p2.dtype}"
 
@@ -428,7 +428,7 @@ def test_config_copied_from_first(tmp_path):
     create_hf_checkpoint_with_seed(ckpt2, seed=123, hidden_size=32)
 
     # Modify second checkpoint's config slightly (non-architecture field)
-    with open(ckpt2 / "config.json", "r") as f:
+    with open(ckpt2 / "config.json") as f:
         config2 = json.load(f)
     config2["initializer_range"] = 0.05  # Different from default 0.02
     with open(ckpt2 / "config.json", "w") as f:
@@ -507,7 +507,8 @@ def test_revision_count_mismatch(tmp_path):
 
     # Check the error message contains info about revision mismatch
     error_msg = str(exc_info.value).lower()
-    assert ("must match" in error_msg or "must be" in error_msg) and "revision" in error_msg
+    assert "must match" in error_msg or "must be" in error_msg
+    assert "revision" in error_msg
 
 
 def test_multiple_model_flags(tmp_path):

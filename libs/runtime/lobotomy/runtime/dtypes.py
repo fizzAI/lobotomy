@@ -18,16 +18,15 @@ class DType(StrEnum):
     def from_pt(cls, dtype: torch.dtype) -> "DType":
         if dtype == torch.float32:
             return DType.float32
-        elif dtype == torch.bfloat16:
+        if dtype == torch.bfloat16:
             return DType.bfloat16
-        elif dtype == torch.float16:
+        if dtype == torch.float16:
             return DType.float16
-        elif dtype == torch.float8_e4m3fn:
+        if dtype == torch.float8_e4m3fn:
             return DType.float8_e4m3fn
-        elif dtype == torch.float8_e5m2:
+        if dtype == torch.float8_e5m2:
             return DType.float8_e5m2
-        else:
-            raise NotImplementedError(dtype)
+        raise NotImplementedError(dtype)
 
     def as_pt(self) -> torch.dtype:
         return getattr(torch, self)

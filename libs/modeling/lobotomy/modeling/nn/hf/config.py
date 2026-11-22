@@ -1,5 +1,5 @@
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import torch
 from transformers import Olmo2Config, PretrainedConfig
@@ -100,7 +100,8 @@ def _get_rambley_v2_hf_config(
         att = block.attention
         ff = block.feed_forward
         if type(att) not in (Attention, VirtualHeadAttention) or type(ff) not in (
-            FeedForward, BottleneckGatedFeedForward
+            FeedForward,
+            BottleneckGatedFeedForward,
         ):
             raise NotImplementedError("HF rambley_v2 export requires standard attention and SwiGLU")
         if att.dynamic_conv_q is not None:
@@ -138,7 +139,8 @@ def _get_rambley_v2_hf_config(
         if type(ff) is BottleneckGatedFeedForward:
             ff_projections += [ff.wb1, ff.wb2]
         if any(
-            proj.bias is not None for proj in (att.w_q, att.w_k, att.w_v, att.w_out, *ff_projections)
+            proj.bias is not None
+            for proj in (att.w_q, att.w_k, att.w_v, att.w_out, *ff_projections)
         ):
             raise NotImplementedError("HF rambley_v2 export requires unbiased projections")
         if ff.activation_fn is not torch.nn.functional.silu:
@@ -226,8 +228,12 @@ def _get_rambley_v2_hf_config(
             else None
         ),
         gated_residual=(
-            {"num_streams": hc.streams, "rank": gr.read_gate.down.out_features if gr is not None else None,
-             "eps": hc.eps, "preset": hc_preset}
+            {
+                "num_streams": hc.streams,
+                "rank": gr.read_gate.down.out_features if gr is not None else None,
+                "eps": hc.eps,
+                "preset": hc_preset,
+            }
             if hc is not None
             else None
         ),
@@ -420,8 +426,7 @@ def get_hf_config(model: Transformer, *, vha_export: str = "unfolded") -> Pretra
             ],
         }
         return Olmo3Config(**common_config_args, **olmo3_specific_args)
-    else:
-        return Olmo2Config(**common_config_args)
+    return Olmo2Config(**common_config_args)
 
 
 def _get_and_validate_rope_scaling_config(blocks) -> dict | None:
@@ -511,14 +516,14 @@ def is_olmo_hybrid_model(model: Transformer) -> bool:
 
 
 @beta_feature
-def get_hybrid_layer_types(model: Transformer) -> List[str]:
+def get_hybrid_layer_types(model: Transformer) -> list[str]:
     """
     Return a per-layer type list for a hybrid model.
 
     Each entry is ``"linear_attention"`` (GDN) or ``"full_attention"`` (standard attention),
     matching the HF ``olmo_hybrid`` config format.
     """
-    layer_types: List[str] = []
+    layer_types: list[str] = []
     for idx, block in model.blocks.items():
         if isinstance(block.attention, GatedDeltaNet):
             layer_types.append("linear_attention")
@@ -529,7 +534,7 @@ def get_hybrid_layer_types(model: Transformer) -> List[str]:
     return layer_types
 
 
-def _get_hybrid_rope_scaling(model: Transformer, layer_types: List[str]) -> Optional[dict]:
+def _get_hybrid_rope_scaling(model: Transformer, layer_types: list[str]) -> dict | None:
     """
     Extract the RoPE scaling config from attention blocks.  GDN layers are skipped
     because they don't use RoPE.
@@ -561,9 +566,9 @@ def _get_hybrid_rope_scaling(model: Transformer, layer_types: List[str]) -> Opti
 @beta_feature
 def get_hybrid_hf_config(
     model: Transformer,
-    layer_types: List[str],
+    layer_types: list[str],
     max_seq_len: int = 65536,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Build the ``config.json`` dict for a HF ``olmo_hybrid`` model.
 
@@ -576,9 +581,9 @@ def get_hybrid_hf_config(
     """
     blocks = list(model.blocks.values())
 
-    attn_block: Optional[TransformerBlock] = None
-    gdn_block: Optional[TransformerBlock] = None
-    for lt, block in zip(layer_types, blocks):
+    attn_block: TransformerBlock | None = None
+    gdn_block: TransformerBlock | None = None
+    for lt, block in zip(layer_types, blocks, strict=False):
         if lt == "full_attention" and attn_block is None:
             attn_block = block
         elif lt == "linear_attention" and gdn_block is None:
@@ -593,7 +598,7 @@ def get_hybrid_hf_config(
     gdn: GatedDeltaNet = gdn_block.attention
 
     # RoPE (from attention blocks only)
-    rope_parameters: Optional[dict] = None
+    rope_parameters: dict | None = None
     if attn.rope is not None:
         rope_theta = float(attn.rope.theta)
         rope_scaling = _get_hybrid_rope_scaling(model, layer_types)
@@ -614,7 +619,7 @@ def get_hybrid_hf_config(
             "outputs may not match exactly."
         )
 
-    config: Dict[str, Any] = {
+    config: dict[str, Any] = {
         "model_type": "olmo_hybrid",
         "architectures": ["OlmoHybridForCausalLM"],
         # Standard transformer fields
@@ -630,7 +635,7 @@ def get_hybrid_hf_config(
         "use_cache": True,
         "attention_bias": attn.w_out.bias is not None,
         "attention_dropout": 0.0,
-        "rms_norm_eps": attn_block.feed_forward_norm.eps,  # todo: revisit
+        "rms_norm_eps": attn_block.feed_forward_norm.eps,  # TODO: revisit
         "tie_word_embeddings": model.tie_word_embeddings,
         # Hybrid layer configuration
         "layer_types": layer_types,

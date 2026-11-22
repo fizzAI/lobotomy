@@ -62,7 +62,7 @@ def _model_config(block_size=1, reordered=False, gate="headwise", sinks=False, m
 
 
 @pytest.mark.parametrize(
-    "block_size,gate,sinks,mtp_layers",
+    ("block_size", "gate", "sinks", "mtp_layers"),
     [
         (1, "headwise", False, 0),
         (3, "elementwise", True, 2),
@@ -106,7 +106,8 @@ def test_export_logits_and_cached_generation(tmp_path, block_size, gate, sinks, 
     hf_model, info = AutoModelForCausalLM.from_pretrained(
         output, trust_remote_code=True, output_loading_info=True
     )
-    assert not info["missing_keys"] and not info["unexpected_keys"]
+    assert not info["missing_keys"]
+    assert not info["unexpected_keys"]
     assert len(hf_model.mtp_modules) == mtp_layers
     exported_state = convert_state_to_hf(hf_config, model.state_dict())
     for name, tensor in exported_state.items():
@@ -271,7 +272,8 @@ def test_custom_mtp_block_export_and_resave(tmp_path):
     restored, info = AutoModelForCausalLM.from_pretrained(
         tmp_path / "resaved", trust_remote_code=True, output_loading_info=True
     )
-    assert not info["missing_keys"] and not info["unexpected_keys"]
+    assert not info["missing_keys"]
+    assert not info["unexpected_keys"]
     for name, tensor in hf_model.state_dict().items():
         torch.testing.assert_close(restored.state_dict()[name], tensor, rtol=0, atol=0)
     native_state = {name: torch.empty_like(tensor) for name, tensor in model.state_dict().items()}
@@ -340,7 +342,11 @@ def test_gated_residual_export_and_cached_generation(tmp_path, bottleneck, prese
     model.eval()
     with torch.no_grad():
         for name, parameter in model.named_parameters():
-            if ".attention_residual_stream." in name or ".feed_forward_residual_stream." in name or name.startswith("final_stream_read."):
+            if (
+                ".attention_residual_stream." in name
+                or ".feed_forward_residual_stream." in name
+                or name.startswith("final_stream_read.")
+            ):
                 parameter.normal_(mean=0.1, std=0.2)
     from lobotomy.modeling.nn.hf.config import get_hf_config
     from lobotomy.modeling.nn.hf.convert import convert_state_from_hf, convert_state_to_hf
@@ -364,7 +370,8 @@ def test_gated_residual_export_and_cached_generation(tmp_path, bottleneck, prese
     hf, info = AutoModelForCausalLM.from_pretrained(
         output, trust_remote_code=True, output_loading_info=True
     )
-    assert not info["missing_keys"] and not info["unexpected_keys"]
+    assert not info["missing_keys"]
+    assert not info["unexpected_keys"]
     ids = torch.randint(2, 64, (2, 11))
     with torch.no_grad():
         expected = model(ids)

@@ -1,12 +1,13 @@
 from abc import abstractmethod
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Generator, List, Tuple
+from typing import List, Tuple
 
 from lobotomy.config import StrEnum
 from lobotomy.modeling.tokenizer import TokenizerName
 
-__all__ = ["DataMixBase", "DataMix"]
+__all__ = ["DataMix", "DataMixBase"]
 
 #: Mixes whose manifests expect the Rambley v1 16k tokenized shards.
 _RAMBLEY_TOKENIZER_MIXES = frozenset(
@@ -32,7 +33,7 @@ class DataMixBase(StrEnum):
     """
 
     @abstractmethod
-    def build(self, base_dir: str, tokenizer: str) -> Tuple[List[str], List[str]]:
+    def build(self, base_dir: str, tokenizer: str) -> tuple[list[str], list[str]]:
         """
         Construct the data mix.
 
@@ -79,7 +80,7 @@ class DataMix(DataMixBase):
 
     def build(
         self, base_dir: str, tokenizer: str, *, override_roots: bool = False
-    ) -> Tuple[List[str], List[str]]:
+    ) -> tuple[list[str], list[str]]:
         if not base_dir.endswith("/"):
             base_dir = base_dir + "/"
 
@@ -95,31 +96,30 @@ class DataMix(DataMixBase):
 
         paths = []
         labels = []
-        with _get_data_mix_path(self) as mix_path:
-            with mix_path.open() as f:
-                for line_num, line in enumerate(f):
-                    line = line.strip()
-                    if not line or line.startswith("#"):
-                        continue
-                    parts = line.split(",")
-                    if len(parts) == 2:
-                        label, path = parts
+        with _get_data_mix_path(self) as mix_path, mix_path.open() as f:
+            for line_num, line in enumerate(f):
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                parts = line.split(",")
+                if len(parts) == 2:
+                    label, path = parts
+                    data_root = base_dir
+                elif len(parts) == 3:
+                    label, data_root, path = parts
+                    if override_roots:
                         data_root = base_dir
-                    elif len(parts) == 3:
-                        label, data_root, path = parts
-                        if override_roots:
-                            data_root = base_dir
-                        if not data_root.endswith("/"):
-                            data_root = data_root + "/"
-                    else:
-                        raise ValueError(
-                            f"line {line_num + 1} in data mix '{self}' has {len(parts)} columns, "
-                            "expected 2 (label,path) or 3 (label,data_root,path)"
-                        )
-                    if "{TOKENIZER}" in path:
-                        path = path.replace("{TOKENIZER}", tokenizer_id)
-                    paths.append(f"{data_root}{path}")
-                    labels.append(label)
+                    if not data_root.endswith("/"):
+                        data_root = data_root + "/"
+                else:
+                    raise ValueError(
+                        f"line {line_num + 1} in data mix '{self}' has {len(parts)} columns, "
+                        "expected 2 (label,path) or 3 (label,data_root,path)"
+                    )
+                if "{TOKENIZER}" in path:
+                    path = path.replace("{TOKENIZER}", tokenizer_id)
+                paths.append(f"{data_root}{path}")
+                labels.append(label)
         return paths, labels
 
 
@@ -129,9 +129,7 @@ def _get_data_mix_path(name: str) -> Generator[Path, None, None]:
 
     try:
         with importlib_resources.as_file(
-            importlib_resources.files("lobotomy.data").joinpath(
-                f"mixes/{name}.txt"
-            )
+            importlib_resources.files("lobotomy.data").joinpath(f"mixes/{name}.txt")
         ) as path:
             yield path
     finally:

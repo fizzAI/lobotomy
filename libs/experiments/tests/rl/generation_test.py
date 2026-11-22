@@ -155,7 +155,7 @@ def test_heterogeneous_flex_opd_reuses_graphs_across_random_contexts(request):
     ).build(models[0], teacher_model=models[1], tokenizer=Tokenizer(), device=torch.device("cpu"))
     module._trainer = MagicMock()
     counts = []
-    for repeat in range(2):
+    for _repeat in range(2):
         torch.manual_seed(42)
         for length in (3, 130, 257, 193, 129, 65, 4, 135, 260, 131):
             module.zero_grads()

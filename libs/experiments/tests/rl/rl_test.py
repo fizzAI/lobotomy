@@ -172,7 +172,9 @@ def test_rollouts_and_microbatch_equivalence(tmp_path, algorithm):
     assert rollout.num_groups == 2
     assert seen[0].metadata == [{"answer": "0"}] * 4 + [{"answer": "1"}] * 4
     assert seen[0].group_ids == [0] * 4 + [1] * 4
-    for i, (prompt, completion) in enumerate(zip(seen[0].prompt_ids, seen[0].completion_ids)):
+    for i, (prompt, completion) in enumerate(
+        zip(seen[0].prompt_ids, seen[0].completion_ids, strict=False)
+    ):
         assert rollout.completion_mask[i].sum() == len(completion)
         assert not rollout.completion_mask[i, : len(prompt) - 1].any()
     expected_rewards = torch.tensor([0.0, 2.0, 4.0, 6.0] * 2)
@@ -187,7 +189,9 @@ def test_rollouts_and_microbatch_equivalence(tmp_path, algorithm):
     module.zero_grads()
     module.config.microbatch_size = 8
     module.train_batch({"rollout": rollout})
-    for expected, p in zip(grads, (p for p in module.model.parameters() if p.grad is not None)):
+    for expected, p in zip(
+        grads, (p for p in module.model.parameters() if p.grad is not None), strict=False
+    ):
         torch.testing.assert_close(p.grad, expected, atol=2e-6, rtol=1e-4)
     assert all(p.grad is None for p in module.reference_model.parameters())
     assert all(block.attention.kv_cache_manager is None for block in module.model.blocks.values())
@@ -451,7 +455,9 @@ def test_warm_start_reference_and_resume_config_validation(tmp_path):
     with torch.no_grad():
         next(module.model.parameters()).add_(1)
     module.load_state_dict(state)
-    for policy, reference in zip(module.model.parameters(), module.reference_model.parameters()):
+    for policy, reference in zip(
+        module.model.parameters(), module.reference_model.parameters(), strict=False
+    ):
         torch.testing.assert_close(policy, reference)
     saved = trainer.state_dict()
     with pytest.raises(OLMoConfigurationError, match="saved reference policy"):

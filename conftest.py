@@ -8,15 +8,19 @@ to all of them.
 
 from __future__ import annotations
 
+import contextlib
 import gc
 import os
 import uuid
 from functools import partial
-from typing import Generator
+from typing import TYPE_CHECKING
 
 import pytest
 import torch
-import torch.nn as nn
+from torch import nn
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 #: Fixtures that reach an external service (S3, GCS, or a Hugging Face bucket).
 #:
@@ -120,10 +124,8 @@ def s3_checkpoint_dir(bucket_name, unique_name) -> Generator[str, None, None]:
     folder = f"s3://{bucket_name}/checkpoints/{unique_name}"
     yield folder
 
-    try:
+    with contextlib.suppress(NoCredentialsError):
         clear_directory(folder, force=True)
-    except NoCredentialsError:
-        pass
 
 
 @pytest.fixture
@@ -135,10 +137,8 @@ def gcs_checkpoint_dir(gcs_bucket_name, unique_name) -> Generator[str, None, Non
     folder = f"gs://{gcs_bucket_name}/checkpoints/{unique_name}"
     yield folder
 
-    try:
+    with contextlib.suppress(DefaultCredentialsError):
         clear_directory(folder, force=True)
-    except DefaultCredentialsError:
-        pass
 
 
 @pytest.fixture
@@ -148,10 +148,8 @@ def hf_checkpoint_dir(hf_bucket_name, unique_name) -> Generator[str, None, None]
     folder = f"hf://buckets/{hf_bucket_name}/checkpoints/{unique_name}"
     yield folder
 
-    try:
+    with contextlib.suppress(Exception):
         clear_directory(folder, force=True)
-    except Exception:
-        pass
 
 
 @pytest.fixture

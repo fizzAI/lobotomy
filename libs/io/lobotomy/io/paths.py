@@ -26,10 +26,7 @@ def join_path(path: PathOrStr, *paths: PathOrStr) -> PathOrStr:
     if not paths:
         return path
     for p in paths:
-        if is_url(path):
-            path = f"{normalize_path(path)}/{normalize_path(p)}"
-        else:
-            path = Path(path) / p
+        path = f"{normalize_path(path)}/{normalize_path(p)}" if is_url(path) else Path(path) / p
     return path
 
 
@@ -43,10 +40,8 @@ def get_parent(path: PathOrStr) -> PathOrStr:
         path = str(normalize_path(path))
         if path.count("/") > 2:
             return "/".join(path.split("/")[:-1])
-        else:
-            return path
-    else:
-        return Path(normalize_path(path)).parent
+        return path
+    return Path(normalize_path(path)).parent
 
 
 def is_url(path: PathOrStr) -> bool:

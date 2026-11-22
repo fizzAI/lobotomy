@@ -21,7 +21,7 @@ class ToyModel(torch.nn.Module):
         return self.blocks["0"].attention(input_ids.float().unsqueeze(-1))
 
 
-@pytest.mark.parametrize("revision,trust", [(None, True), ("pinned-revision", False)])
+@pytest.mark.parametrize(("revision", "trust"), [(None, True), ("pinned-revision", False)])
 def test_shared_validation_loading_and_hook_cleanup(monkeypatch, revision, trust):
     core, hf = ToyModel(), ToyModel()
     hf_config = SimpleNamespace(auto_map={"AutoModelForCausalLM": "remote.Model"})
@@ -44,7 +44,8 @@ def test_shared_validation_loading_and_hook_cleanup(monkeypatch, revision, trust
         sliding_window=8,
     )
     torch.testing.assert_close(logits, hf_logits)
-    assert core_state and hf_state
+    assert core_state
+    assert hf_state
     assert config_loader.call_args.kwargs["trust_remote_code"] is trust
     assert model_loader.call_args.kwargs["trust_remote_code"] is trust
     assert config_loader.call_args.kwargs["sliding_window"] == 8

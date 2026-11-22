@@ -115,7 +115,7 @@ def test_get_hybrid_layer_types(hybrid_model: Transformer):
 @requires_fla
 def test_convert_hybrid_state_no_missing_keys(hybrid_model: Transformer):
     """Every key in the OLMo-core state dict should be mapped to an HF key."""
-    state_dict = {k: v for k, v in hybrid_model.named_parameters()}
+    state_dict = dict(hybrid_model.named_parameters())
     layer_types = get_hybrid_layer_types(hybrid_model)
 
     hf_state = convert_hybrid_state_to_hf(state_dict, layer_types)
@@ -127,7 +127,7 @@ def test_convert_hybrid_state_no_missing_keys(hybrid_model: Transformer):
 @requires_fla
 def test_convert_hybrid_state_gdn_keys(hybrid_model: Transformer):
     """GDN layers should get ``linear_attn.*`` HF keys."""
-    state_dict = {k: v for k, v in hybrid_model.named_parameters()}
+    state_dict = dict(hybrid_model.named_parameters())
     layer_types = get_hybrid_layer_types(hybrid_model)
 
     hf_state = convert_hybrid_state_to_hf(state_dict, layer_types)
@@ -140,7 +140,7 @@ def test_convert_hybrid_state_gdn_keys(hybrid_model: Transformer):
 @requires_fla
 def test_convert_hybrid_state_attn_keys(hybrid_model: Transformer):
     """Attention layers should get ``self_attn.*`` HF keys."""
-    state_dict = {k: v for k, v in hybrid_model.named_parameters()}
+    state_dict = dict(hybrid_model.named_parameters())
     layer_types = get_hybrid_layer_types(hybrid_model)
 
     hf_state = convert_hybrid_state_to_hf(state_dict, layer_types)
@@ -153,7 +153,7 @@ def test_convert_hybrid_state_attn_keys(hybrid_model: Transformer):
 @requires_fla
 def test_convert_hybrid_state_shared_keys(hybrid_model: Transformer):
     """Non-block keys should be correctly mapped."""
-    state_dict = {k: v for k, v in hybrid_model.named_parameters()}
+    state_dict = dict(hybrid_model.named_parameters())
     layer_types = get_hybrid_layer_types(hybrid_model)
 
     hf_state = convert_hybrid_state_to_hf(state_dict, layer_types)
@@ -166,7 +166,7 @@ def test_convert_hybrid_state_shared_keys(hybrid_model: Transformer):
 @requires_fla
 def test_convert_hybrid_state_preserves_values(hybrid_model: Transformer):
     """Tensor values should be preserved (not cloned or modified)."""
-    state_dict = {k: v for k, v in hybrid_model.named_parameters()}
+    state_dict = dict(hybrid_model.named_parameters())
     layer_types = get_hybrid_layer_types(hybrid_model)
 
     hf_state = convert_hybrid_state_to_hf(state_dict, layer_types)
@@ -226,7 +226,7 @@ def test_get_hybrid_hf_config_gdn_fields(hybrid_model: Transformer):
     hf_config = get_hybrid_hf_config(hybrid_model, layer_types, max_seq_len=256)
 
     # GDN-specific fields should be extracted from the first GDN block.
-    gdn: GatedDeltaNet = list(hybrid_model.blocks.values())[0].attention
+    gdn: GatedDeltaNet = next(iter(hybrid_model.blocks.values())).attention
     assert hf_config["linear_num_key_heads"] == gdn.n_heads
     assert hf_config["linear_num_value_heads"] == gdn.n_v_heads
     assert hf_config["linear_key_head_dim"] == gdn.head_k_dim
@@ -339,7 +339,7 @@ def test_convert_checkpoint_to_hf_weights_match_original(
     # Reload the original model.
     original_model = hybrid_model_config.build()
     load_model_and_optim_state(olmo_core_model_path / "model_and_optim", model=original_model)
-    original_state = {k: v for k, v in original_model.named_parameters()}
+    original_state = dict(original_model.named_parameters())
 
     # Load converted weights.
     hf_state = load_file(output_dir / "model.safetensors")

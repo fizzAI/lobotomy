@@ -10,7 +10,8 @@ Loading is name-based in every path that reads a checkpoint, so each of those pa
 translate between the two spellings. Everything about the translation lives here.
 """
 
-from typing import Any, Dict, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 _LEGACY_TO_CURRENT = {
     "attention_hc": "attention_residual_stream",
@@ -33,7 +34,7 @@ def current_key(key: str) -> str:
     return _rename_key(key, _LEGACY_TO_CURRENT, _LEGACY_READ_GATE, _CURRENT_READ_GATE)
 
 
-def legacy_key_mapping(keys: Iterable[str]) -> Dict[str, str]:
+def legacy_key_mapping(keys: Iterable[str]) -> dict[str, str]:
     """Map each current key that an older checkpoint spells differently to that spelling."""
     mapping = {}
     for key in keys:
@@ -43,14 +44,14 @@ def legacy_key_mapping(keys: Iterable[str]) -> Dict[str, str]:
     return mapping
 
 
-def migrate_state_dict(state_dict: Dict[str, Any]) -> None:
+def migrate_state_dict(state_dict: dict[str, Any]) -> None:
     """Rename the keys of ``state_dict`` to the current spelling, in place."""
     for key in [key for key in state_dict if current_key(key) != key]:
         state_dict[current_key(key)] = state_dict.pop(key)
 
 
 def _rename_key(
-    key: str, connection_names: Dict[str, str], gate_name: str, renamed_gate: str
+    key: str, connection_names: dict[str, str], gate_name: str, renamed_gate: str
 ) -> str:
     components = key.split(".")
     for position, component in enumerate(components):

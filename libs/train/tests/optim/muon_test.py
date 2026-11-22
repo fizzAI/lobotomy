@@ -33,8 +33,7 @@ from lobotomy.train.train_module.transformer.config import (
 
 def build_transformer_model() -> Transformer:
     config = TransformerConfig.olmo2_30M(vocab_size=1024, n_layers=2)
-    model = config.build()
-    return model
+    return config.build()
 
 
 @pytest.mark.parametrize("aux_lr", [None, 0.001, 0.0])
@@ -77,7 +76,7 @@ def test_muon(device: torch.device, tmp_path):
         group["initial_lr"] = 1e-8
     save_model_and_optim_state(tmp_path, model, optim)
     load_model_and_optim_state(tmp_path, model, optim)
-    for group, original_lr in zip(optim.param_groups, original_initial_lrs):
+    for group, original_lr in zip(optim.param_groups, original_initial_lrs, strict=False):
         assert group["initial_lr"] == original_lr
 
 
@@ -110,7 +109,7 @@ def _run_hsdp_muon(shard_degree: int, num_replicas: int):
 
 @requires_multi_gpu
 @pytest.mark.parametrize(
-    "shard_degree,num_replicas",
+    ("shard_degree", "num_replicas"),
     [
         pytest.param(2, 1, id="shard2_replica1"),
         pytest.param(1, 2, id="shard1_replica2"),

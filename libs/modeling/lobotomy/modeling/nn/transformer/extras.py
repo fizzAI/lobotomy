@@ -10,10 +10,11 @@ the transformer needs: computing per-document IDs, precomputing shared latents, 
 per-block memory updates, and reporting flops and compilation behavior.
 """
 
-from typing import Any, Callable, List, Optional, Tuple
+from collections.abc import Callable
+from typing import Any
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 
@@ -27,22 +28,24 @@ class TransformerExtra:
     """
 
     engrams: nn.ModuleDict
-    factors: Optional[nn.Module]
+    factors: nn.Module | None
 
-    def document_ids(self, input_ids: torch.Tensor, all_block_kwargs: dict) -> Optional[torch.Tensor]:
+    def document_ids(self, input_ids: torch.Tensor, all_block_kwargs: dict) -> torch.Tensor | None:
         """Compute the document ID per token, or ``None`` when documents aren't tracked."""
         raise NotImplementedError
 
-    def mark_dynamic_inputs(self, input_ids: torch.Tensor, document_ids: Optional[torch.Tensor]) -> None:
+    def mark_dynamic_inputs(
+        self, input_ids: torch.Tensor, document_ids: torch.Tensor | None
+    ) -> None:
         """Mark input tensors dynamic for ``torch.compile``."""
         raise NotImplementedError
 
     def shared_latents(
         self,
         input_ids: torch.Tensor,
-        document_ids: Optional[torch.Tensor],
+        document_ids: torch.Tensor | None,
         compile_enabled: bool,
-    ) -> Optional[torch.Tensor]:
+    ) -> torch.Tensor | None:
         """Precompute shared per-token latents used by the blocks, if any."""
         raise NotImplementedError
 
@@ -51,14 +54,14 @@ class TransformerExtra:
         block_key: str,
         input_ids: torch.Tensor,
         h: torch.Tensor,
-        document_ids: Optional[torch.Tensor],
-        shared_latents: Optional[torch.Tensor],
-        residual_dtype: Optional[torch.dtype],
+        document_ids: torch.Tensor | None,
+        shared_latents: torch.Tensor | None,
+        residual_dtype: torch.dtype | None,
     ) -> torch.Tensor:
         """Apply this extra's update for a block, returning the new hidden state."""
         raise NotImplementedError
 
-    def reset_parameters(self, generator: Optional[torch.Generator] = None) -> None:
+    def reset_parameters(self, generator: torch.Generator | None = None) -> None:
         raise NotImplementedError
 
     def num_flops_per_token(self, seq_len: int) -> int:
@@ -71,12 +74,10 @@ class TransformerExtra:
 ExtraBuilder = Callable[[Any, nn.Module, str], TransformerExtra]
 ExtraPredicate = Callable[[Any], bool]
 
-_BUILDERS: List[Tuple[str, ExtraPredicate, ExtraBuilder]] = []
+_BUILDERS: list[tuple[str, ExtraPredicate, ExtraBuilder]] = []
 
 
-def register_transformer_extra(
-    name: str, predicate: ExtraPredicate, builder: ExtraBuilder
-) -> None:
+def register_transformer_extra(name: str, predicate: ExtraPredicate, builder: ExtraBuilder) -> None:
     """Register an extra provider.
 
     :param name: Human-readable name used in error messages.
@@ -87,14 +88,18 @@ def register_transformer_extra(
     _BUILDERS.append((name, predicate, builder))
 
 
-def build_transformer_extra(config: Any, transformer: nn.Module, init_device: str) -> TransformerExtra:
+def build_transformer_extra(
+    config: Any, transformer: nn.Module, init_device: str
+) -> TransformerExtra:
     """Build the extra for ``config`` using the registered providers."""
     for name, predicate, builder in _BUILDERS:
         if predicate(config):
             try:
                 return builder(config, transformer, init_device)
             except Exception as e:
-                raise OLMoConfigurationError(f"Failed to build transformer extra {name!r}: {e}") from e
+                raise OLMoConfigurationError(
+                    f"Failed to build transformer extra {name!r}: {e}"
+                ) from e
     raise OLMoConfigurationError(
         f"Unsupported transformer extra configuration {type(config).__name__!r}. Extra modules "
         "such as Engram live in the experiments package; install and import "

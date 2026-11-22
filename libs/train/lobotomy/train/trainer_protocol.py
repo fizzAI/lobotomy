@@ -1,6 +1,6 @@
 """Structural interface to the parts of the trainer used by train modules and schedulers."""
 
-from typing import TYPE_CHECKING, Dict, Optional, Protocol, Union, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import torch
 import torch.distributed as dist
@@ -30,16 +30,16 @@ class TrainerProtocol(Protocol):
     def global_batch_size(self) -> int: ...
 
     @property
-    def max_steps(self) -> Optional[int]: ...
+    def max_steps(self) -> int | None: ...
 
     @property
-    def max_tokens(self) -> Optional[int]: ...
+    def max_tokens(self) -> int | None: ...
 
     @property
     def device(self) -> torch.device: ...
 
     @property
-    def dp_process_group(self) -> Optional[dist.ProcessGroup]: ...
+    def dp_process_group(self) -> dist.ProcessGroup | None: ...
 
     @property
     def data_loader(self) -> DataLoaderBase: ...
@@ -48,17 +48,17 @@ class TrainerProtocol(Protocol):
     def train_module(self) -> "TrainModule": ...
 
     @property
-    def callbacks(self) -> Dict[str, object]: ...
+    def callbacks(self) -> dict[str, object]: ...
 
     def record_metric(
         self,
         name: str,
-        value: Union[float, torch.Tensor],
-        reduce_type: Optional[ReduceType] = None,
-        namespace: Optional[str] = None,
+        value: float | torch.Tensor,
+        reduce_type: ReduceType | None = None,
+        namespace: str | None = None,
         merge_strategy: MetricMergeStrategy = MetricMergeStrategy.warn,
     ) -> None: ...
 
     def record_ce_loss(
-        self, value: Union[float, torch.Tensor], reduce_type: Optional[ReduceType] = None
+        self, value: float | torch.Tensor, reduce_type: ReduceType | None = None
     ) -> None: ...

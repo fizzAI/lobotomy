@@ -151,7 +151,7 @@ def test_rope_with_cu_doc_lens_packed_batch(device, head_first):
     for dl in doc_lens:
         flat.extend(dl)
     cu_doc_lens = torch.tensor(
-        [0] + list(torch.cumsum(torch.tensor(flat), dim=0).tolist()),
+        [0, *list(torch.cumsum(torch.tensor(flat), dim=0).tolist())],
         dtype=torch.int32,
         device=device,
     )

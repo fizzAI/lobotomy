@@ -4,7 +4,7 @@ import logging
 import re
 from functools import partial
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any
 
 import torch
 import torch.nn.functional as F
@@ -22,11 +22,11 @@ log = logging.getLogger(__name__)
 def _register_debug_hooks(hf_model: torch.nn.Module, model: Transformer):
     MAX_DIM_SIZE = 1_000_000
 
-    olmo_core_debug_state: Dict[str, Tuple[int, torch.Tensor]] = {}
-    hf_debug_state: Dict[str, Tuple[int, torch.Tensor]] = {}
+    olmo_core_debug_state: dict[str, tuple[int, torch.Tensor]] = {}
+    hf_debug_state: dict[str, tuple[int, torch.Tensor]] = {}
 
     def module_hook(
-        debug_state: Dict[str, Tuple[int, torch.Tensor]],
+        debug_state: dict[str, tuple[int, torch.Tensor]],
         model_type: str,
         name: str,
         _: torch.nn.Module,
@@ -67,7 +67,9 @@ def _register_debug_hooks(hf_model: torch.nn.Module, model: Transformer):
             routing_weights, routing_indices = torch.sort(routing_weights, descending=True, dim=-1)
             output = routing_weights
             module_hook(debug_state, model_type, f"{name}.indices", _, args, routing_indices)
-        if model_type == "lobotomy.modeling" and re.match(r"blocks.\d+.feed_forward_moe.router$", name):
+        if model_type == "lobotomy.modeling" and re.match(
+            r"blocks.\d+.feed_forward_moe.router$", name
+        ):
             # Special casing for OLMo Core moe router
             assert isinstance(output, tuple), (name, output)
             assert len(output) >= 2, (name, output)
@@ -125,7 +127,7 @@ def run_validation_forwards(
     """
     device = device or torch.device("cpu")
     input_ids = torch.randint(0, vocab_size, (1, 60), device=device)
-    kwargs: Dict[str, Any] = {}
+    kwargs: dict[str, Any] = {}
     if hf_revision is not None:
         kwargs["revision"] = hf_revision
     is_sliding = any(
@@ -250,8 +252,8 @@ def validate_conversion(
 
 
 def _compare_debug_states(
-    source_state: Dict[str, Tuple[int, torch.Tensor]],
-    destination_state: Dict[str, Tuple[int, torch.Tensor]],
+    source_state: dict[str, tuple[int, torch.Tensor]],
+    destination_state: dict[str, tuple[int, torch.Tensor]],
     state_converter,
     *,
     hf_config,
@@ -313,9 +315,9 @@ def _compare_debug_states(
                     f"into {len(destination_names)} pieces"
                 )
                 continue
-            destination_tensor = destination_tensor.tensor_split(
-                len(destination_names), dim=0
-            )[i_key]
+            destination_tensor = destination_tensor.tensor_split(len(destination_names), dim=0)[
+                i_key
+            ]
 
             if source_tensor.shape != destination_tensor.shape:
                 log.info(
@@ -334,7 +336,7 @@ def _compare_debug_states(
                 common_shape = tuple(
                     min(source_dim, destination_dim)
                     for source_dim, destination_dim in zip(
-                        source_tensor.shape, destination_tensor.shape
+                        source_tensor.shape, destination_tensor.shape, strict=False
                     )
                 )
                 for i, dim in enumerate(common_shape):

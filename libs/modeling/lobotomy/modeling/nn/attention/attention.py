@@ -3,11 +3,11 @@
 import logging
 import math
 import warnings
-from typing import TYPE_CHECKING, Literal, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Literal
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 from torch.distributed import DeviceMesh
 from torch.distributed.tensor import DTensor, Placement, Replicate, Shard, distribute_tensor
 from torch.distributed.tensor.parallel import parallelize_module
@@ -91,24 +91,24 @@ class Attention(SequenceMixer):
         *,
         d_model: int,
         n_heads: int,
-        n_kv_heads: Optional[int] = None,
-        head_dim: Optional[int] = None,
+        n_kv_heads: int | None = None,
+        head_dim: int | None = None,
         bias: bool = True,
-        gate: Optional[GateConfig] = None,
-        rope: Optional[RoPEConfig] = None,
-        clip_qkv: Optional[float] = None,
-        qk_norm: Optional[LayerNormConfig] = None,
+        gate: GateConfig | None = None,
+        rope: RoPEConfig | None = None,
+        clip_qkv: float | None = None,
+        qk_norm: LayerNormConfig | None = None,
         dropout: float = 0.0,
-        softmax_scale: Optional[float] = None,
-        backend: Optional[AttentionBackendName] = None,
-        window_size: Optional[int] = None,
+        softmax_scale: float | None = None,
+        backend: AttentionBackendName | None = None,
+        window_size: int | None = None,
         dtype: torch.dtype = torch.float32,
         init_device: str = "cpu",
-        cache: Optional[BufferCache] = None,
+        cache: BufferCache | None = None,
         use_head_qk_norm: bool = False,
         use_attention_sink: bool = False,
-        dynamic_conv: Optional[DynamicConvConfig] = None,
-        _physical_heads: Optional[int] = None,
+        dynamic_conv: DynamicConvConfig | None = None,
+        _physical_heads: int | None = None,
     ):
         super().__init__()
 
@@ -137,9 +137,9 @@ class Attention(SequenceMixer):
             n_heads * self.head_dim, d_model, bias=bias, dtype=dtype, device=init_device
         )
 
-        self.dynamic_conv_q: Optional[DynamicShortConv] = None
-        self.dynamic_conv_k: Optional[DynamicShortConv] = None
-        self.dynamic_conv_v: Optional[DynamicShortConv] = None
+        self.dynamic_conv_q: DynamicShortConv | None = None
+        self.dynamic_conv_k: DynamicShortConv | None = None
+        self.dynamic_conv_v: DynamicShortConv | None = None
         if dynamic_conv is not None:
             self.dynamic_conv_q = DynamicShortConv(
                 d_model, self.w_q.out_features, dynamic_conv, dtype=dtype, init_device=init_device
@@ -152,7 +152,7 @@ class Attention(SequenceMixer):
             )
 
         self.gate = gate
-        self.w_g: Optional[nn.Linear] = None
+        self.w_g: nn.Linear | None = None
         if gate is not None:
             if gate.granularity == GateGranularity.headwise:
                 self.w_g = nn.Linear(
@@ -170,8 +170,8 @@ class Attention(SequenceMixer):
         self.clip_qkv = clip_qkv
         self.use_head_qk_norm = use_head_qk_norm
 
-        self.q_norm: Optional[LayerNorm] = None
-        self.k_norm: Optional[LayerNorm] = None
+        self.q_norm: LayerNorm | None = None
+        self.k_norm: LayerNorm | None = None
         if qk_norm is not None:
             if use_head_qk_norm:
                 self.q_norm = qk_norm.build(size=self.head_dim, init_device=init_device)
@@ -182,7 +182,7 @@ class Attention(SequenceMixer):
                     size=self.n_kv_heads * self.head_dim, init_device=init_device
                 )
 
-        self.rope: Optional[Union[RotaryEmbedding, ComplexRotaryEmbedding]] = None
+        self.rope: RotaryEmbedding | ComplexRotaryEmbedding | None = None
         if rope is not None:
             if rope.name == "fused":
                 raise OLMoConfigurationError(
@@ -197,7 +197,7 @@ class Attention(SequenceMixer):
 
         # Translate window size so that we only look left, not right.
         self.window_size = window_size
-        window_size_tuple: Tuple[int, int] = (-1, -1)
+        window_size_tuple: tuple[int, int] = (-1, -1)
         if window_size is not None:
             if window_size <= 0:
                 raise OLMoConfigurationError(f"'window_size' must be positive (got {window_size})")
@@ -214,7 +214,8 @@ class Attention(SequenceMixer):
 
         if not torch.cuda.is_available() and backend != AttentionBackendName.torch:
             warnings.warn(
-                f"Backend is set to {backend}, but GPUs are not available. Defaulting to torch."
+                f"Backend is set to {backend}, but GPUs are not available. Defaulting to torch.",
+                stacklevel=2,
             )
             backend = AttentionBackendName.torch
 
@@ -239,7 +240,7 @@ class Attention(SequenceMixer):
             window_size=window_size_tuple,
             cache=cache,
         )
-        self.kv_cache_manager: Optional[KVCacheManager] = None
+        self.kv_cache_manager: KVCacheManager | None = None
 
     @property
     def cp_enabled(self) -> bool:
@@ -255,14 +256,14 @@ class Attention(SequenceMixer):
         q: torch.Tensor,
         k: torch.Tensor,
         v: torch.Tensor,
-        cu_doc_lens: Optional[torch.Tensor] = None,
-        cu_doc_lens_q: Optional[torch.Tensor] = None,
-        cu_doc_lens_k: Optional[torch.Tensor] = None,
-        max_doc_len: Optional[int] = None,
-        max_doc_len_q: Optional[int] = None,
-        max_doc_len_k: Optional[int] = None,
-        local_k_slice: Optional[slice] = None,
-        cache_leftpad: Optional[torch.Tensor] = None,
+        cu_doc_lens: torch.Tensor | None = None,
+        cu_doc_lens_q: torch.Tensor | None = None,
+        cu_doc_lens_k: torch.Tensor | None = None,
+        max_doc_len: int | None = None,
+        max_doc_len_q: int | None = None,
+        max_doc_len_k: int | None = None,
+        local_k_slice: slice | None = None,
+        cache_leftpad: torch.Tensor | None = None,
     ) -> torch.Tensor:
         if self.kv_cache_manager is not None:
             self.kv_cache_manager.record_leftpad(cache_leftpad)
@@ -289,12 +290,12 @@ class Attention(SequenceMixer):
         self,
         q: torch.Tensor,
         k: torch.Tensor,
-        start_pos: Optional[int],
-        pos_sin: Optional[torch.Tensor],
-        pos_cos: Optional[torch.Tensor],
-        freqs_cis: Optional[torch.Tensor],
-        cu_doc_lens: Optional[torch.Tensor],
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        start_pos: int | None,
+        pos_sin: torch.Tensor | None,
+        pos_cos: torch.Tensor | None,
+        freqs_cis: torch.Tensor | None,
+        cu_doc_lens: torch.Tensor | None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         assert self.rope is not None
         rope_kwargs = {}
         if cu_doc_lens is not None:
@@ -318,17 +319,17 @@ class Attention(SequenceMixer):
     def forward(
         self,
         x: torch.Tensor,
-        cu_doc_lens: Optional[torch.Tensor] = None,
-        cu_doc_lens_q: Optional[torch.Tensor] = None,
-        cu_doc_lens_k: Optional[torch.Tensor] = None,
-        max_doc_len: Optional[int] = None,
-        max_doc_len_q: Optional[int] = None,
-        max_doc_len_k: Optional[int] = None,
-        local_k_slice: Optional[slice] = None,
-        pos_sin: Optional[torch.Tensor] = None,
-        pos_cos: Optional[torch.Tensor] = None,
-        freqs_cis: Optional[torch.Tensor] = None,
-        cache_leftpad: Optional[torch.Tensor] = None,
+        cu_doc_lens: torch.Tensor | None = None,
+        cu_doc_lens_q: torch.Tensor | None = None,
+        cu_doc_lens_k: torch.Tensor | None = None,
+        max_doc_len: int | None = None,
+        max_doc_len_q: int | None = None,
+        max_doc_len_k: int | None = None,
+        local_k_slice: slice | None = None,
+        pos_sin: torch.Tensor | None = None,
+        pos_cos: torch.Tensor | None = None,
+        freqs_cis: torch.Tensor | None = None,
+        cache_leftpad: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """
         Apply attention to the input.
@@ -438,30 +439,37 @@ class Attention(SequenceMixer):
 
     def _convolve_qkv(self, x, q, k, v, cu_doc_lens, cache_leftpad):
         assert self.dynamic_conv_q is not None
-        assert self.dynamic_conv_k is not None and self.dynamic_conv_v is not None
+        assert self.dynamic_conv_k is not None
+        assert self.dynamic_conv_v is not None
         modules = (self.dynamic_conv_q, self.dynamic_conv_k, self.dynamic_conv_v)
         projections = (q, k, v)
         manager = self.kv_cache_manager
         if manager is None:
             return tuple(
-                module(value, x, cu_doc_lens) for module, value in zip(modules, projections)
+                module(value, x, cu_doc_lens)
+                for module, value in zip(modules, projections, strict=False)
             )
         if cu_doc_lens is not None:
             raise ValueError("dynamic convolution cannot combine document packing and KV caching")
         history_len = self.dynamic_conv_q.width - 1
         position = manager.current_position()
         leftpad = cache_leftpad if cache_leftpad is not None else manager.cache_leftpad
-        valid = torch.arange(x.shape[1], device=x.device) + position >= leftpad.to(x.device)[:, None]
+        valid = (
+            torch.arange(x.shape[1], device=x.device) + position >= leftpad.to(x.device)[:, None]
+        )
         values = tuple(value * valid.unsqueeze(-1) for value in projections)
         history = getattr(manager, "dynamic_conv_history", None) if position else None
         if history is None:
             history = tuple(
                 value.new_zeros(value.shape[0], history_len, value.shape[-1]) for value in values
             )
-        extended = tuple(torch.cat((old, value), dim=1) for old, value in zip(history, values))
+        extended = tuple(
+            torch.cat((old, value), dim=1) for old, value in zip(history, values, strict=False)
+        )
         context = torch.cat((x.new_zeros(x.shape[0], history_len, x.shape[-1]), x), dim=1)
         result = tuple(
-            module(value, context)[:, history_len:] for module, value in zip(modules, extended)
+            module(value, context)[:, history_len:]
+            for module, value in zip(modules, extended, strict=False)
         )
         manager.dynamic_conv_history = tuple(
             value[:, -history_len:].detach() if history_len else value[:, :0].detach()
@@ -475,8 +483,8 @@ class Attention(SequenceMixer):
     def apply_tp(
         self,
         tp_mesh: DeviceMesh,
-        input_layout: Optional[Placement] = None,
-        output_layout: Optional[Placement] = None,
+        input_layout: Placement | None = None,
+        output_layout: Placement | None = None,
         use_local_output: bool = True,
         float8_enabled: bool = False,
     ):
@@ -533,8 +541,8 @@ class Attention(SequenceMixer):
     def apply_cp(
         self,
         cp_mesh: DeviceMesh,
-        ring: Optional[RingContextParallelStyle] = None,
-        uly: Optional[UlyssesContextParallelStyle] = None,
+        ring: RingContextParallelStyle | None = None,
+        uly: UlyssesContextParallelStyle | None = None,
     ):
         """
         Prepare the module for context-parallelism (ring attention).
@@ -558,7 +566,7 @@ class Attention(SequenceMixer):
         block_idx: int,
         num_blocks: int,
         std: float = 0.02,
-        generator: Optional[torch.Generator] = None,
+        generator: torch.Generator | None = None,
     ) -> None:
         from lobotomy.modeling.nn.transformer.init import InitMethod, init_linear
 
@@ -584,10 +592,7 @@ class Attention(SequenceMixer):
 
         # Initialize attention gate projection if present
         if self.w_g is not None:
-            if init_method == InitMethod.fan_in:
-                g_std = self.w_g.in_features**-0.5
-            else:
-                g_std = std
+            g_std = self.w_g.in_features ** (-0.5) if init_method == InitMethod.fan_in else std
             init_linear(self.w_g, std=g_std, generator=generator)
 
         # Compute std for w_out initialization
@@ -666,8 +671,8 @@ class VirtualHeadAttention(Attention):
     def __init__(
         self,
         *,
-        virtual_expansion: Optional[int] = None,
-        postmix_rank: Optional[int] = None,
+        virtual_expansion: int | None = None,
+        postmix_rank: int | None = None,
         virtual_kernel_backend: Literal["auto", "torch"] = "auto",
         **kwargs,
     ):
@@ -708,7 +713,7 @@ class VirtualHeadAttention(Attention):
         self.postmix_b = nn.Parameter(torch.empty_like(self.postmix_a))
         self._init_mix_weights()
 
-    def _init_mix_weights(self, generator: Optional[torch.Generator] = None) -> None:
+    def _init_mix_weights(self, generator: torch.Generator | None = None) -> None:
         with torch.no_grad():
             nn.init.normal_(self.premix, std=0.002, generator=generator)
             self.premix.add_(
@@ -725,7 +730,7 @@ class VirtualHeadAttention(Attention):
         block_idx: int,
         num_blocks: int,
         std: float = 0.02,
-        generator: Optional[torch.Generator] = None,
+        generator: torch.Generator | None = None,
     ) -> None:
         super().init_weights(
             init_method=init_method,
@@ -741,11 +746,18 @@ class VirtualHeadAttention(Attention):
         q = q.reshape(batch_size, seq_len, self.n_physical_heads, self.head_dim)
         if (
             self.virtual_kernel_backend == "auto"
-            and q.is_cuda and q.is_contiguous() and q.dtype in (torch.bfloat16, torch.float16)
-            and self.premix.is_contiguous() and 16 <= self.head_dim <= 128
-            and ((not torch.is_autocast_enabled("cuda") and q.dtype == self.premix.dtype) or (
-                torch.is_autocast_enabled("cuda") and q.dtype == torch.get_autocast_dtype("cuda")
-            ))
+            and q.is_cuda
+            and q.is_contiguous()
+            and q.dtype in (torch.bfloat16, torch.float16)
+            and self.premix.is_contiguous()
+            and 16 <= self.head_dim <= 128
+            and (
+                (not torch.is_autocast_enabled("cuda") and q.dtype == self.premix.dtype)
+                or (
+                    torch.is_autocast_enabled("cuda")
+                    and q.dtype == torch.get_autocast_dtype("cuda")
+                )
+            )
         ):
             try:
                 from ...kernels.hyper_mix import expand_queries
@@ -757,16 +769,21 @@ class VirtualHeadAttention(Attention):
 
     def _mix_attention(self, att: torch.Tensor) -> torch.Tensor:
         if (
-            self.virtual_kernel_backend == "auto" and att.is_cuda and att.ndim == 4
+            self.virtual_kernel_backend == "auto"
+            and att.is_cuda
+            and att.ndim == 4
             and att.dtype in (torch.float32, torch.bfloat16, torch.float16)
             and att.shape[-2] * att.shape[-1] <= 4096
-            and self.postmix_a.is_contiguous() and self.postmix_b.is_contiguous()
+            and self.postmix_a.is_contiguous()
+            and self.postmix_b.is_contiguous()
             and self.postmix_a.dtype == self.postmix_b.dtype
-            and ((not torch.is_autocast_enabled("cuda")
-                  and att.dtype == self.postmix_a.dtype) or (
-                torch.is_autocast_enabled("cuda")
-                and att.dtype == torch.get_autocast_dtype("cuda")
-            ))
+            and (
+                (not torch.is_autocast_enabled("cuda") and att.dtype == self.postmix_a.dtype)
+                or (
+                    torch.is_autocast_enabled("cuda")
+                    and att.dtype == torch.get_autocast_dtype("cuda")
+                )
+            )
             and self.postmix_rank <= 8
         ):
             try:
@@ -807,13 +824,13 @@ class NormalizedAttention(Attention):
         *,
         d_model: int,
         n_heads: int,
-        n_kv_heads: Optional[int] = None,
-        rope: Optional[RoPEConfig] = None,
-        qk_norm: Optional[LayerNormConfig] = None,
-        backend: Optional[AttentionBackendName] = None,
+        n_kv_heads: int | None = None,
+        rope: RoPEConfig | None = None,
+        qk_norm: LayerNormConfig | None = None,
+        backend: AttentionBackendName | None = None,
         dtype: torch.dtype = torch.float32,
         init_device: str = "cpu",
-        cache: Optional[BufferCache] = None,
+        cache: BufferCache | None = None,
         use_attention_sink: bool = False,
     ):
         super().__init__(
@@ -856,17 +873,17 @@ class NormalizedAttention(Attention):
     def forward(
         self,
         x: torch.Tensor,
-        cu_doc_lens: Optional[torch.Tensor] = None,
-        cu_doc_lens_q: Optional[torch.Tensor] = None,
-        cu_doc_lens_k: Optional[torch.Tensor] = None,
-        max_doc_len: Optional[int] = None,
-        max_doc_len_q: Optional[int] = None,
-        max_doc_len_k: Optional[int] = None,
-        local_k_slice: Optional[slice] = None,
-        pos_sin: Optional[torch.Tensor] = None,
-        pos_cos: Optional[torch.Tensor] = None,
-        freqs_cis: Optional[torch.Tensor] = None,
-        cache_leftpad: Optional[torch.Tensor] = None,
+        cu_doc_lens: torch.Tensor | None = None,
+        cu_doc_lens_q: torch.Tensor | None = None,
+        cu_doc_lens_k: torch.Tensor | None = None,
+        max_doc_len: int | None = None,
+        max_doc_len_q: int | None = None,
+        max_doc_len_k: int | None = None,
+        local_k_slice: slice | None = None,
+        pos_sin: torch.Tensor | None = None,
+        pos_cos: torch.Tensor | None = None,
+        freqs_cis: torch.Tensor | None = None,
+        cache_leftpad: torch.Tensor | None = None,
     ) -> torch.Tensor:
         if cache_leftpad:
             raise NotImplementedError(
@@ -931,8 +948,8 @@ class NormalizedAttention(Attention):
     def apply_tp(
         self,
         tp_mesh: DeviceMesh,
-        input_layout: Optional[Placement] = None,
-        output_layout: Optional[Placement] = None,
+        input_layout: Placement | None = None,
+        output_layout: Placement | None = None,
         use_local_output: bool = True,
         float8_enabled: bool = False,
     ):
@@ -985,13 +1002,13 @@ class FusedAttention(SequenceMixer):
         d_model: int,
         n_heads: int,
         bias: bool = True,
-        rope: Optional[RoPEConfig] = None,
-        clip_qkv: Optional[float] = None,
+        rope: RoPEConfig | None = None,
+        clip_qkv: float | None = None,
         dropout: float = 0.0,
         dtype: torch.dtype = torch.float32,
-        backend: Optional[AttentionBackendName] = None,
+        backend: AttentionBackendName | None = None,
         init_device: str = "cpu",
-        cache: Optional[BufferCache] = None,
+        cache: BufferCache | None = None,
     ):
         super().__init__()
 
@@ -1000,7 +1017,7 @@ class FusedAttention(SequenceMixer):
         self.w_qkv = nn.Linear(d_model, 3 * d_model, bias=bias, dtype=dtype, device=init_device)
         self.w_out = nn.Linear(d_model, d_model, bias=bias, dtype=dtype, device=init_device)
         self.clip_qkv = clip_qkv
-        self.rope: Optional[FusedRotaryEmbedding] = None
+        self.rope: FusedRotaryEmbedding | None = None
         if rope is not None:
             if rope.name != "fused":
                 raise OLMoConfigurationError(f"{self.__class__.__name__} requires fused RoPE")
@@ -1027,12 +1044,12 @@ class FusedAttention(SequenceMixer):
     def forward(
         self,
         x: torch.Tensor,
-        max_doc_len: Optional[int] = None,
-        cu_doc_lens: Optional[torch.Tensor] = None,
-        pos_sin: Optional[torch.Tensor] = None,
-        pos_cos: Optional[torch.Tensor] = None,
-        freqs_cis: Optional[torch.Tensor] = None,
-        cache_leftpad: Optional[torch.Tensor] = None,
+        max_doc_len: int | None = None,
+        cu_doc_lens: torch.Tensor | None = None,
+        pos_sin: torch.Tensor | None = None,
+        pos_cos: torch.Tensor | None = None,
+        freqs_cis: torch.Tensor | None = None,
+        cache_leftpad: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """
         Apply attention to the input.
@@ -1087,8 +1104,8 @@ class FusedAttention(SequenceMixer):
     def apply_tp(
         self,
         tp_mesh: DeviceMesh,
-        input_layout: Optional[Placement] = None,
-        output_layout: Optional[Placement] = None,
+        input_layout: Placement | None = None,
+        output_layout: Placement | None = None,
         use_local_output: bool = True,
         float8_enabled: bool = False,
     ):
@@ -1099,8 +1116,8 @@ class FusedAttention(SequenceMixer):
     def apply_cp(
         self,
         cp_mesh: DeviceMesh,
-        ring: Optional[RingContextParallelStyle] = None,
-        uly: Optional[UlyssesContextParallelStyle] = None,
+        ring: RingContextParallelStyle | None = None,
+        uly: UlyssesContextParallelStyle | None = None,
     ):
         self.backend.apply_cp(cp_mesh, ring=ring, uly=uly)
 
@@ -1112,7 +1129,7 @@ class FusedAttention(SequenceMixer):
         block_idx: int,
         num_blocks: int,
         std: float = 0.02,
-        generator: Optional[torch.Generator] = None,
+        generator: torch.Generator | None = None,
     ) -> None:
         from lobotomy.modeling.nn.transformer.init import InitMethod, init_linear
 

@@ -1,7 +1,6 @@
 import logging
 import os
 import warnings
-from typing import Optional
 
 import rich
 
@@ -102,7 +101,7 @@ def set_env_variables():
     set_env_var("TOKENIZERS_PARALLELISM", "false")
 
 
-def prepare_cli_environment(log_filter_type: Optional[LogFilterType] = None):
+def prepare_cli_environment(log_filter_type: LogFilterType | None = None):
     """
     Prepare the environment for a script/CLI.
     This should be called at the very beginning of the script/command, like at the top

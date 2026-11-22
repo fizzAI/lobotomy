@@ -8,12 +8,10 @@ def _higher_order_backward(function, inputs, grad_outputs):
     with torch.enable_grad():
         outputs = function(*inputs)
         outputs = outputs if isinstance(outputs, tuple) else (outputs,)
-        grad_outputs = (
-            grad_outputs if isinstance(grad_outputs, tuple) else (grad_outputs,)
-        )
+        grad_outputs = grad_outputs if isinstance(grad_outputs, tuple) else (grad_outputs,)
         active = [
             (output, grad)
-            for output, grad in zip(outputs, grad_outputs)
+            for output, grad in zip(outputs, grad_outputs, strict=False)
             if output.requires_grad
         ]
         required = [tensor for tensor in inputs if tensor.requires_grad]
@@ -68,15 +66,11 @@ class _Read(torch.autograd.Function):
     def backward(ctx, dy):
         x, gate = ctx.saved_tensors
         if torch.is_grad_enabled():
-            return _higher_order_backward(
-                lambda x, gate: (x * gate).sum(-2), (x, gate), dy
-            )
+            return _higher_order_backward(lambda x, gate: (x * gate).sum(-2), (x, gate), dy)
         n, d = x.shape[-2:]
         dy = dy.contiguous()
         dx, dg = torch.empty_like(x), torch.empty_like(gate)
-        _read_backward[(dy.numel() // d, n)](
-            x, gate, dy, dx, dg, d, n, triton.next_power_of_2(d)
-        )
+        _read_backward[(dy.numel() // d, n)](x, gate, dy, dx, dg, d, n, triton.next_power_of_2(d))
         return dx, dg
 
 
@@ -326,7 +320,7 @@ class _Update(torch.autograd.Function):
         n = write.shape[-2]
         d = output.shape[-1]
         result = torch.empty_like(residual)
-        product_fp32 = output.dtype == torch.float32 or write.dtype == torch.float32
+        product_fp32 = torch.float32 in (output.dtype, write.dtype)
         _update[(output.numel() // d,)](
             residual,
             output,
@@ -464,11 +458,7 @@ def _identity_read_backward(
         tl.store(DX + row * N * D + s * D + d, dy * rg, d < D)
         product = (dy * x).to(X.dtype.element_ty).to(tl.float32)
         dr = tl.sum(product, 0).to(X.dtype.element_ty).to(tl.float32)
-        dw = (
-            (tl.load(DW + row * N + s).to(tl.float32) * 2)
-            .to(X.dtype.element_ty)
-            .to(tl.float32)
-        )
+        dw = (tl.load(DW + row * N + s).to(tl.float32) * 2).to(X.dtype.element_ty).to(tl.float32)
         if LOW_PRECISION:
             dr_complement = (1 - rg).to(X.dtype.element_ty).to(tl.float32)
             dw_complement = (1 - wg).to(X.dtype.element_ty).to(tl.float32)
@@ -496,9 +486,7 @@ def _identity_read_backward(
 
 class _IdentityRead(torch.autograd.Function):
     @staticmethod
-    def forward(
-        ctx, residual, projections, read_base, write_base, read_scale, write_scale
-    ):
+    def forward(ctx, residual, projections, read_base, write_base, read_scale, write_scale):
         n = read_base.numel()
         d = residual.shape[-1] // n
         rows = residual.numel() // (n * d)
@@ -520,17 +508,13 @@ class _IdentityRead(torch.autograd.Function):
             low_precision,
             enable_fp_fusion=False,
         )
-        ctx.save_for_backward(
-            residual, projections, read_base, write_base, read_scale, write_scale
-        )
+        ctx.save_for_backward(residual, projections, read_base, write_base, read_scale, write_scale)
         ctx.low_precision = low_precision
         return output, write
 
     @staticmethod
     def backward(ctx, grad_output, grad_write):
-        residual, projections, read_base, write_base, read_scale, write_scale = (
-            ctx.saved_tensors
-        )
+        residual, projections, read_base, write_base, read_scale, write_scale = ctx.saved_tensors
         if torch.is_grad_enabled():
 
             def reference(x, projections, rb, wb, rs, ws):
@@ -550,9 +534,7 @@ class _IdentityRead(torch.autograd.Function):
         rows = residual.numel() // (n * d)
         grad_residual = torch.empty_like(residual)
         grad_projections = torch.empty_like(projections)
-        partial = torch.empty(
-            (rows, 2 * n + 2), dtype=torch.float32, device=residual.device
-        )
+        partial = torch.empty((rows, 2 * n + 2), dtype=torch.float32, device=residual.device)
         _identity_read_backward[(rows,)](
             residual,
             projections,
@@ -582,9 +564,7 @@ class _IdentityRead(torch.autograd.Function):
         )
 
 
-def identity_read(
-    residual, projections, read_base, write_base, read_scale, write_scale
-):
+def identity_read(residual, projections, read_base, write_base, read_scale, write_scale):
     return _IdentityRead.apply(
         residual, projections, read_base, write_base, read_scale, write_scale
     )
@@ -615,17 +595,13 @@ def _identity_mix_forward(
     o = tl.arange(0, BO)
     squared = tl.zeros((), tl.float32)
     for i in tl.static_range(N):
-        x = tl.load(
-            X + row * N * D + i * D + d, d < D, 0
-        ).to(tl.float32)
+        x = tl.load(X + row * N * D + i * D + d, d < D, 0).to(tl.float32)
         squared += tl.sum(x * x, 0)
     inv = tl.rsqrt(squared / (N * D) + EPS)
     tl.store(R + row, inv)
     p = tl.zeros((BO,), tl.float32)
     for i in tl.static_range(N):
-        x = tl.load(
-            X + row * N * D + i * D + d, d < D, 0
-        ).to(tl.float32)
+        x = tl.load(X + row * N * D + i * D + d, d < D, 0).to(tl.float32)
         n = (x * inv).to(X.dtype.element_ty).to(tl.float32)
         w = tl.load(
             W + o[:, None] * (N * D) + i * D + d[None, :],
@@ -654,9 +630,7 @@ def _identity_mix_forward(
         read_gate = tl.sigmoid(read_logits).to(X.dtype.element_ty).to(tl.float32)
         write_gate = tl.sigmoid(write_logits).to(X.dtype.element_ty).to(tl.float32)
         tl.store(G + row * N + i, write_gate * 2)
-        x = tl.load(
-            X + row * N * D + i * D + d, d < D, 0
-        ).to(tl.float32)
+        x = tl.load(X + row * N * D + i * D + d, d < D, 0).to(tl.float32)
         mixed += (x * read_gate).to(X.dtype.element_ty).to(tl.float32)
     tl.store(Y + row * D + d, mixed, d < D)
 
@@ -698,9 +672,7 @@ def _identity_mix_backward(
     read_scale_grad = tl.zeros((), tl.float32)
     write_scale_grad = tl.zeros((), tl.float32)
     for i in tl.static_range(N):
-        xi = tl.load(
-            X + row * N * D + i * D + d, d < D, 0
-        ).to(tl.float32)
+        xi = tl.load(X + row * N * D + i * D + d, d < D, 0).to(tl.float32)
         rp = tl.load(P + row * O + i).to(tl.float32)
         wp = tl.load(P + row * O + N + i).to(tl.float32)
         read_logits = rp * read_scale
@@ -718,11 +690,7 @@ def _identity_mix_backward(
         read_gates = tl.where(s == i, read_gate, read_gates)
         product = (dy * xi).to(X.dtype.element_ty).to(tl.float32)
         dr = tl.sum(product, 0).to(X.dtype.element_ty).to(tl.float32)
-        dw = (
-            (tl.load(DG + row * N + i).to(tl.float32) * 2)
-            .to(X.dtype.element_ty)
-            .to(tl.float32)
-        )
+        dw = (tl.load(DG + row * N + i).to(tl.float32) * 2).to(X.dtype.element_ty).to(tl.float32)
         if LOW_PRECISION:
             dr_complement = (1 - read_gate).to(X.dtype.element_ty).to(tl.float32)
             dw_complement = (1 - write_gate).to(X.dtype.element_ty).to(tl.float32)
@@ -747,9 +715,7 @@ def _identity_mix_backward(
     p = tl.load(P + row * O + o, o < O, 0).to(tl.float32)
     dnorm_scale = inv * inv * tl.sum(dp * p, 0) / (N * D)
     for i in tl.static_range(N):
-        xi = tl.load(
-            X + row * N * D + i * D + d, d < D, 0
-        ).to(tl.float32)
+        xi = tl.load(X + row * N * D + i * D + d, d < D, 0).to(tl.float32)
         tl.store(
             NORM + row * N * D + i * D + d,
             (xi * inv).to(X.dtype.element_ty),
@@ -758,9 +724,7 @@ def _identity_mix_backward(
         dnorm = tl.zeros((BD,), tl.float32)
         for j in tl.static_range(O):
             dp_j = tl.sum(tl.where(o == j, dp, 0.0), 0)
-            w = tl.load(
-                W + j * (N * D) + i * D + d, d < D, 0
-            ).to(tl.float32)
+            w = tl.load(W + j * (N * D) + i * D + d, d < D, 0).to(tl.float32)
             dnorm += dp_j * w
         rg = tl.sum(tl.where(s == i, read_gates, 0.0), 0)
         projected = inv * dnorm - dnorm_scale * xi
@@ -844,20 +808,14 @@ class _IdentityMix(torch.autograd.Function):
             def reference(residual, weights, rb, wb, rs, ws):
                 n = rb.numel()
                 d = residual.shape[-1] // n
-                normalized = F.rms_norm(
-                    residual.float(), (residual.shape[-1],), eps=ctx.eps
-                ).to(weights.dtype)
+                normalized = F.rms_norm(residual.float(), (residual.shape[-1],), eps=ctx.eps).to(
+                    weights.dtype
+                )
                 projections = F.linear(normalized, weights)
                 read, write = projections.split(n, -1)
-                read_gate = (
-                    read.unflatten(-1, (n, 1)) * rs + rb
-                ).sigmoid()
-                write_gate = 2 * (
-                    write.unflatten(-1, (n, 1)) * ws + wb
-                ).sigmoid()
-                return (
-                    residual.unflatten(-1, (n, d)) * read_gate
-                ).sum(-2), write_gate
+                read_gate = (read.unflatten(-1, (n, 1)) * rs + rb).sigmoid()
+                write_gate = 2 * (write.unflatten(-1, (n, 1)) * ws + wb).sigmoid()
+                return (residual.unflatten(-1, (n, d)) * read_gate).sum(-2), write_gate
 
             return _higher_order_backward(
                 reference,
@@ -878,15 +836,11 @@ class _IdentityMix(torch.autograd.Function):
         if grad_output is None:
             grad_output = torch.zeros_like(residual[..., :d])
         if grad_write is None:
-            grad_write = torch.zeros(
-                (rows, n), device=residual.device, dtype=residual.dtype
-            )
+            grad_write = torch.zeros((rows, n), device=residual.device, dtype=residual.dtype)
         grad_residual = torch.empty_like(residual)
         grad_projections = torch.empty((rows, o), device=residual.device, dtype=residual.dtype)
         normalized = torch.empty_like(residual)
-        partial = torch.empty(
-            (rows, 2 * n + 2), dtype=torch.float32, device=residual.device
-        )
+        partial = torch.empty((rows, 2 * n + 2), dtype=torch.float32, device=residual.device)
         _identity_mix_backward[(rows,)](
             residual,
             weights,
@@ -924,9 +878,7 @@ class _IdentityMix(torch.autograd.Function):
         )
 
 
-def identity_mix(
-    residual, weights, read_base, write_base, read_scale, write_scale, eps
-):
+def identity_mix(residual, weights, read_base, write_base, read_scale, write_scale, eps):
     return _IdentityMix.apply(
         residual, weights, read_base, write_base, read_scale, write_scale, eps
     )
@@ -950,9 +902,7 @@ def _expand_queries(
     j = tl.arange(0, BD)
     token = m // P
     head = m % P
-    q = tl.load(
-        Q + m[:, None] * D + i[None, :], (m[:, None] < ROWS * P) & (i[None, :] < D), 0
-    )
+    q = tl.load(Q + m[:, None] * D + i[None, :], (m[:, None] < ROWS * P) & (i[None, :] < D), 0)
     w = tl.load(
         W + g * D * D + i[:, None] * D + j[None, :],
         (i[:, None] < D) & (j[None, :] < D),
@@ -986,11 +936,7 @@ def _expand_queries_backward_q(
     acc = tl.full((BM, BD), 0, tl.float32)
     for g in range(G):
         grad = tl.load(
-            GRAD
-            + token[:, None] * G * P * D
-            + g * P * D
-            + head[:, None] * D
-            + i[None, :],
+            GRAD + token[:, None] * G * P * D + g * P * D + head[:, None] * D + i[None, :],
             (m[:, None] < ROWS * P) & (i[None, :] < D),
             0,
         )

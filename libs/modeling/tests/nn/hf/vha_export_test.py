@@ -37,7 +37,8 @@ def test_vha_hf_export_and_cached_decode(tmp_path, mode, expansion):
     exported, info = AutoModelForCausalLM.from_pretrained(
         path, trust_remote_code=True, output_loading_info=True
     )
-    assert not info["missing_keys"] and not info["unexpected_keys"]
+    assert not info["missing_keys"]
+    assert not info["unexpected_keys"]
     attention = exported.model.layers[0].self_attn
     assert (attention.premix is None) == (mode in ("folded", "fold-premix"))
     assert (attention.postmix_a is None) == (mode in ("folded", "fold-postmix"))

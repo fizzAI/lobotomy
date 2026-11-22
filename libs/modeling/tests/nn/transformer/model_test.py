@@ -1,11 +1,11 @@
 import logging
 from dataclasses import replace
-from typing import Optional, cast
+from typing import cast
 
 import pytest
 import torch
 import torch.distributed as dist
-import torch.nn as nn
+from torch import nn
 from torch.distributed.tensor import DTensor, Shard, init_device_mesh
 
 from lobotomy.config.exceptions import OLMoConfigurationError
@@ -68,7 +68,7 @@ log = logging.getLogger(__name__)
 
 
 @pytest.mark.parametrize(
-    "init_device, device",
+    ("init_device", "device"),
     [
         pytest.param("cpu", "cuda", id="cpu->cuda", marks=GPU_MARKS),
         pytest.param("cpu", "cpu", id="cpu->cpu"),
@@ -122,7 +122,7 @@ def check_ngpt_matrices(model: nn.Module, d_model: int):
 
 
 @pytest.mark.parametrize(
-    "init_device, device",
+    ("init_device", "device"),
     [
         pytest.param("cpu", "cuda", id="cpu->cuda", marks=GPU_MARKS),
         pytest.param("cpu", "cpu", id="cpu->cpu"),
@@ -176,8 +176,8 @@ def test_ngpt_with_fsdp2():
 def get_transformer_config(
     architecture: str,
     dtype: torch.dtype = torch.float32,
-    attn_backend: Optional[AttentionBackendName] = None,
-    swa: Optional[SlidingWindowAttentionConfig] = None,
+    attn_backend: AttentionBackendName | None = None,
+    swa: SlidingWindowAttentionConfig | None = None,
 ) -> TransformerConfig:
     config: TransformerConfig
     if architecture == "olmo2":
@@ -338,7 +338,7 @@ def test_context_parallel_transformer_ring(architecture: str, tmp_path):
 
 
 def run_context_parallel_transformer_ulysses(
-    checkpoint_dir, outputs_path, architecture: str, backend_name: Optional[AttentionBackendName]
+    checkpoint_dir, outputs_path, architecture: str, backend_name: AttentionBackendName | None
 ):
     device = get_default_device()
     config = get_transformer_config(architecture, dtype=torch.bfloat16, attn_backend=backend_name)
@@ -367,7 +367,7 @@ def run_context_parallel_transformer_ulysses(
 
 @requires_multi_gpu
 @pytest.mark.parametrize(
-    "architecture, backend_name",
+    ("architecture", "backend_name"),
     [
         pytest.param("olmo2", AttentionBackendName.flash_2, id="olmo2-fa2", marks=FLASH_2_MARKS),
         pytest.param("olmo2", AttentionBackendName.flash_3, id="olmo2-fa3", marks=FLASH_3_MARKS),
@@ -376,7 +376,7 @@ def run_context_parallel_transformer_ulysses(
     ],
 )
 def test_context_parallel_transformer_ulysses(
-    architecture: str, backend_name: Optional[AttentionBackendName], tmp_path
+    architecture: str, backend_name: AttentionBackendName | None, tmp_path
 ):
     seed_all(0)
     device = torch.device("cuda")
@@ -492,11 +492,11 @@ def run_moe_hybrid_combined_forward(
     model.init_weights(device=device, max_seq_len=512, max_local_microbatch_size=input_ids.numel())
 
     for block in model.blocks.values():
-        cast(MoEHybridTransformerBlockBase, block).use_combined_forward = False
+        cast("MoEHybridTransformerBlockBase", block).use_combined_forward = False
     output1 = model(input_ids)
 
     for block in model.blocks.values():
-        cast(MoEHybridTransformerBlockBase, block).use_combined_forward = True
+        cast("MoEHybridTransformerBlockBase", block).use_combined_forward = True
     output2 = model(input_ids)
 
     torch.testing.assert_close(output1, output2)
@@ -603,7 +603,7 @@ def test_transformer_num_flops_per_token():
 
 
 @pytest.mark.parametrize(
-    "config_builder,expected_d_model",
+    ("config_builder", "expected_d_model"),
     [
         pytest.param(TransformerConfig.gemma3_1B, 2304, id="gemma3_1B"),
         pytest.param(TransformerConfig.gemma3_4B, 2560, id="gemma3_4B"),
@@ -659,7 +659,7 @@ def test_gemma3_hybrid_local_global_attention():
 
 
 @pytest.mark.parametrize(
-    "config_builder,expected_d_model",
+    ("config_builder", "expected_d_model"),
     [
         pytest.param(TransformerConfig.qwen3_0_6B, 1024, id="qwen3_0_6B"),
         pytest.param(TransformerConfig.qwen3_1_7B, 2048, id="qwen3_1_7B"),
@@ -688,7 +688,7 @@ def test_qwen3_builder_configs(config_builder, expected_d_model):
 
 
 @pytest.mark.parametrize(
-    "config_builder,expected_d_model,expected_n_heads,expected_gdn_v_heads",
+    ("config_builder", "expected_d_model", "expected_n_heads", "expected_gdn_v_heads"),
     [
         pytest.param(TransformerConfig.qwen3_5_0_8B, 1024, 8, 16, id="qwen3_5_0_8B"),
         pytest.param(TransformerConfig.qwen3_5_4B, 2560, 16, 32, id="qwen3_5_4B"),
@@ -751,7 +751,7 @@ def test_qwen3_5_param_count(config_builder):
 
 
 @pytest.mark.parametrize(
-    "config_builder, expected_tie",
+    ("config_builder", "expected_tie"),
     [
         pytest.param(TransformerConfig.qwen3_0_6B, True, id="qwen3_0_6B"),
         pytest.param(TransformerConfig.qwen3_1_7B, True, id="qwen3_1_7B"),

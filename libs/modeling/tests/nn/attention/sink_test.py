@@ -58,7 +58,7 @@ def test_attention_sink_equations_and_gradients(n_kv_heads, window_size, scale):
     grad = torch.randn_like(output)
     actual_grads = torch.autograd.grad(output, [*inputs, sink], grad)
     expected_grads = torch.autograd.grad(reference, [*inputs, sink], grad)
-    for actual, expected in zip(actual_grads, expected_grads):
+    for actual, expected in zip(actual_grads, expected_grads, strict=False):
         torch.testing.assert_close(actual, expected)
 
 
@@ -261,7 +261,7 @@ def test_flash_attention_sink_gradients(backend_name, n_kv_heads, window_size, i
         reference = torch.cat(
             [
                 _reference(*(t[None, start:end] for t in flat_inputs), sink, window_size)
-                for start, end in zip([0, 3, 8, 10], [3, 8, 10, 16])
+                for start, end in zip([0, 3, 8, 10], [3, 8, 10, 16], strict=False)
             ],
             dim=1,
         ).view_as(output)
@@ -272,5 +272,5 @@ def test_flash_attention_sink_gradients(backend_name, n_kv_heads, window_size, i
     grad = torch.randn_like(output)
     actual_grads = torch.autograd.grad(output, [*inputs, sink], grad)
     expected_grads = torch.autograd.grad(reference, [*inputs, sink], grad.float())
-    for actual, expected in zip(actual_grads, expected_grads):
+    for actual, expected in zip(actual_grads, expected_grads, strict=False):
         torch.testing.assert_close(actual, expected, rtol=3e-2, atol=2e-2)

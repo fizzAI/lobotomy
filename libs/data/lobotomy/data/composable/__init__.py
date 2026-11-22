@@ -53,7 +53,7 @@ Basic Examples
 Create a simple instance source that chunks up in-memory token sources::
 
    from lobotomy.data.composable import *
-   
+
    work_dir = "/tmp/dataset-common"
    source = ConcatAndChunkInstanceSource(
        InMemoryTokenSource(list(range(100)), work_dir=work_dir),
@@ -78,7 +78,7 @@ Split the source into train and test sets::
    SlicedInstanceSource(d01d0e2): 80 tokens
    └─ ConcatAndChunkInstanceSource(ee7a76d): 100 tokens
       └─ InMemoryTokenSource(73b91ee): 100 tokens
- 
+
    SlicedInstanceSource(a5a511f): 20 tokens
    └─ ConcatAndChunkInstanceSource(ee7a76d): 100 tokens
       └─ InMemoryTokenSource(73b91ee): 100 tokens
@@ -183,8 +183,8 @@ to get a source with 30B tokens::
        return ConcatAndChunkInstanceSource.Config(
            sources=[token_sources[label]], label=label, sequence_length=sequence_length
        )
-   
-   
+
+
    mix_config = MixingInstanceSource.Config(
        source_specs=[
            ################
@@ -325,7 +325,7 @@ And then we can create two separate mixes with the splits::
            ratio=ratio,
            label=label,
        )
-   
+
    mix_config1 = MixingInstanceSource.Config(
        source_specs=[
            MixingInstanceSource.Spec.Config(
@@ -350,7 +350,7 @@ And then we can create two separate mixes with the splits::
            ),
        ],
    )
-   
+
    mix_config2 = MixingInstanceSource.Config(
        source_specs=[
            MixingInstanceSource.Spec.Config(
@@ -375,7 +375,7 @@ And then we can create two separate mixes with the splits::
            ),
        ],
    )
-   
+
    mix1 = mix_config1.build("/tmp/dataset-common")
    mix1.visualize()
    mix2 = mix_config2.build("/tmp/dataset-common")
@@ -404,7 +404,7 @@ And then we can create two separate mixes with the splits::
             └─ SlicedInstanceSource(75c18b6): 13.7B tokens [dolminos2math]
                └─ ConcatAndChunkInstanceSource(b768b9a): 18.3B tokens [dolminos2math]
                   └─ NumpyDocumentSource x 415: 18.3B tokens [dolminos2math]
-      
+
    MixingInstanceSource(02f0d21): 20.3B tokens
    ├─ SamplingInstanceSource(76da23b): 15.2B tokens [code]
    │  └─ MixingInstanceSource(cb963a6): 28.3B tokens
@@ -527,65 +527,65 @@ from .token_source import (
 from .utils import reset_composable_seed, set_composable_seed
 
 __all__ = [
-    # Base classes.
-    "SourceABC",
-    "TokenSource",
-    "TokenSourceConfig",
-    "DocumentSource",
-    "DocumentSourceConfig",
-    "TokenRange",
-    "InstanceSource",
-    "InstanceSourceConfig",
-    "Instance",
     "ComposableDataLoader",
     "ComposableDataLoaderConfig",
-    # Token/document source implementations.
-    "InMemoryTokenSource",
-    "ConcatenatedTokenSource",
-    "ConcatenatedTokenSourceConfig",
-    "SlicedTokenSource",
-    "SplitTokenSourceConfig",
-    "SamplingTokenSource",
-    "SamplingTokenSourceConfig",
-    "MixingTokenSource",
-    "MixingTokenSourceConfig",
-    "InMemoryDocumentSource",
-    "ConcatenatedDocumentSource",
-    "ConcatenatedDocumentSourceConfig",
-    "SamplingDocumentSource",
-    "SamplingDocumentSourceConfig",
-    "MixingDocumentSource",
-    "MixingDocumentSourceConfig",
-    "NumpyDocumentSource",
-    "NumpyDocumentSourceConfigBase",
-    "NumpyDocumentSourceConfig",
-    "NumpyDocumentSourceMixConfig",
     # Instance source implementations.
     "ConcatAndChunkInstanceSource",
     "ConcatAndChunkInstanceSourceConfig",
-    "PackingInstanceSource",
-    "PackingInstanceSourceConfig",
+    "ConcatenatedDocumentSource",
+    "ConcatenatedDocumentSourceConfig",
     "ConcatenatedInstanceSource",
     "ConcatenatedInstanceSourceConfig",
-    "SlicedInstanceSource",
-    "SplitInstanceSourceConfig",
-    "SamplingInstanceSource",
-    "SamplingInstanceSourceConfig",
-    "MixingInstanceSource",
-    "MixingInstanceSourceConfig",
-    "RandomInstanceSource",
-    "RandomInstanceSourceConfig",
+    "ConcatenatedTokenSource",
+    "ConcatenatedTokenSourceConfig",
+    "DocumentSource",
+    "DocumentSourceConfig",
+    "InMemoryDocumentSource",
+    # Token/document source implementations.
+    "InMemoryTokenSource",
+    "Instance",
     # Other types.
     "InstanceFilterConfig",
+    "InstanceSource",
+    "InstanceSourceConfig",
     "LongDocStrategy",
-    "ShuffleStrategy",
-    "MixingInstanceSourceSpec",
-    "MixingInstanceSourceSpecConfig",
-    "MixingTokenSourceSpec",
-    "MixingTokenSourceSpecConfig",
+    "MixingDocumentSource",
+    "MixingDocumentSourceConfig",
     "MixingDocumentSourceSpec",
     "MixingDocumentSourceSpecConfig",
+    "MixingInstanceSource",
+    "MixingInstanceSourceConfig",
+    "MixingInstanceSourceSpec",
+    "MixingInstanceSourceSpecConfig",
+    "MixingTokenSource",
+    "MixingTokenSourceConfig",
+    "MixingTokenSourceSpec",
+    "MixingTokenSourceSpecConfig",
+    "NumpyDocumentSource",
+    "NumpyDocumentSourceConfig",
+    "NumpyDocumentSourceConfigBase",
+    "NumpyDocumentSourceMixConfig",
+    "PackingInstanceSource",
+    "PackingInstanceSourceConfig",
+    "RandomInstanceSource",
+    "RandomInstanceSourceConfig",
+    "SamplingDocumentSource",
+    "SamplingDocumentSourceConfig",
+    "SamplingInstanceSource",
+    "SamplingInstanceSourceConfig",
+    "SamplingTokenSource",
+    "SamplingTokenSourceConfig",
+    "ShuffleStrategy",
+    "SlicedInstanceSource",
+    "SlicedTokenSource",
+    # Base classes.
+    "SourceABC",
+    "SplitInstanceSourceConfig",
+    "SplitTokenSourceConfig",
+    "TokenRange",
+    "TokenSource",
+    "TokenSourceConfig",
+    "reset_composable_seed",
     # Functions.
     "set_composable_seed",
-    "reset_composable_seed",
 ]

@@ -1,6 +1,6 @@
 import logging
 from dataclasses import dataclass
-from typing import ClassVar, Optional
+from typing import ClassVar
 
 import torch
 
@@ -16,7 +16,7 @@ class GPUMemoryMonitorCallback(Callback):
     """
 
     priority: ClassVar[int] = -1
-    device_id: Optional[int] = None
+    device_id: int | None = None
     _num_alloc_retries: int = 0
 
     @property
@@ -76,5 +76,4 @@ class GPUMemoryMonitorCallback(Callback):
     def _to_gib(self, memory_in_bytes: int) -> float:
         # NOTE: GiB (gibibyte) is 1024, vs GB is 1000
         _gib_in_bytes = 1024 * 1024 * 1024
-        memory_in_gib = memory_in_bytes / _gib_in_bytes
-        return memory_in_gib
+        return memory_in_bytes / _gib_in_bytes

@@ -1,6 +1,7 @@
 """
 Tests for the reshard_core_checkpoint.py script.
 """
+
 import gc
 import json
 import shutil
@@ -8,7 +9,6 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Optional
 
 import pytest
 import torch
@@ -31,7 +31,7 @@ RESHARD_SCRIPT_MODULE = "lobotomy.cli.scripts.reshard_core_checkpoint"
 def create_test_checkpoint(
     checkpoint_dir: Path,
     model_config: TransformerConfig,
-    optim_config: Optional[AdamWConfig] = None,
+    optim_config: AdamWConfig | None = None,
     world_size: int = 1,
     include_optimizer: bool = True,
 ) -> None:
@@ -132,7 +132,7 @@ def load_config_from_checkpoint(checkpoint_dir: Path) -> dict:
     """Load config.json from a checkpoint directory."""
     gc.collect()
     config_path = checkpoint_dir / "config.json"
-    with open(config_path, "r") as f:
+    with open(config_path) as f:
         return json.load(f)
 
 
@@ -146,7 +146,7 @@ def checkpoint_has_optimizer_state(checkpoint_dir: Path) -> bool:
 
     # Check if any optimizer-related keys are in the metadata
     # Optimizer state keys typically start with "optim."
-    return any(key.startswith("optim.") for key in checkpoint_meta.state_dict_metadata.keys())
+    return any(key.startswith("optim.") for key in checkpoint_meta.state_dict_metadata)
 
 
 def run_reshard_cli(
@@ -169,9 +169,9 @@ def run_reshard_cli(
         args.append("--skip-optimizer-state")
 
     result = subprocess.run(args, capture_output=True, text=True)
-    assert (
-        result.returncode == 0
-    ), f"Resharding failed with exit code {result.returncode}:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
+    assert result.returncode == 0, (
+        f"Resharding failed with exit code {result.returncode}:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
+    )
     gc.collect()
 
 
@@ -193,9 +193,9 @@ def test_reshard_single_process(tmp_path):
     create_test_checkpoint(source_dir, model_config, world_size=1, include_optimizer=True)
 
     # Verify source has optimizer state
-    assert checkpoint_has_optimizer_state(
-        source_dir
-    ), "Source checkpoint should have optimizer state"
+    assert checkpoint_has_optimizer_state(source_dir), (
+        "Source checkpoint should have optimizer state"
+    )
 
     # Reshard to target (single process)
     target_dir = tmp_path / "target_checkpoint"
@@ -218,9 +218,9 @@ def test_reshard_single_process(tmp_path):
     assert source_config == target_config
 
     # Verify target also has optimizer state
-    assert checkpoint_has_optimizer_state(
-        target_dir
-    ), "Target checkpoint should have optimizer state when not skipping"
+    assert checkpoint_has_optimizer_state(target_dir), (
+        "Target checkpoint should have optimizer state when not skipping"
+    )
 
 
 def test_reshard_single_process_skip_optimizer(tmp_path):
@@ -238,9 +238,9 @@ def test_reshard_single_process_skip_optimizer(tmp_path):
     create_test_checkpoint(source_dir, model_config, world_size=1, include_optimizer=True)
 
     # Verify source has optimizer state
-    assert checkpoint_has_optimizer_state(
-        source_dir
-    ), "Source checkpoint should have optimizer state"
+    assert checkpoint_has_optimizer_state(source_dir), (
+        "Source checkpoint should have optimizer state"
+    )
 
     # Reshard without optimizer state
     target_dir = tmp_path / "target_checkpoint"
@@ -258,9 +258,9 @@ def test_reshard_single_process_skip_optimizer(tmp_path):
     assert (target_dir / "model_and_optim").exists()
 
     # Verify no optimizer state in target by checking metadata
-    assert not checkpoint_has_optimizer_state(
-        target_dir
-    ), "Optimizer state should not exist when skip_optimizer_state=True"
+    assert not checkpoint_has_optimizer_state(target_dir), (
+        "Optimizer state should not exist when skip_optimizer_state=True"
+    )
 
 
 def run_multi_process_reshard_test(source_ws, target_ws, skip_optimizer=False):
@@ -460,7 +460,7 @@ def test_reshard_preserves_model_state(tmp_path):
 
     # Compare states
     assert set(original_state.keys()) == set(final_state.keys())
-    for key in original_state.keys():
+    for key in original_state:
         torch.testing.assert_close(
             original_state[key],
             final_state[key],
@@ -576,7 +576,7 @@ def test_reshard_roundtrip(tmp_path):
 
     # Compare initial and final model states
     assert set(initial_state.keys()) == set(final_state.keys())
-    for key in initial_state.keys():
+    for key in initial_state:
         torch.testing.assert_close(
             initial_state[key],
             final_state[key],

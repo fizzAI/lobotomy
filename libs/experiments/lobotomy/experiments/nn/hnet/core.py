@@ -3,6 +3,8 @@
 The shared Mamba-2 and RMSNorm kernels live in :mod:`lobotomy.modeling.nn.mamba_core`.
 """
 
+import itertools
+
 import torch
 import torch.nn.functional as F
 from torch import nn
@@ -226,8 +228,8 @@ class Stage(nn.Module):
             )
         else:
             ratio_loss = p.sum() * 0
-        ratios = [ratio_loss * self.ratio_weight] + ratios
-        metrics = [(x.shape[1], indices.numel(), p.detach().sum(), ratio_loss.detach())] + metrics
+        ratios = [ratio_loss * self.ratio_weight, *ratios]
+        metrics = [(x.shape[1], indices.numel(), p.detach().sum(), ratio_loss.detach()), *metrics]
         current = (
             {"encoder": enc_state, "decoder": dec_state, "inner": inner_state, "last": last}
             if use_cache
@@ -292,7 +294,7 @@ class HNetCore(nn.Module):
                     j for j in range(1, len(valid)) if row * length + int(valid[j]) in cuts
                 ]
             boundaries.append(len(valid))
-            for start, end in zip(boundaries[:-1], boundaries[1:]):
+            for start, end in itertools.pairwise(boundaries):
                 positions = valid[start:end]
                 if not len(positions):
                     continue

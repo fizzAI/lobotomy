@@ -91,7 +91,8 @@ def _run_fsdp_training(checkpoint_dir, precision, compiled=False):
         target.zero_grads()
         target.train_batch({"input_ids": inputs.clone()})
         for p in target.model.parameters():
-            assert p.grad is not None and torch.isfinite(p.grad.to_local()).all()
+            assert p.grad is not None
+            assert torch.isfinite(p.grad.to_local()).all()
         target.optim_step()
 
     step(module)  # Two accumulated microbatches per rank, including the MTP objective.
@@ -121,7 +122,7 @@ def _run_fsdp_training(checkpoint_dir, precision, compiled=False):
     dist_cp.load(state, storage_reader=reader)
     restored.load_state_dict(state)
     step(restored)
-    for p, reference in zip(restored.model.parameters(), expected):
+    for p, reference in zip(restored.model.parameters(), expected, strict=False):
         torch.testing.assert_close(p.full_tensor(), reference)
 
 
@@ -130,7 +131,7 @@ def _run_fsdp_training(checkpoint_dir, precision, compiled=False):
     reason="CPU FSDP integration uses PyTorch 2.14+",
 )
 @pytest.mark.parametrize(
-    "precision,world_size",
+    ("precision", "world_size"),
     [("bf16-mixed", 2), ("fp32", 2), ("bf16-native", 2), ("bf16-mixed", 4), ("bf16-mixed", 8)],
 )
 def test_fizz_fsdp_cpu(tmp_path, precision, world_size):
@@ -146,7 +147,7 @@ def test_fizz_fsdp_cpu(tmp_path, precision, world_size):
 @requires_multi_gpu
 @pytest.mark.parametrize("world_size", [2, 4, 8])
 @pytest.mark.parametrize(
-    "precision,compiled",
+    ("precision", "compiled"),
     [("bf16-mixed", False), ("fp32", False), ("bf16-native", False), ("bf16-mixed", True)],
 )
 def test_fizz_fsdp_cuda(tmp_path, world_size, precision, compiled):

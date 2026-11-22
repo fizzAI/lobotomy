@@ -1,8 +1,8 @@
 """Google Cloud Storage files."""
 
+from collections.abc import Generator
 from functools import cache
 from pathlib import Path
-from typing import Generator
 
 import requests
 

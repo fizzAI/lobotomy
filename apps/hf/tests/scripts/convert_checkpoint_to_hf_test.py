@@ -92,7 +92,7 @@ def _get_expected_hf_config(
             architectures=["Olmo2ForCausalLM"],
             **common_config,
         )
-    elif model_family == "olmo3":
+    if model_family == "olmo3":
         # Compute expected layer_types and sliding_window from the transformer config
         assert isinstance(transformer_config.block, TransformerBlockConfig)
         attention_config = transformer_config.block.sequence_mixer
@@ -111,9 +111,7 @@ def _get_expected_hf_config(
         # Generate layer types based on swa pattern
         layer_types = []
         for i in range(n_layers):
-            if i == 0 and force_first:
-                layer_types.append("full_attention")
-            elif i == n_layers - 1 and force_last:
+            if (i == 0 and force_first) or (i == n_layers - 1 and force_last):
                 layer_types.append("full_attention")
             else:
                 window = pattern[i % len(pattern)]
@@ -129,8 +127,7 @@ def _get_expected_hf_config(
             layer_types=layer_types,
             **common_config,
         )
-    else:
-        raise ValueError(f"Unknown model family: {model_family}")
+    raise ValueError(f"Unknown model family: {model_family}")
 
 
 def _validate_models_match(hf_model: PreTrainedModel, olmo_core_model: Transformer):

@@ -46,5 +46,4 @@ def attention_mask_to_cache_leftpad(
         )
 
     # Find the first True value in each row (where valid tokens start)
-    cache_leftpad = attention_mask.int().argmax(dim=-1).int()  # (B,)
-    return cache_leftpad
+    return attention_mask.int().argmax(dim=-1).int()  # (B,)

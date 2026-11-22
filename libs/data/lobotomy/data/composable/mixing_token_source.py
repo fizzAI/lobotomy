@@ -1,7 +1,7 @@
 import dataclasses
 import logging
 from dataclasses import dataclass
-from typing import ClassVar, List, Optional, Type
+from typing import ClassVar
 
 from lobotomy.config import Config
 from lobotomy.io.aliases import PathOrStr
@@ -26,7 +26,7 @@ class MixingTokenSourceSpecConfig(MixingSpecValidation, Config):
     source: TokenSourceConfig
     ratio: float
     max_repetition_factor: float = 1.0
-    label: Optional[str] = None
+    label: str | None = None
 
     def build(self, work_dir: PathOrStr) -> "MixingTokenSourceSpec":
         sources = self.source.build(work_dir)
@@ -47,16 +47,16 @@ class MixingTokenSourceSpecConfig(MixingSpecValidation, Config):
 class MixingTokenSourceConfig(TokenSourceConfig):
     """A config for :class:`MixingTokenSource`."""
 
-    source_specs: List[MixingTokenSourceSpecConfig]
+    source_specs: list[MixingTokenSourceSpecConfig]
     """Mixing source specs."""
-    seed: Optional[int] = dataclasses.field(default_factory=lambda: resolve_seed(SEED_NOT_SET))
+    seed: int | None = dataclasses.field(default_factory=lambda: resolve_seed(SEED_NOT_SET))
     """A random seed for sampling."""
-    label: Optional[str] = None
+    label: str | None = None
     """An optional label for this source."""
-    num_tokens: Optional[int] = None
+    num_tokens: int | None = None
     """An optional target number of tokens for the mixed source."""
 
-    def build(self, work_dir: PathOrStr) -> List["MixingTokenSource"]:  # type: ignore[override]
+    def build(self, work_dir: PathOrStr) -> list["MixingTokenSource"]:  # type: ignore[override]
         source_specs = [spec.build(work_dir) for spec in self.source_specs]
         return [
             MixingTokenSource(
@@ -73,7 +73,7 @@ class MixingTokenSourceConfig(TokenSourceConfig):
 class MixingTokenSourceSpec(MixingSpecValidation):
     """Defines a source and its associated mixing ratio for :class:`MixingTokenSource`."""
 
-    Config: ClassVar[Type["MixingTokenSourceSpecConfig"]] = MixingTokenSourceSpecConfig
+    Config: ClassVar[type["MixingTokenSourceSpecConfig"]] = MixingTokenSourceSpecConfig
     """The config class for this spec."""
 
     source: TokenSource
@@ -89,7 +89,7 @@ class MixingTokenSourceSpec(MixingSpecValidation):
     A factor of 1.0 means no repetition is allowed. A factor of 2.0 means each token could be
     repeated at most once (i.e., seen twice).
     """
-    label: Optional[str] = None
+    label: str | None = None
     """An optional label for this source."""
 
 
@@ -141,14 +141,12 @@ class MixingTokenSource(MixingSourceBase, TokenSource):
         self,
         *source_specs: MixingTokenSourceSpec,
         work_dir: PathOrStr,
-        seed: Optional[int] = SEED_NOT_SET,
-        label: Optional[str] = None,
-        num_tokens: Optional[int] = None,
+        seed: int | None = SEED_NOT_SET,
+        label: str | None = None,
+        num_tokens: int | None = None,
     ):
         super().__init__(work_dir=work_dir, label=label)
-        self._build_mixed_source(
-            source_specs, work_dir=work_dir, seed=seed, num_tokens=num_tokens
-        )
+        self._build_mixed_source(source_specs, work_dir=work_dir, seed=seed, num_tokens=num_tokens)
 
     @property
     def num_tokens(self) -> int:

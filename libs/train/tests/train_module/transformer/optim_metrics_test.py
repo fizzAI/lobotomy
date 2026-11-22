@@ -182,7 +182,7 @@ def test_sampled_diagnostics_and_prediction_probe_preserve_training():
         module.optim_step()
         torch.testing.assert_close(torch.get_rng_state(), rng, rtol=0, atol=0)
         control.optim_step()
-        for p, q in zip(module.model.parameters(), control.model.parameters()):
+        for p, q in zip(module.model.parameters(), control.model.parameters(), strict=False):
             torch.testing.assert_close(p, q, rtol=0, atol=0)
         assert module.model.training
         assert module.optim.train_mode

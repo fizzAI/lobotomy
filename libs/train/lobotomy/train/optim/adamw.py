@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import Optional, Tuple, Type
 
 import torch
 from prejac import SkipStepAdamW, WeightDecayMode, adamw_step
@@ -17,14 +16,14 @@ class AdamWConfig(OptimConfig[torch.optim.AdamW]):
     """Configuration class for building a :class:`torch.optim.AdamW` optimizer."""
 
     lr: float = 1e-3
-    betas: Tuple[float, float] = (0.9, 0.999)
+    betas: tuple[float, float] = (0.9, 0.999)
     eps: float = 1e-8
     weight_decay: float = 1e-2
-    foreach: Optional[bool] = None
-    fused: Optional[bool] = None
+    foreach: bool | None = None
+    fused: bool | None = None
 
     @classmethod
-    def optimizer(cls) -> Type[torch.optim.AdamW]:
+    def optimizer(cls) -> type[torch.optim.AdamW]:
         """Get the optimizer class associated with this config."""
         return torch.optim.AdamW
 
@@ -35,10 +34,10 @@ class SkipStepAdamWConfig(OptimConfig[SkipStepAdamW]):
     """Configuration class for building :class:`prejac.SkipStepAdamW`."""
 
     lr: float = 1e-3
-    betas: Tuple[float, float] = (0.9, 0.999)
+    betas: tuple[float, float] = (0.9, 0.999)
     eps: float = 1e-8
     weight_decay: float = 1e-2
-    dtype: Optional[DType] = None
+    dtype: DType | None = None
     """The dtype to use for the first- and second-moment buffers."""
 
     rolling_interval_length: int = 128
@@ -51,6 +50,6 @@ class SkipStepAdamWConfig(OptimConfig[SkipStepAdamW]):
     """Select AdamW, AdamC, Hyperball (fixed initial matrix norm), or no decay."""
 
     @classmethod
-    def optimizer(cls) -> Type[SkipStepAdamW]:
+    def optimizer(cls) -> type[SkipStepAdamW]:
         """Get the optimizer class associated with this config."""
         return SkipStepAdamW

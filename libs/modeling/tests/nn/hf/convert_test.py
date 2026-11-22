@@ -463,7 +463,7 @@ def test_llama_tiny_roundtrip_pre_norm():
 
 
 @pytest.mark.parametrize(
-    "model_id, model_type",
+    ("model_id", "model_type"),
     [
         pytest.param("Qwen/Qwen3-0.6B", "qwen3", id="qwen3"),
         pytest.param("google/gemma-3-270m", "gemma3_text", id="gemma3"),

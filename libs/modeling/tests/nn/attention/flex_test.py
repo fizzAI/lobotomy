@@ -24,7 +24,7 @@ from lobotomy.modeling.testing import GPU_MARKS
 from lobotomy.modeling.testing.flex import flex_math_backend  # noqa: F401
 
 
-@pytest.mark.parametrize("heads,kv_heads", [(4, 1), (4, 2), (4, 4), (6, 2), (28, 7)])
+@pytest.mark.parametrize(("heads", "kv_heads"), [(4, 1), (4, 2), (4, 4), (6, 2), (28, 7)])
 @pytest.mark.parametrize("window_size", [(-1, -1), (0, 0), (3, 0)])
 @pytest.mark.parametrize("sinks", [False, True])
 def test_flex_attention_math_gradients(flex_math_backend, heads, kv_heads, window_size, sinks):
@@ -55,7 +55,7 @@ def test_flex_attention_math_gradients(flex_math_backend, heads, kv_heads, windo
     grad = torch.randn_like(actual)
     actual_grads = torch.autograd.grad(actual, params, grad)
     expected_grads = torch.autograd.grad(expected, params, grad)
-    for actual_grad, expected_grad in zip(actual_grads, expected_grads):
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=False):
         torch.testing.assert_close(actual_grad, expected_grad, rtol=2e-5, atol=2e-6)
 
 
@@ -99,7 +99,9 @@ def test_flex_different_programs_do_not_share_recompile_budget(
         ctx = (
             torch.enable_grad
             if mode == "train"
-            else torch.no_grad if mode == "score" else torch.inference_mode
+            else torch.no_grad
+            if mode == "score"
+            else torch.inference_mode
         )
         with ctx():
             inputs = tuple(
@@ -135,7 +137,7 @@ def test_flex_unsupported_execution(kwargs):
             backend(tuple(torch.randn(1, 4, 2, 8) for _ in range(3)), **kwargs)
 
 
-@pytest.mark.parametrize("heads,kv_heads", [(4, 1), (6, 2), (28, 7)])
+@pytest.mark.parametrize(("heads", "kv_heads"), [(4, 1), (6, 2), (28, 7)])
 @pytest.mark.parametrize("window_size", [(-1, -1), (0, 0), (2, 0)])
 @pytest.mark.parametrize("sinks", [False, True])
 def test_flex_packed_document_gradients(flex_math_backend, heads, kv_heads, window_size, sinks):
@@ -172,7 +174,9 @@ def test_flex_packed_document_gradients(flex_math_backend, heads, kv_heads, wind
     params = [*inputs, *([sink] if sink is not None else [])]
     grad = torch.randn_like(actual)
     for actual_grad, expected_grad in zip(
-        torch.autograd.grad(actual, params, grad), torch.autograd.grad(expected, params, grad)
+        torch.autograd.grad(actual, params, grad),
+        torch.autograd.grad(expected, params, grad),
+        strict=False,
     ):
         torch.testing.assert_close(actual_grad, expected_grad, rtol=2e-5, atol=2e-6)
 
@@ -255,7 +259,7 @@ def test_flex_packed_model_loss_matches_separate_documents(flex_math_backend, mt
     torch.testing.assert_close(actual, expected)
     actual.backward()
     expected.backward()
-    for p, q in zip(model.parameters(), reference.parameters()):
+    for p, q in zip(model.parameters(), reference.parameters(), strict=False):
         torch.testing.assert_close(p.grad, q.grad, atol=2e-6, rtol=2e-4)
 
 
@@ -350,7 +354,7 @@ def test_flex_flash_missing_api_or_package(monkeypatch):
 @pytest.mark.gpu
 @pytest.mark.parametrize("backend_name", ["flex", "flex_flash"])
 @pytest.mark.parametrize("device", [pytest.param("cuda", marks=GPU_MARKS)])
-@pytest.mark.parametrize("heads,kv_heads", [(4, 2), (28, 7)])
+@pytest.mark.parametrize(("heads", "kv_heads"), [(4, 2), (28, 7)])
 def test_flex_cuda_packed_document_gradients(backend_name, device, heads, kv_heads):
     """Check compiled packed masks across sparse-block edges against independent documents."""
     if backend_name == "flex_flash":
@@ -386,7 +390,7 @@ def test_flex_cuda_packed_document_gradients(backend_name, device, heads, kv_hea
     expected_grads = torch.autograd.grad(
         expected, [*reference_inputs, reference_sink], grad.float()
     )
-    for actual_grad, expected_grad in zip(actual_grads, expected_grads):
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=False):
         torch.testing.assert_close(actual_grad.float(), expected_grad, rtol=3e-2, atol=1e-2)
 
 
@@ -394,7 +398,7 @@ def test_flex_cuda_packed_document_gradients(backend_name, device, heads, kv_hea
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 @pytest.mark.parametrize("window_size", [(-1, -1), (31, 0)])
 @pytest.mark.parametrize("sinks", [False, True])
-@pytest.mark.parametrize("heads,kv_heads", [(4, 1), (6, 2), (28, 7)])
+@pytest.mark.parametrize(("heads", "kv_heads"), [(4, 1), (6, 2), (28, 7)])
 @pytest.mark.parametrize("device", [pytest.param("cuda", marks=GPU_MARKS)])
 @pytest.mark.parametrize("backend_name", ["flex", "flex_flash"])
 def test_flex_cuda_compiled_gradients(
@@ -426,5 +430,5 @@ def test_flex_cuda_compiled_gradients(
     expected_grads = torch.autograd.grad(
         expected, [*ref_inputs, *([ref_sink] if sinks else [])], grad.float()
     )
-    for actual_grad, expected_grad in zip(actual_grads, expected_grads):
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=False):
         torch.testing.assert_close(actual_grad.float(), expected_grad, rtol=3e-2, atol=1e-2)

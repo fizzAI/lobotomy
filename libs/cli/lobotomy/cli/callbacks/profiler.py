@@ -87,7 +87,7 @@ class ProfilerCallback(Callback):
 
         if self.ranks is None:
             return current_rank == 0
-        elif isinstance(self.ranks, str):  # Handle string shortcuts for parallel groups
+        if isinstance(self.ranks, str):  # Handle string shortcuts for parallel groups
             world_mesh = get_world_mesh()
             if world_mesh is None:
                 if self.ranks != "all":
@@ -98,22 +98,21 @@ class ProfilerCallback(Callback):
                 if self.ranks == "dp":
                     dp_mesh = get_dp_mesh(world_mesh)
                     return dp_mesh.get_local_rank() == 0
-                elif self.ranks == "tp":
+                if self.ranks == "tp":
                     tp_mesh = get_tp_mesh(world_mesh)
                     return tp_mesh.get_local_rank() == 0
-                elif self.ranks == "cp":
+                if self.ranks == "cp":
                     cp_mesh = get_cp_mesh(world_mesh)
                     return cp_mesh.get_local_rank() == 0
-                elif self.ranks == "pp":
+                if self.ranks == "pp":
                     pp_mesh = get_pp_mesh(world_mesh)
                     return pp_mesh.get_local_rank() == 0
-                elif self.ranks == "ep":
+                if self.ranks == "ep":
                     ep_mesh = get_ep_mesh(world_mesh)
                     return ep_mesh.get_local_rank() == 0
-                elif self.ranks == "all":
+                if self.ranks == "all":
                     return True
-                else:
-                    raise ValueError(f"Unknown rank shortcut '{self.ranks}'")
+                raise ValueError(f"Unknown rank shortcut '{self.ranks}'")
             except RuntimeError as e:
                 log.warning(
                     f"Failed to determine parallel mesh for '{self.ranks}': {e}, falling back to rank 0 only"

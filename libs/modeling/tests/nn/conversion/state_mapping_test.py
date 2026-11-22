@@ -1,5 +1,3 @@
-from typing import Dict
-
 import pytest
 
 from lobotomy.modeling.nn.conversion.state_mapping import (
@@ -21,7 +19,7 @@ def test_template_to_mapping_one_to_one():
 
 def test_template_to_mapping_one_to_one_with_place_holders():
     mapping_template = StateMappingTemplate(f"a.{LAYER}", f"b.{LAYER}")
-    placeholder_values: Dict[TemplatePlaceholder, int | None] = {LAYER: 1}
+    placeholder_values: dict[TemplatePlaceholder, int | None] = {LAYER: 1}
     placeholder_bounds = {LAYER: 2}
     mapping = mapping_template.to_mapping(placeholder_values, placeholder_bounds)
     assert mapping is not None
@@ -66,7 +64,7 @@ def test_template_to_mapping_with_dest_placeholder_expansion():
 
 
 @pytest.mark.parametrize(
-    "source_templates, source_key_per_placeholder",
+    ("source_templates", "source_key_per_placeholder"),
     [
         pytest.param(f"a.{EXPERT}", LAYER, id="wrong-placeholder"),
         pytest.param("a", LAYER, id="missing-placeholder"),
@@ -81,7 +79,7 @@ def test_template_to_mapping_invalid_source_template(source_templates, source_ke
 
 
 @pytest.mark.parametrize(
-    "dest_templates, dest_key_per_placeholder",
+    ("dest_templates", "dest_key_per_placeholder"),
     [
         pytest.param(f"b.{EXPERT}", LAYER, id="wrong-placeholder"),
         pytest.param("b", LAYER, id="missing-placeholder"),
@@ -96,7 +94,7 @@ def test_template_to_mapping_invalid_dest_template(dest_templates, dest_key_per_
 
 
 @pytest.mark.parametrize(
-    "source_templates, source_key_per_placeholder, placeholder_values, placeholder_bounds",
+    ("source_templates", "source_key_per_placeholder", "placeholder_values", "placeholder_bounds"),
     [
         pytest.param(f"a.{LAYER}", None, {}, {LAYER: 3}, id="missing-layer-value"),
         pytest.param(f"a.{LAYER}", LAYER, {LAYER: 2}, {LAYER: 3}, id="unexpected-layer-value"),
@@ -116,7 +114,7 @@ def test_template_to_mapping_invalid_source_values(
 
 
 @pytest.mark.parametrize(
-    "dest_templates, dest_key_per_placeholder, placeholder_values, placeholder_bounds",
+    ("dest_templates", "dest_key_per_placeholder", "placeholder_values", "placeholder_bounds"),
     [
         pytest.param(f"b.{LAYER}", None, {}, {LAYER: 3}, id="missing-layer-value"),
         pytest.param(f"b.{LAYER}", LAYER, {LAYER: 2}, {LAYER: 3}, id="unexpected-layer-value"),

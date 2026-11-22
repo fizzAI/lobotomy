@@ -40,7 +40,10 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Sequence
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -95,7 +98,7 @@ def check_free_space(min_free: int, force: bool) -> None:
         raise SystemExit(f"error: {message}\n(or pass --force)")
 
 
-def discover_suites() -> List[Path]:
+def discover_suites() -> list[Path]:
     """Every test suite in the workspace, base packages first, then applications."""
     suites = [ROOT / "tests"]
     for group in ("libs", "apps"):
@@ -128,7 +131,7 @@ def build_command(
     workers: int,
     empty_cache: bool,
     extra: Sequence[str],
-) -> List[str]:
+) -> list[str]:
     command = [sys.executable, "-m", "pytest", str(suite.relative_to(ROOT)), "-m", marker]
     if workers > 1:
         command += ["-n", str(workers), "--dist", "worksteal"]
@@ -145,7 +148,7 @@ def run_suite(
     empty_cache: bool,
     extra: Sequence[str],
     dry_run: bool,
-) -> Optional[Result]:
+) -> Result | None:
     command = build_command(suite, marker, workers, empty_cache, extra)
     print(f"\n$ {' '.join(shlex.quote(part) for part in command)}", flush=True)
     if dry_run:
@@ -161,7 +164,7 @@ def run_suite(
     )
 
 
-def select_suites(patterns: Sequence[str]) -> List[Path]:
+def select_suites(patterns: Sequence[str]) -> list[Path]:
     suites = discover_suites()
     if not patterns:
         return suites
@@ -172,7 +175,7 @@ def select_suites(patterns: Sequence[str]) -> List[Path]:
     return selected
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -218,7 +221,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--list", action="store_true", help="print the suites that would run and exit"
     )
-    parser.add_argument("-x", "--exitfirst", action="store_true", help="stop after the first failure")
+    parser.add_argument(
+        "-x", "--exitfirst", action="store_true", help="stop after the first failure"
+    )
     parser.add_argument(
         "--dry-run", action="store_true", help="print commands without running them"
     )
@@ -239,7 +244,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     extra = [a for a in args.pytest_args if a != "--"]
     suites = select_suites(args.suite)
     started = time.monotonic()
-    results: List[Result] = []
+    results: list[Result] = []
 
     for suite in suites:
         result = run_suite(

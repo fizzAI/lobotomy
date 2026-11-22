@@ -1,7 +1,8 @@
 """Patch and token batches sharing a single checkpointable raw-block ordering."""
 
 import math
-from typing import Any, Dict, Iterable, Optional
+from collections.abc import Iterable
+from typing import Any
 
 import torch
 
@@ -34,7 +35,7 @@ class PatchDataLoader(TextDataLoaderBase):
         self.patch_steps = patch_steps
         self.steps = 0
         self.window = 0
-        self._pending_state: Optional[Dict[str, Any]] = None
+        self._pending_state: dict[str, Any] | None = None
         self._source_template = source.state_dict()
 
     @property
@@ -75,7 +76,7 @@ class PatchDataLoader(TextDataLoaderBase):
         remaining = patches + (remaining_blocks - patches) * self.patch_size - self.window
         return self.batches_processed + remaining
 
-    def _source_cursor(self) -> Dict[str, Any]:
+    def _source_cursor(self) -> dict[str, Any]:
         return dict(
             self._source_template,
             batches_processed=self.source.batches_processed,
@@ -84,19 +85,19 @@ class PatchDataLoader(TextDataLoaderBase):
             seed=self.source.seed,
         )
 
-    def state_dict(self) -> Dict[str, Any]:
+    def state_dict(self) -> dict[str, Any]:
         """Save the raw-block cursor and any partially consumed token window."""
-        return dict(
-            source=self._pending_state or self._source_cursor(),
-            patch_size=self.patch_size,
-            patch_steps=self.patch_steps,
-            steps=self.steps,
-            window=self.window,
-            batches_processed=self.batches_processed,
-            tokens_processed=self.tokens_processed,
-        )
+        return {
+            "source": self._pending_state or self._source_cursor(),
+            "patch_size": self.patch_size,
+            "patch_steps": self.patch_steps,
+            "steps": self.steps,
+            "window": self.window,
+            "batches_processed": self.batches_processed,
+            "tokens_processed": self.tokens_processed,
+        }
 
-    def load_state_dict(self, state_dict: Dict[str, Any]):
+    def load_state_dict(self, state_dict: dict[str, Any]):
         """Restore a cursor only when the patch schedule agrees with the checkpoint."""
         for key in ("patch_size", "patch_steps"):
             if state_dict[key] != getattr(self, key):
@@ -109,7 +110,7 @@ class PatchDataLoader(TextDataLoaderBase):
         self.tokens_processed = state_dict["tokens_processed"]
         self._pending_state = None
 
-    def reshuffle(self, epoch: Optional[int] = None, **kwargs):
+    def reshuffle(self, epoch: int | None = None, **kwargs):
         """Delegate shuffling to the underlying raw-block loader."""
         self.source.reshuffle(epoch, **kwargs)
         self._epoch = self.source.epoch
@@ -121,7 +122,7 @@ class PatchDataLoader(TextDataLoaderBase):
         self.window = 0
         self._pending_state = None
 
-    def _iter_batches(self) -> Iterable[Dict[str, Any]]:
+    def _iter_batches(self) -> Iterable[dict[str, Any]]:
         iterator = iter(self.source)
         while True:
             before = self._source_cursor()
@@ -145,7 +146,7 @@ class PatchDataLoader(TextDataLoaderBase):
                         self._pending_state = None
                     yield result
 
-    def _token_window(self, batch: Dict[str, Any], window: int) -> Dict[str, Any]:
+    def _token_window(self, batch: dict[str, Any], window: int) -> dict[str, Any]:
         raw_length = batch["input_ids"].shape[1]
         length = raw_length // self.patch_size
         result = {}
@@ -174,7 +175,7 @@ class PatchDataLoader(TextDataLoaderBase):
             result["max_doc_lens"] = [max(row) for row in rows]
         return result
 
-    def get_mock_batch(self) -> Dict[str, Any]:
+    def get_mock_batch(self) -> dict[str, Any]:
         """Return the current objective's dry-run shape without advancing the cursor."""
         batch = self.source.get_mock_batch()
         if "doc_lens" in batch:
@@ -184,6 +185,6 @@ class PatchDataLoader(TextDataLoaderBase):
             batch["max_doc_lens"] = [batch["input_ids"].shape[1]] * batch["input_ids"].shape[0]
         return batch if self.steps < self.patch_steps else self._token_window(batch, 0)
 
-    def global_num_tokens_in_batch(self, batch: Dict[str, Any]) -> int:
+    def global_num_tokens_in_batch(self, batch: dict[str, Any]) -> int:
         """Count consumed raw tokens, including normal dataset padding."""
         return batch["input_ids"].numel() * self.dp_world_size

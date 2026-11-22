@@ -40,6 +40,7 @@ API Reference
 -------------
 """
 
+import contextlib
 import logging
 from datetime import timedelta
 from typing import Optional
@@ -68,18 +69,18 @@ from .config import TrainerConfig
 from .trainer import Trainer
 
 __all__ = [
-    "prepare_training_environment",
-    "teardown_training_environment",
-    "TrainerConfig",
-    "Trainer",
-    "CheckpointerConfig",
     "Checkpointer",
-    "LoadStrategy",
+    "CheckpointerConfig",
     "Duration",
     "DurationUnit",
-    "ReduceType",
+    "LoadStrategy",
     "MetricMergeStrategy",
+    "ReduceType",
     "StepSkipRange",
+    "Trainer",
+    "TrainerConfig",
+    "prepare_training_environment",
+    "teardown_training_environment",
 ]
 
 
@@ -88,11 +89,11 @@ log = logging.getLogger(__name__)
 
 def prepare_training_environment(
     *,
-    seed: Optional[int] = None,
-    backend: Optional[str] = "cpu:gloo,cuda:nccl",
+    seed: int | None = None,
+    backend: str | None = "cpu:gloo,cuda:nccl",
     timeout: timedelta = timedelta(minutes=15),
-    log_filter_type: Optional[LogFilterType] = None,
-    shared_filesystem: Optional[bool] = None,
+    log_filter_type: LogFilterType | None = None,
+    shared_filesystem: bool | None = None,
 ):
     """
     Prepare the environment for training, including setting up the distributed process group
@@ -127,10 +128,8 @@ def prepare_training_environment(
         are in a local filesystem shared by all ranks, e.g. on an NFS drive.
     """
     # Setting the mp start method to "spawn" avoids some data loader segfaults on LUMI.
-    try:
+    with contextlib.suppress(RuntimeError):
         mp.set_start_method("spawn", force=True)
-    except RuntimeError as e:
-        print(f"failed to set multiprocessing start method: {e}")
 
     # Initialize process group.
     if backend is not None:

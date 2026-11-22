@@ -1,7 +1,5 @@
 """Bounded-memory linear cross entropy for patch pretraining."""
 
-from typing import Optional, Tuple
-
 import torch
 import torch.nn.functional as F
 from torch.autograd.function import once_differentiable
@@ -95,11 +93,11 @@ def fused_linear_patch_cross_entropy_loss(
     weight: torch.Tensor,
     targets: torch.Tensor,
     *,
-    bias: Optional[torch.Tensor] = None,
+    bias: torch.Tensor | None = None,
     ignore_index: int = -100,
     reduction: str = "mean",
     z_loss_multiplier: float = 0.0,
-) -> Tuple[torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Compute reduced patch CE plus z-loss, returning detached z-loss separately.
 
     Each row of ``hidden`` predicts all targets in the corresponding ``(N, K)`` row.
@@ -118,7 +116,7 @@ def fused_linear_patch_cross_entropy_loss(
         raise ValueError("Fused patch loss requires CUDA")
     if targets.dtype not in (torch.int32, torch.int64):
         raise ValueError("Patch targets must have integer dtype")
-    if hidden.dtype == torch.float64 or weight.dtype == torch.float64:
+    if torch.float64 in (hidden.dtype, weight.dtype):
         raise ValueError("Fused patch loss does not support float64")
     torch._assert_async(
         ((targets == ignore_index) | ((targets >= 0) & (targets < weight.shape[0]))).all(),

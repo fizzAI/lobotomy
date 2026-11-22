@@ -7,7 +7,7 @@ import torch.distributed as dist
 import torch.distributed.checkpoint as distcp
 from torch.distributed.tensor import Shard, distribute_tensor, init_device_mesh
 
-import lobotomy.io as io
+from lobotomy import io
 from lobotomy.io import dir_is_empty
 from lobotomy.modeling.distributed.checkpoint import filesystem
 from lobotomy.modeling.distributed.checkpoint.filesystem import (
@@ -27,7 +27,7 @@ def test_remote_checkpoint_cache_does_not_mix_sources(
     remote_root = tmp_path / "remote"
     prefix = "hf://buckets/test/checkpoints/"
     expected = [torch.arange(8).reshape(4, 2), torch.arange(12).reshape(4, 3) + 100]
-    for name, value in zip(("small", "large"), expected):
+    for name, value in zip(("small", "large"), expected, strict=False):
         distcp.save({"weight": value}, checkpoint_id=remote_root / name)
     work_dir = tmp_path / "work"
     work_dir.mkdir()
@@ -54,7 +54,7 @@ def test_remote_checkpoint_cache_does_not_mix_sources(
     monkeypatch.setattr(io, "download", download)
     monkeypatch.setattr(filesystem, "get_bytes_range", get_bytes_range)
     reader = None
-    for name, value in zip(("small", "large"), expected):
+    for name, value in zip(("small", "large"), expected, strict=False):
         if reader is None or not reuse_reader:
             reader = RemoteFileSystemReader(
                 prefix + name, work_dir=work_dir, pre_download=pre_download
@@ -112,7 +112,7 @@ def run_save_and_load_with_dtensors(
 
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
-    "thread_count, process_count",
+    ("thread_count", "process_count"),
     [pytest.param(2, None, id="threads"), pytest.param(None, 2, id="processes")],
 )
 def test_save_and_load_locally_with_dtensors(backend, tmp_path, thread_count, process_count):
@@ -126,7 +126,7 @@ def test_save_and_load_locally_with_dtensors(backend, tmp_path, thread_count, pr
 
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
-    "thread_count, process_count, throttle", [(2, None, True), (2, None, False)]
+    ("thread_count", "process_count", "throttle"), [(2, None, True), (2, None, False)]
 )
 def test_save_and_load_remotely_to_s3_with_dtensors(
     backend, s3_checkpoint_dir, thread_count, process_count, throttle
@@ -148,7 +148,7 @@ def test_save_and_load_remotely_to_s3_with_dtensors(
 
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
-    "thread_count, process_count, throttle", [(2, None, True), (2, None, False)]
+    ("thread_count", "process_count", "throttle"), [(2, None, True), (2, None, False)]
 )
 def test_save_and_load_remotely_to_gcs_with_dtensors(
     backend, gcs_checkpoint_dir, thread_count, process_count, throttle

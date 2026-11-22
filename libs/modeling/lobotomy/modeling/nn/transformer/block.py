@@ -1,9 +1,9 @@
 import math
 from abc import abstractmethod
-from typing import TYPE_CHECKING, Dict, Optional, Tuple, Union, cast
+from typing import TYPE_CHECKING, Optional, cast
 
 import torch
-import torch.nn as nn
+from torch import nn
 from torch.distributed import DeviceMesh
 from torch.distributed.fsdp import FSDPModule, fully_shard
 from torch.distributed.tensor import Placement, Shard
@@ -49,7 +49,7 @@ class TransformerBlockBase(nn.Module):
         self,
         x: torch.Tensor,
         *,
-        loss_div_factor: Optional[Union[torch.Tensor, float]] = None,
+        loss_div_factor: torch.Tensor | float | None = None,
         **kwargs,
     ) -> torch.Tensor:
         """
@@ -72,8 +72,8 @@ class TransformerBlockBase(nn.Module):
     def apply_cp(
         self,
         cp_mesh: DeviceMesh,
-        ring: Optional[RingContextParallelStyle] = None,
-        uly: Optional[UlyssesContextParallelStyle] = None,
+        ring: RingContextParallelStyle | None = None,
+        uly: UlyssesContextParallelStyle | None = None,
     ):
         raise NotImplementedError
 
@@ -84,7 +84,7 @@ class TransformerBlockBase(nn.Module):
     @abstractmethod
     def apply_fsdp(
         self,
-        dp_mesh: Optional[DeviceMesh] = None,
+        dp_mesh: DeviceMesh | None = None,
         prefetch_factor: int = 0,
         wrapping_strategy: TransformerDataParallelWrappingStrategy = TransformerDataParallelWrappingStrategy.full,
         **fsdp_kwargs,
@@ -126,8 +126,13 @@ def build_residual_connection(
     if hyper_connection is None:
         return ResidualStream(alpha=alpha, dropout=dropout)
     return HyperConnection(
-        d_model, hyper_connection, index=index, init_device=init_device, dtype=dtype,
-        alpha=alpha, dropout=dropout,
+        d_model,
+        hyper_connection,
+        index=index,
+        init_device=init_device,
+        dtype=dtype,
+        alpha=alpha,
+        dropout=dropout,
     )
 
 
@@ -159,7 +164,7 @@ class TransformerBlock(TransformerBlockBase):
         attention_residual_alpha: float = 1.0,
         feed_forward_residual_alpha: float = 1.0,
         init_device: str = "cpu",
-        cache: Optional[BufferCache] = None,
+        cache: BufferCache | None = None,
         hyper_connection: HyperConnectionConfig | None = None,
     ):
         super().__init__(n_layers=n_layers)
@@ -174,7 +179,9 @@ class TransformerBlock(TransformerBlockBase):
         )
         self.feed_forward = feed_forward.build(d_model=d_model, init_device=init_device)
         self.attention_norm = build_branch_norm(layer_norm, d_model, init_device, hyper_connection)
-        self.feed_forward_norm = build_branch_norm(layer_norm, d_model, init_device, hyper_connection)
+        self.feed_forward_norm = build_branch_norm(
+            layer_norm, d_model, init_device, hyper_connection
+        )
         # Both a plain residual stream and a hyperconnection carry the state across a branch, so
         # they share these attributes regardless of which one is built.
         self.attention_residual_stream = build_residual_connection(
@@ -205,16 +212,14 @@ class TransformerBlock(TransformerBlockBase):
         self,
         x: torch.Tensor,
         *,
-        loss_div_factor: Optional[Union[torch.Tensor, float]] = None,
+        loss_div_factor: torch.Tensor | float | None = None,
         **kwargs,
     ) -> torch.Tensor:
         del loss_div_factor
         h = self._branch(
             x,
             self.attention_residual_stream,
-            lambda branch_input: self.attention(
-                self.attention_norm(branch_input), **kwargs
-            ),
+            lambda branch_input: self.attention(self.attention_norm(branch_input), **kwargs),
         )
         return self._branch(
             h,
@@ -271,22 +276,24 @@ class TransformerBlock(TransformerBlockBase):
     def apply_cp(
         self,
         cp_mesh: DeviceMesh,
-        ring: Optional[RingContextParallelStyle] = None,
-        uly: Optional[UlyssesContextParallelStyle] = None,
+        ring: RingContextParallelStyle | None = None,
+        uly: UlyssesContextParallelStyle | None = None,
     ):
         self.attention.apply_cp(cp_mesh, ring=ring, uly=uly)
 
     def apply_fsdp(
         self,
-        dp_mesh: Optional[DeviceMesh] = None,
+        dp_mesh: DeviceMesh | None = None,
         prefetch_factor: int = 0,
         wrapping_strategy: TransformerDataParallelWrappingStrategy = TransformerDataParallelWrappingStrategy.full,
         **fsdp_kwargs,
     ):
         if wrapping_strategy == TransformerDataParallelWrappingStrategy.fine_grained:
-            fsdp_att = cast(FSDPModule, fully_shard(self.attention, mesh=dp_mesh, **fsdp_kwargs))
-            fsdp_mlp = cast(FSDPModule, fully_shard(self.feed_forward, mesh=dp_mesh, **fsdp_kwargs))
-            fsdp_root = cast(FSDPModule, fully_shard(self, mesh=dp_mesh, **fsdp_kwargs))
+            fsdp_att = cast("FSDPModule", fully_shard(self.attention, mesh=dp_mesh, **fsdp_kwargs))
+            fsdp_mlp = cast(
+                "FSDPModule", fully_shard(self.feed_forward, mesh=dp_mesh, **fsdp_kwargs)
+            )
+            fsdp_root = cast("FSDPModule", fully_shard(self, mesh=dp_mesh, **fsdp_kwargs))
             if prefetch_factor > 0:
                 fsdp_root.set_modules_to_forward_prefetch([fsdp_att])
                 fsdp_att.set_modules_to_forward_prefetch([fsdp_mlp])
@@ -468,7 +475,7 @@ class LayerNormScaledTransformerBlock(TransformerBlock):
         attention_residual_alpha: float = 1.0,
         feed_forward_residual_alpha: float = 1.0,
         init_device: str = "cpu",
-        cache: Optional[BufferCache] = None,
+        cache: BufferCache | None = None,
     ):
         super().__init__(
             d_model=d_model,
@@ -492,7 +499,7 @@ class LayerNormScaledTransformerBlock(TransformerBlock):
         self,
         x: torch.Tensor,
         *,
-        loss_div_factor: Optional[Union[torch.Tensor, float]] = None,
+        loss_div_factor: torch.Tensor | float | None = None,
         **kwargs,
     ) -> torch.Tensor:
         del loss_div_factor
@@ -522,7 +529,7 @@ class ReorderedNormTransformerBlock(TransformerBlock):
         self,
         x: torch.Tensor,
         *,
-        loss_div_factor: Optional[Union[torch.Tensor, float]] = None,
+        loss_div_factor: torch.Tensor | float | None = None,
         **kwargs,
     ) -> torch.Tensor:
         del loss_div_factor
@@ -556,7 +563,7 @@ class PeriNormTransformerBlock(TransformerBlock):
         attention_residual_alpha: float = 1.0,
         feed_forward_residual_alpha: float = 1.0,
         init_device: str = "cpu",
-        cache: Optional[BufferCache] = None,
+        cache: BufferCache | None = None,
     ):
         super().__init__(
             d_model=d_model,
@@ -578,7 +585,7 @@ class PeriNormTransformerBlock(TransformerBlock):
         self,
         x: torch.Tensor,
         *,
-        loss_div_factor: Optional[Union[torch.Tensor, float]] = None,
+        loss_div_factor: torch.Tensor | float | None = None,
         **kwargs,
     ) -> torch.Tensor:
         del loss_div_factor
@@ -625,7 +632,7 @@ class NormalizedTransformerBlock(TransformerBlockBase):
         sequence_mixer: SequenceMixerConfig,
         feed_forward: FeedForwardConfig,
         init_device: str = "cpu",
-        cache: Optional[BufferCache] = None,
+        cache: BufferCache | None = None,
     ):
         super().__init__(n_layers=n_layers)
         self.d_model = d_model
@@ -661,7 +668,7 @@ class NormalizedTransformerBlock(TransformerBlockBase):
         self,
         x: torch.Tensor,
         *,
-        loss_div_factor: Optional[Union[torch.Tensor, float]] = None,
+        loss_div_factor: torch.Tensor | float | None = None,
         **kwargs,
     ) -> torch.Tensor:
         del loss_div_factor
@@ -695,14 +702,14 @@ class NormalizedTransformerBlock(TransformerBlockBase):
     def apply_cp(
         self,
         cp_mesh: DeviceMesh,
-        ring: Optional[RingContextParallelStyle] = None,
-        uly: Optional[UlyssesContextParallelStyle] = None,
+        ring: RingContextParallelStyle | None = None,
+        uly: UlyssesContextParallelStyle | None = None,
     ):
         self.attention.apply_cp(cp_mesh, ring=ring, uly=uly)
 
     def apply_fsdp(
         self,
-        dp_mesh: Optional[DeviceMesh] = None,
+        dp_mesh: DeviceMesh | None = None,
         prefetch_factor: int = 0,
         wrapping_strategy: TransformerDataParallelWrappingStrategy = TransformerDataParallelWrappingStrategy.full,
         **fsdp_kwargs,
@@ -717,11 +724,11 @@ class NormalizedTransformerBlock(TransformerBlockBase):
             wrapping_strategy == TransformerDataParallelWrappingStrategy.fine_grained
             and prefetch_factor > 0
         ):
-            cast(FSDPModule, self).set_modules_to_forward_prefetch(
-                [cast(FSDPModule, self.attention)]
+            cast("FSDPModule", self).set_modules_to_forward_prefetch(
+                [cast("FSDPModule", self.attention)]
             )
-            cast(FSDPModule, self.attention).set_modules_to_forward_prefetch(
-                [cast(FSDPModule, self.feed_forward)]
+            cast("FSDPModule", self.attention).set_modules_to_forward_prefetch(
+                [cast("FSDPModule", self.feed_forward)]
             )
 
     @torch.no_grad()
@@ -763,7 +770,7 @@ class MoETransformerBlock(TransformerBlockBase):
         layer_norm: LayerNormConfig,
         dropout: float = 0.0,
         init_device: str = "cpu",
-        cache: Optional[BufferCache] = None,
+        cache: BufferCache | None = None,
     ):
         super().__init__(n_layers=n_layers)
         self.d_model = d_model
@@ -793,7 +800,7 @@ class MoETransformerBlock(TransformerBlockBase):
         return self.feed_forward_moe.router
 
     @property
-    def shared_mlp(self) -> Optional[FeedForward]:
+    def shared_mlp(self) -> FeedForward | None:
         return self.feed_forward_moe.shared_mlp
 
     @property
@@ -814,7 +821,7 @@ class MoETransformerBlock(TransformerBlockBase):
 
     def compute_metrics(
         self, reset: bool = True
-    ) -> Dict[str, Tuple[torch.Tensor, Optional["ReduceType"]]]:
+    ) -> dict[str, tuple[torch.Tensor, Optional["ReduceType"]]]:
         return self.feed_forward_moe.compute_metrics(reset=reset)
 
     def reset_metrics(self):
@@ -824,7 +831,7 @@ class MoETransformerBlock(TransformerBlockBase):
         self,
         x: torch.Tensor,
         *,
-        loss_div_factor: Optional[Union[torch.Tensor, float]] = None,
+        loss_div_factor: torch.Tensor | float | None = None,
         **kwargs,
     ) -> torch.Tensor:
         h = x + self.dropout(self.attention(self.attention_norm(x), **kwargs))
@@ -882,25 +889,25 @@ class MoETransformerBlock(TransformerBlockBase):
     def apply_cp(
         self,
         cp_mesh: DeviceMesh,
-        ring: Optional[RingContextParallelStyle] = None,
-        uly: Optional[UlyssesContextParallelStyle] = None,
+        ring: RingContextParallelStyle | None = None,
+        uly: UlyssesContextParallelStyle | None = None,
     ):
         self.attention.apply_cp(cp_mesh, ring=ring, uly=uly)
         self.feed_forward_moe.apply_cp(cp_mesh)
 
     def apply_fsdp(
         self,
-        dp_mesh: Optional[DeviceMesh] = None,
+        dp_mesh: DeviceMesh | None = None,
         prefetch_factor: int = 0,
         wrapping_strategy: TransformerDataParallelWrappingStrategy = TransformerDataParallelWrappingStrategy.full,
         **fsdp_kwargs,
     ):
         if wrapping_strategy == TransformerDataParallelWrappingStrategy.fine_grained:
-            fsdp_att = cast(FSDPModule, fully_shard(self.attention, mesh=dp_mesh, **fsdp_kwargs))
+            fsdp_att = cast("FSDPModule", fully_shard(self.attention, mesh=dp_mesh, **fsdp_kwargs))
             fsdp_moe = cast(
-                FSDPModule, fully_shard(self.feed_forward_moe, mesh=dp_mesh, **fsdp_kwargs)
+                "FSDPModule", fully_shard(self.feed_forward_moe, mesh=dp_mesh, **fsdp_kwargs)
             )
-            fsdp_root = cast(FSDPModule, fully_shard(self, mesh=dp_mesh, **fsdp_kwargs))
+            fsdp_root = cast("FSDPModule", fully_shard(self, mesh=dp_mesh, **fsdp_kwargs))
             if prefetch_factor > 0:
                 fsdp_root.set_modules_to_forward_prefetch([fsdp_att])
                 fsdp_att.set_modules_to_forward_prefetch([fsdp_moe])
@@ -925,7 +932,7 @@ class MoEReorderedNormTransformerBlock(MoETransformerBlock):
         self,
         x: torch.Tensor,
         *,
-        loss_div_factor: Optional[Union[torch.Tensor, float]] = None,
+        loss_div_factor: torch.Tensor | float | None = None,
         **kwargs,
     ) -> torch.Tensor:
         h = x + self.dropout(self.attention_norm(self.attention(x, **kwargs)))
@@ -957,16 +964,13 @@ class MoEHybridTransformerBlockBase(MoETransformerBlock):
         )
         self.feed_forward = feed_forward.build(d_model=d_model, init_device=init_device)
         self.feed_forward_moe_norm = layer_norm.build(d_model, init_device=init_device)
-        self._use_combined_forward: Optional[bool] = None
+        self._use_combined_forward: bool | None = None
 
     @property
     def use_combined_forward(self) -> bool:
         if self._use_combined_forward is not None:
             return self._use_combined_forward
-        elif not self.ep_enabled and not self.tp_enabled:
-            return False
-        else:
-            return True
+        return not (not self.ep_enabled and not self.tp_enabled)
 
     @use_combined_forward.setter
     def use_combined_forward(self, should_use: bool):
@@ -982,7 +986,7 @@ class MoEHybridTransformerBlockBase(MoETransformerBlock):
 
     @abstractmethod
     def sparse_forward(
-        self, x: torch.Tensor, *, loss_div_factor: Optional[Union[torch.Tensor, float]] = None
+        self, x: torch.Tensor, *, loss_div_factor: torch.Tensor | float | None = None
     ) -> torch.Tensor:
         raise NotImplementedError
 
@@ -991,7 +995,7 @@ class MoEHybridTransformerBlockBase(MoETransformerBlock):
         self,
         x: torch.Tensor,
         *,
-        loss_div_factor: Optional[Union[torch.Tensor, float]] = None,
+        loss_div_factor: torch.Tensor | float | None = None,
         **kwargs,
     ) -> torch.Tensor:
         raise NotImplementedError
@@ -1000,24 +1004,23 @@ class MoEHybridTransformerBlockBase(MoETransformerBlock):
         self,
         x: torch.Tensor,
         *,
-        loss_div_factor: Optional[Union[torch.Tensor, float]] = None,
+        loss_div_factor: torch.Tensor | float | None = None,
         **kwargs,
     ) -> torch.Tensor:
         if not self.use_combined_forward:
             return self.sparse_forward(x, loss_div_factor=loss_div_factor) + self.dense_forward(
                 x, **kwargs
             )
-        else:
-            # NOTE: alternatively could do something like this, but even with an extra stream it's
-            # not as fast as the hand-crafted 'combined_forward()'.
-            # stream = get_or_init_stream()
-            # stream.wait_stream(torch.cuda.default_stream())
-            # h_sparse = self._fwd_sparse(x)
-            # with torch.cuda.stream(stream):
-            #     h_dense = self._fwd_dense(x, **kwargs)
-            # torch.cuda.default_stream().wait_stream(stream)
-            # return h_sparse + h_dense
-            return self.combined_forward(x, loss_div_factor=loss_div_factor, **kwargs)
+        # NOTE: alternatively could do something like this, but even with an extra stream it's
+        # not as fast as the hand-crafted 'combined_forward()'.
+        # stream = get_or_init_stream()
+        # stream.wait_stream(torch.cuda.default_stream())
+        # h_sparse = self._fwd_sparse(x)
+        # with torch.cuda.stream(stream):
+        #     h_dense = self._fwd_dense(x, **kwargs)
+        # torch.cuda.default_stream().wait_stream(stream)
+        # return h_sparse + h_dense
+        return self.combined_forward(x, loss_div_factor=loss_div_factor, **kwargs)
 
     def apply_tp(
         self, tp_mesh: DeviceMesh, *, input_layout: Placement, float8_enabled: bool = False
@@ -1037,7 +1040,7 @@ class MoEHybridTransformerBlockBase(MoETransformerBlock):
 
     def apply_fsdp(
         self,
-        dp_mesh: Optional[DeviceMesh] = None,
+        dp_mesh: DeviceMesh | None = None,
         prefetch_factor: int = 0,
         wrapping_strategy: TransformerDataParallelWrappingStrategy = TransformerDataParallelWrappingStrategy.full,
         **fsdp_kwargs,
@@ -1046,7 +1049,7 @@ class MoEHybridTransformerBlockBase(MoETransformerBlock):
 
         # Force router to be full-precision.
         fsdp_router = cast(
-            FSDPModule,
+            "FSDPModule",
             fully_shard(
                 self.feed_forward_moe.router,
                 mesh=dp_mesh,
@@ -1057,24 +1060,24 @@ class MoEHybridTransformerBlockBase(MoETransformerBlock):
         if wrapping_strategy == TransformerDataParallelWrappingStrategy.fine_grained:
             if not self.use_combined_forward:
                 fsdp_att = cast(
-                    FSDPModule, fully_shard(self.attention, mesh=dp_mesh, **fsdp_kwargs)
+                    "FSDPModule", fully_shard(self.attention, mesh=dp_mesh, **fsdp_kwargs)
                 )
                 fsdp_mlp = cast(
-                    FSDPModule, fully_shard(self.feed_forward, mesh=dp_mesh, **fsdp_kwargs)
+                    "FSDPModule", fully_shard(self.feed_forward, mesh=dp_mesh, **fsdp_kwargs)
                 )
                 fsdp_moe = cast(
-                    FSDPModule, fully_shard(self.feed_forward_moe, mesh=dp_mesh, **fsdp_kwargs)
+                    "FSDPModule", fully_shard(self.feed_forward_moe, mesh=dp_mesh, **fsdp_kwargs)
                 )
-                fsdp_root = cast(FSDPModule, fully_shard(self, mesh=dp_mesh, **fsdp_kwargs))
+                fsdp_root = cast("FSDPModule", fully_shard(self, mesh=dp_mesh, **fsdp_kwargs))
                 if prefetch_factor > 0:
                     fsdp_root.set_modules_to_forward_prefetch([fsdp_router, fsdp_moe, fsdp_att])
                     fsdp_att.set_modules_to_forward_prefetch([fsdp_mlp])
             else:
                 fsdp_att = cast(
-                    FSDPModule, fully_shard(self.attention, mesh=dp_mesh, **fsdp_kwargs)
+                    "FSDPModule", fully_shard(self.attention, mesh=dp_mesh, **fsdp_kwargs)
                 )
                 fsdp_mlp = cast(
-                    FSDPModule, fully_shard(self.feed_forward, mesh=dp_mesh, **fsdp_kwargs)
+                    "FSDPModule", fully_shard(self.feed_forward, mesh=dp_mesh, **fsdp_kwargs)
                 )
                 #  fsdp_moe = cast(
                 #      FSDPModule,
@@ -1084,11 +1087,11 @@ class MoEHybridTransformerBlockBase(MoETransformerBlock):
                     None
                     if self.feed_forward_moe.shared_mlp is None
                     else cast(
-                        FSDPModule,
+                        "FSDPModule",
                         fully_shard(self.feed_forward_moe.shared_mlp, mesh=dp_mesh, **fsdp_kwargs),
                     )
                 )
-                fsdp_root = cast(FSDPModule, fully_shard(self, mesh=dp_mesh, **fsdp_kwargs))
+                fsdp_root = cast("FSDPModule", fully_shard(self, mesh=dp_mesh, **fsdp_kwargs))
 
                 if prefetch_factor > 0:
                     #  fsdp_root.set_modules_to_forward_prefetch([fsdp_att, fsdp_moe])
@@ -1108,7 +1111,7 @@ class MoEHybridTransformerBlock(MoEHybridTransformerBlockBase):
         return h + self.dropout(self.feed_forward(self.feed_forward_norm(h)))
 
     def sparse_forward(
-        self, x: torch.Tensor, *, loss_div_factor: Optional[Union[torch.Tensor, float]] = None
+        self, x: torch.Tensor, *, loss_div_factor: torch.Tensor | float | None = None
     ) -> torch.Tensor:
         return self.dropout(
             self.feed_forward_moe(self.feed_forward_moe_norm(x), loss_div_factor=loss_div_factor)
@@ -1118,7 +1121,7 @@ class MoEHybridTransformerBlock(MoEHybridTransformerBlockBase):
         self,
         x: torch.Tensor,
         *,
-        loss_div_factor: Optional[Union[torch.Tensor, float]] = None,
+        loss_div_factor: torch.Tensor | float | None = None,
         **kwargs,
     ) -> torch.Tensor:
         # NOTE: this follows the same code path as the MoE's forward pass, except that we run
@@ -1168,7 +1171,7 @@ class MoEHybridTransformerBlock(MoEHybridTransformerBlockBase):
         h = x + self.dropout(self.attention(self.attention_norm(x), **kwargs))
 
         # Maybe compute MoE shared out while all-to-all is in progress.
-        moe_shared_out: Optional[torch.Tensor] = None
+        moe_shared_out: torch.Tensor | None = None
         if self.shared_mlp is not None:
             # NOTE: -1 on seq dim in case of TP
             moe_shared_out = self.shared_mlp(x_moe.view(B, -1, D))
@@ -1214,7 +1217,7 @@ class MoEHybridReorderedNormTransformerBlock(MoEHybridTransformerBlockBase):
         return h + self.dropout(self.feed_forward_norm(self.feed_forward(h)))
 
     def sparse_forward(
-        self, x: torch.Tensor, *, loss_div_factor: Optional[Union[torch.Tensor, float]] = None
+        self, x: torch.Tensor, *, loss_div_factor: torch.Tensor | float | None = None
     ) -> torch.Tensor:
         return self.dropout(
             self.feed_forward_moe_norm(self.feed_forward_moe(x, loss_div_factor=loss_div_factor))
@@ -1224,7 +1227,7 @@ class MoEHybridReorderedNormTransformerBlock(MoEHybridTransformerBlockBase):
         self,
         x: torch.Tensor,
         *,
-        loss_div_factor: Optional[Union[torch.Tensor, float]] = None,
+        loss_div_factor: torch.Tensor | float | None = None,
         **kwargs,
     ) -> torch.Tensor:
         # NOTE: this follows the same code path as the MoE's forward pass, except that we run
@@ -1274,7 +1277,7 @@ class MoEHybridReorderedNormTransformerBlock(MoEHybridTransformerBlockBase):
         h = x + self.dropout(self.attention_norm(self.attention(x, **kwargs)))
 
         # Maybe compute MoE shared out while all-to-all is in progress.
-        moe_shared_out: Optional[torch.Tensor] = None
+        moe_shared_out: torch.Tensor | None = None
         if self.shared_mlp is not None:
             # NOTE: -1 on seq dim in case of TP
             moe_shared_out = self.shared_mlp(x_moe.view(B, -1, D))

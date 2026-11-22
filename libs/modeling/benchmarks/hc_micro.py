@@ -4,7 +4,6 @@ Usage: python hc_micro.py [--variant baseline|projection|fused] [--compile]
 """
 
 import argparse
-import statistics
 import time
 
 import torch
@@ -16,13 +15,23 @@ from lobotomy.modeling.kernels import hyper_mix
 def make_inputs(batch, tokens, width, streams, outputs, device="cuda"):
     generator = torch.Generator(device=device).manual_seed(0)
     x = torch.randn(
-        batch, tokens, streams * width, device=device, dtype=torch.bfloat16,
+        batch,
+        tokens,
+        streams * width,
+        device=device,
+        dtype=torch.bfloat16,
         generator=generator,
     )
-    weights = torch.randn(
-        outputs, streams * width, device=device, dtype=torch.bfloat16,
-        generator=generator,
-    ) * 0.02
+    weights = (
+        torch.randn(
+            outputs,
+            streams * width,
+            device=device,
+            dtype=torch.bfloat16,
+            generator=generator,
+        )
+        * 0.02
+    )
     read_base = torch.randn(streams, device=device, dtype=torch.bfloat16, generator=generator)
     write_base = torch.randn(streams, device=device, dtype=torch.bfloat16, generator=generator)
     read_scale = torch.randn(1, device=device, dtype=torch.bfloat16, generator=generator)
@@ -32,7 +41,7 @@ def make_inputs(batch, tokens, width, streams, outputs, device="cuda"):
 
 def baseline(x, weights, read_base, write_base, read_scale, write_scale, eps):
     streams = read_base.numel()
-    width = x.shape[-1] // streams
+    x.shape[-1] // streams
     normalized = F.rms_norm(x.float(), (x.shape[-1],), eps=eps)
     projections = F.linear(normalized.to(weights.dtype), weights)
     mixed, write = hyper_mix.identity_read(
@@ -57,7 +66,9 @@ def projection(x, weights, read_base, write_base, read_scale, write_scale, eps):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--variant", choices=("baseline", "projection", "fused"), default="baseline")
+    parser.add_argument(
+        "--variant", choices=("baseline", "projection", "fused"), default="baseline"
+    )
     parser.add_argument("--compile", action="store_true")
     parser.add_argument("--batch", type=int, default=64)
     parser.add_argument("--tokens", type=int, default=2048)
@@ -85,9 +96,7 @@ def main():
         fn = torch.compile(fn, fullgraph=False)
 
     def step():
-        mixed, updated = fn(
-            x, weights, read_base, write_base, read_scale, write_scale, eps
-        )
+        mixed, updated = fn(x, weights, read_base, write_base, read_scale, write_scale, eps)
         loss = mixed.float().square().mean() + updated.float().square().mean()
         return torch.autograd.grad(
             loss,
@@ -103,12 +112,6 @@ def main():
         step()
         torch.cuda.synchronize()
         samples.append((time.perf_counter() - start) * 1000)
-    print(
-        f"{args.variant} compiled={args.compile} batch={args.batch} tokens={args.tokens} "
-        f"median_ms={statistics.median(samples):.3f} "
-        f"mean_ms={statistics.mean(samples):.3f} "
-        f"min_ms={min(samples):.3f} peak_gib={torch.cuda.max_memory_allocated() / 1024**3:.2f}"
-    )
 
 
 if __name__ == "__main__":

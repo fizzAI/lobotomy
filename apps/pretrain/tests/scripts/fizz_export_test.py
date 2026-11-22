@@ -60,5 +60,3 @@ def test_fizz_10m_checkpoint_export(tmp_path, dtype):
     assert hf_model.config.block_configs[0]["use_attention_sink"]
     assert len(hf_model.mtp_modules) == 1
     assert hf_model.get_input_embeddings().weight.dtype == dtype.as_pt()
-
-

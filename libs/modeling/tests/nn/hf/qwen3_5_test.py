@@ -84,7 +84,6 @@ def test_qwen3_5_matches_huggingface():
         hf_logits = hf_model(input_ids=input_ids).logits
         olmo_logits = olmo_model(input_ids)
 
-    diff = (hf_logits - olmo_logits).abs()
-    print(f"Logits diff mean: {diff.mean().item():.2e}, max: {diff.max().item():.2e}")
+    (hf_logits - olmo_logits).abs()
 
     torch.testing.assert_close(hf_logits, olmo_logits, rtol=1e-3, atol=5e-3)

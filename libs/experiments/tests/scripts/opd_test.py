@@ -103,7 +103,7 @@ def test_checkpoint_weights_survive_opd_setup_and_generation(tmp_path, monkeypat
     try:
         trainer._dry_run_batch()
         rollout = module.collect_rollouts({"prompts": [{"input_ids": [2, 3]}]})
-        for model, state in zip(models, expected):
+        for model, state in zip(models, expected, strict=False):
             torch.testing.assert_close(model.state_dict(), state, atol=0, rtol=0)
         # The first rollout's scores must actually come from the loaded parameters.
         torch.testing.assert_close(
@@ -154,7 +154,8 @@ def test_muon_defaults_and_native_optimizer_overrides():
     adam = _optimizer_config(
         None, ["--train_module.optim.type=adamw", "--train_module.optim.lr=0.001"]
     )
-    assert isinstance(adam, AdamWConfig) and adam.lr == 0.001
+    assert isinstance(adam, AdamWConfig)
+    assert adam.lr == 0.001
     for bad in (["--typo=1"], ["--train_module.optim.lrr=0.1"], ["--trainer.bad=1"]):
         with pytest.raises(ValueError):
             _optimizer_config(None, bad)
@@ -187,14 +188,17 @@ def test_muon_smoke_checkpoint_resume_and_wandb_logging(tmp_path, monkeypatch, c
     try:
         main([*args, "--steps", "1"])
         config = sdk.init.call_args.kwargs
-        assert config["project"] == "opd-tests" and config["entity"] == "test"
-        assert config["name"] == "muon" and config["group"] == "smoke"
+        assert config["project"] == "opd-tests"
+        assert config["entity"] == "test"
+        assert config["name"] == "muon"
+        assert config["group"] == "smoke"
         saved = json.loads((tmp_path / "run/step1/config.json").read_text())
         assert saved["train_module"]["loss"] == "forward_kl"
         optim = saved["train_module"]["optim"]
         assert config["config"]["train_module"]["optim"] == optim
         assert optim["type"] == "muon"
-        assert optim["lr"] == 0.02 and optim["aux_lr"] == 0.002
+        assert optim["lr"] == 0.02
+        assert optim["aux_lr"] == 0.002
         assert optim["betas"] == [0.9, 0.95]
         assert optim["weight_decay_mode"] == "hyperball"
         assert optim["adam_weight_decay_mode"] == "none"

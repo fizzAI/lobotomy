@@ -1,11 +1,12 @@
 import concurrent.futures
 import warnings
-from typing import Callable, List, Literal, Optional, Sequence, Type, TypeVar, Union
+from collections.abc import Callable, Sequence
+from typing import Literal, TypeVar
 
 import numpy as np
 import torch
 
-import lobotomy.io as io
+from lobotomy import io
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.io.aliases import PathOrStr
 
@@ -15,13 +16,13 @@ from ..utils import get_rng
 T = TypeVar("T")
 
 
-def path_map(
+def path_map[T](
     func: Callable[[PathOrStr], T],
     paths: Sequence[PathOrStr],
     *,
-    max_workers: Optional[int] = None,
+    max_workers: int | None = None,
     method: Literal["threads", "processes"] = "threads",
-) -> List[T]:
+) -> list[T]:
     """
     Call a function on each path, returning a list of the results, in order.
 
@@ -35,9 +36,8 @@ def path_map(
     if max_workers == 0 or len(paths) <= 1:
         return [func(path) for path in paths]
 
-    executor_class: Union[
-        Type[concurrent.futures.ThreadPoolExecutor],
-        Type[concurrent.futures.ProcessPoolExecutor],
+    executor_class: type[
+        concurrent.futures.ThreadPoolExecutor | concurrent.futures.ProcessPoolExecutor
     ]
     if method == "threads":
         io.s3.warmup_clients(paths)
@@ -56,43 +56,39 @@ def path_map(
 def format_token_count(n: int) -> str:
     if n >= 1_000_000_000_000:
         return f"{n / 1_000_000_000_000:.1f}T"
-    elif n >= 1_000_000_000:
+    if n >= 1_000_000_000:
         return f"{n / 1_000_000_000:.1f}B"
-    elif n >= 1_000_000:
+    if n >= 1_000_000:
         return f"{n / 1_000_000:.1f}M"
-    elif n >= 1_000:
+    if n >= 1_000:
         return f"{n / 1_000:.1f}K"
-    else:
-        return str(n)
+    return str(n)
 
 
-def as_ndarray(array: Union[Sequence[int], Sequence[bool]]) -> np.ndarray:
+def as_ndarray(array: Sequence[int] | Sequence[bool]) -> np.ndarray:
     if isinstance(array, np.ndarray):
         return array
-    elif isinstance(array, torch.Tensor):
+    if isinstance(array, torch.Tensor):
         return array.cpu().numpy()
-    else:
-        return np.array(array)
+    return np.array(array)
 
 
-def as_tensor(array: Union[Sequence[int], Sequence[bool]]) -> torch.Tensor:
+def as_tensor(array: Sequence[int] | Sequence[bool]) -> torch.Tensor:
     if isinstance(array, torch.Tensor):
         return array
-    elif isinstance(array, np.ndarray):
+    if isinstance(array, np.ndarray):
         if array.dtype == np.bool_:
             return torch.tensor(array, device="cpu")
-        else:
-            return torch.tensor(array.astype(np.int_), dtype=torch.long, device="cpu")
-    else:
-        return torch.tensor(array, device="cpu")
+        return torch.tensor(array.astype(np.int_), dtype=torch.long, device="cpu")
+    return torch.tensor(array, device="cpu")
 
 
 def calculate_sample_sizes(
     source_sizes: Sequence[int],
     target_ratios: Sequence[float],
     max_repetition_factors: Sequence[float],
-    target_size: Optional[int] = None,
-    labels: Optional[Sequence[str]] = None,
+    target_size: int | None = None,
+    labels: Sequence[str] | None = None,
     unit: str = "tokens",
 ) -> np.ndarray:
     """
@@ -107,9 +103,9 @@ def calculate_sample_sizes(
     max_repetition_factors_ = np.array(max_repetition_factors)
 
     assert (ratios > 0.0).all(), f"All ratios must be positive! Got {target_ratios}"
-    assert (
-        max_repetition_factors_ >= 1.0
-    ).all(), f"All max repetition factors must be at least 1.0! Got {max_repetition_factors}"
+    assert (max_repetition_factors_ >= 1.0).all(), (
+        f"All max repetition factors must be at least 1.0! Got {max_repetition_factors}"
+    )
     assert (sizes > 0).all(), f"All source sizes must be positive! Got {sizes}"
 
     strict = True
@@ -124,10 +120,7 @@ def calculate_sample_sizes(
         new_ratio_summary_lines = []
         for i in range(len(ratios)):
             label_str: str
-            if labels is not None:
-                label_str = f"'{labels[i]}'"
-            else:
-                label_str = f"{i}"
+            label_str = f"'{labels[i]}'" if labels is not None else f"{i}"
             new_ratio_summary_lines.append(
                 f" ❯ Source {label_str}: target ratio adjusted from {target_ratios[i]} to {ratios[i]}"
             )
@@ -135,6 +128,7 @@ def calculate_sample_sizes(
         warnings.warn(
             f"Target mixing ratios don't sum to 1. They will be normalized as follows:\n{new_ratio_summary}",
             UserWarning,
+            stacklevel=2,
         )
 
     # Determine the number of items to sample from each source.
@@ -162,9 +156,9 @@ def calculate_sample_sizes(
     # Sanity check.
     # Sample sizes should stay true to target ratios.
     actual_ratios = actual_sample_sizes / actual_sample_sizes.sum()
-    assert np.allclose(
-        ratios, actual_ratios
-    ), f"expected ratios: {ratios}, actual ratios: {actual_ratios}"
+    assert np.allclose(ratios, actual_ratios), (
+        f"expected ratios: {ratios}, actual ratios: {actual_ratios}"
+    )
     # And sample sizes shouldn't be larger than the number of items available.
     actual_sample_sizes_int = actual_sample_sizes.astype(np.uint64)
     assert (actual_sample_sizes_int <= sizes_to_use).all()
@@ -198,7 +192,7 @@ def build_global_indices(
     *,
     sequence_length: int,
     max_sequence_length: int,
-    seed: Optional[int],
+    seed: int | None,
     dtype: NumpyUIntTypes = np.uint32,
 ) -> np.ndarray:
     """
@@ -230,8 +224,7 @@ def build_global_indices(
 
     indices = np.repeat(chunk_indices * chunk_size, chunk_size)
     indices = indices.reshape((-1, chunk_size)) + np.arange(0, chunk_size).reshape((1, -1))
-    indices = indices.reshape(-1)
-    return indices
+    return indices.reshape(-1)
 
 
 class _NOT_SET_INT_TYPE(int):
@@ -243,21 +236,19 @@ SEED_NOT_SET = _NOT_SET_INT_TYPE()
 A placeholder for the default seed, which can be changed by calling :func:`set_composable_seed()`.
 """
 
-_SEED_RNG: Optional[np.random.Generator] = None
+_SEED_RNG: np.random.Generator | None = None
 
 
-S = TypeVar("S", int, None, Optional[int])
+S = TypeVar("S", int, None, int | None)
 
 
-def resolve_seed(default: S) -> S:
+def resolve_seed[S: (int, None, int | None)](default: S) -> S:
     global _SEED_RNG
     if default is SEED_NOT_SET:
         if _SEED_RNG is None:
             return 0  # type: ignore[return-type]
-        else:
-            return int(_SEED_RNG.integers(0, 2**31 - 1))  # type: ignore[return-type]
-    else:
-        return default
+        return int(_SEED_RNG.integers(0, 2**31 - 1))  # type: ignore[return-type]
+    return default
 
 
 def set_composable_seed(seed: int):

@@ -56,14 +56,20 @@ def causal_conv1d_fwd_kernel(
     m_t = o_t < T
 
     b_w = tl.load(
-        weight + i_b * T * H * W + o_t[:, None, None] * (H * W) + o_h[None, :, None] * W + o_w[None, None, :],
+        weight
+        + i_b * T * H * W
+        + o_t[:, None, None] * (H * W)
+        + o_h[None, :, None] * W
+        + o_w[None, None, :],
         mask=m_t[:, None, None] & m_h[None, :, None] & m_w[None, None, :],
         other=0,
     ).to(tl.float32)
 
     b_y = tl.zeros((BT, BD), dtype=tl.float32)
     for i_w in tl.static_range(-W + 1, 1):
-        p_xi = tl.make_block_ptr(x + bos * D, (T, D), (D, 1), (i_t * BT + i_w, i_d * BD), (BT, BD), (1, 0))
+        p_xi = tl.make_block_ptr(
+            x + bos * D, (T, D), (D, 1), (i_t * BT + i_w, i_d * BD), (BT, BD), (1, 0)
+        )
         b_xi = tl.load(p_xi, boundary_check=(0, 1)).to(tl.float32)
 
         # Extract tap and replicate weights across the head
@@ -142,7 +148,9 @@ def causal_conv1d_bwd_kernel(
     o_w_inner = tl.arange(0, BW)
 
     for i_w in tl.static_range(0, W):
-        p_xi = tl.make_block_ptr(x + bos * D, (T, D), (D, 1), (i_t * BT - i_w, i_d * BD), (BT, BD), (1, 0))
+        p_xi = tl.make_block_ptr(
+            x + bos * D, (T, D), (D, 1), (i_t * BT - i_w, i_d * BD), (BT, BD), (1, 0)
+        )
         b_xi = tl.load(p_xi, boundary_check=(0, 1)).to(tl.float32)
 
         b_dw_k = tl.sum(
@@ -226,7 +234,9 @@ class _HeadwiseDynamicConvolutionFn(torch.autograd.Function):
         has_static = static_w is not None
 
         y = torch.empty_like(x)
-        grid = lambda meta: (triton.cdiv(D, meta["BD"]), triton.cdiv(T, meta["BT"]), B)
+
+        def grid(meta):
+            return (triton.cdiv(D, meta["BD"]), triton.cdiv(T, meta["BT"]), B)
 
         static_arg = static_w if has_static else torch.empty(1, device=x.device, dtype=x.dtype)
 
@@ -278,7 +288,9 @@ class _HeadwiseDynamicConvolutionFn(torch.autograd.Function):
             static_arg = torch.empty(1, device=x.device, dtype=x.dtype)
             dstatic_arg = torch.empty(1, device=x.device, dtype=torch.float32)
 
-        grid = lambda meta: (triton.cdiv(D, meta["BD"]), triton.cdiv(T, meta["BT"]), B)
+        def grid(meta):
+            return (triton.cdiv(D, meta["BD"]), triton.cdiv(T, meta["BT"]), B)
+
         causal_conv1d_bwd_kernel[grid](
             x=x,
             weight=weight,
@@ -301,7 +313,11 @@ class _HeadwiseDynamicConvolutionFn(torch.autograd.Function):
         dw = dw_buf if W == BW else dw_buf[..., :W].contiguous()
 
         if has_static:
-            dstatic_w = dstatic_accum if dstatic_accum.dtype == static_w.dtype else dstatic_accum.to(static_w.dtype)
+            dstatic_w = (
+                dstatic_accum
+                if dstatic_accum.dtype == static_w.dtype
+                else dstatic_accum.to(static_w.dtype)
+            )
         else:
             dstatic_w = None
 
@@ -328,9 +344,11 @@ def headwise_dynamic_convolution(
         (for static_w = None, residual = False)
     """
 
-    assert x.is_cuda and x.is_contiguous()
+    assert x.is_cuda
+    assert x.is_contiguous()
     if static_w is not None:
-        assert static_w.is_cuda and static_w.is_contiguous()
+        assert static_w.is_cuda
+        assert static_w.is_contiguous()
         assert static_w.dtype == x.dtype
         assert static_w.shape == (weight.shape[-1], x.shape[-1])
     return _HeadwiseDynamicConvolutionFn.apply(x, weight, static_w, residual)

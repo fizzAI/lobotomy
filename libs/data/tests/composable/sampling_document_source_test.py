@@ -76,7 +76,7 @@ def test_sampling_document_source_with_repetition(tmp_path: Path, write_mmap):
         (12, 14),
         (14, 19),
     ]
-    assert list(sampled_source[:]["input_ids"]) == data + [1, 1, 1, 1, 0]
+    assert list(sampled_source[:]["input_ids"]) == [*data, 1, 1, 1, 1, 0]
 
 
 def test_sampling_document_source_random_sample(tmp_path: Path, write_mmap):

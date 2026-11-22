@@ -3,7 +3,7 @@ from typing import TypeVar
 T = TypeVar("T")
 
 
-def beta_feature(f: T) -> T:
+def beta_feature[T](f: T) -> T:
     """
     Mark a class or function as a beta feature.
     """

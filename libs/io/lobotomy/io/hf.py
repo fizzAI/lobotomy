@@ -1,7 +1,7 @@
 """Hugging Face Hub files, including the bucket (``hf://buckets/...``) layout."""
 
+from collections.abc import Generator
 from pathlib import Path
-from typing import Generator
 
 from . import _hf_bucket
 

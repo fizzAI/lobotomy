@@ -1,15 +1,14 @@
 import contextlib
 import logging
 import math
+from collections.abc import Generator
 from dataclasses import replace
 from functools import cached_property, lru_cache, partial
-from typing import Any, Dict, Generator, List, Optional, Tuple, Union, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import torch
 import torch.distributed as dist
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
-from torch.distributed.pipelining import PipelineStage
-from torch.optim import Optimizer
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data.utils import get_labels
@@ -66,6 +65,10 @@ from .common import (
 )
 from .config import TransformerPipelineParallelConfig
 
+if TYPE_CHECKING:
+    from torch.distributed.pipelining import PipelineStage
+    from torch.optim import Optimizer
+
 log = logging.getLogger(__name__)
 
 
@@ -117,20 +120,20 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
         max_sequence_length: int,
         pp_config: TransformerPipelineParallelConfig,
         compile_model: bool = False,
-        float8_config: Optional[Float8Config] = None,
-        dp_config: Optional[TransformerDataParallelConfig] = None,
-        tp_config: Optional[TransformerTensorParallelConfig] = None,
-        cp_config: Optional[TransformerContextParallelConfig] = None,
-        ep_config: Optional[TransformerExpertParallelConfig] = None,
-        ac_config: Optional[TransformerActivationCheckpointingConfig] = None,
-        z_loss_multiplier: Optional[float] = None,
-        autocast_precision: Optional[torch.dtype] = None,
-        max_grad_norm: Optional[float] = None,
-        scheduler: Optional[Scheduler] = None,
-        device: Optional[torch.device] = None,
-        state_dict_save_opts: Optional[dist_cp_sd.StateDictOptions] = None,
-        state_dict_load_opts: Optional[dist_cp_sd.StateDictOptions] = None,
-        load_key_mapping: Optional[Dict[str, str]] = None,
+        float8_config: Float8Config | None = None,
+        dp_config: TransformerDataParallelConfig | None = None,
+        tp_config: TransformerTensorParallelConfig | None = None,
+        cp_config: TransformerContextParallelConfig | None = None,
+        ep_config: TransformerExpertParallelConfig | None = None,
+        ac_config: TransformerActivationCheckpointingConfig | None = None,
+        z_loss_multiplier: float | None = None,
+        autocast_precision: torch.dtype | None = None,
+        max_grad_norm: float | None = None,
+        scheduler: Scheduler | None = None,
+        device: torch.device | None = None,
+        state_dict_save_opts: dist_cp_sd.StateDictOptions | None = None,
+        state_dict_load_opts: dist_cp_sd.StateDictOptions | None = None,
+        load_key_mapping: dict[str, str] | None = None,
         label_ignore_index: int = -100,
         compile_mode: str = "default",
     ):
@@ -154,8 +157,8 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
         self._pp_config = pp_config
         # We'll initialize this lazily when the trainer is attached, since we need to know
         # the global batch size in order to determine the number of pipeline micro-batches.
-        self._train_pp_schedule: Optional[PipelineSchedule] = None
-        self._pp_stages: Optional[List[PipelineStage]] = None
+        self._train_pp_schedule: PipelineSchedule | None = None
+        self._pp_stages: list[PipelineStage] | None = None
         self.pp_mesh = get_pp_mesh(self.world_mesh)
         self.pp_group = self.pp_mesh.get_group()
         self.pp_group_rank = get_rank(self.pp_group)
@@ -178,7 +181,7 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
         )
 
         # Parallelize model parts.
-        self.model_parts: List[Transformer] = parallelize_model(
+        self.model_parts: list[Transformer] = parallelize_model(
             model_parts,
             world_mesh=self.world_mesh,
             device=self.device,
@@ -216,12 +219,12 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
 
         # Build optimizer(s).
         log.info("Building optimizer(s)...")
-        self.optimizers: List[Optimizer] = [
+        self.optimizers: list[Optimizer] = [
             optim.build(model, strict=False) for model in self.model_parts
         ]
 
     @property
-    def dp_process_group(self) -> Optional[dist.ProcessGroup]:
+    def dp_process_group(self) -> dist.ProcessGroup | None:
         return get_dp_process_group(self.world_mesh)
 
     @property
@@ -289,7 +292,7 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
             num_microbatches=num_microbatches,
         )
 
-    def load_state_dict(self, state_dict: Dict[str, Any]) -> None:
+    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
         load_optim = "optim" in state_dict
 
         if self.load_key_mapping is not None:
@@ -308,7 +311,7 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
             full_state_dict = self._get_state_dict(load_opts, optim=load_optim)
             merge_state_dicts(state_dict, full_state_dict)
 
-        for model, optim in zip(self.model_parts, self.optimizers):
+        for model, optim in zip(self.model_parts, self.optimizers, strict=False):
             dist_cp_sd.set_model_state_dict(
                 model,
                 state_dict["model"],
@@ -324,7 +327,7 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
                 )
                 gc_cuda()
 
-    def train_batch(self, batch: Dict[str, Any], dry_run: bool = False):
+    def train_batch(self, batch: dict[str, Any], dry_run: bool = False):
         # Set model to train mode if it isn't already.
         for optim in self.optimizers:
             if isinstance(optim, ScheduleFreeOptimizer):
@@ -374,7 +377,7 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
             ce_batch_loss = self.reduce_send_recv(ce_batch_loss)
             objective_batch_loss = self.reduce_send_recv(objective_batch_loss)
             for optim in self.optimizers:
-                cast(SkipStepOptimizer, optim).latest_loss = objective_batch_loss
+                cast("SkipStepOptimizer", optim).latest_loss = objective_batch_loss
             self.record_ce_loss(ce_batch_loss)
         elif ce_batch_loss is not None:
             self.record_ce_loss(ce_batch_loss, ReduceType.mean)
@@ -411,7 +414,7 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
                     merge_strategy=merge_strategy,
                 )
 
-    def reduce_send_recv(self, x: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def reduce_send_recv(self, x: torch.Tensor | None = None) -> torch.Tensor:
         if self.pp_group_rank == self.pp_final_stage_rank:
             assert x is not None
             # Reduce across DP process group.
@@ -431,7 +434,7 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
             None if local_index == (len(ordered_ranks) - 1) else ordered_ranks[local_index + 1]
         )
 
-        ops: List[dist.P2POp] = []
+        ops: list[dist.P2POp] = []
         if src_rank is not None:
             log.debug(
                 f"Rank {get_rank()} (pp group rank {self.pp_group_rank}) receiving from rank "
@@ -454,9 +457,9 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
 
     def eval_batch(
         self,
-        batch: Dict[str, Any],
-        labels: Optional[torch.Tensor] = None,
-        num_loops: Optional[int] = None,
+        batch: dict[str, Any],
+        labels: torch.Tensor | None = None,
+        num_loops: int | None = None,
     ) -> Any:
         del batch, labels, num_loops
         raise RuntimeError(f"{self.__class__.__name__} does not support inference")
@@ -502,20 +505,20 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
         self,
         input_ids: torch.Tensor,
         labels: torch.Tensor,
-        batch_num_tokens_for_loss: Union[int, float],
+        batch_num_tokens_for_loss: float,
         **kwargs,
-    ) -> Tuple[Optional[torch.Tensor], Optional[torch.Tensor], Optional[torch.Tensor]]:
+    ) -> tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None]:
         """
         Run the pipeline, returning the losses captured.
         """
 
-        objective_batch_loss: Optional[torch.Tensor] = None
-        ce_batch_loss: Optional[torch.Tensor] = None
-        z_batch_loss: Optional[torch.Tensor] = None
+        objective_batch_loss: torch.Tensor | None = None
+        ce_batch_loss: torch.Tensor | None = None
+        z_batch_loss: torch.Tensor | None = None
 
         def capture_losses(
-            model: Transformer, args: Tuple[torch.Tensor, ...], output: Any
-        ) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
+            model: Transformer, args: tuple[torch.Tensor, ...], output: Any
+        ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
             del args
             nonlocal objective_batch_loss
             nonlocal ce_batch_loss
@@ -541,9 +544,8 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
                         z_batch_loss += get_local_tensor(z_loss.detach())
 
                 return loss.unsqueeze(0)
-            else:
-                assert isinstance(output, torch.Tensor)
-                return output
+            assert isinstance(output, torch.Tensor)
+            return output
 
         handles = []
         for model in self.model_parts:
@@ -564,14 +566,14 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
         return objective_batch_loss, ce_batch_loss, z_batch_loss
 
     @lru_cache
-    def num_flops_per_token(self, seq_len: int) -> Optional[int]:
+    def num_flops_per_token(self, seq_len: int) -> int | None:
         try:
             return self._full_model_num_flops_per_token(seq_len)
         except NotImplementedError as ex:
             warn_once(f"Unable to estimate num flops per token: {ex}")
             return None
 
-    def global_num_flops_in_batch(self, batch: Dict[str, Any]) -> Optional[int]:
+    def global_num_flops_in_batch(self, batch: dict[str, Any]) -> int | None:
         global_num_tokens = self.trainer.data_loader.global_num_tokens_in_batch(batch)
         if global_num_tokens is None:
             return None
@@ -587,7 +589,7 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
 
     def _get_state_dict(
         self, sd_options: dist_cp_sd.StateDictOptions, optim: bool = True
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         schedule_free = [opt for opt in self.optimizers if isinstance(opt, ScheduleFreeOptimizer)]
         training = [opt for opt in schedule_free if opt.train_mode]
         for opt in schedule_free:
@@ -601,7 +603,7 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
         finally:
             for opt in training:
                 opt.set_train_mode()
-        state_dict: Dict[str, Any] = {"model": model_state_dict}
+        state_dict: dict[str, Any] = {"model": model_state_dict}
         if optim:
             state_dict["optim"] = {
                 k: v
@@ -616,7 +618,7 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
         return state_dict
 
     def _clip_grad_norm(
-        self, max_grad_norm: float, norm_type: float = 2.0, foreach: Optional[bool] = None
+        self, max_grad_norm: float, norm_type: float = 2.0, foreach: bool | None = None
     ) -> torch.Tensor:
         parameters = [p for m in self.model_parts for p in m.parameters()]
         total_norm = total_grad_norm(parameters, norm_type=norm_type, foreach=foreach)
@@ -634,11 +636,11 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
         return total_norm
 
     def _prepare_batch(
-        self, batch: Dict[str, Any], labels: Optional[torch.Tensor] = None
-    ) -> Tuple[torch.Tensor, Optional[torch.Tensor], Dict[str, Any]]:
+        self, batch: dict[str, Any], labels: torch.Tensor | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor | None, dict[str, Any]]:
         input_ids = batch.pop("input_ids")
         labels = labels if labels is not None else batch.pop("labels", None)
-        kwargs: Dict[str, Any] = {}
+        kwargs: dict[str, Any] = {}
         if "doc_lens" in batch and "max_doc_lens" in batch:
             log_once(log, "intra-document masking enabled")
             kwargs["doc_lens"] = batch["doc_lens"]

@@ -73,7 +73,7 @@ def test_fla_cpu_fallback(dtype):
         expected.sum(), (values, reference.query, reference.key_scale)
     )
     torch.testing.assert_close(actual, expected)
-    for actual_grad, expected_grad in zip(actual_grads, expected_grads):
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=False):
         torch.testing.assert_close(actual_grad, expected_grad)
 
 
@@ -121,7 +121,7 @@ def test_fla_rejects_mismatched_inputs():
 
 @requires_gpu
 @pytest.mark.parametrize(
-    "dtype,parameter_dtype",
+    ("dtype", "parameter_dtype"),
     [
         (torch.float32, torch.float32),
         (torch.bfloat16, torch.float32),
@@ -129,7 +129,7 @@ def test_fla_rejects_mismatched_inputs():
         pytest.param(torch.bfloat16, torch.bfloat16, id="native_bf16"),
     ],
 )
-@pytest.mark.parametrize("depth,width", [(1, 128), (5, 193)])
+@pytest.mark.parametrize(("depth", "width"), [(1, 128), (5, 193)])
 @pytest.mark.parametrize("checkpoint_level", [0, 1])
 @pytest.mark.parametrize("zero_query", [False, True])
 @pytest.mark.parametrize("separate_sources", [False, True])
@@ -167,7 +167,7 @@ def test_fla_cuda_outputs_and_gradients(
         }
     )
     torch.testing.assert_close(actual, expected, **tolerance)
-    for actual_grad, expected_grad in zip(actual_grads, expected_grads):
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=False):
         grad_tolerance = (
             {"atol": 3e-4, "rtol": 3e-4} if actual_grad.dtype == torch.float32 else tolerance
         )
@@ -230,6 +230,7 @@ def test_fla_cuda_compile_dynamic_depth(checkpoint_level):
             for actual_grad, expected_grad in zip(
                 torch.autograd.grad(actual, params, grad),
                 torch.autograd.grad(expected, params, grad),
+                strict=False,
             ):
                 torch.testing.assert_close(actual_grad, expected_grad)
     finally:
@@ -282,9 +283,10 @@ def test_fla_cuda_model_checkpointing(block_size, block_name, compile_model, dty
             actual.float().square().mean().backward()
             expected.float().square().mean().backward()
             for (name, param), reference_param in zip(
-                model.named_parameters(), reference.parameters()
+                model.named_parameters(), reference.parameters(), strict=False
             ):
-                assert param.grad is not None and torch.isfinite(param.grad).all()
+                assert param.grad is not None
+                assert torch.isfinite(param.grad).all()
                 grad_rms_error = (
                     (param.grad.float() - reference_param.grad.float()).square().mean().sqrt()
                 )

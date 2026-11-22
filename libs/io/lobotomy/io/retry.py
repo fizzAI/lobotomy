@@ -3,8 +3,8 @@
 import logging
 import os
 import time
+from collections.abc import Callable
 from functools import wraps
-from typing import Callable, Optional, Tuple, Type, Union
 
 import requests
 
@@ -37,7 +37,7 @@ def _wait_before_retry(attempt: int):
     time.sleep(min(0.5 * 2**attempt, 3.0))
 
 
-def format_bytes(num: Union[int, float], suffix="B") -> str:
+def format_bytes(num: float, suffix="B") -> str:
     for unit in ("", "Ki", "Mi", "Gi", "Ti", "Pi", "Ei", "Zi"):
         if abs(num) < 1024.0:
             return f"{num:3.1f}{unit}{suffix}"
@@ -47,12 +47,12 @@ def format_bytes(num: Union[int, float], suffix="B") -> str:
 
 def retriable(
     max_attempts: int = 3,
-    retriable_errors: Tuple[Type[Exception], ...] = (
+    retriable_errors: tuple[type[Exception], ...] = (
         requests.exceptions.ConnectionError,
         requests.exceptions.Timeout,
         requests.exceptions.ChunkedEncodingError,
     ),
-    retry_condition: Optional[Callable[[Exception], bool]] = None,
+    retry_condition: Callable[[Exception], bool] | None = None,
 ):
     def decorator(func):
         @wraps(func)
@@ -75,13 +75,13 @@ def retriable(
                             raise OLMoNetworkError(
                                 f"'{func.__name__}' failed {max_attempts} attempts with: {exc}"
                             ) from exc
-                        else:
-                            log.warning(
-                                f"'{func.__name__}' failed attempt {attempt} with retriable error: {exc}"
-                            )
-                            _wait_before_retry(attempt)
+                        log.warning(
+                            f"'{func.__name__}' failed attempt {attempt} with retriable error: {exc}"
+                        )
+                        _wait_before_retry(attempt)
                     else:
                         raise
+            return None
 
         return new_func
 

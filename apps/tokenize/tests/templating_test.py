@@ -279,7 +279,8 @@ def test_tool_serialization(adapter):
     assert expected_call + expected_call.replace("Paris", "Madrid") in rest
     assert '<|im_tool_response|>{"temperature": 20}\n{"temperature": 25}<|im_end|>' in rest
     assert output.endswith("<|im_model|>Madrid is warmer.<|im_end|>")
-    assert "<|eos|>" not in output and "<|bos|>" not in output
+    assert "<|eos|>" not in output
+    assert "<|bos|>" not in output
 
 
 def test_nested_call_values_and_scalar_types(adapter):
@@ -304,7 +305,8 @@ def test_nested_call_values_and_scalar_types(adapter):
     output = adapter.decode(next(template.encode_batch([parts], 100000)))
     assert output.startswith("<|im_model|>Calling now.<|tool_call|>")
     assert "<|tool_argument_type|>" not in output
-    assert "{'" not in output and "[None" not in output
+    assert "{'" not in output
+    assert "[None" not in output
     assert (
         "<|tool_argument_name|>items<|tool_argument_name_end|><|tool_argument_value|><|tool_argument|><|tool_argument_name|>0<|tool_argument_name_end|><|tool_argument_value|>null"
         in output

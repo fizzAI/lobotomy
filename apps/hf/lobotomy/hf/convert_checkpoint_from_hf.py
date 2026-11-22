@@ -18,7 +18,7 @@ import os
 import tempfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Dict, Optional
+from typing import Any
 
 import click
 import rich
@@ -108,8 +108,8 @@ def _get_tokenizer_config(tokenizer_id: str) -> TokenizerConfig:
 def convert_checkpoint_from_hf(
     hf_checkpoint_path: str | Path,
     output_path: str | Path,
-    transformer_config_dict: Dict[str, Any],
-    tokenizer_config_dict: Dict[str, Any],
+    transformer_config_dict: dict[str, Any],
+    tokenizer_config_dict: dict[str, Any],
     *,
     hf_revision: str = "main",
     validate: bool = True,
@@ -128,14 +128,10 @@ def convert_checkpoint_from_hf(
         tokenizer_config_dict: Dictionary form of OLMo core tokenizer config
     """
     # Remove deprecated transformer config options
-    if "compile" in transformer_config_dict:
-        del transformer_config_dict["compile"]
-    if "dp_config" in transformer_config_dict:
-        del transformer_config_dict["dp_config"]
-    if "tp_config" in transformer_config_dict:
-        del transformer_config_dict["tp_config"]
-    if "float8_config" in transformer_config_dict:
-        del transformer_config_dict["float8_config"]
+    transformer_config_dict.pop("compile", None)
+    transformer_config_dict.pop("dp_config", None)
+    transformer_config_dict.pop("tp_config", None)
+    transformer_config_dict.pop("float8_config", None)
 
     model_config = TransformerConfig.from_dict(transformer_config_dict)
     rich.print(model_config)
@@ -188,8 +184,8 @@ def convert_checkpoint_from_hf(
                     # We need to reshape the w1 and w3 weights for the dropless MoE because conversion
                     # can't distinguish between dropless and regular MoE, and dropless MoE
                     # weights are shaped differently to regular MoE.
-                    if k.endswith(".feed_forward_moe.experts.mlp.w1") or k.endswith(
-                        ".feed_forward_moe.experts.mlp.w3"
+                    if k.endswith(
+                        (".feed_forward_moe.experts.mlp.w1", ".feed_forward_moe.experts.mlp.w3")
                     ):
                         assert isinstance(v, torch.Tensor), (k, v)
                         model_state_dict[k] = (
@@ -242,7 +238,7 @@ def convert_checkpoint_from_hf(
         log.info("Validation completed successful")
 
 
-def load_config(config_path: PathOrStr) -> Optional[dict]:
+def load_config(config_path: PathOrStr) -> dict | None:
     """The experiment config at ``config_path``, or ``None`` if the file is missing or
     is not an OLMo experiment config (it may be a Hugging Face config instead)."""
     try:
@@ -299,8 +295,12 @@ def load_config(config_path: PathOrStr) -> Optional[dict]:
     default=True,
     help="Compare the converted model to the original after conversion.",
 )
-@click.option("--debug", is_flag=True, default=False, help="Save debug information from validation.")
-@click.option("--device", default=None, help="Device for conversion and validation. Defaults to CPU.")
+@click.option(
+    "--debug", is_flag=True, default=False, help="Save debug information from validation."
+)
+@click.option(
+    "--device", default=None, help="Device for conversion and validation. Defaults to CPU."
+)
 @click.option(
     "--validation-device", default=None, help="Device for validation. Defaults to --device."
 )
@@ -336,9 +336,7 @@ def main(
         tokenizer_config_dict = experiment_config.get("dataset", {}).get("tokenizer")
     else:
         if model_arch is None:
-            raise click.UsageError(
-                "--model-arch is required when no experiment config is found"
-            )
+            raise click.UsageError("--model-arch is required when no experiment config is found")
         tokenizer_config = _get_tokenizer_config(tokenizer)
 
         # Load the HF config for the sequence length.

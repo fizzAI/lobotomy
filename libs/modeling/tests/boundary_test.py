@@ -33,6 +33,7 @@ def offenders(package: str) -> list[str]:
 def test_no_upward_imports(package: str):
     assert not offenders(package)
 
+
 def test_registered_family_is_claimed_by_its_config_mapping():
     """The registry hands a checkpoint to exactly the family that claims it."""
     from lobotomy.modeling.checkpoint_family import (

@@ -169,7 +169,9 @@ def test_local_teacher_feedback_and_microbatch_equivalence():
     module.zero_grads()
     module.config.microbatch_size = 8
     module.train_batch({"rollout": rollout})
-    for g, param in zip(grads, (p for p in module.model.parameters() if p.grad is not None)):
+    for g, param in zip(
+        grads, (p for p in module.model.parameters() if p.grad is not None), strict=False
+    ):
         torch.testing.assert_close(param.grad, g, atol=1e-6, rtol=1e-4)
     module.optim_step()
     torch.testing.assert_close(old, rollout.old_log_probs)
@@ -269,11 +271,13 @@ def test_rollout_padding_and_selection_preserve_token_targets():
     short = module.collect_rollouts({"prompts": [{"input_ids": [2]}]})
     long = module.collect_rollouts({"prompts": [{"input_ids": [2, 3, 4]}]})
     joined = RolloutBatch.concatenate([short, long])
-    assert joined.token_advantages is not None and joined.teacher_log_probs is not None
+    assert joined.token_advantages is not None
+    assert joined.teacher_log_probs is not None
     assert joined.token_advantages.shape == joined.completion_mask.shape
     assert joined.teacher_log_probs.shape == joined.old_log_probs.shape
     selected = joined.select_groups([0])
-    assert selected.token_advantages is not None and short.token_advantages is not None
+    assert selected.token_advantages is not None
+    assert short.token_advantages is not None
     width = short.token_advantages.shape[1]
     torch.testing.assert_close(selected.token_advantages[:, :width], short.token_advantages)
     assert selected.token_advantages[:, width:].count_nonzero() == 0
@@ -411,7 +415,8 @@ def test_anchor_terms_match_reference_gradients(loss_name):
         if n in expected:
             torch.testing.assert_close(p.grad, expected[n], atol=2e-6, rtol=1e-4)
     recorded = [c.args[0] for c in module._trainer.record_metric.call_args_list]
-    assert "anchor CE" in recorded and "anchor KL" in recorded
+    assert "anchor CE" in recorded
+    assert "anchor KL" in recorded
 
 
 def test_student_entropy_logging():

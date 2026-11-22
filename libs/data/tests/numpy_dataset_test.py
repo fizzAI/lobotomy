@@ -1,5 +1,4 @@
 from pathlib import Path
-from typing import List
 
 import numpy as np
 import pytest
@@ -229,7 +228,7 @@ def test_numpy_padded_fsl_dataset_with_label_mask(tmp_path: Path):
     mmap1[:] = data1
     mmap1.flush()
 
-    data1_mask = [False, True, True, True, True, True, True, True] + [True, True, True, True]
+    data1_mask = [False, True, True, True, True, True, True, True, True, True, True, True]
     mmap1_mask = np.memmap(
         tmp_path / "mmap1_mask.npy", mode="w+", dtype=np.bool_, shape=(len(data1_mask),)
     )
@@ -241,7 +240,18 @@ def test_numpy_padded_fsl_dataset_with_label_mask(tmp_path: Path):
     mmap2[:] = data2
     mmap2.flush()
 
-    data2_mask = [True, True, True, True, True, True, True, True, True, True, True] + [
+    data2_mask = [
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
         True,
         True,
         True,
@@ -386,7 +396,7 @@ def test_numpy_packed_boundaries_without_eos(tmp_path: Path, pad_token_id):
     from lobotomy.data.utils import get_labels
 
     paths, masks = [], []
-    for i, tokens in enumerate((list(range(1, 11)) + [0], [12, 13, 0])):
+    for i, tokens in enumerate(([*list(range(1, 11)), 0], [12, 13, 0])):
         path = tmp_path / f"tokens{i}.npy"
         np.asarray(tokens, dtype=np.uint16).tofile(path)
         mask_path = tmp_path / f"mask{i}.npy"
@@ -471,7 +481,7 @@ def test_numpy_packed_fsl_dataset_with_source_grouping(tmp_path: Path):
     assert ds[6]["input_ids"].tolist() == [91, 92, 93, 94, 0, 81, 82, 0]
 
 
-def write_data_file(data: List[int], path: Path, dtype, eos_token_id: int):
+def write_data_file(data: list[int], path: Path, dtype, eos_token_id: int):
     path.parent.mkdir(exist_ok=True, parents=True)
     mmap = np.memmap(path, mode="w+", dtype=dtype, shape=(len(data),))
     mmap[:] = data
@@ -580,7 +590,7 @@ def test_numpy_interleaved_fsl_dataset_with_label_mask(tmp_path: Path):
     mmap1[:] = data1
     mmap1.flush()
 
-    data1_mask = [False, True, True, True, True, True, True, True] + [True, True, True, True]
+    data1_mask = [False, True, True, True, True, True, True, True, True, True, True, True]
     mmap1_mask = np.memmap(
         tmp_path / "mmap1_mask.npy", mode="w+", dtype=np.bool_, shape=(len(data1_mask),)
     )
@@ -592,7 +602,18 @@ def test_numpy_interleaved_fsl_dataset_with_label_mask(tmp_path: Path):
     mmap2[:] = data2
     mmap2.flush()
 
-    data2_mask = [True, True, True, True, True, True, True, True, True, True, True] + [
+    data2_mask = [
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
         True,
         True,
         True,
@@ -702,7 +723,16 @@ def test_numpy_interleaved_fsl_dataset_with_bos_token_and_label_mask(tmp_path: P
     mmap1[:] = data1
     mmap1.flush()
 
-    data1_mask = [True, False, True, True, True, True, True, True, True] + [
+    data1_mask = [
+        True,
+        False,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
         True,
         True,
         True,
@@ -720,7 +750,19 @@ def test_numpy_interleaved_fsl_dataset_with_bos_token_and_label_mask(tmp_path: P
     mmap2[:] = data2
     mmap2.flush()
 
-    data2_mask = [True, True, True, True, True, True, True, True, True, True, True, True] + [
+    data2_mask = [
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
         True,
         True,
         True,

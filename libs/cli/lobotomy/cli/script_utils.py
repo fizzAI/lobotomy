@@ -1,6 +1,5 @@
 import logging
 from dataclasses import dataclass
-from typing import Optional
 
 from lobotomy.config import Config
 from lobotomy.data import NumpyDataLoaderConfig, NumpyDatasetConfig
@@ -25,11 +24,11 @@ class ExperimentConfig(Config):
     train_module: TransformerTrainModuleConfig
     trainer: TrainerConfig
     init_seed: int = 12536
-    load_path: Optional[str] = None
+    load_path: str | None = None
 
 
 def get_lr_from_checkpoint(
-    path: PathOrStr, param: Optional[str] = None, param_group: Optional[int] = None
+    path: PathOrStr, param: str | None = None, param_group: int | None = None
 ) -> float:
     path = normalize_path(path)
     if not path.endswith("/model_and_optim"):

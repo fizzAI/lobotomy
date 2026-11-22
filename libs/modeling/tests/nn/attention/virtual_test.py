@@ -16,7 +16,7 @@ from lobotomy.modeling.testing import GPU_MARKS
 from lobotomy.modeling.testing.flex import flex_math_backend  # noqa: F401
 
 
-@pytest.mark.parametrize("heads,kv_heads,expansion", [(8, 2, 2), (12, 3, 4), (4, 1, 1)])
+@pytest.mark.parametrize(("heads", "kv_heads", "expansion"), [(8, 2, 2), (12, 3, 4), (4, 1, 1)])
 def test_virtual_attention_reference_and_gradients(heads, kv_heads, expansion):
     torch.manual_seed(42)
     config = AttentionConfig(
@@ -55,7 +55,7 @@ def test_virtual_attention_reference_and_gradients(heads, kv_heads, expansion):
     expected.backward(grad)
     torch.testing.assert_close(x.grad, ref_x.grad)
     for (name, param), (ref_name, ref_param) in zip(
-        attn.named_parameters(), reference.named_parameters()
+        attn.named_parameters(), reference.named_parameters(), strict=False
     ):
         assert name == ref_name
         torch.testing.assert_close(param.grad, ref_param.grad, rtol=2e-5, atol=2e-6)
@@ -131,5 +131,5 @@ def test_virtual_flex_gradients(device, request):
     actual.square().sum().backward()
     expected.square().sum().backward()
     torch.testing.assert_close(x.grad, ref_x.grad, rtol=2e-4, atol=2e-5)
-    for param, ref_param in zip(attn.parameters(), reference.parameters()):
+    for param, ref_param in zip(attn.parameters(), reference.parameters(), strict=False):
         torch.testing.assert_close(param.grad, ref_param.grad, rtol=2e-4, atol=2e-5)

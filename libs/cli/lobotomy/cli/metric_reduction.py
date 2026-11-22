@@ -4,7 +4,6 @@ import logging
 import math
 from collections import OrderedDict, defaultdict
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set
 
 import torch
 import torch.distributed as dist
@@ -27,9 +26,9 @@ log = logging.getLogger(__name__)
 
 @torch.no_grad()
 def move_metrics(
-    source: Dict[int, Dict[str, torch.Tensor]],
+    source: dict[int, dict[str, torch.Tensor]],
     device: torch.device,
-) -> Dict[int, Dict[str, torch.Tensor]]:
+) -> dict[int, dict[str, torch.Tensor]]:
     # Collate all metrics together, then transfer to device all at once.
     metrics_to_move_list = [
         get_local_tensor(m)
@@ -39,14 +38,14 @@ def move_metrics(
         # even when both point to the same physical device.
         if m.device.type != device.type
     ]
-    metrics_to_move: Optional[torch.Tensor] = None
+    metrics_to_move: torch.Tensor | None = None
     if metrics_to_move_list:
         # NOTE: this is a known host-device sync (potentially) so we don't need the warning
         with cuda_sync_debug_mode(0):
             metrics_to_move = move_to_device(torch.stack(metrics_to_move_list), device)
 
     # Collect output with moved tensors.
-    target: Dict[int, Dict[str, torch.Tensor]] = OrderedDict()
+    target: dict[int, dict[str, torch.Tensor]] = OrderedDict()
     idx = 0
     for step, step_metrics in source.items():
         for name, m in step_metrics.items():
@@ -62,14 +61,14 @@ def move_metrics(
 
 
 def get_metrics_reduce_type_by_step(
-    metrics: Dict[int, Dict[str, torch.Tensor]],
-    metrics_reduce_type: Dict[str, Optional[ReduceType]],
-    process_group: Optional[dist.ProcessGroup] = None,
-) -> Dict[int, Dict[str, Optional[ReduceType]]]:
+    metrics: dict[int, dict[str, torch.Tensor]],
+    metrics_reduce_type: dict[str, ReduceType | None],
+    process_group: dist.ProcessGroup | None = None,
+) -> dict[int, dict[str, ReduceType | None]]:
     all_ranks_metrics_reduce_type = all_gather_object(metrics_reduce_type, group=process_group)
 
-    out: Dict[int, Dict[str, Optional[ReduceType]]] = defaultdict(dict)
-    for step in metrics.keys():
+    out: dict[int, dict[str, ReduceType | None]] = defaultdict(dict)
+    for step in metrics:
         for rank_metrics_reduce_type in all_ranks_metrics_reduce_type:
             for metric_name, reduce_type in rank_metrics_reduce_type.items():
                 out[step][metric_name] = reduce_type
@@ -78,28 +77,28 @@ def get_metrics_reduce_type_by_step(
 
 
 def get_metric_world_sizes_by_step(
-    metrics: Dict[int, Dict[str, torch.Tensor]],
-    metrics_reduce_type: Dict[str, Optional[ReduceType]],
-    process_group: Optional[dist.ProcessGroup] = None,
-) -> Dict[int, Dict[str, int]]:
-    all_ranks_metrics_reduce_type: List[Dict[str, Optional[ReduceType]]] = all_gather_object(
+    metrics: dict[int, dict[str, torch.Tensor]],
+    metrics_reduce_type: dict[str, ReduceType | None],
+    process_group: dist.ProcessGroup | None = None,
+) -> dict[int, dict[str, int]]:
+    all_ranks_metrics_reduce_type: list[dict[str, ReduceType | None]] = all_gather_object(
         metrics_reduce_type, group=process_group
     )
 
-    all_steps_world_sizes: Dict[int, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    for step in metrics.keys():
+    all_steps_world_sizes: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for step in metrics:
         for rank_metrics_reduce_type in all_ranks_metrics_reduce_type:
-            for metric_name in rank_metrics_reduce_type.keys():
+            for metric_name in rank_metrics_reduce_type:
                 all_steps_world_sizes[step][metric_name] += 1
 
     return all_steps_world_sizes
 
 
 def check_metrics_consistent(
-    metrics_reduce_type: Dict[str, Optional[ReduceType]],
-    process_group: Optional[dist.ProcessGroup] = None,
+    metrics_reduce_type: dict[str, ReduceType | None],
+    process_group: dist.ProcessGroup | None = None,
 ) -> bool:
-    metrics_to_reduce: Set[str] = set(k for k, v in metrics_reduce_type.items() if v is not None)
+    metrics_to_reduce: set[str] = {k for k, v in metrics_reduce_type.items() if v is not None}
     all_ranks_metrics_to_reduce = all_gather_object(metrics_to_reduce, group=process_group)
     for rank in range(get_world_size(process_group)):
         if metrics_to_reduce != all_ranks_metrics_to_reduce[rank]:
@@ -111,11 +110,11 @@ def check_metrics_consistent(
 class _MetricPartition:
     """One step's metrics split by how they are combined across ranks."""
 
-    sum_names: List[str] = field(default_factory=list)
-    sum_values: List[torch.Tensor] = field(default_factory=list)
-    max_names: List[str] = field(default_factory=list)
-    max_values: List[torch.Tensor] = field(default_factory=list)
-    unreduced: Dict[str, float] = field(default_factory=dict)
+    sum_names: list[str] = field(default_factory=list)
+    sum_values: list[torch.Tensor] = field(default_factory=list)
+    max_names: list[str] = field(default_factory=list)
+    max_values: list[torch.Tensor] = field(default_factory=list)
+    unreduced: dict[str, float] = field(default_factory=dict)
 
     def stacked_sum(self, device: torch.device) -> torch.Tensor:
         return _stack_or_empty(self.sum_values, device)
@@ -124,18 +123,18 @@ class _MetricPartition:
         return _stack_or_empty(self.max_values, device)
 
 
-def _stack_or_empty(values: List[torch.Tensor], device: torch.device) -> torch.Tensor:
+def _stack_or_empty(values: list[torch.Tensor], device: torch.device) -> torch.Tensor:
     if values:
         return torch.stack(values)
     return torch.tensor([]).to(device=device, non_blocking=True)
 
 
 def _partition_by_reduce_type(
-    step_metrics: Dict[str, torch.Tensor],
-    step_reduce_type: Dict[str, Optional[ReduceType]],
+    step_metrics: dict[str, torch.Tensor],
+    step_reduce_type: dict[str, ReduceType | None],
     device: torch.device,
     *,
-    names: List[str],
+    names: list[str],
 ) -> _MetricPartition:
     """Sort one step's metrics into sums, maxima, and values that are reported as they are.
 
@@ -170,14 +169,14 @@ def _partition_by_reduce_type(
 
 @torch.no_grad()
 def reduce_metrics(
-    metrics: Dict[int, Dict[str, torch.Tensor]],
-    metrics_reduce_type: Dict[str, Optional[ReduceType]],
+    metrics: dict[int, dict[str, torch.Tensor]],
+    metrics_reduce_type: dict[str, ReduceType | None],
     device: torch.device,
-    process_group: Optional[dist.ProcessGroup] = None,
+    process_group: dist.ProcessGroup | None = None,
     metrics_consistent: bool = True,
-) -> Dict[int, Dict[str, float]]:
+) -> dict[int, dict[str, float]]:
     metrics = move_metrics(metrics, device)
-    out: Dict[int, Dict[str, float]] = defaultdict(dict)
+    out: dict[int, dict[str, float]] = defaultdict(dict)
 
     if not is_distributed():
         for step, step_metrics in metrics.items():
@@ -187,8 +186,8 @@ def reduce_metrics(
 
     world_size = get_world_size(process_group)
     divide_factor = get_reduce_divide_factor(world_size)
-    all_steps_metric_world_sizes: Dict[int, Dict[str, int]] = {}
-    all_steps_metrics_reduce_type: Dict[int, Dict[str, Optional[ReduceType]]] = {}
+    all_steps_metric_world_sizes: dict[int, dict[str, int]] = {}
+    all_steps_metrics_reduce_type: dict[int, dict[str, ReduceType | None]] = {}
     if not metrics_consistent:
         all_steps_metric_world_sizes = get_metric_world_sizes_by_step(
             metrics,
@@ -202,15 +201,15 @@ def reduce_metrics(
         )
 
     # Flattened metrics by step and reduce type.
-    sum_metric_names: List[List[str]] = []
-    sum_metric_values: List[torch.Tensor] = []
-    max_metric_names: List[List[str]] = []
-    max_metric_values: List[torch.Tensor] = []
+    sum_metric_names: list[list[str]] = []
+    sum_metric_values: list[torch.Tensor] = []
+    max_metric_names: list[list[str]] = []
+    max_metric_values: list[torch.Tensor] = []
 
     for step in sorted(metrics.keys()):
-        step_metrics_reduce_type: Dict[
-            str, Optional[ReduceType]
-        ] = all_steps_metrics_reduce_type.get(step, metrics_reduce_type)
+        step_metrics_reduce_type: dict[str, ReduceType | None] = all_steps_metrics_reduce_type.get(
+            step, metrics_reduce_type
+        )
         partition = _partition_by_reduce_type(
             metrics[step],
             step_metrics_reduce_type,
@@ -255,7 +254,7 @@ def reduce_metrics(
         step_sum_metric_items = all_sum_metrics[i].tolist()
         step_max_metric_names = max_metric_names[i]
         step_max_metric_items = all_max_metrics[i].tolist()
-        for name, item in zip(step_sum_metric_names, step_sum_metric_items):
+        for name, item in zip(step_sum_metric_names, step_sum_metric_items, strict=False):
             item = item * divide_factor
             reduce_type = step_metrics_reduce_type[name]
             if reduce_type == ReduceType.mean:
@@ -263,7 +262,7 @@ def reduce_metrics(
             elif reduce_type == ReduceType.l2_norm:
                 item = math.sqrt(item)
             out[step][name] = item
-        for name, item in zip(step_max_metric_names, step_max_metric_items):
+        for name, item in zip(step_max_metric_names, step_max_metric_items, strict=False):
             out[step][name] = item
 
     return out

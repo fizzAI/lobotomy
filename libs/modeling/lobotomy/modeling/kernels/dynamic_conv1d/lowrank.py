@@ -49,9 +49,11 @@ def causal_conv1d_fwd_kernel(
     b_xs = ()
     for i_w in tl.static_range(-W + 1, 1):
         p_U = tl.make_block_ptr(U + (-i_w) * D, (R, D), (W * D, 1), (0, i_d * BD), (R, BD), (1, 0))
-        b_Us = b_Us + (tl.load(p_U),)
-        p_xi = tl.make_block_ptr(x + bos * D, (T, D), (D, 1), (i_t * BT + i_w, i_d * BD), (BT, BD), (1, 0))
-        b_xs = b_xs + (tl.load(p_xi, boundary_check=(0,), padding_option="zero"),)
+        b_Us = (*b_Us, tl.load(p_U))
+        p_xi = tl.make_block_ptr(
+            x + bos * D, (T, D), (D, 1), (i_t * BT + i_w, i_d * BD), (BT, BD), (1, 0)
+        )
+        b_xs = (*b_xs, tl.load(p_xi, boundary_check=(0,), padding_option="zero"))
 
     b_y = tl.zeros((BT, BD), dtype=tl.float32)
     for k in tl.static_range(0, W):
@@ -110,8 +112,10 @@ def causal_conv1d_bwd_kernel_dU_dz(
     o_r = tl.arange(0, R)
     b_dz = tl.zeros((BT, R), dtype=tl.float32)
 
-    for i_d in range(0, tl.cdiv(D, BD)):
-        p_dy = tl.make_block_ptr(dy + bos * D, (T, D), (D, 1), (i_t * BT, i_d * BD), (BT, BD), (1, 0))
+    for i_d in range(tl.cdiv(D, BD)):
+        p_dy = tl.make_block_ptr(
+            dy + bos * D, (T, D), (D, 1), (i_t * BT, i_d * BD), (BT, BD), (1, 0)
+        )
         b_dy = tl.load(p_dy, boundary_check=(0, 1))
 
         o_d = i_d * BD + tl.arange(0, BD)
@@ -121,7 +125,9 @@ def causal_conv1d_bwd_kernel_dU_dz(
             p_U = tl.make_block_ptr(U + i_w * D, (R, D), (W * D, 1), (0, i_d * BD), (R, BD), (1, 0))
             b_U = tl.load(p_U, boundary_check=(1,))
 
-            p_xi = tl.make_block_ptr(x + bos * D, (T, D), (D, 1), (i_t * BT - i_w, i_d * BD), (BT, BD), (1, 0))
+            p_xi = tl.make_block_ptr(
+                x + bos * D, (T, D), (D, 1), (i_t * BT - i_w, i_d * BD), (BT, BD), (1, 0)
+            )
             b_xi = tl.load(p_xi, boundary_check=(0, 1))
 
             if USE_BF16:
@@ -176,12 +182,14 @@ def causal_conv1d_bwd_kernel_dx(
     bos = (i_b * T).to(tl.int64)
 
     p_U = tl.make_block_ptr(U, (R, W * D), (W * D, 1), (0, i_d * BD), (R, BD), (1, 0))
-    p_dy_fwd = tl.make_block_ptr(dy + bos * D, (T, D), (D, 1), (i_t * BT, i_d * BD), (BT, BD), (1, 0))
+    p_dy_fwd = tl.make_block_ptr(
+        dy + bos * D, (T, D), (D, 1), (i_t * BT, i_d * BD), (BT, BD), (1, 0)
+    )
     p_z_fwd = tl.make_block_ptr(z + bos * R, (T, R), (R, 1), (i_t * BT, 0), (BT, R), (1, 0))
 
     b_dx = tl.zeros((BT, BD), dtype=tl.float32)
 
-    for _ in range(0, W):
+    for _ in range(W):
         b_U = tl.load(p_U)
         b_dy_fwd = tl.load(p_dy_fwd, boundary_check=(0,), padding_option="zero").to(tl.float32)
         b_z_fwd = tl.load(p_z_fwd, boundary_check=(0,), padding_option="zero")
@@ -198,7 +206,9 @@ def causal_conv1d_bwd_kernel_dx(
         p_z_fwd = tl.advance(p_z_fwd, (1, 0))
 
     if RESIDUAL:
-        p_dy_resid = tl.make_block_ptr(dy + bos * D, (T, D), (D, 1), (i_t * BT, i_d * BD), (BT, BD), (1, 0))
+        p_dy_resid = tl.make_block_ptr(
+            dy + bos * D, (T, D), (D, 1), (i_t * BT, i_d * BD), (BT, BD), (1, 0)
+        )
         b_dx += tl.load(p_dy_resid, boundary_check=(0,), padding_option="zero").to(tl.float32)
 
     p_dx = tl.make_block_ptr(dx + bos * D, (T, D), (D, 1), (i_t * BT, i_d * BD), (BT, BD), (1, 0))
@@ -226,7 +236,10 @@ class _LowrankDynamicConvolutionFn(torch.autograd.Function):
         R = z.shape[-1]
 
         y = torch.empty_like(x)
-        grid = lambda meta: (triton.cdiv(D, meta["BD"]), triton.cdiv(T, meta["BT"]), B)
+
+        def grid(meta):
+            return (triton.cdiv(D, meta["BD"]), triton.cdiv(T, meta["BT"]), B)
+
         causal_conv1d_fwd_kernel[grid](
             x=x,
             z=z,
@@ -260,8 +273,11 @@ class _LowrankDynamicConvolutionFn(torch.autograd.Function):
         dz = torch.empty_like(z)
         dU_fp32 = torch.zeros(U.shape, dtype=torch.float32, device=U.device)
 
-        grid_no_d = lambda meta: (triton.cdiv(T, meta["BT"]), B)
-        grid_d = lambda meta: (triton.cdiv(D, meta["BD"]), triton.cdiv(T, meta["BT"]), B)
+        def grid_no_d(meta):
+            return (triton.cdiv(T, meta["BT"]), B)
+
+        def grid_d(meta):
+            return (triton.cdiv(D, meta["BD"]), triton.cdiv(T, meta["BT"]), B)
 
         causal_conv1d_bwd_kernel_dU_dz[grid_no_d](
             x=x,
@@ -325,14 +341,22 @@ def lowrank_dynamic_convolution(
         y: [B, T, D] with y[b, t, d] = sum_w (sum_r z[b, t, r] * U[r, w*D + d]) * x[b, t-w, d]
         (for static_w = None, residual = False)
     """
-    assert x.is_cuda and x.is_contiguous()
-    assert z.is_cuda and z.is_contiguous()
-    assert U.is_cuda and U.is_contiguous()
+    assert x.is_cuda
+    assert x.is_contiguous()
+    assert z.is_cuda
+    assert z.is_contiguous()
+    assert U.is_cuda
+    assert U.is_contiguous()
     R = z.shape[-1]
-    R_kernel = R + 1 if static_w is not None else R  # static_w is fused into dynamic convolution using one rank
-    assert R_kernel & (R_kernel - 1) == 0, "rank R must be a power of 2. If static_w is set R+1 must be a power of 2."
+    R_kernel = (
+        R + 1 if static_w is not None else R
+    )  # static_w is fused into dynamic convolution using one rank
+    assert R_kernel & (R_kernel - 1) == 0, (
+        "rank R must be a power of 2. If static_w is set R+1 must be a power of 2."
+    )
     if static_w is not None:
-        assert static_w.is_cuda and static_w.is_contiguous()
+        assert static_w.is_cuda
+        assert static_w.is_contiguous()
         assert static_w.dtype == z.dtype == U.dtype
         assert static_w.shape == (U.shape[-1] // x.shape[-1], x.shape[-1])
     return _LowrankDynamicConvolutionFn.apply(x, z, U, static_w, residual)

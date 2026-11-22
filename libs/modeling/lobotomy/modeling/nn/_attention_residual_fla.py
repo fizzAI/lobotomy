@@ -577,7 +577,7 @@ def _optimized_setup_context(ctx, inputs, output):
         values,
         query,
         key_scale,
-        cached_rms,
+        _cached_rms,
         weight,
         bias,
         ctx.eps,

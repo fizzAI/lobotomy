@@ -45,7 +45,7 @@ class C4English(torch.utils.data.Dataset):
             tokens = tokenizer.encode(text, add_special_tokens=False)
             if not text or not tokens:
                 continue
-            sequence = [prefix] + tokens
+            sequence = [prefix, *tokens]
             for start in range(0, len(tokens), model_ctx_len):
                 end = min(start + model_ctx_len, len(tokens))
                 self.samples.append(

@@ -3,7 +3,6 @@ import os
 import shutil
 from datetime import timedelta
 from tempfile import TemporaryDirectory
-from typing import Dict, Tuple
 
 import click
 import torch
@@ -34,7 +33,7 @@ from lobotomy.train.optim import OptimConfig
 log = logging.getLogger(__name__)
 
 
-def config_dicts_from_path(model_path: str) -> Tuple[Dict, Dict, Dict]:
+def config_dicts_from_path(model_path: str) -> tuple[dict, dict, dict]:
     # Load and preprocess configs
     experiment_config = load_experiment_config_from_checkpoint(model_path)
 
@@ -46,7 +45,7 @@ def config_dicts_from_path(model_path: str) -> Tuple[Dict, Dict, Dict]:
     return transformer_config_dict, tokenizer_config_dict, optim_config_dict
 
 
-def model_and_optim_config_from_path(model_path: str) -> Tuple[TransformerConfig, OptimConfig]:
+def model_and_optim_config_from_path(model_path: str) -> tuple[TransformerConfig, OptimConfig]:
     transformer_config_dict, _, optim_config_dict = config_dicts_from_path(model_path)
     model_config = TransformerConfig.from_dict(transformer_config_dict)
     optim_config: OptimConfig = OptimConfig.from_dict(optim_config_dict)
@@ -122,7 +121,7 @@ def _worker_process(
         if optim is not None:
             checkpoint_meta = get_checkpoint_metadata(model_and_optim_dir)
             flatten_optimizer_state = (
-                "optim.param_groups.0.params" not in checkpoint_meta.state_dict_metadata.keys()
+                "optim.param_groups.0.params" not in checkpoint_meta.state_dict_metadata
             )
 
         log.info(f"Loading checkpoint from '{model_and_optim_dir}'")
@@ -145,8 +144,7 @@ def _worker_process(
         def ignore_subdir(path: str, files):
             if os.path.basename(path) == "model_and_optim":
                 return files
-            else:
-                return []
+            return []
 
         shutil.copytree(input_path, output_path, ignore=ignore_subdir)
     dist.barrier()

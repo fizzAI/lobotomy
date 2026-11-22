@@ -24,17 +24,17 @@ def test_fizz_byte_data_train_eval_and_reload(tmp_path):
     tokenizer = TokenizerConfig.bytes()
     path = tmp_path / "part-00-00000.npy"
     np.asarray([65, 66, 67, 256] * 4, dtype=np.uint16).tofile(path)
-    marker = dict(
-        tokenizer_backend="bytes",
-        tokenizer_fingerprint=tokenizer.build().fingerprint,
-        vocab_size=259,
-        eos_token_id=256,
-        pad_token_id=257,
-        dtype="uint16",
-    )
+    marker = {
+        "tokenizer_backend": "bytes",
+        "tokenizer_fingerprint": tokenizer.build().fingerprint,
+        "vocab_size": 259,
+        "eos_token_id": 256,
+        "pad_token_id": 257,
+        "dtype": "uint16",
+    }
     path.with_suffix(".json").write_text(json.dumps(marker))
-    mixer = dict(kind="mamba2", head_dim=8, state_size=4, backend="torch")
-    stages = [dict(width=16, compression_ratio=2.0, encoder=[mixer], decoder=[mixer])]
+    mixer = {"kind": "mamba2", "head_dim": 8, "state_size": 4, "backend": "torch"}
+    stages = [{"width": 16, "compression_ratio": 2.0, "encoder": [mixer], "decoder": [mixer]}]
     args = get_parser().parse_args(
         [
             "--recipe.architecture=hnet",

@@ -10,7 +10,7 @@ def test_get_default_device_returns_available_device():
 
 
 @pytest.mark.parametrize(
-    "cuda_available, mps_available, expected",
+    ("cuda_available", "mps_available", "expected"),
     [(True, True, "cuda"), (False, True, "mps"), (False, False, "cpu")],
 )
 def test_get_default_device_prefers_cuda_then_mps_then_cpu(
@@ -24,10 +24,7 @@ def test_get_default_device_prefers_cuda_then_mps_then_cpu(
 
 
 def test_cuda_sync_debug_mode_restores_previous_mode():
-    if not torch.cuda.is_available():
-        before = None
-    else:
-        before = torch.cuda.get_sync_debug_mode()
+    before = None if not torch.cuda.is_available() else torch.cuda.get_sync_debug_mode()
 
     with cuda_sync_debug_mode("warn"):
         pass
@@ -37,10 +34,7 @@ def test_cuda_sync_debug_mode_restores_previous_mode():
 
 
 def test_cuda_sync_debug_mode_restores_mode_on_exception():
-    if not torch.cuda.is_available():
-        before = None
-    else:
-        before = torch.cuda.get_sync_debug_mode()
+    before = None if not torch.cuda.is_available() else torch.cuda.get_sync_debug_mode()
 
     try:
         with cuda_sync_debug_mode(0):

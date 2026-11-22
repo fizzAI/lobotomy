@@ -62,7 +62,10 @@ def test_mtp_projection_dtype_and_gradients(autocast, embedding_dtype, compiled)
     for actual_grad, expected_grad in [
         (hidden.grad, ref_hidden.grad),
         (embeddings.grad, ref_embeddings.grad),
-        *[(p.grad, q.grad) for p, q in zip(module.parameters(), reference.parameters())],
+        *[
+            (p.grad, q.grad)
+            for p, q in zip(module.parameters(), reference.parameters(), strict=False)
+        ],
     ]:
         torch.testing.assert_close(actual_grad, expected_grad)
 
@@ -108,7 +111,7 @@ def reference_loss(model, inputs, labels, reduction, divisor=None, ignore_index=
 
 
 @pytest.mark.parametrize("depth", [1, 2, 3])
-@pytest.mark.parametrize("reduction,divisor", [("mean", None), ("sum", 11.0), ("none", 2.0)])
+@pytest.mark.parametrize(("reduction", "divisor"), [("mean", None), ("sum", 11.0), ("none", 2.0)])
 def test_loss_alignment_and_gradients(depth, reduction, divisor):
     model = make_config(depth).build(init_device="meta")
     model.init_weights(device=torch.device("cpu"))
@@ -127,7 +130,7 @@ def test_loss_alignment_and_gradients(depth, reduction, divisor):
     torch.testing.assert_close(output.ce_loss, main.detach())
     expected_grads = torch.autograd.grad(expected.sum(), tuple(model.parameters()))
     output.loss.sum().backward()
-    for parameter, expected_grad in zip(model.parameters(), expected_grads):
+    for parameter, expected_grad in zip(model.parameters(), expected_grads, strict=False):
         torch.testing.assert_close(parameter.grad, expected_grad, atol=1e-6, rtol=1e-4)
     assert model.embeddings.weight.grad.abs().sum() > 0
     if reduction != "none":
@@ -188,7 +191,8 @@ def test_depths_beyond_sequence_and_ignored_targets_are_finite(length):
     assert output.loss.item() == 0
     output.loss.backward()
     for parameter in model.parameters():
-        assert parameter.grad is not None and torch.isfinite(parameter.grad).all()
+        assert parameter.grad is not None
+        assert torch.isfinite(parameter.grad).all()
 
 
 @pytest.mark.parametrize("mode", ["full", "selected_blocks", "selected_ops"])
@@ -205,7 +209,7 @@ def test_activation_checkpointing(mode):
     torch.testing.assert_close(actual.loss, expected.loss)
     expected.loss.backward()
     actual.loss.backward()
-    for p, q in zip(model.parameters(), checkpointed.parameters()):
+    for p, q in zip(model.parameters(), checkpointed.parameters(), strict=False):
         torch.testing.assert_close(p.grad, q.grad)
 
 
@@ -327,7 +331,7 @@ def run_mtp_with_fsdp():
     torch.testing.assert_close(actual.loss, expected.loss)
     expected.loss.backward()
     actual.loss.backward()
-    for p, q in zip(sharded.parameters(), reference.parameters()):
+    for p, q in zip(sharded.parameters(), reference.parameters(), strict=False):
         torch.testing.assert_close(p.grad.full_tensor(), q.grad, atol=1e-6, rtol=1e-4)
 
 

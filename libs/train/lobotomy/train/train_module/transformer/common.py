@@ -1,12 +1,13 @@
 import logging
 import math
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
-from typing import Any, Callable, Dict, Iterable, Optional, Sequence
+from typing import Any
 
 import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
-import torch.nn as nn
 from prejac import MechanicOptimizer, ScheduleFreePlusOptimizer
+from torch import nn
 from torch.distributed.checkpoint.metadata import Metadata
 from torch.distributed.tensor import DTensor
 
@@ -20,14 +21,14 @@ log = logging.getLogger(__name__)
 def state_dict_to_load(
     metadata: Metadata,
     load_opts: dist_cp_sd.StateDictOptions,
-    get_state_dict: Callable[..., Dict[str, Any]],
+    get_state_dict: Callable[..., dict[str, Any]],
     *,
-    optim: Optional[bool] = None,
-    load_key_mapping: Optional[Dict[str, str]] = None,
-) -> Dict[str, Any]:
+    optim: bool | None = None,
+    load_key_mapping: dict[str, str] | None = None,
+) -> dict[str, Any]:
     """Prepare checkpoint load state consistently for ordinary and pipeline training."""
     has_optim_state: bool = False
-    for key in metadata.state_dict_metadata.keys():
+    for key in metadata.state_dict_metadata:
         if key.startswith("optim."):
             has_optim_state = True
             break
@@ -54,22 +55,23 @@ def state_dict_to_load(
                     "automatically switching to 'flatten_optimizer_state_dict=False'."
                 )
                 load_opts = replace(load_opts, flatten_optimizer_state_dict=False)
-        else:
-            # flattened optimizer state
-            if not load_opts.flatten_optimizer_state_dict:
-                log.warning(
-                    "Loading checkpoint with a flattened optimizer state even though "
-                    "'flatten_optimizer_state_dict=False' in train module's 'state_dict_load_opts', "
-                    "automatically switching to 'flatten_optimizer_state_dict=True'."
-                )
-                load_opts = replace(load_opts, flatten_optimizer_state_dict=True)
+        # flattened optimizer state
+        elif not load_opts.flatten_optimizer_state_dict:
+            log.warning(
+                "Loading checkpoint with a flattened optimizer state even though "
+                "'flatten_optimizer_state_dict=False' in train module's 'state_dict_load_opts', "
+                "automatically switching to 'flatten_optimizer_state_dict=True'."
+            )
+            load_opts = replace(load_opts, flatten_optimizer_state_dict=True)
 
     state_dict = get_state_dict(load_opts, optim=optim)
     # A checkpoint from before the residual connection rework stores those tensors under
     # names the model no longer uses, so ask the distributed planner for the old names and
     # let the model translate them back when it is loaded.
     swap_param_keys(
-        state_dict, legacy_key_mapping(state_dict.get("model", {})), metadata=metadata,
+        state_dict,
+        legacy_key_mapping(state_dict.get("model", {})),
+        metadata=metadata,
         quiet=True,
     )
     if load_key_mapping is not None:
@@ -91,14 +93,14 @@ class CheckpointStateMixin:
     ``_get_state_dict``, and ``load_key_mapping``.
     """
 
-    def state_dict(self, *, optim: Optional[bool] = None) -> Dict[str, Any]:
+    def state_dict(self, *, optim: bool | None = None) -> dict[str, Any]:
         if optim is None:
             optim = True
         return self._get_state_dict(self.state_dict_save_opts, optim=optim)
 
     def state_dict_to_load(
-        self, metadata: Metadata, *, optim: Optional[bool] = None
-    ) -> Dict[str, Any]:
+        self, metadata: Metadata, *, optim: bool | None = None
+    ) -> dict[str, Any]:
         return state_dict_to_load(
             metadata,
             self.state_dict_load_opts,
@@ -107,17 +109,17 @@ class CheckpointStateMixin:
             load_key_mapping=self.load_key_mapping,
         )
 
-    def state_dict_to_save(self, *, optim: Optional[bool] = None) -> Dict[str, Any]:
+    def state_dict_to_save(self, *, optim: bool | None = None) -> dict[str, Any]:
         return self.state_dict(optim=optim)
 
-    def migrate_loaded_state_dict(self, state_dict: Dict[str, Any]) -> None:
+    def migrate_loaded_state_dict(self, state_dict: dict[str, Any]) -> None:
         """Rename loaded tensors that older checkpoints spell differently, in place."""
         mapping = legacy_key_mapping(name for name, _ in self.model.named_parameters())
         if mapping:
             swap_param_keys(state_dict, mapping, reverse=True, quiet=True)
 
 
-def optimizer_step_metrics(optim: torch.optim.Optimizer) -> Dict[str, Any]:
+def optimizer_step_metrics(optim: torch.optim.Optimizer) -> dict[str, Any]:
     """Collect optimizer-specific metrics after a production optimizer step."""
     metrics = {}
     if isinstance(optim, MechanicOptimizer):
@@ -132,14 +134,16 @@ def optimizer_step_metrics(optim: torch.optim.Optimizer) -> Dict[str, Any]:
 def total_grad_norm(
     parameters: Iterable[torch.nn.Parameter],
     norm_type: float = 2.0,
-    foreach: Optional[bool] = None,
+    foreach: bool | None = None,
 ) -> torch.Tensor:
     """The norm of every gradient in ``parameters``, as a local tensor.
 
     Adapted from https://github.com/pytorch/torchtitan/blob/2a4437014e66bcf88a3f0419b816266e6326d539/torchtitan/utils.py#L348
     """
     grads = [p.grad for p in parameters if p.grad is not None]
-    norm = nn.utils.get_total_norm(grads, norm_type=norm_type, error_if_nonfinite=False, foreach=foreach)
+    norm = nn.utils.get_total_norm(
+        grads, norm_type=norm_type, error_if_nonfinite=False, foreach=foreach
+    )
 
     # A DTensor norm carries `_NormPartial` placements, so collecting it reduces it within
     # its own process group and returns a local tensor whose value is already the group's.
@@ -152,7 +156,7 @@ def clip_grads_with_norm_(
     parameters: Iterable[torch.nn.Parameter],
     max_grad_norm: float,
     total_norm: torch.Tensor,
-    foreach: Optional[bool] = None,
+    foreach: bool | None = None,
 ) -> None:
     """Scale gradients down so that ``total_norm`` fits within ``max_grad_norm``."""
     torch.nn.utils.clip_grads_with_norm_(
@@ -169,7 +173,7 @@ def record_grad_norm(
     """Report the gradient norm and hand it to the optimizers that adapt their step to it."""
     # NOTE: grad norm is already reduced over ranks, so we set `reduce_type` to `None`.
     trainer.record_metric("total grad norm", grad_norm, reduce_type=None, namespace="optim")
-    grad_norm_value: Optional[float] = None
+    grad_norm_value: float | None = None
     for optim in optimizers:
         if isinstance(optim, SkipStepOptimizer):
             if grad_norm_value is None:

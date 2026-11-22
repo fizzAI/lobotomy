@@ -1,10 +1,10 @@
 import logging
 import math
 from dataclasses import dataclass
-from typing import Callable, Literal, NamedTuple, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 import torch
-import torch.nn as nn
+from torch import nn
 from torch.distributed import DeviceMesh
 from torch.distributed.tensor import DTensor, Replicate, Shard
 from torch.distributed.tensor.parallel import (
@@ -31,13 +31,16 @@ from .functional import (
 from .functional.patch_loss import fused_linear_patch_cross_entropy_loss
 from .layer_norm import LayerNormConfig
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 __all__ = [
+    "LMHead",
+    "LMHeadConfig",
     "LMHeadType",
     "LMLossImplementation",
-    "LMHeadConfig",
-    "LMHead",
-    "NormalizedLMHead",
     "LMOutputWithLoss",
+    "NormalizedLMHead",
 ]
 
 
@@ -89,8 +92,8 @@ class LMHeadConfig(ModuleConfig):
     """
     The name of the implementation.
     """
-    layer_norm: Optional[LayerNormConfig] = None
-    bias: Optional[bool] = None
+    layer_norm: LayerNormConfig | None = None
+    bias: bool | None = None
     dtype: DType = DType.float32
     loss_implementation: LMLossImplementation = LMLossImplementation.default
 
@@ -133,10 +136,9 @@ class LMHeadConfig(ModuleConfig):
         try:
             if self.name == LMHeadType.default:
                 return LMHead(**kwargs)
-            elif self.name == LMHeadType.normalized:
+            if self.name == LMHeadType.normalized:
                 return NormalizedLMHead(**kwargs)
-            else:
-                raise NotImplementedError(self.name)
+            raise NotImplementedError(self.name)
         except TypeError as e:
             raise OLMoConfigurationError(
                 f"invalid options for '{self.name}' {self.__class__.__name__}, {e}"
@@ -144,13 +146,13 @@ class LMHeadConfig(ModuleConfig):
 
 
 class LMOutputWithLoss(NamedTuple):
-    logits: Optional[torch.Tensor]
+    logits: torch.Tensor | None
     """The LM logits."""
     loss: torch.Tensor
     """The loss to optimize for."""
     ce_loss: torch.Tensor
     """The CE loss (for logging only)."""
-    z_loss: Optional[torch.Tensor]
+    z_loss: torch.Tensor | None
     """The Z loss (for logging only)."""
 
 
@@ -164,7 +166,7 @@ class LMHead(nn.Module):
         *,
         d_model: int,
         vocab_size: int,
-        layer_norm: Optional[LayerNormConfig] = None,
+        layer_norm: LayerNormConfig | None = None,
         dtype: torch.dtype = torch.float32,
         bias: bool = True,
         init_device: str = "cpu",
@@ -178,11 +180,11 @@ class LMHead(nn.Module):
         self._d_model = d_model
         self._vocab_size = vocab_size
         self._loss_implementation = loss_implementation
-        self._tp_mesh: Optional[DeviceMesh] = None
-        self._cp_mesh: Optional[DeviceMesh] = None
-        self._compiled_patch_chunk_loss: Optional[
-            Callable[..., Tuple[torch.Tensor, torch.Tensor]]
-        ] = None
+        self._tp_mesh: DeviceMesh | None = None
+        self._cp_mesh: DeviceMesh | None = None
+        self._compiled_patch_chunk_loss: Callable[..., tuple[torch.Tensor, torch.Tensor]] | None = (
+            None
+        )
 
     def compile(self, *args, **kwargs) -> None:
         """Compile token prediction and a reusable patch-loss chunk separately."""
@@ -215,14 +217,14 @@ class LMHead(nn.Module):
         self,
         x: torch.Tensor,
         *,
-        labels: Optional[torch.Tensor] = None,
+        labels: torch.Tensor | None = None,
         ignore_index: int = -100,
         loss_reduction: Literal["mean", "sum", "none"] = "mean",
-        z_loss_multiplier: Optional[float] = None,
-        loss_div_factor: Optional[Union[torch.Tensor, float]] = None,
-        return_logits: Optional[bool] = None,
-        logits_to_keep: Union[int, torch.Tensor] = 0,
-    ) -> Union[torch.Tensor, LMOutputWithLoss]:
+        z_loss_multiplier: float | None = None,
+        loss_div_factor: torch.Tensor | float | None = None,
+        return_logits: bool | None = None,
+        logits_to_keep: int | torch.Tensor = 0,
+    ) -> torch.Tensor | LMOutputWithLoss:
         """
         Applies the language modeling (LM) head to the input hidden states.
 
@@ -270,10 +272,10 @@ class LMHead(nn.Module):
                 return_logits=return_logits,
             )
 
-        logits: Optional[torch.Tensor]
+        logits: torch.Tensor | None
         loss: torch.Tensor
         ce_loss: torch.Tensor
-        z_loss: Optional[torch.Tensor]
+        z_loss: torch.Tensor | None
         if self.loss_implementation == LMLossImplementation.default or return_logits is True:
             logits = self.w_out(h)
             assert logits is not None
@@ -285,10 +287,7 @@ class LMHead(nn.Module):
                 compute_z_loss=z_loss_multiplier is not None,
                 z_loss_multiplier=z_loss_multiplier or 1e-4,
             )
-            if z_loss is not None:
-                loss = ce_loss + z_loss
-            else:
-                loss = ce_loss
+            loss = ce_loss + z_loss if z_loss is not None else ce_loss
         elif self.loss_implementation == LMLossImplementation.fused_linear:
             logits = None
             loss, z_loss = fused_linear_cross_entropy_loss(
@@ -302,10 +301,7 @@ class LMHead(nn.Module):
                 z_loss_multiplier=z_loss_multiplier or 1e-4,
                 accum_dtype=torch.float32,  # https://github.com/linkedin/Liger-Kernel/issues/512
             )
-            if z_loss is not None:
-                ce_loss = loss - z_loss
-            else:
-                ce_loss = loss
+            ce_loss = loss - z_loss if z_loss is not None else loss
         else:
             raise NotImplementedError(
                 f"'{self.loss_implementation}' loss implementation is not supported by {self.__class__.__name__}"
@@ -365,9 +361,9 @@ class LMHead(nn.Module):
         *,
         ignore_index: int,
         loss_reduction: str,
-        z_loss_multiplier: Optional[float],
-        loss_div_factor: Optional[Union[torch.Tensor, float]],
-        return_logits: Optional[bool],
+        z_loss_multiplier: float | None,
+        loss_div_factor: torch.Tensor | float | None,
+        return_logits: bool | None,
     ) -> LMOutputWithLoss:
         if self.tp_enabled or self.cp_enabled:
             raise NotImplementedError("Patch loss currently supports data parallelism only")
@@ -379,8 +375,7 @@ class LMHead(nn.Module):
         if (
             self.loss_implementation == LMLossImplementation.fused_linear
             and h.is_cuda
-            and h.dtype != torch.float64
-            and self.w_out.weight.dtype != torch.float64
+            and torch.float64 not in (h.dtype, self.w_out.weight.dtype)
             and loss_reduction in ("sum", "mean")
             and return_logits is not True
         ):
@@ -403,7 +398,7 @@ class LMHead(nn.Module):
             )
 
         chunk_loss = self._compiled_patch_chunk_loss or self._checkpointed_patch_chunk_loss
-        chunk_kwargs = dict(ignore_index=ignore_index, z_loss_multiplier=z_loss_multiplier)
+        chunk_kwargs = {"ignore_index": ignore_index, "z_loss_multiplier": z_loss_multiplier}
 
         hidden = h.reshape(-1, h.shape[-1])
         targets = labels.reshape(-1, labels.shape[-1])
@@ -438,8 +433,8 @@ class LMHead(nn.Module):
         B: int,
         *,
         loss_reduction: str,
-        loss_div_factor: Optional[Union[torch.Tensor, float]] = None,
-        reduce_across_tp_group: Optional[bool] = None,
+        loss_div_factor: torch.Tensor | float | None = None,
+        reduce_across_tp_group: bool | None = None,
     ) -> torch.Tensor:
         if reduce_across_tp_group is None:
             reduce_across_tp_group = self.tp_enabled
@@ -482,7 +477,7 @@ class LMHead(nn.Module):
     def apply_tp(
         self,
         tp_mesh: DeviceMesh,
-        input_layouts: Optional[Tuple[Placement, Placement]] = None,
+        input_layouts: tuple[Placement, Placement] | None = None,
     ):
         # NOTE: there's a few cases to consider...
         # 1. If we're not using 'fused_linear' loss and we have a norm, then we do sequence-parallel through
@@ -582,14 +577,14 @@ class NormalizedLMHead(LMHead):
         self,
         x: torch.Tensor,
         *,
-        labels: Optional[torch.Tensor] = None,
+        labels: torch.Tensor | None = None,
         ignore_index: int = -100,
         loss_reduction: Literal["mean", "sum", "none"] = "mean",
-        z_loss_multiplier: Optional[float] = None,
-        loss_div_factor: Optional[Union[torch.Tensor, float]] = None,
-        return_logits: Optional[bool] = None,
-        logits_to_keep: Union[int, torch.Tensor] = 0,
-    ) -> Union[torch.Tensor, LMOutputWithLoss]:
+        z_loss_multiplier: float | None = None,
+        loss_div_factor: torch.Tensor | float | None = None,
+        return_logits: bool | None = None,
+        logits_to_keep: int | torch.Tensor = 0,
+    ) -> torch.Tensor | LMOutputWithLoss:
         B = x.shape[0]
 
         if isinstance(logits_to_keep, int):
@@ -612,7 +607,7 @@ class NormalizedLMHead(LMHead):
 
         loss: torch.Tensor
         ce_loss: torch.Tensor
-        z_loss: Optional[torch.Tensor]
+        z_loss: torch.Tensor | None
         if self.loss_implementation == LMLossImplementation.default:
             ce_loss, z_loss = cross_entropy_loss(
                 get_local_tensor(logits).view(-1, self.vocab_size),
@@ -622,10 +617,7 @@ class NormalizedLMHead(LMHead):
                 compute_z_loss=z_loss_multiplier is not None,
                 z_loss_multiplier=z_loss_multiplier or 1e-4,
             )
-            if z_loss is not None:
-                loss = ce_loss + z_loss
-            else:
-                loss = ce_loss
+            loss = ce_loss + z_loss if z_loss is not None else ce_loss
         else:
             raise NotImplementedError(
                 f"'{self.loss_implementation}' loss implementation is not supported by '{self.__class__.__name__}'"
@@ -664,7 +656,7 @@ class NormalizedLMHead(LMHead):
     def apply_tp(
         self,
         tp_mesh: DeviceMesh,
-        input_layouts: Optional[Tuple[Placement, Placement]] = None,
+        input_layouts: tuple[Placement, Placement] | None = None,
     ):
         del tp_mesh, input_layouts
 

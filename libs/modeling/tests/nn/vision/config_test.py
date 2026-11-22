@@ -48,7 +48,7 @@ _SIGLIP2_FACTORIES = [
 
 
 @pytest.mark.parametrize(
-    "name,factory,emb_dim,n_layers,num_pos",
+    ("name", "factory", "emb_dim", "n_layers", "num_pos"),
     _SIGLIP_FACTORIES + _SIGLIP2_FACTORIES,
     ids=[row[0] for row in _SIGLIP_FACTORIES + _SIGLIP2_FACTORIES],
 )
@@ -58,9 +58,9 @@ def test_factory_fields(name, factory, emb_dim, n_layers, num_pos):
     assert cfg.image_num_layers == n_layers, f"{name}: n_layers"
     assert cfg.image_num_pos == num_pos, f"{name}: num_pos"
     # head_dim must satisfy emb_dim == heads * head_dim
-    assert (
-        cfg.image_emb_dim == cfg.image_num_heads * cfg.image_head_dim
-    ), f"{name}: head_dim consistency"
+    assert cfg.image_emb_dim == cfg.image_num_heads * cfg.image_head_dim, (
+        f"{name}: head_dim consistency"
+    )
 
 
 def test_clip_default_fields():
@@ -78,7 +78,7 @@ def test_clip_default_fields():
 
 
 @pytest.mark.parametrize(
-    "factory,expect_cls_token",
+    ("factory", "expect_cls_token"),
     [
         (VisionEncoderConfig, True),
         (VisionEncoderConfig.siglip_so400m, False),
@@ -104,7 +104,7 @@ def test_build_returns_configured_variant(factory, expect_cls_token):
 
 
 @pytest.mark.parametrize(
-    "factory,expect_cls_token",
+    ("factory", "expect_cls_token"),
     [
         (VisionEncoderConfig, True),
         (VisionEncoderConfig.siglip_so400m, False),
@@ -128,7 +128,7 @@ def test_cls_token_presence(factory, expect_cls_token):
 
 
 @pytest.mark.parametrize(
-    "factory,expected_patch_num",
+    ("factory", "expected_patch_num"),
     [
         (VisionEncoderConfig, (24, 24)),  # 336/14
         (VisionEncoderConfig.siglip_b16_224, (14, 14)),  # 224/16

@@ -35,16 +35,23 @@ class StreamRead(ResidualConnection):
         self.d_model, self.config = d_model, config
         streams = config.streams
         self.read_gate = HyperGate(
-            d_model, streams, config.read, role="read", index=index,
-            device=init_device, dtype=dtype,
+            d_model,
+            streams,
+            config.read,
+            role="read",
+            index=index,
+            device=init_device,
+            dtype=dtype,
         )
         self.stream_weight = (
             nn.Parameter(torch.zeros(streams * d_model, device=init_device, dtype=dtype))
-            if config.stream_affine else None
+            if config.stream_affine
+            else None
         )
         self.gate_layer_norm = (
             nn.LayerNorm(d_model, eps=config.eps, device=init_device, dtype=dtype)
-            if config.gate_norm == "per_stream_layer_norm" else None
+            if config.gate_norm == "per_stream_layer_norm"
+            else None
         )
 
     def reset_parameters(self, *, generator=None, std=0.02):
@@ -66,7 +73,8 @@ class StreamRead(ResidualConnection):
             needs_gate_input=self.read_gate.projection is not None,
         )
         mixed = fusion.read_streams(
-            values, self.read_gate(normalized),
+            values,
+            self.read_gate(normalized),
             streams=config.streams,
             reduction=config.read_reduction,
             kernel_backend=config.kernel_backend,
@@ -93,8 +101,15 @@ class HyperConnection(ResidualConnection):
     """
 
     def __init__(
-        self, d_model, config, *, index=0, init_device="cpu", dtype=None,
-        alpha: float = 1.0, dropout: float = 0.0,
+        self,
+        d_model,
+        config,
+        *,
+        index=0,
+        init_device="cpu",
+        dtype=None,
+        alpha: float = 1.0,
+        dropout: float = 0.0,
     ):
         super().__init__()
         self.d_model, self.config = d_model, config
@@ -102,20 +117,32 @@ class HyperConnection(ResidualConnection):
         self.dropout = nn.Dropout(dropout) if dropout > 0.0 else nn.Identity()
         streams = config.streams
         self.read_gate = HyperGate(
-            d_model, streams, config.read, role="read", index=index,
-            device=init_device, dtype=dtype,
+            d_model,
+            streams,
+            config.read,
+            role="read",
+            index=index,
+            device=init_device,
+            dtype=dtype,
         )
         self.write_gate = HyperGate(
-            d_model, streams, config.write, role="write", index=index,
-            device=init_device, dtype=dtype,
+            d_model,
+            streams,
+            config.write,
+            role="write",
+            index=index,
+            device=init_device,
+            dtype=dtype,
         )
         self.stream_weight = (
             nn.Parameter(torch.zeros(streams * d_model, device=init_device, dtype=dtype))
-            if config.stream_affine else None
+            if config.stream_affine
+            else None
         )
         self.gate_layer_norm = (
             nn.LayerNorm(d_model, eps=config.eps, device=init_device, dtype=dtype)
-            if config.gate_norm == "per_stream_layer_norm" else None
+            if config.gate_norm == "per_stream_layer_norm"
+            else None
         )
         self.mixer_base = None
         self.mixer_scale = None
@@ -124,7 +151,8 @@ class HyperConnection(ResidualConnection):
             self.mixer_base = nn.Parameter(torch.eye(streams, device=init_device, dtype=dtype))
             if config.mixer.generator == "linear":
                 self.mixer_scale = (
-                    self.read_gate.scale if config.uses_shared_scale
+                    self.read_gate.scale
+                    if config.uses_shared_scale
                     else nn.Parameter(torch.full((1,), 0.01, device=init_device, dtype=dtype))
                 )
                 in_size = d_model if config.mixer.context == "per_stream" else streams * d_model
@@ -143,9 +171,13 @@ class HyperConnection(ResidualConnection):
             self.gate_layer_norm.reset_parameters()
         if self.mixer_base is not None:
             with torch.no_grad():
-                self.mixer_base.copy_(torch.eye(
-                    self.config.streams, device=self.mixer_base.device, dtype=self.mixer_base.dtype
-                ))
+                self.mixer_base.copy_(
+                    torch.eye(
+                        self.config.streams,
+                        device=self.mixer_base.device,
+                        dtype=self.mixer_base.dtype,
+                    )
+                )
                 if self.mixer_scale is not None:
                     self.mixer_scale.fill_(0.01)
                     nn.init.zeros_(self.mixer_projection.weight)
@@ -170,7 +202,8 @@ class HyperConnection(ResidualConnection):
         gate, write, mixed = self._read_and_write_gates(residual, normalized)
         if mixed is None:
             mixed = fusion.read_streams(
-                values, gate,
+                values,
+                gate,
                 streams=config.streams,
                 reduction=config.read_reduction,
                 kernel_backend=config.kernel_backend,
@@ -183,7 +216,10 @@ class HyperConnection(ResidualConnection):
     def update(self, residual, output, handle: HyperWrite):
         """Write a branch ``output`` back into every stream."""
         return fusion.update_streams(
-            residual, self.dropout(output) * self.alpha, handle.gate, handle.matrix,
+            residual,
+            self.dropout(output) * self.alpha,
+            handle.gate,
+            handle.matrix,
             streams=self.config.streams,
             kernel_backend=self.config.kernel_backend,
         )
@@ -203,8 +239,7 @@ class HyperConnection(ResidualConnection):
         read_projection = self.read_gate.projection
         write_projection = self.write_gate.projection
         gate_input = (
-            normalized if self.read_gate.config.context == "per_stream"
-            else normalized.flatten(-2)
+            normalized if self.read_gate.config.context == "per_stream" else normalized.flatten(-2)
         )
         weights = torch.cat((read_projection.weight, write_projection.weight), dim=0)
         projections = F.linear(gate_input.to(read_projection.weight.dtype), weights)
@@ -261,9 +296,9 @@ def _normalize_state(state, config, layer_norm):
     if config.gate_norm == "per_stream_rms":
         return _per_stream_rms(state, config.eps)
     streams, width = state.shape[-2], state.shape[-1]
-    return F.rms_norm(
-        state.flatten(-2).float(), (streams * width,), eps=config.eps
-    ).unflatten(-1, (streams, width))
+    return F.rms_norm(state.flatten(-2).float(), (streams * width,), eps=config.eps).unflatten(
+        -1, (streams, width)
+    )
 
 
 def _per_stream_rms(state, eps):

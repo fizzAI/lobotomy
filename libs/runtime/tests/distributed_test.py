@@ -22,10 +22,7 @@ BACKENDS = [
 
 
 def broadcast_object():
-    if dist.get_rank() == 0:
-        x = ("abc", "def")
-    else:
-        x = ("abc", "abc")
+    x = ("abc", "def") if dist.get_rank() == 0 else ("abc", "abc")
     x = dist_utils.broadcast_object(x)
     assert x == ("abc", "def")
 
@@ -35,7 +32,7 @@ def test_broadcast_object(backend: str):
     run_distributed_test(broadcast_object, backend=backend)
 
 
-@pytest.mark.parametrize("n, world_size", [(2, 1), (8, 64)])
+@pytest.mark.parametrize(("n", "world_size"), [(2, 1), (8, 64)])
 def test_do_n_at_a_time(n: int, world_size: int):
     times_called = 0
     calling_ranks = set()

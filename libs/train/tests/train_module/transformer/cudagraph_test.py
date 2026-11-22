@@ -71,7 +71,7 @@ def test_gradient_buffer_lifetime_and_accumulation(stable_buffers, mtp_layers):
     buffers = [p.grad for p in module.model.parameters()]
     module.zero_grads()
     if stable_buffers:
-        for p, grad in zip(module.model.parameters(), buffers):
+        for p, grad in zip(module.model.parameters(), buffers, strict=False):
             assert p.grad is grad
             assert torch.count_nonzero(p.grad) == 0
     else:
@@ -82,15 +82,15 @@ def test_gradient_buffer_lifetime_and_accumulation(stable_buffers, mtp_layers):
         reference.zero_grads()
         for m in (module, reference):
             m.train_batch({k: v.clone() for k, v in batch.items()})
-        for p, q in zip(module.model.parameters(), reference.model.parameters()):
+        for p, q in zip(module.model.parameters(), reference.model.parameters(), strict=False):
             torch.testing.assert_close(p.grad, q.grad, atol=1e-6, rtol=1e-4)
         module.optim_step()
         reference.optim_step()
-        for p, q in zip(module.model.parameters(), reference.model.parameters()):
+        for p, q in zip(module.model.parameters(), reference.model.parameters(), strict=False):
             torch.testing.assert_close(p, q, atol=1e-6, rtol=1e-4)
         module.zero_grads()
         if stable_buffers:
-            for p, grad in zip(module.model.parameters(), buffers):
+            for p, grad in zip(module.model.parameters(), buffers, strict=False):
                 assert p.grad is grad
                 assert torch.count_nonzero(p.grad) == 0
         else:
@@ -125,13 +125,13 @@ def test_cudagraph_mtp_gradient_accumulation(compile_mode, attention_residual):
         reference.zero_grads()
         for m in (module, reference):
             m.train_batch({k: v.clone() for k, v in batch.items()})
-        for p, q in zip(module.model.parameters(), reference.model.parameters()):
+        for p, q in zip(module.model.parameters(), reference.model.parameters(), strict=False):
             torch.testing.assert_close(p.grad, q.grad, atol=2e-3, rtol=5e-2)
         module.optim_step()
         reference.optim_step()
-        for p, q in zip(module.model.parameters(), reference.model.parameters()):
+        for p, q in zip(module.model.parameters(), reference.model.parameters(), strict=False):
             torch.testing.assert_close(p, q, atol=2e-3, rtol=5e-2)
         module.zero_grads()
-        for p, grad in zip(module.model.parameters(), buffers):
+        for p, grad in zip(module.model.parameters(), buffers, strict=False):
             assert p.grad is grad
             assert torch.count_nonzero(p.grad) == 0

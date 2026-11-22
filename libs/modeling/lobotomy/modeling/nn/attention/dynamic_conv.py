@@ -1,10 +1,9 @@
 import math
 from dataclasses import dataclass
-from typing import Optional
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 
 from lobotomy.config import Config
 from lobotomy.config.exceptions import OLMoConfigurationError
@@ -51,7 +50,7 @@ class DynamicShortConv(nn.Module):
         )
         self.reset_parameters()
 
-    def reset_parameters(self, generator: Optional[torch.Generator] = None) -> None:
+    def reset_parameters(self, generator: torch.Generator | None = None) -> None:
         with torch.no_grad():
             nn.init.normal_(
                 self.proj_in.weight, std=self.proj_in.in_features**-0.5, generator=generator
@@ -64,7 +63,7 @@ class DynamicShortConv(nn.Module):
         self,
         values: torch.Tensor,
         context: torch.Tensor,
-        cu_doc_lens: Optional[torch.Tensor] = None,
+        cu_doc_lens: torch.Tensor | None = None,
     ) -> torch.Tensor:
         z = self.proj_in(context)
         if (
@@ -102,7 +101,7 @@ class DynamicShortConv(nn.Module):
         return out[:, :length, :channels].contiguous()
 
     def _reference(
-        self, values: torch.Tensor, z: torch.Tensor, cu_doc_lens: Optional[torch.Tensor]
+        self, values: torch.Tensor, z: torch.Tensor, cu_doc_lens: torch.Tensor | None
     ) -> torch.Tensor:
         batch, length, _ = values.shape
         doc_ids = None

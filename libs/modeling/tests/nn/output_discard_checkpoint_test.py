@@ -72,12 +72,14 @@ def test_output_discard_checkpoint_allows_backward_through_linear_chain():
     assert x_ckpt.grad is not None
     torch.testing.assert_close(x_ckpt.grad, x_ref.grad, atol=1e-6, rtol=1e-6)
 
-    for p_ref, p_ckpt in zip(submodule_ref.parameters(), submodule_ckpt.parameters()):
+    for p_ref, p_ckpt in zip(submodule_ref.parameters(), submodule_ckpt.parameters(), strict=False):
         assert p_ref.grad is not None
         assert p_ckpt.grad is not None
         torch.testing.assert_close(p_ckpt.grad, p_ref.grad, atol=1e-6, rtol=1e-6)
 
-    for p_ref, p_ckpt in zip(next_layer_ref.parameters(), next_layer_ckpt.parameters()):
+    for p_ref, p_ckpt in zip(
+        next_layer_ref.parameters(), next_layer_ckpt.parameters(), strict=False
+    ):
         assert p_ref.grad is not None
         assert p_ckpt.grad is not None
         torch.testing.assert_close(p_ckpt.grad, p_ref.grad, atol=1e-6, rtol=1e-6)
@@ -117,9 +119,11 @@ def test_output_discard_checkpoint_3d_linear_downstream():
 
     assert h_ckpt.untyped_storage().nbytes() > 0
     torch.testing.assert_close(x_ckpt.grad, x_ref.grad, atol=1e-6, rtol=1e-6)
-    for p_ref, p_ckpt in zip(submodule_ref.parameters(), submodule_ckpt.parameters()):
+    for p_ref, p_ckpt in zip(submodule_ref.parameters(), submodule_ckpt.parameters(), strict=False):
         torch.testing.assert_close(p_ckpt.grad, p_ref.grad, atol=1e-6, rtol=1e-6)
-    for p_ref, p_ckpt in zip(next_layer_ref.parameters(), next_layer_ckpt.parameters()):
+    for p_ref, p_ckpt in zip(
+        next_layer_ref.parameters(), next_layer_ckpt.parameters(), strict=False
+    ):
         torch.testing.assert_close(p_ckpt.grad, p_ref.grad, atol=1e-6, rtol=1e-6)
 
 
@@ -159,7 +163,7 @@ def test_output_discard_checkpoint_python_fallback(monkeypatch):
 
     assert y_ckpt.untyped_storage().nbytes() > 0
     torch.testing.assert_close(x_ckpt.grad, x_ref.grad, atol=1e-6, rtol=1e-6)
-    for p_ref, p_ckpt in zip(submodule_ref.parameters(), submodule_ckpt.parameters()):
+    for p_ref, p_ckpt in zip(submodule_ref.parameters(), submodule_ckpt.parameters(), strict=False):
         torch.testing.assert_close(p_ckpt.grad, p_ref.grad, atol=1e-6, rtol=1e-6)
 
 
@@ -246,8 +250,10 @@ def test_output_discard_checkpoint_ffn_integration(n_layers):
     # Storage of every block's fat intermediate is freed before backward.
     y_odc.square().mean().backward()
 
-    assert x_base.grad is not None and x_odc.grad is not None
+    assert x_base.grad is not None
+    assert x_odc.grad is not None
     torch.testing.assert_close(x_odc.grad, x_base.grad, atol=1e-5, rtol=1e-5)
-    for p_base, p_odc in zip(baseline.parameters(), odc.parameters()):
-        assert p_base.grad is not None and p_odc.grad is not None
+    for p_base, p_odc in zip(baseline.parameters(), odc.parameters(), strict=False):
+        assert p_base.grad is not None
+        assert p_odc.grad is not None
         torch.testing.assert_close(p_odc.grad, p_base.grad, atol=1e-5, rtol=1e-5)

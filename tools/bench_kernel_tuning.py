@@ -37,15 +37,46 @@ def bench_postmix(batch, tokens, heads, width, rank):
     for block in (1, 2, 4, 8):
         blocks = triton.cdiv(rows, block)
         partial = torch.empty((blocks, 2, heads, rank), device=device, dtype=torch.float32)
-        fwd = cuda_ms(lambda: hyper_mix._postmix[(rows,)](
-            x, a, b, y, heads, width, rank, tokens, *x.stride(), bh, bd,
-            enable_fp_fusion=False,
-        ))
-        bwd = cuda_ms(lambda: hyper_mix._postmix_backward[(blocks,)](
-            x, a, b, dy, dx, partial, rows, heads, width, rank, tokens,
-            *x.stride(), block, bh, bd, enable_fp_fusion=False,
-        ))
-        print(f"postmix block={block:2d} fwd_ms={fwd:.4f} bwd_ms={bwd:.4f} total={fwd+bwd:.4f}", flush=True)
+        fwd = cuda_ms(
+            lambda: hyper_mix._postmix[(rows,)](
+                x,
+                a,
+                b,
+                y,
+                heads,
+                width,
+                rank,
+                tokens,
+                *x.stride(),
+                bh,
+                bd,
+                enable_fp_fusion=False,
+            )
+        )
+        bwd = cuda_ms(
+            lambda: hyper_mix._postmix_backward[(blocks,)](
+                x,
+                a,
+                b,
+                dy,
+                dx,
+                partial,
+                rows,
+                heads,
+                width,
+                rank,
+                tokens,
+                *x.stride(),
+                block,
+                bh,
+                bd,
+                enable_fp_fusion=False,
+            )
+        )
+        print(
+            f"postmix block={block:2d} fwd_ms={fwd:.4f} bwd_ms={bwd:.4f} total={fwd + bwd:.4f}",
+            flush=True,
+        )
 
 
 def bench_expand(batch, tokens, physical, width, expansion):
@@ -60,14 +91,37 @@ def bench_expand(batch, tokens, physical, width, expansion):
     rows = batch * tokens * physical
     for block in (16, 32, 64, 128):
         grid = (triton.cdiv(rows, block), expansion)
-        fwd = cuda_ms(lambda: hyper_mix._expand_queries[grid](
-            q, premix, out, batch * tokens, physical, width, expansion, block, bd,
-        ))
+        fwd = cuda_ms(
+            lambda: hyper_mix._expand_queries[grid](
+                q,
+                premix,
+                out,
+                batch * tokens,
+                physical,
+                width,
+                expansion,
+                block,
+                bd,
+            )
+        )
         bgrid = (triton.cdiv(rows, block),)
-        bwd = cuda_ms(lambda: hyper_mix._expand_queries_backward_q[bgrid](
-            grad, premix, dq, batch * tokens, physical, width, expansion, block, bd,
-        ))
-        print(f"expand block={block:3d} fwd_ms={fwd:.4f} bwd_ms={bwd:.4f} total={fwd+bwd:.4f}", flush=True)
+        bwd = cuda_ms(
+            lambda: hyper_mix._expand_queries_backward_q[bgrid](
+                grad,
+                premix,
+                dq,
+                batch * tokens,
+                physical,
+                width,
+                expansion,
+                block,
+                bd,
+            )
+        )
+        print(
+            f"expand block={block:3d} fwd_ms={fwd:.4f} bwd_ms={bwd:.4f} total={fwd + bwd:.4f}",
+            flush=True,
+        )
 
 
 def bench_update(batch, tokens, streams, width):
@@ -83,15 +137,41 @@ def bench_update(batch, tokens, streams, width):
     bd = triton.next_power_of_2(width)
     rows = batch * tokens
     for warps in (1, 2, 4, 8):
-        fwd = cuda_ms(lambda: hyper_mix._update[(rows,)](
-            residual, output, write, result, width, streams, bd, False, False,
-            enable_fp_fusion=False, num_warps=warps,
-        ))
-        bwd = cuda_ms(lambda: hyper_mix._update_backward[(rows,)](
-            grad, output, write, grad_output, grad_write, width, streams, bd,
-            False, False, enable_fp_fusion=False, num_warps=warps,
-        ))
-        print(f"update warps={warps} fwd_ms={fwd:.4f} bwd_ms={bwd:.4f} total={fwd+bwd:.4f}", flush=True)
+        fwd = cuda_ms(
+            lambda: hyper_mix._update[(rows,)](
+                residual,
+                output,
+                write,
+                result,
+                width,
+                streams,
+                bd,
+                False,
+                False,
+                enable_fp_fusion=False,
+                num_warps=warps,
+            )
+        )
+        bwd = cuda_ms(
+            lambda: hyper_mix._update_backward[(rows,)](
+                grad,
+                output,
+                write,
+                grad_output,
+                grad_write,
+                width,
+                streams,
+                bd,
+                False,
+                False,
+                enable_fp_fusion=False,
+                num_warps=warps,
+            )
+        )
+        print(
+            f"update warps={warps} fwd_ms={fwd:.4f} bwd_ms={bwd:.4f} total={fwd + bwd:.4f}",
+            flush=True,
+        )
 
 
 def main():

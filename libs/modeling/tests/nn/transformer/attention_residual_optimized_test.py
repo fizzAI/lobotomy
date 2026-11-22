@@ -28,7 +28,7 @@ def test_optimized_config_rejects_invalid_options(field, value):
             AttentionResidualConfig(backend="fla", **{field: value})
 
 
-@pytest.mark.parametrize("fuse_norm,reuse_rms", [(True, False), (False, True), (True, True)])
+@pytest.mark.parametrize(("fuse_norm", "reuse_rms"), [(True, False), (False, True), (True, True)])
 @pytest.mark.parametrize("block_name", ["default", "reordered_norm"])
 def test_optimized_config_checkpoint_and_cpu_fallback(fuse_norm, reuse_rms, block_name):
     torch.manual_seed(123)
@@ -54,7 +54,7 @@ def test_optimized_config_checkpoint_and_cpu_fallback(fuse_norm, reuse_rms, bloc
         torch.testing.assert_close(actual, expected)
         actual.square().mean().backward()
         expected.square().mean().backward()
-        for param, reference_param in zip(model.parameters(), reference.parameters()):
+        for param, reference_param in zip(model.parameters(), reference.parameters(), strict=False):
             torch.testing.assert_close(param.grad, reference_param.grad)
 
 
@@ -81,7 +81,7 @@ def test_optimized_norm_fallback(norm_type, full_precision):
     expected_grads = torch.autograd.grad(
         expected.square().sum(), (values, *reference.parameters(), *expected_norm.parameters())
     )
-    for actual_grad, expected_grad in zip(actual_grads, expected_grads):
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=False):
         torch.testing.assert_close(actual_grad, expected_grad)
 
 
@@ -170,7 +170,7 @@ def test_rms_cache_lifetime_with_reference_operator(
         assert max(cache_depths) > 0
         actual.float().square().mean().backward()
         expected.float().square().mean().backward()
-        for param, reference_param in zip(model.parameters(), reference.parameters()):
+        for param, reference_param in zip(model.parameters(), reference.parameters(), strict=False):
             torch.testing.assert_close(param.grad, reference_param.grad)
 
 
@@ -214,13 +214,19 @@ def test_optimized_symbolic_autograd(checkpoint_level, fuse_norm):
         torch.empty_like(param, requires_grad=True),
     )
     targets = [node.target for node in graph.graph.nodes if node.op == "call_function"]
-    assert targets.count(torch.ops.lobotomy.modeling.attention_residual_fla_optimized_forward.default) == 2
-    assert targets.count(torch.ops.lobotomy.modeling.attention_residual_fla_optimized_backward.default) == 2
+    assert (
+        targets.count(torch.ops.lobotomy.modeling.attention_residual_fla_optimized_forward.default)
+        == 2
+    )
+    assert (
+        targets.count(torch.ops.lobotomy.modeling.attention_residual_fla_optimized_backward.default)
+        == 2
+    )
 
 
 @requires_gpu
 @pytest.mark.parametrize(
-    "dtype,parameter_dtype",
+    ("dtype", "parameter_dtype"),
     [
         (torch.float32, torch.float32),
         (torch.bfloat16, torch.float32),
@@ -228,9 +234,9 @@ def test_optimized_symbolic_autograd(checkpoint_level, fuse_norm):
         pytest.param(torch.bfloat16, torch.bfloat16, id="native_bf16"),
     ],
 )
-@pytest.mark.parametrize("depth,width", [(1, 128), (5, 193)])
+@pytest.mark.parametrize(("depth", "width"), [(1, 128), (5, 193)])
 @pytest.mark.parametrize("checkpoint_level", [0, 1])
-@pytest.mark.parametrize("affine,bias", [(True, True), (True, False), (False, False)])
+@pytest.mark.parametrize(("affine", "bias"), [(True, True), (True, False), (False, False)])
 @pytest.mark.parametrize("reuse_rms", [False, True])
 def test_optimized_cuda_outputs_and_gradients(
     dtype, parameter_dtype, depth, width, checkpoint_level, affine, bias, reuse_rms
@@ -287,7 +293,7 @@ def test_optimized_cuda_outputs_and_gradients(
         {"atol": 4e-4, "rtol": 4e-4} if dtype == torch.float32 else {"atol": 0.03, "rtol": 0.03}
     )
     torch.testing.assert_close(actual, expected, **tolerance)
-    for actual_grad, expected_grad in zip(actual_grads, expected_grads):
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=False):
         torch.testing.assert_close(actual_grad, expected_grad, **tolerance)
 
 

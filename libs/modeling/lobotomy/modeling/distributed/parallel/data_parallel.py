@@ -1,6 +1,5 @@
 import logging
 from dataclasses import dataclass
-from typing import Optional, Tuple
 
 from lobotomy.config import Config, StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
@@ -34,12 +33,12 @@ class DataParallelType(StrEnum):
 @dataclass
 class DataParallelConfig(Config):
     name: DataParallelType
-    param_dtype: Optional[DType] = None
+    param_dtype: DType | None = None
     reduce_dtype: DType = DType.float32
-    num_replicas: Optional[int] = None
-    shard_degree: Optional[int] = None
+    num_replicas: int | None = None
+    shard_degree: int | None = None
 
-    def get_replicate_and_shard_degree(self, dp_world_size: int) -> Tuple[int, int]:
+    def get_replicate_and_shard_degree(self, dp_world_size: int) -> tuple[int, int]:
         """
         Defaults to one replica per node, with the shard degree set to the number of gpus per node.
 
@@ -48,20 +47,19 @@ class DataParallelConfig(Config):
         """
         if self.num_replicas is None and self.shard_degree is None:
             return get_num_nodes(), dp_world_size // get_num_nodes()
-        elif self.num_replicas is not None and self.shard_degree is not None:
+        if self.num_replicas is not None and self.shard_degree is not None:
             return _check_num_replicas(self.num_replicas, dp_world_size), _check_shard_degree(
                 self.shard_degree, dp_world_size
             )
-        elif self.num_replicas is not None:
+        if self.num_replicas is not None:
             return (
                 _check_num_replicas(self.num_replicas, dp_world_size),
                 dp_world_size // self.num_replicas,
             )
-        else:
-            assert self.shard_degree is not None
-            return dp_world_size // self.shard_degree, _check_shard_degree(
-                self.shard_degree, dp_world_size
-            )
+        assert self.shard_degree is not None
+        return dp_world_size // self.shard_degree, _check_shard_degree(
+            self.shard_degree, dp_world_size
+        )
 
 
 def _check_num_replicas(num_replicas: int, dp_world_size: int) -> int:

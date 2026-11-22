@@ -13,7 +13,7 @@ rather than using ``save_pretrained()``.
 import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Dict, Optional
+from typing import Any
 
 import rich
 import torch
@@ -30,7 +30,7 @@ from lobotomy.modeling.nn.transformer.config import TransformerBlockConfig, Tran
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.runtime.dtypes import DType
 
-from .checkpoint import save_hf_hybrid_model, save_hf_model, prepare_block_for_hf_conversion
+from .checkpoint import prepare_block_for_hf_conversion, save_hf_hybrid_model, save_hf_model
 from .config import is_olmo_hybrid_model
 from .validation import validate_conversion
 
@@ -40,11 +40,11 @@ log = logging.getLogger(__name__)
 def convert_checkpoint_to_hf(
     original_checkpoint_path: str | Path | None,
     output_path: str | Path,
-    transformer_config_dict: Dict[str, Any],
-    tokenizer_config_dict: Dict[str, Any],
+    transformer_config_dict: dict[str, Any],
+    tokenizer_config_dict: dict[str, Any],
     *,
-    model_state_dict: Optional[Dict[str, Any]] = None,
-    dtype: Optional[DType] = None,
+    model_state_dict: dict[str, Any] | None = None,
+    dtype: DType | None = None,
     tokenizer_id: str | None = None,
     max_sequence_length: int | None = None,
     validate: bool = True,
@@ -149,7 +149,6 @@ def convert_checkpoint_to_hf(
         log.info(f"Saving preexisting tokenizer from {tokenizer_path}")
         huggingface_tokenizer = AutoTokenizer.from_pretrained(tokenizer_path)
         huggingface_tokenizer.save_pretrained(output_path)
-        print(f"Successfully saved model tokenizer to '{output_path}'")
         max_sequence_length = max_sequence_length or getattr(
             huggingface_tokenizer, "model_max_length", None
         )
@@ -202,7 +201,9 @@ def convert_checkpoint_to_hf(
             embedding_weight = model_state_dict["embeddings.weight"]
             output_weight = model_state_dict["lm_head.w_out.weight"]
             if not torch.equal(embedding_weight, output_weight):
-                log.warning("Checkpoint has different input and output weights despite tie_word_embeddings=true; preserving both as untied weights")
+                log.warning(
+                    "Checkpoint has different input and output weights despite tie_word_embeddings=true; preserving both as untied weights"
+                )
                 model.tie_word_embeddings = False
 
         hybrid = is_olmo_hybrid_model(model)
@@ -233,8 +234,8 @@ def convert_checkpoint_to_hf(
                         # We need to reshape the w1 and w3 weights for the dropless MoE because conversion
                         # can't distinguish between dropless and regular MoE, and dropless MoE
                         # weights are shaped differently to regular MoE.
-                        if k.endswith(".feed_forward_moe.experts.mlp.w1") or k.endswith(
-                            ".feed_forward_moe.experts.mlp.w3"
+                        if k.endswith(
+                            (".feed_forward_moe.experts.mlp.w1", ".feed_forward_moe.experts.mlp.w3")
                         ):
                             assert isinstance(v, torch.Tensor), (k, v)
                             model_state_dict[k] = (
@@ -289,3 +290,4 @@ def convert_checkpoint_to_hf(
             sliding_window=validation_sliding_window,
         )
         log.info("Validation completed successful")
+    return None
