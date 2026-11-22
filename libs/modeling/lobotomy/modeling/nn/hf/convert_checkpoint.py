@@ -24,13 +24,13 @@ from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.io import join_path
 from lobotomy.modeling.checkpoint_family import family_for_config
 from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state
-from lobotomy.modeling.nn.attention import AttentionBackendName, AttentionConfig, AttentionType
+from lobotomy.modeling.nn.attention import AttentionConfig, AttentionType
 from lobotomy.modeling.nn.moe.moe import MoEType
 from lobotomy.modeling.nn.transformer.config import TransformerBlockConfig, TransformerConfig
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.runtime.dtypes import DType
 
-from .checkpoint import save_hf_hybrid_model, save_hf_model
+from .checkpoint import save_hf_hybrid_model, save_hf_model, prepare_block_for_hf_conversion
 from .config import is_olmo_hybrid_model
 from .validation import validate_conversion
 
@@ -116,53 +116,16 @@ def convert_checkpoint_to_hf(
     if model_config.mtp is not None and model_config.mtp.block is not None:
         block_entries.append(("MTP block", model_config.mtp.block))
 
-    def prepare_block_for_conversion(
-        block_label: str, block_config: TransformerBlockConfig
-    ) -> None:
-        nonlocal device, validation_device
-        attention_config = block_config.sequence_mixer
-        if not isinstance(attention_config, AttentionConfig):
-            log.info(
-                f"Block {block_label} uses non-attention sequence mixer ({type(attention_config).__name__}), "
-                f"skipping attention backend override"
-            )
-            return
-        if attention_config.dynamic_conv is not None:
-            raise NotImplementedError(
-                f"HF export does not yet support dynamic convolution in {block_label}"
-            )
-        if attention_config.name == AttentionType.fused:
-            backend = attention_config.backend
-            assert backend in (
-                AttentionBackendName.flash_2,
-                AttentionBackendName.flash_3,
-            ), "flash_2 or flash_3 backend is expected for fused attention"
-
-            try:
-                backend.assert_supported()
-                log.info(
-                    f"Fused attention requires flash attention for {block_label}, using GPU and {backend} backend for conversion and validation"
-                )
-                device = torch.device("cuda")
-                validation_device = torch.device("cuda")
-                attention_config.backend = backend
-            except RuntimeError as e:
-                raise RuntimeError(
-                    f"Fused attention requires a flash attention backend for {block_label}, but {backend} is not supported"
-                ) from e
-
-        elif validate and attention_config.backend != AttentionBackendName.torch:
-            backend_name = attention_config.backend.name if attention_config.backend else "None"
-            log.info(
-                f"Overriding attention backend from {backend_name} to torch for {block_label} conversion and validation to make validation less likely to fail."
-            )
-            attention_config.backend = AttentionBackendName.torch
-
-        if moe_capacity_factor is not None and block_config.feed_forward_moe is not None:
-            block_config.feed_forward_moe.capacity_factor = moe_capacity_factor
-
     for block_label, block_config in block_entries:
-        prepare_block_for_conversion(block_label, block_config)
+        device, validation_device = prepare_block_for_hf_conversion(
+            block_label,
+            block_config,
+            device=device,
+            validation_device=validation_device,
+            validate=validate,
+            moe_capacity_factor=moe_capacity_factor,
+            supports_non_attention_mixers=True,
+        )
 
     model = model_config.build(init_device="meta")
     model.to_empty(device=device or torch.device("cpu"))

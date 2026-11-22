@@ -12,7 +12,12 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 from lobotomy.io import clear_directory, copy_dir, file_exists, is_url
 from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.doc_utils import beta_feature
-from lobotomy.modeling.nn.attention import VirtualHeadAttention
+from lobotomy.modeling.nn.attention import (
+    AttentionBackendName,
+    AttentionConfig,
+    AttentionType,
+    VirtualHeadAttention,
+)
 from lobotomy.modeling.nn.hf.config import (
     get_hf_config,
     get_hybrid_hf_config,
@@ -23,6 +28,7 @@ from lobotomy.modeling.nn.hf.convert import (
     convert_state_from_hf,
     convert_state_to_hf,
 )
+from lobotomy.modeling.nn.transformer.config import TransformerBlockConfig
 from lobotomy.modeling.nn.transformer.model import Transformer
 from lobotomy.runtime.distributed import barrier, get_fs_local_rank, get_full_tensor
 from lobotomy.runtime.dtypes import DType
@@ -41,6 +47,81 @@ except ImportError:
 
 
 log = logging.getLogger(__name__)
+
+
+def prepare_block_for_hf_conversion(
+    block_label: str,
+    block_config: TransformerBlockConfig,
+    *,
+    device: Optional[torch.device],
+    validation_device: Optional[torch.device],
+    validate: bool,
+    moe_capacity_factor: Optional[float] = None,
+    supports_non_attention_mixers: bool = False,
+) -> tuple[Optional[torch.device], Optional[torch.device]]:
+    """Rewrite one block's attention config so the model can be built and validated.
+
+    Both directions of an HF conversion need the same rewrite: fused attention needs a
+    flash backend on a GPU, and forcing the torch backend makes validation much less
+    likely to fail. Shared here so a new attention mode is rejected or accepted in one
+    place rather than two that can drift.
+
+    :param device: The device to build the model on, promoted to CUDA for fused attention.
+    :param validation_device: The device to validate on, promoted the same way.
+    :param validate: Whether the caller will validate the converted state dict.
+    :param moe_capacity_factor: Capacity factor to apply to MoE blocks, when given.
+    :param supports_non_attention_mixers: Whether the caller can convert blocks whose
+        sequence mixer is not attention, such as a hybrid GDN model. When false, such a
+        block is an error instead of a block to skip.
+    :returns: The device pair to build and validate on.
+    :raises NotImplementedError: For an unsupported sequence mixer or dynamic convolution.
+    """
+    attention_config = block_config.sequence_mixer
+    if not isinstance(attention_config, AttentionConfig):
+        if not supports_non_attention_mixers:
+            raise NotImplementedError(
+                f"Block {block_label} has an unsupported sequence mixing config: {attention_config}"
+            )
+        log.info(
+            f"Block {block_label} uses non-attention sequence mixer "
+            f"({type(attention_config).__name__}), skipping attention backend override"
+        )
+        return device, validation_device
+    if attention_config.dynamic_conv is not None:
+        raise NotImplementedError(
+            f"HF conversion does not yet support dynamic convolution in {block_label}"
+        )
+    if attention_config.name == AttentionType.fused:
+        backend = attention_config.backend
+        assert backend in (
+            AttentionBackendName.flash_2,
+            AttentionBackendName.flash_3,
+        ), "flash_2 or flash_3 backend is expected for fused attention"
+
+        try:
+            backend.assert_supported()
+            log.info(
+                f"Fused attention requires flash attention for {block_label}, using GPU and {backend} backend for conversion and validation"
+            )
+            device = torch.device("cuda")
+            validation_device = torch.device("cuda")
+            attention_config.backend = backend
+        except RuntimeError as e:
+            raise RuntimeError(
+                f"Fused attention requires a flash attention backend for {block_label}, but {backend} is not supported"
+            ) from e
+
+    elif validate and attention_config.backend != AttentionBackendName.torch:
+        backend_name = attention_config.backend.name if attention_config.backend else "None"
+        log.info(
+            f"Overriding attention backend from {backend_name} to torch for {block_label} conversion and validation to make validation less likely to fail."
+        )
+        attention_config.backend = AttentionBackendName.torch
+
+    if moe_capacity_factor is not None and block_config.feed_forward_moe is not None:
+        block_config.feed_forward_moe.capacity_factor = moe_capacity_factor
+
+    return device, validation_device
 
 
 @beta_feature

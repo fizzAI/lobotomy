@@ -1,13 +1,101 @@
 import json
 from pathlib import Path
 
+import pytest
 import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 from tokenizers import Tokenizer, models, pre_tokenizers
 from transformers import AutoModelForCausalLM, Olmo2Config, PreTrainedTokenizerFast
 
-from lobotomy.modeling.nn.hf.checkpoint import load_hf_model, save_hf_model
-from lobotomy.modeling.nn.transformer.config import TransformerConfig
+from lobotomy.modeling.nn.attention import AttentionBackendName, AttentionType
+from lobotomy.modeling.nn.attention.config import AttentionConfig
+from lobotomy.modeling.nn.attention.dynamic_conv import DynamicConvConfig
+from lobotomy.modeling.nn.attention.recurrent import GatedDeltaNetConfig
+from lobotomy.modeling.nn.hf.checkpoint import (
+    load_hf_model,
+    prepare_block_for_hf_conversion,
+    save_hf_model,
+)
+from lobotomy.modeling.nn.moe.moe import MoEConfig
+from lobotomy.modeling.nn.transformer.config import TransformerBlockConfig, TransformerConfig
+
+
+def _block(sequence_mixer, **kwargs) -> TransformerBlockConfig:
+    return TransformerBlockConfig(sequence_mixer=sequence_mixer, **kwargs)
+
+
+def test_prepare_block_rejects_non_attention_mixer_when_unsupported():
+    block = _block(GatedDeltaNetConfig())
+    with pytest.raises(NotImplementedError, match="unsupported sequence mixing config"):
+        prepare_block_for_hf_conversion(
+            "base block", block, device=None, validation_device=None, validate=True
+        )
+
+
+def test_prepare_block_skips_non_attention_mixer_when_supported():
+    block = _block(GatedDeltaNetConfig())
+    assert prepare_block_for_hf_conversion(
+        "base block",
+        block,
+        device=torch.device("cpu"),
+        validation_device=None,
+        validate=True,
+        supports_non_attention_mixers=True,
+    ) == (torch.device("cpu"), None)
+
+
+def test_prepare_block_rejects_dynamic_convolution():
+    attention = AttentionConfig(
+        name=AttentionType.default, backend=AttentionBackendName.torch,
+        dynamic_conv=DynamicConvConfig(),
+    )
+    with pytest.raises(NotImplementedError, match="dynamic convolution"):
+        prepare_block_for_hf_conversion(
+            "base block",
+            _block(attention),
+            device=None,
+            validation_device=None,
+            validate=True,
+        )
+
+
+def test_prepare_block_switches_to_torch_backend_for_validation():
+    attention = AttentionConfig(name=AttentionType.default, backend=AttentionBackendName.flash_2)
+    device, validation_device = prepare_block_for_hf_conversion(
+        "base block",
+        _block(attention),
+        device=torch.device("cpu"),
+        validation_device=None,
+        validate=True,
+    )
+    assert attention.backend == AttentionBackendName.torch
+    assert (device, validation_device) == (torch.device("cpu"), None)
+
+
+def test_prepare_block_keeps_backend_when_not_validating():
+    attention = AttentionConfig(name=AttentionType.default, backend=AttentionBackendName.flash_2)
+    prepare_block_for_hf_conversion(
+        "base block",
+        _block(attention),
+        device=None,
+        validation_device=None,
+        validate=False,
+    )
+    assert attention.backend == AttentionBackendName.flash_2
+
+
+def test_prepare_block_applies_moe_capacity_factor():
+    moe = MoEConfig(num_experts=2)
+    block = _block(AttentionConfig(backend=AttentionBackendName.torch), feed_forward_moe=moe)
+    prepare_block_for_hf_conversion(
+        "base block",
+        block,
+        device=None,
+        validation_device=None,
+        validate=False,
+        moe_capacity_factor=1.5,
+    )
+    assert moe.capacity_factor == 1.5
 
 
 def test_load_hf_model(tmp_path: Path):

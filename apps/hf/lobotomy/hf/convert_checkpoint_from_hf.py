@@ -32,8 +32,7 @@ from lobotomy.modeling.distributed.checkpoint import (
     load_experiment_config,
     save_model_and_optim_state,
 )
-from lobotomy.modeling.nn.attention import AttentionBackendName, AttentionConfig, AttentionType
-from lobotomy.modeling.nn.hf.checkpoint import load_hf_model
+from lobotomy.modeling.nn.hf.checkpoint import load_hf_model, prepare_block_for_hf_conversion
 from lobotomy.modeling.nn.hf.validation import validate_conversion
 from lobotomy.modeling.nn.moe.moe import MoEType
 from lobotomy.modeling.nn.rope import YaRNRoPEScalingConfig
@@ -151,44 +150,14 @@ def convert_checkpoint_from_hf(
             for idx, block_config in sorted(model_config.block_overrides.items())
         )
 
-    def prepare_block_for_conversion(
-        block_label: str, block_config: TransformerBlockConfig
-    ) -> None:
-        nonlocal device, validation_device
-        attention_config = block_config.sequence_mixer
-        if not isinstance(attention_config, AttentionConfig):
-            raise NotImplementedError(
-                f"Block {block_label} has an unsupported sequence mixing config: {attention_config}"
-            )
-        if attention_config.name == AttentionType.fused:
-            backend = attention_config.backend
-            assert backend in (
-                AttentionBackendName.flash_2,
-                AttentionBackendName.flash_3,
-            ), "flash_2 or flash_3 backend is expected for fused attention"
-
-            try:
-                backend.assert_supported()
-                log.info(
-                    f"Fused attention requires flash attention for {block_label}, using GPU and {backend} backend for conversion and validation"
-                )
-                device = torch.device("cuda")
-                validation_device = torch.device("cuda")
-                attention_config.backend = backend
-            except RuntimeError as e:
-                raise RuntimeError(
-                    f"Fused attention requires a flash attention backend for {block_label}, but {backend} is not supported"
-                ) from e
-
-        elif validate and attention_config.backend != AttentionBackendName.torch:
-            backend_name = attention_config.backend.name if attention_config.backend else "None"
-            log.info(
-                f"Overriding attention backend from {backend_name} to torch for {block_label} conversion and validation to make validation less likely to fail."
-            )
-            attention_config.backend = AttentionBackendName.torch
-
     for block_label, block_config in block_entries:
-        prepare_block_for_conversion(block_label, block_config)
+        device, validation_device = prepare_block_for_hf_conversion(
+            block_label,
+            block_config,
+            device=device,
+            validation_device=validation_device,
+            validate=validate,
+        )
 
     model = model_config.build(init_device="meta")
     model.to_empty(device=device or torch.device("cpu"))
