@@ -1,0 +1,4686 @@
+{
+ "gemma3_12B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "global": {
+    "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+    "feed_forward": {
+     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+     "activation": "gelu_tanh",
+     "bias": false,
+     "dtype": "float32",
+     "hidden_size": 15360,
+     "name": "default"
+    },
+    "layer_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "name": "peri_norm",
+    "sequence_mixer": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+     "bias": false,
+     "dtype": "float32",
+     "n_heads": 24,
+     "n_kv_heads": 8,
+     "name": "default",
+     "qk_norm": {
+      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+      "bias": false,
+      "dtype": "float32",
+      "eps": 1e-06,
+      "name": "rms"
+     },
+     "rope": {
+      "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+      "full_precision": true,
+      "name": "default",
+      "no_global_rope": false,
+      "partial_rotary_factor": 1.0,
+      "theta": 1000000
+     },
+     "type": "attention",
+     "use_attention_sink": false,
+     "use_head_qk_norm": true,
+     "virtual_kernel_backend": "auto"
+    }
+   },
+   "local": {
+    "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+    "feed_forward": {
+     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+     "activation": "gelu_tanh",
+     "bias": false,
+     "dtype": "float32",
+     "hidden_size": 15360,
+     "name": "default"
+    },
+    "layer_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "name": "peri_norm",
+    "sequence_mixer": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+     "bias": false,
+     "dtype": "float32",
+     "n_heads": 24,
+     "n_kv_heads": 8,
+     "name": "default",
+     "qk_norm": {
+      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+      "bias": false,
+      "dtype": "float32",
+      "eps": 1e-06,
+      "name": "rms"
+     },
+     "rope": {
+      "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+      "full_precision": true,
+      "name": "default",
+      "no_global_rope": false,
+      "partial_rotary_factor": 1.0,
+      "theta": 10000
+     },
+     "sliding_window": {
+      "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+      "force_full_attention_on_first_layer": false,
+      "force_full_attention_on_last_layer": false,
+      "pattern": [
+       1024
+      ]
+     },
+     "type": "attention",
+     "use_attention_sink": false,
+     "use_head_qk_norm": true,
+     "virtual_kernel_backend": "auto"
+    }
+   }
+  },
+  "block_pattern": [
+   "local",
+   "local",
+   "local",
+   "local",
+   "local",
+   "global"
+  ],
+  "d_model": 3840,
+  "dtype": "float32",
+  "embed_scale": 61.96773353931867,
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 48,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "gemma3_1B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "global": {
+    "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+    "feed_forward": {
+     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+     "activation": "gelu_tanh",
+     "bias": false,
+     "dtype": "float32",
+     "hidden_size": 9216,
+     "name": "default"
+    },
+    "layer_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "name": "peri_norm",
+    "sequence_mixer": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+     "bias": false,
+     "dtype": "float32",
+     "n_heads": 8,
+     "n_kv_heads": 4,
+     "name": "default",
+     "qk_norm": {
+      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+      "bias": false,
+      "dtype": "float32",
+      "eps": 1e-06,
+      "name": "rms"
+     },
+     "rope": {
+      "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+      "full_precision": true,
+      "name": "default",
+      "no_global_rope": false,
+      "partial_rotary_factor": 1.0,
+      "theta": 1000000
+     },
+     "type": "attention",
+     "use_attention_sink": false,
+     "use_head_qk_norm": true,
+     "virtual_kernel_backend": "auto"
+    }
+   },
+   "local": {
+    "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+    "feed_forward": {
+     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+     "activation": "gelu_tanh",
+     "bias": false,
+     "dtype": "float32",
+     "hidden_size": 9216,
+     "name": "default"
+    },
+    "layer_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "name": "peri_norm",
+    "sequence_mixer": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+     "bias": false,
+     "dtype": "float32",
+     "n_heads": 8,
+     "n_kv_heads": 4,
+     "name": "default",
+     "qk_norm": {
+      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+      "bias": false,
+      "dtype": "float32",
+      "eps": 1e-06,
+      "name": "rms"
+     },
+     "rope": {
+      "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+      "full_precision": true,
+      "name": "default",
+      "no_global_rope": false,
+      "partial_rotary_factor": 1.0,
+      "theta": 10000
+     },
+     "sliding_window": {
+      "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+      "force_full_attention_on_first_layer": false,
+      "force_full_attention_on_last_layer": false,
+      "pattern": [
+       1024
+      ]
+     },
+     "type": "attention",
+     "use_attention_sink": false,
+     "use_head_qk_norm": true,
+     "virtual_kernel_backend": "auto"
+    }
+   }
+  },
+  "block_pattern": [
+   "local",
+   "local",
+   "local",
+   "local",
+   "local",
+   "global"
+  ],
+  "d_model": 2304,
+  "dtype": "float32",
+  "embed_scale": 48.0,
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 26,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "gemma3_27B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "global": {
+    "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+    "feed_forward": {
+     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+     "activation": "gelu_tanh",
+     "bias": false,
+     "dtype": "float32",
+     "hidden_size": 21504,
+     "name": "default"
+    },
+    "layer_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "name": "peri_norm",
+    "sequence_mixer": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+     "bias": false,
+     "dtype": "float32",
+     "n_heads": 32,
+     "n_kv_heads": 16,
+     "name": "default",
+     "qk_norm": {
+      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+      "bias": false,
+      "dtype": "float32",
+      "eps": 1e-06,
+      "name": "rms"
+     },
+     "rope": {
+      "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+      "full_precision": true,
+      "name": "default",
+      "no_global_rope": false,
+      "partial_rotary_factor": 1.0,
+      "theta": 1000000
+     },
+     "type": "attention",
+     "use_attention_sink": false,
+     "use_head_qk_norm": true,
+     "virtual_kernel_backend": "auto"
+    }
+   },
+   "local": {
+    "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+    "feed_forward": {
+     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+     "activation": "gelu_tanh",
+     "bias": false,
+     "dtype": "float32",
+     "hidden_size": 21504,
+     "name": "default"
+    },
+    "layer_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "name": "peri_norm",
+    "sequence_mixer": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+     "bias": false,
+     "dtype": "float32",
+     "n_heads": 32,
+     "n_kv_heads": 16,
+     "name": "default",
+     "qk_norm": {
+      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+      "bias": false,
+      "dtype": "float32",
+      "eps": 1e-06,
+      "name": "rms"
+     },
+     "rope": {
+      "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+      "full_precision": true,
+      "name": "default",
+      "no_global_rope": false,
+      "partial_rotary_factor": 1.0,
+      "theta": 10000
+     },
+     "sliding_window": {
+      "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+      "force_full_attention_on_first_layer": false,
+      "force_full_attention_on_last_layer": false,
+      "pattern": [
+       1024
+      ]
+     },
+     "type": "attention",
+     "use_attention_sink": false,
+     "use_head_qk_norm": true,
+     "virtual_kernel_backend": "auto"
+    }
+   }
+  },
+  "block_pattern": [
+   "local",
+   "local",
+   "local",
+   "local",
+   "local",
+   "global"
+  ],
+  "d_model": 5376,
+  "dtype": "float32",
+  "embed_scale": 73.32121111929344,
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 62,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "gemma3_4B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "global": {
+    "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+    "feed_forward": {
+     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+     "activation": "gelu_tanh",
+     "bias": false,
+     "dtype": "float32",
+     "hidden_size": 10240,
+     "name": "default"
+    },
+    "layer_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "name": "peri_norm",
+    "sequence_mixer": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+     "bias": false,
+     "dtype": "float32",
+     "n_heads": 16,
+     "n_kv_heads": 4,
+     "name": "default",
+     "qk_norm": {
+      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+      "bias": false,
+      "dtype": "float32",
+      "eps": 1e-06,
+      "name": "rms"
+     },
+     "rope": {
+      "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+      "full_precision": true,
+      "name": "default",
+      "no_global_rope": false,
+      "partial_rotary_factor": 1.0,
+      "theta": 1000000
+     },
+     "type": "attention",
+     "use_attention_sink": false,
+     "use_head_qk_norm": true,
+     "virtual_kernel_backend": "auto"
+    }
+   },
+   "local": {
+    "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+    "feed_forward": {
+     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+     "activation": "gelu_tanh",
+     "bias": false,
+     "dtype": "float32",
+     "hidden_size": 10240,
+     "name": "default"
+    },
+    "layer_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "name": "peri_norm",
+    "sequence_mixer": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+     "bias": false,
+     "dtype": "float32",
+     "n_heads": 16,
+     "n_kv_heads": 4,
+     "name": "default",
+     "qk_norm": {
+      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+      "bias": false,
+      "dtype": "float32",
+      "eps": 1e-06,
+      "name": "rms"
+     },
+     "rope": {
+      "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+      "full_precision": true,
+      "name": "default",
+      "no_global_rope": false,
+      "partial_rotary_factor": 1.0,
+      "theta": 10000
+     },
+     "sliding_window": {
+      "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+      "force_full_attention_on_first_layer": false,
+      "force_full_attention_on_last_layer": false,
+      "pattern": [
+       1024
+      ]
+     },
+     "type": "attention",
+     "use_attention_sink": false,
+     "use_head_qk_norm": true,
+     "virtual_kernel_backend": "auto"
+    }
+   }
+  },
+  "block_pattern": [
+   "local",
+   "local",
+   "local",
+   "local",
+   "local",
+   "global"
+  ],
+  "d_model": 2560,
+  "dtype": "float32",
+  "embed_scale": 50.59644256269407,
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 34,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "llama2_13B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 13824,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "name": "default",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 40,
+    "name": "default",
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 10000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 5120,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 40,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "llama2_1B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 5632,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "name": "default",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 16,
+    "name": "default",
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 10000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 2048,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 18,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "llama2_26B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 13824,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "name": "default",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 40,
+    "name": "default",
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 10000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 5120,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 80,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "llama2_271M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 2816,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "name": "default",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 8,
+    "name": "default",
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 10000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 1024,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 16,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "llama2_70B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 28672,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "name": "default",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 64,
+    "n_kv_heads": 8,
+    "name": "default",
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 10000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 8192,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 80,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "llama2_7B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 11008,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "name": "default",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 32,
+    "name": "default",
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 10000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 4096,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 32,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "llama3_1B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 8192,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "name": "default",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 32,
+    "n_kv_heads": 8,
+    "name": "default",
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 2048,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 16,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "llama3_405B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 53248,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "name": "default",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 128,
+    "n_kv_heads": 8,
+    "name": "default",
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 16384,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 126,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "llama3_70B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 28672,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "name": "default",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 64,
+    "n_kv_heads": 8,
+    "name": "default",
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 8196,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 80,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "llama3_8B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 14336,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "name": "default",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 32,
+    "n_kv_heads": 8,
+    "name": "default",
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 4096,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-05,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 32,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "ngpt_1B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "dtype": "float32",
+    "hidden_size": 5632,
+    "name": "normalized"
+   },
+   "name": "normalized",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "dtype": "float32",
+    "n_heads": 16,
+    "name": "normalized",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "name": "unit_sphere_norm"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 2048,
+  "dtype": "float32",
+  "init_method": "normalized",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "dtype": "float32",
+   "loss_implementation": "default",
+   "name": "normalized"
+  },
+  "n_layers": 18,
+  "name": "normalized",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "ngpt_271M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "dtype": "float32",
+    "hidden_size": 2816,
+    "name": "normalized"
+   },
+   "name": "normalized",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "dtype": "float32",
+    "n_heads": 16,
+    "name": "normalized",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "name": "unit_sphere_norm"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 1024,
+  "dtype": "float32",
+  "init_method": "normalized",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "dtype": "float32",
+   "loss_implementation": "default",
+   "name": "normalized"
+  },
+  "n_layers": 16,
+  "name": "normalized",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo2_100M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 2048,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 8,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 512,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 12,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo2_13B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 13824,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 40,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 5120,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 40,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo2_14M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 512,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 8,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 128,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 4,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo2_190M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 3072,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 12,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 768,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 12,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo2_1B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 8192,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 16,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 2048,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 18,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo2_1B_v2": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 8192,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 16,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 2048,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 16,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo2_1M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 256,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "head_dim": 4,
+    "n_heads": 4,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 12,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 4,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo2_30M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 768,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 8,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 256,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 4,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo2_32B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 27648,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 40,
+    "n_kv_heads": 8,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 5120,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 64,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo2_370M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 4096,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 16,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 1024,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 16,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo2_3B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 13312,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 16,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 3328,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 16,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo2_600M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 5376,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 16,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 1344,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 16,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo2_60M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 1536,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 8,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 384,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 8,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo2_760M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 6144,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 16,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 1536,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 16,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo2_7B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 11008,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 32,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 4096,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 32,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo3_100M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 2048,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "backend": "flash_2",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 8,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "sliding_window": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+     "force_full_attention_on_first_layer": false,
+     "force_full_attention_on_last_layer": true,
+     "pattern": [
+      4096,
+      4096,
+      4096,
+      -1
+     ]
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 512,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 12,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo3_13B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 13824,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "backend": "flash_2",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 40,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "sliding_window": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+     "force_full_attention_on_first_layer": false,
+     "force_full_attention_on_last_layer": true,
+     "pattern": [
+      4096,
+      4096,
+      4096,
+      -1
+     ]
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 5120,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 40,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo3_14M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 512,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "backend": "flash_2",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 8,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "sliding_window": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+     "force_full_attention_on_first_layer": false,
+     "force_full_attention_on_last_layer": true,
+     "pattern": [
+      4096,
+      4096,
+      4096,
+      -1
+     ]
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 128,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 4,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo3_190M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 3072,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "backend": "flash_2",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 12,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "sliding_window": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+     "force_full_attention_on_first_layer": false,
+     "force_full_attention_on_last_layer": true,
+     "pattern": [
+      4096,
+      4096,
+      4096,
+      -1
+     ]
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 768,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 12,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo3_1B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 8192,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "backend": "flash_2",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 16,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "sliding_window": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+     "force_full_attention_on_first_layer": false,
+     "force_full_attention_on_last_layer": true,
+     "pattern": [
+      4096,
+      4096,
+      4096,
+      -1
+     ]
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 2048,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 16,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo3_1M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 256,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "backend": "flash_2",
+    "bias": false,
+    "dtype": "float32",
+    "head_dim": 4,
+    "n_heads": 4,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "sliding_window": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+     "force_full_attention_on_first_layer": false,
+     "force_full_attention_on_last_layer": true,
+     "pattern": [
+      4096,
+      4096,
+      4096,
+      -1
+     ]
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 12,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 4,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo3_30M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 768,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "backend": "flash_2",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 8,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "sliding_window": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+     "force_full_attention_on_first_layer": false,
+     "force_full_attention_on_last_layer": true,
+     "pattern": [
+      4096,
+      4096,
+      4096,
+      -1
+     ]
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 256,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 4,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo3_32B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 27648,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "backend": "flash_2",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 40,
+    "n_kv_heads": 8,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "sliding_window": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+     "force_full_attention_on_first_layer": false,
+     "force_full_attention_on_last_layer": true,
+     "pattern": [
+      4096,
+      4096,
+      4096,
+      -1
+     ]
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 5120,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 64,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo3_370M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 4096,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "backend": "flash_2",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 16,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "sliding_window": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+     "force_full_attention_on_first_layer": false,
+     "force_full_attention_on_last_layer": true,
+     "pattern": [
+      4096,
+      4096,
+      4096,
+      -1
+     ]
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 1024,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 16,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo3_3B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 13312,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "backend": "flash_2",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 16,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "sliding_window": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+     "force_full_attention_on_first_layer": false,
+     "force_full_attention_on_last_layer": true,
+     "pattern": [
+      4096,
+      4096,
+      4096,
+      -1
+     ]
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 3328,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 16,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo3_600M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 5120,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "backend": "flash_2",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 16,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "sliding_window": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+     "force_full_attention_on_first_layer": false,
+     "force_full_attention_on_last_layer": true,
+     "pattern": [
+      4096,
+      4096,
+      4096,
+      -1
+     ]
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 1280,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 16,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo3_60M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 1536,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "backend": "flash_2",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 8,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "sliding_window": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+     "force_full_attention_on_first_layer": false,
+     "force_full_attention_on_last_layer": true,
+     "pattern": [
+      4096,
+      4096,
+      4096,
+      -1
+     ]
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 384,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 8,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo3_760M": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 6144,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "backend": "flash_2",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 16,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "sliding_window": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+     "force_full_attention_on_first_layer": false,
+     "force_full_attention_on_last_layer": true,
+     "pattern": [
+      4096,
+      4096,
+      4096,
+      -1
+     ]
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 1536,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 16,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmo3_7B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 11008,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "backend": "flash_2",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 32,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "sliding_window": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.SlidingWindowAttentionConfig",
+     "force_full_attention_on_first_layer": false,
+     "force_full_attention_on_last_layer": true,
+     "pattern": [
+      4096,
+      4096,
+      4096,
+      -1
+     ]
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 4096,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 32,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "olmoe_1B_7B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward_moe": {
+    "_CLASS_": "lobotomy.modeling.nn.moe.moe.MoEConfig",
+    "dtype": "float32",
+    "hidden_size": 1024,
+    "lb_loss_granularity": "local_batch",
+    "lb_loss_weight": 0.01,
+    "name": "dropless",
+    "num_experts": 64,
+    "router": {
+     "_CLASS_": "lobotomy.modeling.nn.moe.router.MoERouterConfig",
+     "gating_function": "softmax",
+     "name": "default",
+     "top_k": 8,
+     "uniform_expert_assignment": false
+    },
+    "scale_loss_by_num_layers": true,
+    "z_loss_weight": 0.001
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "moe_reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 16,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 2048,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 16,
+  "name": "moe",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "qwen3_0_6B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 3072,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "qwen_rms"
+   },
+   "name": "default",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "head_dim": 128,
+    "n_heads": 16,
+    "n_kv_heads": 8,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "qwen_rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": false,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 1000000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": true,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 1024,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "qwen_rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 28,
+  "name": "default",
+  "tie_word_embeddings": true,
+  "vocab_size": 128
+ },
+ "qwen3_14B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 17408,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "qwen_rms"
+   },
+   "name": "default",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "head_dim": 128,
+    "n_heads": 40,
+    "n_kv_heads": 8,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "qwen_rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": false,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 1000000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": true,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 5120,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "qwen_rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 48,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "qwen3_1_7B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 6144,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "qwen_rms"
+   },
+   "name": "default",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "head_dim": 128,
+    "n_heads": 16,
+    "n_kv_heads": 8,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "qwen_rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": false,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 1000000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": true,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 2048,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "qwen_rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 28,
+  "name": "default",
+  "tie_word_embeddings": true,
+  "vocab_size": 128
+ },
+ "qwen3_32B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 25600,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "qwen_rms"
+   },
+   "name": "default",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "head_dim": 128,
+    "n_heads": 40,
+    "n_kv_heads": 8,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "qwen_rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": false,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 1000000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": true,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 5120,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "qwen_rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 64,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "qwen3_4B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 9728,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "qwen_rms"
+   },
+   "name": "default",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "head_dim": 128,
+    "n_heads": 32,
+    "n_kv_heads": 8,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "qwen_rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": false,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 1000000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": true,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 2560,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "qwen_rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 36,
+  "name": "default",
+  "tie_word_embeddings": true,
+  "vocab_size": 128
+ },
+ "qwen3_5_0_8B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "attn": {
+    "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+    "feed_forward": {
+     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+     "activation": "silu",
+     "bias": false,
+     "dtype": "float32",
+     "hidden_size": 3584,
+     "name": "default"
+    },
+    "layer_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "qwen_rms"
+    },
+    "name": "default",
+    "sequence_mixer": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+     "bias": false,
+     "dtype": "float32",
+     "gate": {
+      "_CLASS_": "lobotomy.modeling.nn.attention.config.GateConfig",
+      "activation": "sigmoid",
+      "full_precision": true,
+      "granularity": "elementwise"
+     },
+     "head_dim": 256,
+     "n_heads": 8,
+     "n_kv_heads": 2,
+     "name": "default",
+     "qk_norm": {
+      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+      "bias": false,
+      "dtype": "float32",
+      "eps": 1e-06,
+      "name": "qwen_rms"
+     },
+     "rope": {
+      "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+      "full_precision": false,
+      "name": "default",
+      "no_global_rope": false,
+      "partial_rotary_factor": 0.25,
+      "theta": 10000000
+     },
+     "type": "attention",
+     "use_attention_sink": false,
+     "use_head_qk_norm": true,
+     "virtual_kernel_backend": "auto"
+    }
+   },
+   "gdn": {
+    "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+    "feed_forward": {
+     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+     "activation": "silu",
+     "bias": false,
+     "dtype": "float32",
+     "hidden_size": 3584,
+     "name": "default"
+    },
+    "layer_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "qwen_rms"
+    },
+    "name": "default",
+    "sequence_mixer": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.recurrent.GatedDeltaNetConfig",
+     "allow_neg_eigval": false,
+     "conv_bias": false,
+     "conv_size": 4,
+     "dtype": "float32",
+     "expand_v": 1.0,
+     "head_dim": 128,
+     "n_heads": 16,
+     "n_v_heads": 16,
+     "norm_eps": 1e-06,
+     "type": "gated_delta_net"
+    }
+   }
+  },
+  "block_pattern": [
+   "gdn",
+   "gdn",
+   "gdn",
+   "attn"
+  ],
+  "d_model": 1024,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "qwen_rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 24,
+  "name": "default",
+  "tie_word_embeddings": true,
+  "vocab_size": 128
+ },
+ "qwen3_5_27B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "attn": {
+    "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+    "feed_forward": {
+     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+     "activation": "silu",
+     "bias": false,
+     "dtype": "float32",
+     "hidden_size": 17408,
+     "name": "default"
+    },
+    "layer_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "qwen_rms"
+    },
+    "name": "default",
+    "sequence_mixer": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+     "bias": false,
+     "dtype": "float32",
+     "gate": {
+      "_CLASS_": "lobotomy.modeling.nn.attention.config.GateConfig",
+      "activation": "sigmoid",
+      "full_precision": true,
+      "granularity": "elementwise"
+     },
+     "head_dim": 256,
+     "n_heads": 24,
+     "n_kv_heads": 4,
+     "name": "default",
+     "qk_norm": {
+      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+      "bias": false,
+      "dtype": "float32",
+      "eps": 1e-06,
+      "name": "qwen_rms"
+     },
+     "rope": {
+      "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+      "full_precision": false,
+      "name": "default",
+      "no_global_rope": false,
+      "partial_rotary_factor": 0.25,
+      "theta": 10000000
+     },
+     "type": "attention",
+     "use_attention_sink": false,
+     "use_head_qk_norm": true,
+     "virtual_kernel_backend": "auto"
+    }
+   },
+   "gdn": {
+    "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+    "feed_forward": {
+     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+     "activation": "silu",
+     "bias": false,
+     "dtype": "float32",
+     "hidden_size": 17408,
+     "name": "default"
+    },
+    "layer_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "qwen_rms"
+    },
+    "name": "default",
+    "sequence_mixer": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.recurrent.GatedDeltaNetConfig",
+     "allow_neg_eigval": false,
+     "conv_bias": false,
+     "conv_size": 4,
+     "dtype": "float32",
+     "expand_v": 1.0,
+     "head_dim": 128,
+     "n_heads": 16,
+     "n_v_heads": 48,
+     "norm_eps": 1e-06,
+     "type": "gated_delta_net"
+    }
+   }
+  },
+  "block_pattern": [
+   "gdn",
+   "gdn",
+   "gdn",
+   "attn"
+  ],
+  "d_model": 5120,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "qwen_rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 64,
+  "name": "default",
+  "tie_word_embeddings": true,
+  "vocab_size": 128
+ },
+ "qwen3_5_4B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "attn": {
+    "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+    "feed_forward": {
+     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+     "activation": "silu",
+     "bias": false,
+     "dtype": "float32",
+     "hidden_size": 9216,
+     "name": "default"
+    },
+    "layer_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "qwen_rms"
+    },
+    "name": "default",
+    "sequence_mixer": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+     "bias": false,
+     "dtype": "float32",
+     "gate": {
+      "_CLASS_": "lobotomy.modeling.nn.attention.config.GateConfig",
+      "activation": "sigmoid",
+      "full_precision": true,
+      "granularity": "elementwise"
+     },
+     "head_dim": 256,
+     "n_heads": 16,
+     "n_kv_heads": 4,
+     "name": "default",
+     "qk_norm": {
+      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+      "bias": false,
+      "dtype": "float32",
+      "eps": 1e-06,
+      "name": "qwen_rms"
+     },
+     "rope": {
+      "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+      "full_precision": false,
+      "name": "default",
+      "no_global_rope": false,
+      "partial_rotary_factor": 0.25,
+      "theta": 10000000
+     },
+     "type": "attention",
+     "use_attention_sink": false,
+     "use_head_qk_norm": true,
+     "virtual_kernel_backend": "auto"
+    }
+   },
+   "gdn": {
+    "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+    "feed_forward": {
+     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+     "activation": "silu",
+     "bias": false,
+     "dtype": "float32",
+     "hidden_size": 9216,
+     "name": "default"
+    },
+    "layer_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "qwen_rms"
+    },
+    "name": "default",
+    "sequence_mixer": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.recurrent.GatedDeltaNetConfig",
+     "allow_neg_eigval": false,
+     "conv_bias": false,
+     "conv_size": 4,
+     "dtype": "float32",
+     "expand_v": 1.0,
+     "head_dim": 128,
+     "n_heads": 16,
+     "n_v_heads": 32,
+     "norm_eps": 1e-06,
+     "type": "gated_delta_net"
+    }
+   }
+  },
+  "block_pattern": [
+   "gdn",
+   "gdn",
+   "gdn",
+   "attn"
+  ],
+  "d_model": 2560,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "qwen_rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 32,
+  "name": "default",
+  "tie_word_embeddings": true,
+  "vocab_size": 128
+ },
+ "qwen3_5_9B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "attn": {
+    "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+    "feed_forward": {
+     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+     "activation": "silu",
+     "bias": false,
+     "dtype": "float32",
+     "hidden_size": 12288,
+     "name": "default"
+    },
+    "layer_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "qwen_rms"
+    },
+    "name": "default",
+    "sequence_mixer": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+     "bias": false,
+     "dtype": "float32",
+     "gate": {
+      "_CLASS_": "lobotomy.modeling.nn.attention.config.GateConfig",
+      "activation": "sigmoid",
+      "full_precision": true,
+      "granularity": "elementwise"
+     },
+     "head_dim": 256,
+     "n_heads": 16,
+     "n_kv_heads": 4,
+     "name": "default",
+     "qk_norm": {
+      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+      "bias": false,
+      "dtype": "float32",
+      "eps": 1e-06,
+      "name": "qwen_rms"
+     },
+     "rope": {
+      "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+      "full_precision": false,
+      "name": "default",
+      "no_global_rope": false,
+      "partial_rotary_factor": 0.25,
+      "theta": 10000000
+     },
+     "type": "attention",
+     "use_attention_sink": false,
+     "use_head_qk_norm": true,
+     "virtual_kernel_backend": "auto"
+    }
+   },
+   "gdn": {
+    "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+    "feed_forward": {
+     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+     "activation": "silu",
+     "bias": false,
+     "dtype": "float32",
+     "hidden_size": 12288,
+     "name": "default"
+    },
+    "layer_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "qwen_rms"
+    },
+    "name": "default",
+    "sequence_mixer": {
+     "_CLASS_": "lobotomy.modeling.nn.attention.recurrent.GatedDeltaNetConfig",
+     "allow_neg_eigval": false,
+     "conv_bias": false,
+     "conv_size": 4,
+     "dtype": "float32",
+     "expand_v": 1.0,
+     "head_dim": 128,
+     "n_heads": 16,
+     "n_v_heads": 32,
+     "norm_eps": 1e-06,
+     "type": "gated_delta_net"
+    }
+   }
+  },
+  "block_pattern": [
+   "gdn",
+   "gdn",
+   "gdn",
+   "attn"
+  ],
+  "d_model": 4096,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "qwen_rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 32,
+  "name": "default",
+  "tie_word_embeddings": true,
+  "vocab_size": 128
+ },
+ "qwen3_8B": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "dtype": "float32",
+    "hidden_size": 12288,
+    "name": "default"
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "qwen_rms"
+   },
+   "name": "default",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "head_dim": 128,
+    "n_heads": 32,
+    "n_kv_heads": 8,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "qwen_rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": false,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 1000000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": true,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 4096,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "qwen_rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 36,
+  "name": "default",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "small_hybrid_moe": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward": {
+    "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+    "activation": "silu",
+    "bias": false,
+    "hidden_size": 1536,
+    "name": "default"
+   },
+   "feed_forward_moe": {
+    "_CLASS_": "lobotomy.modeling.nn.moe.moe.MoEConfig",
+    "dtype": "float32",
+    "hidden_size": 384,
+    "lb_loss_granularity": "local_batch",
+    "lb_loss_weight": 0.01,
+    "name": "default",
+    "num_experts": 32,
+    "router": {
+     "_CLASS_": "lobotomy.modeling.nn.moe.router.MoERouterConfig",
+     "gating_function": "softmax",
+     "name": "default",
+     "top_k": 4,
+     "uniform_expert_assignment": false
+    },
+    "scale_loss_by_num_layers": true,
+    "z_loss_weight": 0.001
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "moe_hybrid_reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 12,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 768,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 12,
+  "name": "moe",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ },
+ "smallmoe": {
+  "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerConfig",
+  "block": {
+   "_CLASS_": "lobotomy.modeling.nn.transformer.config.TransformerBlockConfig",
+   "feed_forward_moe": {
+    "_CLASS_": "lobotomy.modeling.nn.moe.moe.MoEConfig",
+    "dtype": "float32",
+    "hidden_size": 384,
+    "lb_loss_granularity": "local_batch",
+    "lb_loss_weight": 0.01,
+    "name": "default",
+    "num_experts": 32,
+    "router": {
+     "_CLASS_": "lobotomy.modeling.nn.moe.router.MoERouterConfig",
+     "gating_function": "softmax",
+     "name": "default",
+     "top_k": 4,
+     "uniform_expert_assignment": false
+    },
+    "scale_loss_by_num_layers": true,
+    "shared_mlp": {
+     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
+     "activation": "silu",
+     "hidden_size": 1536,
+     "name": "default"
+    },
+    "z_loss_weight": 0.001
+   },
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "name": "moe_reordered_norm",
+   "sequence_mixer": {
+    "_CLASS_": "lobotomy.modeling.nn.attention.config.AttentionConfig",
+    "bias": false,
+    "dtype": "float32",
+    "n_heads": 12,
+    "name": "default",
+    "qk_norm": {
+     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+     "bias": false,
+     "dtype": "float32",
+     "eps": 1e-06,
+     "name": "rms"
+    },
+    "rope": {
+     "_CLASS_": "lobotomy.modeling.nn.rope.RoPEConfig",
+     "full_precision": true,
+     "name": "default",
+     "no_global_rope": false,
+     "partial_rotary_factor": 1.0,
+     "theta": 500000
+    },
+    "type": "attention",
+    "use_attention_sink": false,
+    "use_head_qk_norm": false,
+    "virtual_kernel_backend": "auto"
+   }
+  },
+  "d_model": 768,
+  "dtype": "float32",
+  "init_method": "normal",
+  "init_seed": 0,
+  "init_std": 0.02,
+  "lm_head": {
+   "_CLASS_": "lobotomy.modeling.nn.lm_head.LMHeadConfig",
+   "bias": false,
+   "dtype": "float32",
+   "layer_norm": {
+    "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
+    "bias": false,
+    "dtype": "float32",
+    "eps": 1e-06,
+    "name": "rms"
+   },
+   "loss_implementation": "default",
+   "name": "default"
+  },
+  "n_layers": 12,
+  "name": "moe",
+  "tie_word_embeddings": false,
+  "vocab_size": 128
+ }
+}
