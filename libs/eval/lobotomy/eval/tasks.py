@@ -1689,10 +1689,7 @@ class OEEvalTask(ICLMultiChoiceTaskDataset):
         fast_mc: bool = False,
         split=None,
         metric_type=None,
-        prompts: Optional[List[Optional[str]]] = None,  # List of prompt variants to use
     ):
-        assert prompts is None  # not used
-
         self.tokenizer = tokenizer
         self.dataset_path = dataset_path
         self.dataset_name = dataset_name
