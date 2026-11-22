@@ -1511,3 +1511,37 @@ def test_fused_attention_num_flops_per_token():
     # Larger models should be more expensive.
     fused_large = FusedAttention(d_model=256, n_heads=n_heads, init_device="cuda")
     assert fused_large.num_flops_per_token(32) > fused_small.num_flops_per_token(32)
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        (AttentionBackendName.torch, "TorchAttentionBackend"),
+        (AttentionBackendName.flex, "FlexAttentionBackend"),
+        (AttentionBackendName.flex_flash, "FlexFlashAttentionBackend"),
+        (AttentionBackendName.flash_2, "FlashAttention2Backend"),
+        (AttentionBackendName.flash_3, "FlashAttention3Backend"),
+        (AttentionBackendName.flash_4, "FlashAttention4Backend"),
+        (AttentionBackendName.te, "TEAttentionBackend"),
+    ],
+)
+def test_backend_name_resolves_to_its_class(name: AttentionBackendName, expected: str):
+    """Every backend name dispatches to its own class.
+
+    The names are strings, so a substring comparison would silently match a longer
+    name that contains a shorter one. Compare the resolved class explicitly.
+    """
+    assert name.get_class().__name__ == expected
+
+
+def test_every_backend_name_is_covered_by_dispatch():
+    """A new backend name cannot be added without giving it a class."""
+    for name in AttentionBackendName:
+        assert name.get_class() is not None
+
+
+def test_capability_error_names_what_the_backend_would_enable():
+    from lobotomy.modeling.nn.attention.backend import TorchAttentionBackend
+
+    with pytest.raises(RuntimeError, match="doesn't support packed QKV"):
+        TorchAttentionBackend.assert_capability("packed_qkv")

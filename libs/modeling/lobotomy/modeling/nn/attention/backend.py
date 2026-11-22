@@ -2,7 +2,7 @@ from abc import abstractmethod
 from functools import lru_cache, partial
 from inspect import signature
 from types import FunctionType
-from typing import Optional, Tuple, Type, Union
+from typing import ClassVar, Dict, Optional, Tuple, Type, Union
 
 import torch
 import torch.distributed as dist
@@ -111,7 +111,7 @@ class AttentionBackendName(StrEnum):
             return FlexAttentionBackend
         elif self == self.flex_flash:
             return FlexFlashAttentionBackend
-        elif self in self.flash_2:
+        elif self == self.flash_2:
             return FlashAttention2Backend
         elif self == self.flash_3:
             return FlashAttention3Backend
@@ -146,15 +146,6 @@ class AttentionBackendName(StrEnum):
     def assert_supported(self):
         self.get_class().assert_supported()
 
-    def assert_supports_swa(self):
-        self.get_class().assert_supports_swa()
-
-    def assert_supports_ring_cp(self):
-        self.get_class().assert_supports_ring_cp()
-
-    def assert_supports_ulysses_cp(self):
-        self.get_class().assert_supports_ulysses_cp()
-
     def assert_supports_packed_qkv(self):
         self.get_class().assert_supports_packed_qkv()
 
@@ -182,6 +173,16 @@ class AttentionBackend(nn.Module):
     supports_packed_qkv: bool = False
     supports_kv_cache: bool = False
     supports_attention_sink: bool = False
+
+    CAPABILITY_DESCRIPTIONS: ClassVar[Dict[str, str]] = {
+        "swa": "sliding window attention",
+        "ring_cp": "ring context parallelism",
+        "ulysses_cp": "ulysses context parallelism",
+        "packed_qkv": "packed QKV",
+        "kv_cache": "KV caching",
+        "attention_sink": "learned attention sink biases",
+    }
+    """Wording for each capability in the error :meth:`assert_capability` raises."""
 
     def __init__(
         self,
@@ -219,13 +220,25 @@ class AttentionBackend(nn.Module):
         raise NotImplementedError
 
     @classmethod
+    def assert_capability(cls, capability: str) -> None:
+        """
+        Validate that this backend supports ``capability``, naming what it would enable.
+
+        :param capability: One of the keys of :data:`CAPABILITY_DESCRIPTIONS`.
+        :raises RuntimeError: If the matching ``supports_<capability>`` flag is false.
+        """
+        if not getattr(cls, f"supports_{capability}"):
+            raise RuntimeError(
+                f"'{cls.__name__}' doesn't support {cls.CAPABILITY_DESCRIPTIONS[capability]}"
+            )
+
+    @classmethod
     def assert_supports_swa(cls):
         """
         Validates that this backend supports sliding window attention (SWA).
         Raises an error if not supported.
         """
-        if not cls.supports_swa:
-            raise RuntimeError(f"'{cls.__name__}' doesn't support sliding window attention")
+        cls.assert_capability("swa")
 
     @classmethod
     def assert_supports_ring_cp(cls):
@@ -233,8 +246,7 @@ class AttentionBackend(nn.Module):
         Validates that this backend supports ring context parallelism.
         Raises an error if not supported.
         """
-        if not cls.supports_ring_cp:
-            raise RuntimeError(f"'{cls.__name__}' doesn't support ring context parallelism")
+        cls.assert_capability("ring_cp")
 
     @classmethod
     def assert_supports_ulysses_cp(cls):
@@ -242,8 +254,7 @@ class AttentionBackend(nn.Module):
         Validates that this backend supports ulysses context parallelism.
         Raises an error if not supported.
         """
-        if not cls.supports_ulysses_cp:
-            raise RuntimeError(f"'{cls.__name__}' doesn't support ulysses context parallelism")
+        cls.assert_capability("ulysses_cp")
 
     @classmethod
     def assert_supports_packed_qkv(cls):
@@ -251,8 +262,7 @@ class AttentionBackend(nn.Module):
         Validates that this backend supports taking QKV as a single packed tensor.
         Raises an error if not supported.
         """
-        if not cls.supports_packed_qkv:
-            raise RuntimeError(f"'{cls.__name__}' doesn't support packed QKV")
+        cls.assert_capability("packed_qkv")
 
     @classmethod
     def assert_supports_kv_cache(cls):
@@ -260,14 +270,12 @@ class AttentionBackend(nn.Module):
         Validates that this backend supports KV caching.
         Raises an error if not supported.
         """
-        if not cls.supports_kv_cache:
-            raise RuntimeError(f"'{cls.__name__}' doesn't support KV caching")
+        cls.assert_capability("kv_cache")
 
     @classmethod
     def assert_supports_attention_sink(cls):
         """Validate support for learned attention sink biases."""
-        if not cls.supports_attention_sink:
-            raise RuntimeError(f"'{cls.__name__}' doesn't support learned attention sink biases")
+        cls.assert_capability("attention_sink")
 
     def warmup_cache(self, max_seq_len: int, device: torch.device):
         """
