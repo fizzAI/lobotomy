@@ -20,28 +20,25 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Dict, Optional
 
-import rich
 import click
+import rich
 import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 from cached_path import cached_path
 
+from lobotomy.io import copy_file, join_path
 from lobotomy.io.aliases import PathOrStr
-from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.modeling.distributed.checkpoint import (
     load_experiment_config,
     save_model_and_optim_state,
 )
-from lobotomy.io import copy_file, join_path
 from lobotomy.modeling.nn.attention import AttentionBackendName, AttentionConfig, AttentionType
-from lobotomy.modeling.nn.conversion.state_mapping import StateType, TemplatePlaceholder
 from lobotomy.modeling.nn.hf.checkpoint import load_hf_model
-from lobotomy.modeling.nn.hf.convert import get_converter_from_hf
-from lobotomy.modeling.nn.hf.validation import run_validation_forwards
+from lobotomy.modeling.nn.hf.validation import validate_conversion
 from lobotomy.modeling.nn.moe.moe import MoEType
 from lobotomy.modeling.nn.rope import YaRNRoPEScalingConfig
 from lobotomy.modeling.nn.transformer.config import TransformerBlockConfig, TransformerConfig
-from lobotomy.modeling.nn.transformer.model import Transformer
+from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.runtime.environment import prepare_cli_environment
 
 log = logging.getLogger(__name__)
@@ -267,126 +264,13 @@ def convert_checkpoint_from_hf(
             hf_checkpoint_path,
             model,
             tokenizer_config.vocab_size,
+            from_hf=True,
             hf_revision=hf_revision,
             debug=debug,
             device=validation_device,
             sliding_window=validation_sliding_window,
         )
         log.info("Validation completed successful")
-
-
-def validate_conversion(
-    hf_path: str | Path,
-    model: Transformer,
-    vocab_size: int,
-    hf_revision: str = "main",
-    debug: bool = False,
-    device: torch.device | None = None,
-    sliding_window: int | None = None,
-):
-    hf_config, hf_logits, logits, olmo_core_state, hf_state = run_validation_forwards(
-        hf_path,
-        model,
-        vocab_size,
-        debug=debug,
-        device=device,
-        sliding_window=sliding_window,
-        hf_revision=hf_revision,
-    )
-
-    if debug:
-        state_converter = get_converter_from_hf(model_type=getattr(hf_config, "model_type", None))
-        if not hasattr(hf_config, "num_hidden_layers"):
-            raise ValueError(f"Number of hidden layers missing in HF config: {hf_config}")
-        n_layers: int = hf_config.num_hidden_layers
-        n_experts: int | None = getattr(hf_config, "num_experts", None)
-
-        placeholder_bounds = {
-            TemplatePlaceholder.LAYER: n_layers,
-        }
-        if n_experts:
-            placeholder_bounds[TemplatePlaceholder.EXPERT] = n_experts
-
-        hf_debug_empty_state = {key.split("|")[0]: None for key in hf_state.keys()}
-        state_mapping = state_converter.get_mappings(
-            hf_debug_empty_state, placeholder_bounds, state_type=StateType.module
-        )
-        del hf_debug_empty_state
-
-        simple_module_name_mapping = {
-            mapping.source_keys[0]: mapping.dest_keys
-            for mapping in state_mapping
-            if len(mapping.source_keys) == 1
-        }
-
-        log.info(f"simple mapping: {simple_module_name_mapping}")
-        log.info(f"hf_state keys: {hf_state.keys()}")
-        log.info(f"olmo_core_state keys: {olmo_core_state.keys()}")
-
-        for hf_state_name, (_, hf_tensor) in sorted(hf_state.items(), key=lambda item: item[1][0]):
-            hf_key, state_type = hf_state_name.split("|")
-            if hf_key in simple_module_name_mapping:
-                hf_module_name = hf_key
-            else:
-                log.warning(
-                    f"No 1-to-many param mapping found for module {hf_key}, cannot compare to HF"
-                )
-                continue
-
-            olmo_core_param_names = simple_module_name_mapping[hf_module_name]
-            for i_key, olmo_core_param_name in enumerate(olmo_core_param_names):
-                olmo_core_state_name = f"{olmo_core_param_name}|{state_type}"
-                if f"{olmo_core_param_name}|{state_type}" in olmo_core_state:
-                    olmo_core_state_name = f"{olmo_core_param_name}|{state_type}"
-                else:
-                    log.warning(
-                        f"No OLMo Core state found for param {hf_state_name}, cannot compare to HF"
-                    )
-                    continue
-
-                _, olmo_core_tensor = olmo_core_state[olmo_core_state_name]
-                if olmo_core_tensor.shape[0] < len(olmo_core_param_names):
-                    log.warning(
-                        f"Unable to chunk lobotomy.modeling state {olmo_core_state_name} into {len(olmo_core_param_names)} pieces"
-                    )
-                    continue
-                olmo_core_tensor = olmo_core_tensor.tensor_split(len(olmo_core_param_names), dim=0)[
-                    i_key
-                ]
-
-                if hf_tensor.shape != olmo_core_tensor.shape:
-                    log.info(
-                        f"{hf_state_name}, {olmo_core_state_name} shape mismatch: {hf_tensor.shape} {olmo_core_tensor.shape}"
-                    )
-                if hf_tensor.dtype != olmo_core_tensor.dtype:
-                    log.info(
-                        f"{hf_state_name}, {olmo_core_state_name} dtype mismatch: {hf_tensor.dtype} {olmo_core_tensor.dtype}"
-                    )
-                if len(hf_tensor.squeeze().shape) == len(olmo_core_tensor.squeeze().shape):
-                    hf_tensor = hf_tensor.squeeze()
-                    olmo_core_tensor = olmo_core_tensor.squeeze()
-
-                    common_shape = tuple(
-                        min(hf_dim, olmo_core_dim)
-                        for hf_dim, olmo_core_dim in zip(hf_tensor.shape, olmo_core_tensor.shape)
-                    )
-                    for i, dim in enumerate(common_shape):
-                        hf_tensor = hf_tensor.narrow(i, 0, dim)
-                        olmo_core_tensor = olmo_core_tensor.narrow(i, 0, dim)
-                    if not torch.is_floating_point(hf_tensor) or not torch.is_floating_point(
-                        olmo_core_tensor
-                    ):
-                        diff_elements = hf_tensor != olmo_core_tensor
-                        log.info(
-                            f"{hf_state_name}, {olmo_core_state_name} different elements: {diff_elements.sum()} / {diff_elements.numel()}"
-                        )
-                    log.info(
-                        f"{hf_state_name}, {olmo_core_state_name} element diff abs mean: {(hf_tensor - olmo_core_tensor).float().abs().mean()}"
-                    )
-
-    torch.testing.assert_close(
-        hf_logits[..., :vocab_size].float(), logits[..., :vocab_size].float(), rtol=1e-4, atol=1e-4
-    )
 
 
 def load_config(config_path: PathOrStr) -> Optional[dict]:
