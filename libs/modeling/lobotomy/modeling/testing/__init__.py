@@ -1,7 +1,9 @@
-from .configs import BF16_ATOL, BF16_RTOL
-from .distributed import run_distributed_test
+from lobotomy.runtime.testing import run_distributed_test
+
 from .utils import (
     BACKENDS,
+    BF16_ATOL,
+    BF16_RTOL,
     DEVICES,
     FLASH_2_MARKS,
     FLASH_3_MARKS,

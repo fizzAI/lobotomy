@@ -1,5 +1,4 @@
 from . import (
-    aliases,
     batch,
     distributed,
     doc_utils,
@@ -17,7 +16,6 @@ from . import (
 )
 
 __all__ = [
-    "aliases",
     "batch",
     "distributed",
     "doc_utils",

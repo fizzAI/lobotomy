@@ -9,6 +9,10 @@ import lobotomy.modeling.nn.attention.flash_linear_attn_api as flash_linear_attn
 
 log = logging.getLogger(__name__)
 
+#: Tolerances for comparing a bfloat16 result against a full-precision reference.
+BF16_RTOL = 1e-5
+BF16_ATOL = 5e-3
+
 HF_TOKEN = os.environ.get("HF_TOKEN")
 
 has_cuda = torch.cuda.is_available()
