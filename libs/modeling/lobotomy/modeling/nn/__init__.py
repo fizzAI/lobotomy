@@ -1,27 +1,6 @@
-"""
-Common :class:`torch.nn.Module` implementations.
-"""
+"""Common :class:`torch.nn.Module` implementations.
 
-from .vision import (
-    ImagePoolingType,
-    ImageProjectorType,
-    MultimodalLM,
-    MultimodalLMConfig,
-    VisionConnector,
-    VisionConnectorConfig,
-    VisionEncoderConfig,
-    VisionEncoderType,
-    VisionTransformer,
-)
-
-__all__ = [
-    "VisionEncoderType",
-    "VisionEncoderConfig",
-    "VisionTransformer",
-    "ImagePoolingType",
-    "ImageProjectorType",
-    "VisionConnectorConfig",
-    "VisionConnector",
-    "MultimodalLMConfig",
-    "MultimodalLM",
-]
+Submodules are imported directly, for example
+``from lobotomy.modeling.nn.vision import VisionTransformer``. This module does not
+re-export them, so importing one submodule does not load the vision model.
+"""
