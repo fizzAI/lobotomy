@@ -827,6 +827,73 @@ def test_numpy_interleaved_fsl_dataset_with_interleaving_exempt_paths(tmp_path: 
     assert len(ds) == 3
 
 
+def test_numpy_interleaved_fsl_dataset_rejects_mismatched_metadata(tmp_path: Path):
+    """Interleaving documents from sources with different metadata is an error.
+
+    The metadata check has to compare each document against the first one, not the
+    first one against itself, or the guard silently never fires.
+    """
+    data1 = [1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0, 10, 11, 12, 0]
+    mmap1 = np.memmap(tmp_path / "mmap1.npy", mode="w+", dtype=np.uint16, shape=(len(data1),))
+    mmap1[:] = data1
+    mmap1.flush()
+
+    data2 = [21, 22, 23, 0, 24, 25, 26, 0, 27, 28, 29, 0, 30, 31, 32, 0]
+    mmap2 = np.memmap(tmp_path / "mmap2.npy", mode="w+", dtype=np.uint16, shape=(len(data2),))
+    mmap2[:] = data2
+    mmap2.flush()
+
+    ds = NumpyInterleavedFSLDataset(
+        tmp_path / "mmap1.npy",
+        tmp_path / "mmap2.npy",
+        sequence_length=8,
+        pad_token_id=-1,
+        eos_token_id=0,
+        vocab_size=32_000,
+        seed=0,
+        docs_per_instance=2,
+        chunks_per_doc=2,
+        metadata=[{"source": "a"}, {"source": "b"}],
+    )
+    ds.work_dir = tmp_path
+    ds.prepare()
+
+    with pytest.raises(RuntimeError, match="different metadata"):
+        for index in range(len(ds)):
+            ds[index]
+
+
+def test_numpy_interleaved_fsl_dataset_accepts_matching_metadata(tmp_path: Path):
+    """Matching metadata across interleaved sources is kept on the combined instance."""
+    data1 = [1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0, 10, 11, 12, 0]
+    mmap1 = np.memmap(tmp_path / "mmap1.npy", mode="w+", dtype=np.uint16, shape=(len(data1),))
+    mmap1[:] = data1
+    mmap1.flush()
+
+    data2 = [21, 22, 23, 0, 24, 25, 26, 0, 27, 28, 29, 0, 30, 31, 32, 0]
+    mmap2 = np.memmap(tmp_path / "mmap2.npy", mode="w+", dtype=np.uint16, shape=(len(data2),))
+    mmap2[:] = data2
+    mmap2.flush()
+
+    ds = NumpyInterleavedFSLDataset(
+        tmp_path / "mmap1.npy",
+        tmp_path / "mmap2.npy",
+        sequence_length=8,
+        pad_token_id=-1,
+        eos_token_id=0,
+        vocab_size=32_000,
+        seed=0,
+        docs_per_instance=2,
+        chunks_per_doc=2,
+        metadata={"source": "shared"},
+    )
+    ds.work_dir = tmp_path
+    ds.prepare()
+
+    assert len(ds) == 4
+    assert all(ds[index]["metadata"] == {"source": "shared"} for index in range(len(ds)))
+
+
 def test_guess_dtype():
     config = NumpyFSLDatasetConfig(paths=[], sequence_length=1024, tokenizer=TokenizerConfig.gpt2())
     assert config.get_dtype() == np.uint16

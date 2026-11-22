@@ -1486,7 +1486,7 @@ class NumpyInterleavedFSLDataset(NumpyPaddedFSLDataset):
         if "metadata" in docs[0]:
             metadata = docs[0]["metadata"]
             for doc in docs:
-                doc_metadata = docs[0]["metadata"]
+                doc_metadata = doc["metadata"]
                 if metadata != doc_metadata:
                     raise RuntimeError(
                         f"Trying to interleave documents when dataset docs have different metadata: {metadata}, {doc_metadata}."
