@@ -19,6 +19,10 @@ dependencies = [
 ]
 requires-python = ">=3.12"
 
+[project.optional-dependencies]
+# Registers the experimental model families so their checkpoints can be exported.
+experiments = ["experiments"]
+
 [project.scripts]
 lobotomy-export-hf = "lobotomy.hf.export_to_hf:main"
 
@@ -34,6 +38,7 @@ io = { workspace = true }
 runtime = { workspace = true }
 modeling = { workspace = true }
 cli = { workspace = true }
+experiments = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["lobotomy"]

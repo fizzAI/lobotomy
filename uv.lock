@@ -1590,11 +1590,17 @@ dependencies = [
     { name = "transformers" },
 ]
 
+[package.optional-dependencies]
+experiments = [
+    { name = "experiments" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "cached-path", specifier = ">=1.7.2" },
     { name = "cli", editable = "libs/cli" },
     { name = "click" },
+    { name = "experiments", marker = "extra == 'experiments'", editable = "libs/experiments" },
     { name = "huggingface-hub" },
     { name = "io", editable = "libs/io" },
     { name = "modeling", editable = "libs/modeling" },
@@ -1605,6 +1611,7 @@ requires-dist = [
     { name = "tqdm" },
     { name = "transformers", specifier = ">=5.21.0" },
 ]
+provides-extras = ["experiments"]
 
 [[package]]
 name = "hf-xet"
