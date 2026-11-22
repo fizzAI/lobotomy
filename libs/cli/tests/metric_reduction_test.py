@@ -9,6 +9,9 @@ from lobotomy.cli.metric_reduction import reduce_metrics
 from lobotomy.modeling.testing import BACKENDS, run_distributed_test
 from lobotomy.runtime.device import get_default_device
 
+# Spawns one torch process per rank via run_distributed_test.
+pytestmark = [pytest.mark.cpu_intensive, pytest.mark.memory_intensive]
+
 
 def run_reduce_metrics():
     device = get_default_device()

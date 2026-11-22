@@ -101,6 +101,8 @@ def test_gradient_buffer_lifetime_and_accumulation(stable_buffers, mtp_layers):
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graph replay requires CUDA")
 @pytest.mark.parametrize("compile_mode", ["reduce-overhead", "max-autotune"])
 @pytest.mark.parametrize("attention_residual", [False, True, "optimized"])
+@pytest.mark.cpu_intensive
+@pytest.mark.gpu_intensive
 def test_cudagraph_mtp_gradient_accumulation(compile_mode, attention_residual):
     """Compare graph replay with the same compiled kernels running without capture."""
     if attention_residual:

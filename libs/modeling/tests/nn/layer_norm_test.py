@@ -32,6 +32,7 @@ def test_fused_rms_norm(bias, dtype):
 
 @requires_gpu
 @requires_quack
+@pytest.mark.cpu_intensive
 def test_cute_rms_norm():
     dim = 64
     norm = CuTeRMSNorm(size=dim, init_device="cuda")

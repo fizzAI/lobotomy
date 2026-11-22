@@ -13,6 +13,9 @@ from lobotomy.modeling.distributed.parallel.context_parallel import (
 from lobotomy.modeling.testing import BACKENDS, run_distributed_test
 from lobotomy.runtime.device import get_default_device
 
+# Every test spawns one torch process per rank via run_distributed_test.
+pytestmark = [pytest.mark.cpu_intensive, pytest.mark.memory_intensive]
+
 
 def _test_cp2hp_scatter(input_ndim: int = 4):
     """Test cp2hp: [B, T/CP, H, D] -> [B, T, H/CP, D] or [B, T/CP, H] -> [B, T, H/CP]"""

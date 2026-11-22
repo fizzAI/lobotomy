@@ -134,6 +134,8 @@ def _run_fsdp_training(checkpoint_dir, precision, compiled=False):
     ("precision", "world_size"),
     [("bf16-mixed", 2), ("fp32", 2), ("bf16-native", 2), ("bf16-mixed", 4), ("bf16-mixed", 8)],
 )
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_fizz_fsdp_cpu(tmp_path, precision, world_size):
     run_distributed_test(
         _run_fsdp_training,
@@ -148,8 +150,16 @@ def test_fizz_fsdp_cpu(tmp_path, precision, world_size):
 @pytest.mark.parametrize("world_size", [2, 4, 8])
 @pytest.mark.parametrize(
     ("precision", "compiled"),
-    [("bf16-mixed", False), ("fp32", False), ("bf16-native", False), ("bf16-mixed", True)],
+    [
+        ("bf16-mixed", False),
+        ("fp32", False),
+        ("bf16-native", False),
+        # max-autotune compiles and benchmarks kernels on the device in every rank.
+        pytest.param("bf16-mixed", True, marks=pytest.mark.gpu_intensive),
+    ],
 )
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_fizz_fsdp_cuda(tmp_path, world_size, precision, compiled):
     if torch.cuda.device_count() < world_size:
         pytest.skip(f"Requires {world_size} GPUs")

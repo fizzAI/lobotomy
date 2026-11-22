@@ -87,6 +87,8 @@ def _run_tensor_parallel_block(
 @pytest.mark.parametrize(
     "block_cls", [TransformerBlock, ReorderedNormTransformerBlock, PeriNormTransformerBlock]
 )
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_tensor_parallel_transformer_block(
     backend: str, block_cls: type[TransformerBlock], attn_kwargs: dict[str, Any], tmp_path
 ):

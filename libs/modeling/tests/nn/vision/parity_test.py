@@ -21,6 +21,14 @@ from lobotomy.modeling.nn.vision import (
 
 transformers = pytest.importorskip("transformers")
 
+# Loads real CLIP/SigLIP checkpoints (download on first use), holds two full vision
+# models in memory at once, and runs both forward passes on CPU.
+pytestmark = [
+    pytest.mark.cpu_intensive,
+    pytest.mark.memory_intensive,
+    pytest.mark.storage_intensive,
+]
+
 # Float32 accumulation error across 24–27 transformer layers.  Two independent
 # implementations of identical ops can differ by O(1e-4)–O(1e-3) due to kernel
 # fusion differences and activation approximations — not from any precision loss.

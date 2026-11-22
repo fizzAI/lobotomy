@@ -74,6 +74,7 @@ log = logging.getLogger(__name__)
         pytest.param("cpu", "cpu", id="cpu->cpu"),
     ],
 )
+@pytest.mark.memory_intensive
 def test_small_llama2_builder_config(init_device, device):
     config = TransformerConfig.llama2_271M(vocab_size=50257)
     log.info(config)
@@ -128,6 +129,7 @@ def check_ngpt_matrices(model: nn.Module, d_model: int):
         pytest.param("cpu", "cpu", id="cpu->cpu"),
     ],
 )
+@pytest.mark.memory_intensive
 def test_small_ngpt_builder_config(init_device, device):
     config = TransformerConfig.ngpt_271M(vocab_size=50257)
     model = config.build(init_device=init_device)
@@ -169,6 +171,9 @@ def run_ngpt_with_fsdp2():
 
 
 @requires_multi_gpu
+@pytest.mark.cpu_intensive
+@pytest.mark.gpu_intensive
+@pytest.mark.memory_intensive
 def test_ngpt_with_fsdp2():
     run_distributed_test(run_ngpt_with_fsdp2, backend="nccl", start_method="spawn")
 
@@ -251,6 +256,8 @@ def run_tensor_parallel_transformer(checkpoint_dir, outputs_path, architecture: 
 
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("architecture", ["olmo2", "llama"])
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_tensor_parallel_transformer(backend: str, architecture: str, tmp_path):
     device = torch.device("cuda") if "nccl" in backend else torch.device("cpu")
     config = get_transformer_config(architecture)
@@ -307,6 +314,8 @@ def run_context_parallel_transformer_ring(checkpoint_dir, outputs_path, architec
 @requires_flash_attn_2
 @pytest.mark.parametrize("architecture", ["olmo2"])
 @pytest.mark.skip("known precision issues with ring-flash-attn")
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_context_parallel_transformer_ring(architecture: str, tmp_path):
     seed_all(0)
     device = torch.device("cuda")
@@ -375,6 +384,8 @@ def run_context_parallel_transformer_ulysses(
         pytest.param("gdn", None, id="gdn", marks=FLA_MARKS),
     ],
 )
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_context_parallel_transformer_ulysses(
     architecture: str, backend_name: AttentionBackendName | None, tmp_path
 ):
@@ -430,6 +441,8 @@ def run_init_with_hsdp(architecture: str):
 
 @requires_multi_gpu
 @pytest.mark.parametrize("architecture", ["olmo2", pytest.param("gdn", marks=FLA_MARKS)])
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_init_with_hsdp(architecture: str):
     if torch.cuda.device_count() < 4:
         pytest.skip("Requires 4 GPUs")
@@ -514,6 +527,8 @@ def run_moe_hybrid_combined_forward(
     [pytest.param(True, id="reordered-norm"), pytest.param(False, id="default-block")],
 )
 @pytest.mark.parametrize("tp", [pytest.param(True, id="TP"), pytest.param(False, id="EP")])
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_moe_hybrid_combined_forward(
     dropless: bool, shared_experts: bool, reordered_norm: bool, tp: bool
 ):
@@ -851,6 +866,8 @@ def run_tensor_parallel_tied_word_embeddings():
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_tensor_parallel_tied_word_embeddings(backend: str):
     run_distributed_test(
         run_tensor_parallel_tied_word_embeddings,
@@ -883,6 +900,8 @@ def run_fsdp_tied_word_embeddings():
 
 
 @requires_multi_gpu
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_fsdp_tied_word_embeddings():
     run_distributed_test(
         run_fsdp_tied_word_embeddings,

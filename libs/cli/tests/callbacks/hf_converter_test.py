@@ -24,6 +24,8 @@ def transformer_config(tokenizer_config: TokenizerConfig) -> TransformerConfig:
     return TransformerConfig.olmo2_190M(tokenizer_config.padded_vocab_size(), n_layers=2)
 
 
+@pytest.mark.memory_intensive
+@pytest.mark.storage_intensive
 def test_post_train_converts_checkpoint(
     tmp_path: Path,
     transformer_config: TransformerConfig,

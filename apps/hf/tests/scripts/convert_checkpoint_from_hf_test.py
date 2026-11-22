@@ -18,6 +18,11 @@ except ImportError:
     Olmo3Config = None  # type: ignore
 
 
+# Builds full 190M-parameter models (16 layers, Dolma vocabulary) and round-trips them
+# through HF and core checkpoint files: gigabytes of memory and temporary disk.
+pytestmark = [pytest.mark.memory_intensive, pytest.mark.storage_intensive]
+
+
 @pytest.fixture
 def tokenizer_config() -> TokenizerConfig:
     return TokenizerConfig.dolma2()

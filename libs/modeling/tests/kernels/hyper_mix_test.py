@@ -1,7 +1,11 @@
 import pytest
 import torch
 
-pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+# Triton JIT-compiles a kernel per shape/dtype configuration on first use.
+pytestmark = [
+    pytest.mark.cpu_intensive,
+    pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required"),
+]
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])

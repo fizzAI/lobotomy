@@ -179,6 +179,7 @@ def test_mix_gradcheck_including_parameters():
 
 
 @requires_gpu
+@pytest.mark.cpu_intensive
 def test_inductor_mix_dynamic_depth_and_gradients():
     """Exercise generated CUDA forward/backward kernels across source depths."""
     torch.manual_seed(123)

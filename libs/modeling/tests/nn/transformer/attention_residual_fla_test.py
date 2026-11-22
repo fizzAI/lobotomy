@@ -211,6 +211,7 @@ def test_fla_cuda_fp64_fallback():
 
 @requires_gpu
 @pytest.mark.parametrize("checkpoint_level", [0, 1])
+@pytest.mark.cpu_intensive
 def test_fla_cuda_compile_dynamic_depth(checkpoint_level):
     pytest.importorskip("fla.ops.attnres.fused")
     torch.manual_seed(123)
@@ -240,7 +241,9 @@ def test_fla_cuda_compile_dynamic_depth(checkpoint_level):
 @requires_gpu
 @pytest.mark.parametrize("block_size", [1, 3])
 @pytest.mark.parametrize("block_name", ["default", "reordered_norm"])
-@pytest.mark.parametrize("compile_model", [False, True])
+@pytest.mark.parametrize(
+    "compile_model", [False, pytest.param(True, marks=pytest.mark.cpu_intensive)]
+)
 @pytest.mark.parametrize("dtype", [DType.float32, DType.bfloat16])
 @pytest.mark.parametrize(
     "optimized", [pytest.param(False, id="baseline"), pytest.param(True, id="optimized")]

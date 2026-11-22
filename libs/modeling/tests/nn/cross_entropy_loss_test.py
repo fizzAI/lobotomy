@@ -88,6 +88,8 @@ def run_cross_entropy_loss_parallel(
     ],
 )
 @requires_multi_gpu
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_cross_entropy_loss_parallel(
     compile: bool,
     reduction: Literal["sum", "mean", "none"],

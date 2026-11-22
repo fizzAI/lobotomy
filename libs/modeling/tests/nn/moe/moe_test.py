@@ -167,6 +167,8 @@ def run_moe_with_expert_parallelism(
         pytest.param(MoELoadBalancingLossGranularity.instance, id="instance-LB"),
     ],
 )
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_moe_with_expert_parallelism(
     tmp_path: Path,
     moe_type: MoEType,

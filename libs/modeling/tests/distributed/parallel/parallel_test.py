@@ -26,6 +26,9 @@ from lobotomy.modeling.testing import run_distributed_test
 from lobotomy.modeling.testing.utils import requires_multi_gpu
 from lobotomy.runtime.distributed import get_world_size
 
+# Every test spawns one torch process per rank via run_distributed_test.
+pytestmark = [pytest.mark.cpu_intensive, pytest.mark.memory_intensive]
+
 
 def _get_expected_dp_world_size(world_size, tp_degree, cp_degree, pp_degree, ep_degree, dp_type):
     """Get the expected DP world size for a given configuration."""

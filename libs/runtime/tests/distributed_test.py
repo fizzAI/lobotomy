@@ -28,6 +28,8 @@ def broadcast_object():
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_broadcast_object(backend: str):
     run_distributed_test(broadcast_object, backend=backend)
 

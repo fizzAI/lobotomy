@@ -115,6 +115,8 @@ def run_save_and_load_with_dtensors(
     ("thread_count", "process_count"),
     [pytest.param(2, None, id="threads"), pytest.param(None, 2, id="processes")],
 )
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_save_and_load_locally_with_dtensors(backend, tmp_path, thread_count, process_count):
     run_distributed_test(
         run_save_and_load_with_dtensors,
@@ -128,6 +130,8 @@ def test_save_and_load_locally_with_dtensors(backend, tmp_path, thread_count, pr
 @pytest.mark.parametrize(
     ("thread_count", "process_count", "throttle"), [(2, None, True), (2, None, False)]
 )
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_save_and_load_remotely_to_s3_with_dtensors(
     backend, s3_checkpoint_dir, thread_count, process_count, throttle
 ):
@@ -150,6 +154,8 @@ def test_save_and_load_remotely_to_s3_with_dtensors(
 @pytest.mark.parametrize(
     ("thread_count", "process_count", "throttle"), [(2, None, True), (2, None, False)]
 )
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_save_and_load_remotely_to_gcs_with_dtensors(
     backend, gcs_checkpoint_dir, thread_count, process_count, throttle
 ):

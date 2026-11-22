@@ -43,6 +43,11 @@ requires_fla = pytest.mark.skipif(
 )
 
 
+# The hybrid_model fixture builds a 190M-config model with the full Dolma vocabulary for
+# every test, and the checkpoint round-trips write it to disk twice.
+pytestmark = [pytest.mark.memory_intensive, pytest.mark.storage_intensive]
+
+
 @pytest.fixture
 def tokenizer_config() -> TokenizerConfig:
     return TokenizerConfig.dolma2()

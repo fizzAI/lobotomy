@@ -168,6 +168,8 @@ def run_lm_head_tp(
 @pytest.mark.parametrize("d_model", [64])
 @pytest.mark.parametrize("vocab_size", [128])
 @pytest.mark.parametrize("loss_reduction", ["sum"])
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_lm_head_tp(
     tmp_path: Path,
     head_type: LMHeadType,

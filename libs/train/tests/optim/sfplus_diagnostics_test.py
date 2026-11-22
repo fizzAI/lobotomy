@@ -152,6 +152,8 @@ def _run_sharded_diagnostics():
                     assert actual[key] == pytest.approx(target[key], rel=2e-4, abs=1e-6), key
 
 
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_dtensor_diagnostics_match_unsharded_global_statistics():
     from lobotomy.modeling.testing import run_distributed_test
 

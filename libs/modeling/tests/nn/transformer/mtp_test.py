@@ -336,5 +336,7 @@ def run_mtp_with_fsdp():
 
 
 @requires_multi_gpu
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_mtp_with_fsdp():
     run_distributed_test(run_mtp_with_fsdp, backend="nccl", start_method="spawn")

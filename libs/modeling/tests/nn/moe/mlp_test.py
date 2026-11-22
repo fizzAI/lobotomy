@@ -1,3 +1,4 @@
+import pytest
 import torch
 import torch.distributed as dist
 
@@ -61,6 +62,8 @@ def run_mlp_with_expert_parallelism():
 
 
 @requires_multi_gpu
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_mlp_with_expert_parallelism():
     run_distributed_test(run_mlp_with_expert_parallelism, backend="nccl", start_method="spawn")
 
@@ -89,6 +92,8 @@ def run_dropless_mlp_with_expert_parallelism():
 
 @requires_multi_gpu
 @requires_grouped_gemm
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_dropless_mlp_with_expert_parallelism():
     run_distributed_test(
         run_dropless_mlp_with_expert_parallelism, backend="nccl", start_method="spawn"

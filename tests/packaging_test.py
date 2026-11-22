@@ -11,6 +11,10 @@ import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
+# Builds every wheel and sdist, rebuilds each sdist into a wheel, and installs all
+# packages editable into a fresh venv: dozens of build subprocesses and their outputs.
+pytestmark = [pytest.mark.cpu_intensive, pytest.mark.storage_intensive]
+
 ROOT = Path(__file__).resolve().parents[1]
 
 

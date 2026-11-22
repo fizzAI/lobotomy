@@ -118,6 +118,8 @@ def _run_context_parallel_gdn_ulysses(
 
 @requires_multi_gpu
 @requires_fla
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_context_parallel_gdn_ulysses(tmp_path):
     seed_all(0)
     device = get_default_device()

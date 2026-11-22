@@ -3,6 +3,9 @@ import torch
 
 from lobotomy.modeling.nn.attention import AttentionBackendName
 
+# Compiles real FlexAttention kernels (Inductor/Triton) for each mask configuration.
+pytestmark = pytest.mark.cpu_intensive
+
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
 @pytest.mark.parametrize("packed", [False, True])

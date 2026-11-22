@@ -451,6 +451,8 @@ def _run_patch_distributed(parallelism, compiled=False, looped=False):
 
 @pytest.mark.parametrize("parallelism", ["ddp", "fsdp"])
 @pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_patch_distributed_gradients(parallelism, compiled):
     from lobotomy.modeling.testing import run_distributed_test
 
@@ -627,6 +629,8 @@ def test_looped_patch_loss_and_gradients(gate, loops):
 
 @pytest.mark.parametrize("parallelism", ["ddp", "fsdp"])
 @pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_looped_patch_distributed_gradients(parallelism, compiled):
     from lobotomy.modeling.testing import run_distributed_test
 

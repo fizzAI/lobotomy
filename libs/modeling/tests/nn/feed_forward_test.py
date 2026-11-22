@@ -56,6 +56,8 @@ def _run_tensor_parallel_feed_forward(
 
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("swiglu_limit", [None, 10.0])
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_tensor_parallel_feed_forward(backend: str, swiglu_limit: float | None, tmp_path):
     device = torch.device("cuda") if "nccl" in backend else torch.device("cpu")
 

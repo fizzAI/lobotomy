@@ -41,7 +41,10 @@ def small_transformer_config(n_layers: int = 2, use_rope: bool = True, **kwargs)
 @requires_gpu
 @pytest.mark.parametrize(
     "compile_model",
-    [pytest.param(False, id="compile_model=False"), pytest.param(True, id="compile_model=True")],
+    [
+        pytest.param(False, id="compile_model=False"),
+        pytest.param(True, id="compile_model=True", marks=pytest.mark.cpu_intensive),
+    ],
 )
 @pytest.mark.parametrize(
     "use_cache",
@@ -414,6 +417,8 @@ def run_distributed_generation(
 @pytest.mark.parametrize(
     "use_attention_mask", [True, False], ids=["with_attn_mask", "without_attn_mask"]
 )
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_generation_module_distributed_fsdp(
     tmp_path: Path, use_cache: bool, use_attention_mask: bool
 ):

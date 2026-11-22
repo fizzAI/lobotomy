@@ -115,6 +115,8 @@ def _run_hsdp_muon(shard_degree: int, num_replicas: int):
         pytest.param(1, 2, id="shard1_replica2"),
     ],
 )
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_hsdp_muon(shard_degree: int, num_replicas: int):
     seed_all(0)
     run_distributed_test(
@@ -152,6 +154,8 @@ def _run_fsdp_muon():
 
 
 @requires_multi_gpu
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_fsdp_muon():
     seed_all(0)
     run_distributed_test(

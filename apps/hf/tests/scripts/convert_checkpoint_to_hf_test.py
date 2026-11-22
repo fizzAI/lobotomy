@@ -23,6 +23,10 @@ from lobotomy.modeling.nn.transformer.config import TransformerBlockConfig, Tran
 from lobotomy.modeling.nn.transformer.model import Transformer
 from lobotomy.modeling.tokenizer import TokenizerConfig
 
+# Builds 190M-config models with the full Dolma vocabulary and round-trips them through
+# core checkpoint and HF files: hundreds of megabytes of memory and temporary disk.
+pytestmark = [pytest.mark.memory_intensive, pytest.mark.storage_intensive]
+
 
 @pytest.fixture
 def tokenizer_config() -> TokenizerConfig:

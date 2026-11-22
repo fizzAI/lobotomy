@@ -42,8 +42,9 @@ from torch.utils.data import DataLoader
 from lobotomy.eval import ICLMetric, build_task, list_tasks
 from lobotomy.eval.tokenizer import HFTokenizer
 
-# Mark all tests in this module as slow (excluded from CI by default)
-pytestmark = pytest.mark.slow
+# Mark all tests in this module as slow (excluded from CI by default). They also build
+# 50k-vocabulary logits tensors (hundreds of MB per batch) and download the task datasets.
+pytestmark = [pytest.mark.slow, pytest.mark.memory_intensive, pytest.mark.storage_intensive]
 
 # =====================================================
 # TASK CONFIGURATION

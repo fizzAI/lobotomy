@@ -10,6 +10,9 @@ from lobotomy.modeling.nn.functional.patch_loss import fused_linear_patch_cross_
 from lobotomy.modeling.nn.lm_head import LMHeadConfig, LMLossImplementation
 from lobotomy.modeling.testing import requires_gpu
 
+# Every test runs the Triton patch-loss kernel, which JIT-compiles per shape/dtype.
+pytestmark = pytest.mark.cpu_intensive
+
 
 def _assert_bf16_gradient_close(actual, expected):
     actual, expected = actual.float(), expected.float()

@@ -11,6 +11,9 @@ from lobotomy.modeling.testing import run_distributed_test
 from lobotomy.runtime.distributed import barrier, get_rank
 from lobotomy.train.train_module import BasicTrainModule
 
+# Every test spawns one torch process per rank via run_distributed_test.
+pytestmark = [pytest.mark.cpu_intensive, pytest.mark.memory_intensive]
+
 
 def run_checkpointer(base_dir, work_dir, model_factory):
     dir = f"{normalize_path(base_dir)}/{Checkpointer.checkpoint_dirname(10)}"

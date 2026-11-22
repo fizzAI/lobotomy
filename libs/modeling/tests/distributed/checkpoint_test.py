@@ -72,6 +72,8 @@ def run_save_and_load_torch_fsdp_model(dir, model_factory, model_data_factory, u
         pytest.param(False, id="use_orig_params=False"),
     ],
 )
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_save_and_load_torch_fsdp_model(
     tmp_path,
     tiny_model_factory,
@@ -177,6 +179,8 @@ def run_save_and_load_tensor_parallel_model(dir, take_step_before_checkpoint, ru
     "run_async",
     [pytest.param(True, id="async"), pytest.param(False, id="sync")],
 )
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_save_and_load_tensor_parallel_model(
     backend, tmp_path, take_step_before_checkpoint, run_async
 ):
@@ -216,6 +220,8 @@ def run_save_sharded_checkpoint(dir):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_unshard_checkpoint(backend, tmp_path):
     sharded_checkpoint_dir = tmp_path / "sharded"
     unsharded_checkpoint_dir = tmp_path / "unsharded"
@@ -355,6 +361,8 @@ def run_load_checkpoint_with_missing_keys(dir):
         load_model_and_optim_state(dir, ff2)
 
 
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_load_checkpoint_with_missing_keys(tmp_path):
     run_distributed_test(
         run_load_checkpoint_with_missing_keys,
@@ -399,6 +407,8 @@ def run_load_checkpoint_with_extra_keys(dir):
 
 
 @pytest.mark.xfail(reason="current limitation with torch.distributed.checkpoint module")
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_load_checkpoint_with_extra_keys(tmp_path):
     run_distributed_test(
         run_load_checkpoint_with_extra_keys,
@@ -449,6 +459,8 @@ def run_load_checkpoint_with_different_keys(dir, flatten_optim_state: bool):
     "flatten_optim_state",
     [pytest.param(True, id="flat-optim"), pytest.param(False, id="nested-optim")],
 )
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_load_checkpoint_with_different_keys(tmp_path, flatten_optim_state):
     run_distributed_test(
         run_load_checkpoint_with_different_keys,

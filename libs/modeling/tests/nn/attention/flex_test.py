@@ -72,7 +72,14 @@ def test_flex_sink_extremes(flex_math_backend):
 
 
 @pytest.mark.parametrize("native_isolation", [True, False])
-@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=GPU_MARKS)])
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        # The CUDA path compiles real flex kernels for every mask/mode combination.
+        pytest.param("cuda", marks=(*GPU_MARKS, pytest.mark.cpu_intensive)),
+    ],
+)
 def test_flex_different_programs_do_not_share_recompile_budget(
     request, monkeypatch, native_isolation, device
 ):
@@ -355,6 +362,7 @@ def test_flex_flash_missing_api_or_package(monkeypatch):
 @pytest.mark.parametrize("backend_name", ["flex", "flex_flash"])
 @pytest.mark.parametrize("device", [pytest.param("cuda", marks=GPU_MARKS)])
 @pytest.mark.parametrize(("heads", "kv_heads"), [(4, 2), (28, 7)])
+@pytest.mark.cpu_intensive
 def test_flex_cuda_packed_document_gradients(backend_name, device, heads, kv_heads):
     """Check compiled packed masks across sparse-block edges against independent documents."""
     if backend_name == "flex_flash":
@@ -401,6 +409,7 @@ def test_flex_cuda_packed_document_gradients(backend_name, device, heads, kv_hea
 @pytest.mark.parametrize(("heads", "kv_heads"), [(4, 1), (6, 2), (28, 7)])
 @pytest.mark.parametrize("device", [pytest.param("cuda", marks=GPU_MARKS)])
 @pytest.mark.parametrize("backend_name", ["flex", "flex_flash"])
+@pytest.mark.cpu_intensive
 def test_flex_cuda_compiled_gradients(
     dtype, window_size, sinks, heads, kv_heads, device, backend_name
 ):

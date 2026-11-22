@@ -1224,6 +1224,8 @@ def _run_tensor_parallel_attention(
         ),
     ],
 )
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_tensor_parallel_attention(backend: str, attn_kwargs: dict[str, Any], tmp_path):
     device = torch.device("cuda") if "nccl" in backend else torch.device("cpu")
 
@@ -1297,6 +1299,8 @@ def _run_context_parallel_attention_ring(
 )
 @pytest.mark.parametrize("head_stride", [pytest.param(1), pytest.param(8)])
 @pytest.mark.skip("known precision issues with ring-flash-attn")
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_context_parallel_attention(load_balancer_type, head_stride: int, tmp_path):
     seed_all(0)
     device = torch.device("cuda")
@@ -1380,6 +1384,8 @@ def _run_context_parallel_attention_ulysses(
     ],
 )
 @pytest.mark.parametrize("use_attention_sink", [False, True])
+@pytest.mark.cpu_intensive
+@pytest.mark.memory_intensive
 def test_context_parallel_attention_ulysses(
     tmp_path, attn_backend: AttentionBackendName, use_attention_sink: bool
 ):
