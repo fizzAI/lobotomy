@@ -1,12 +1,10 @@
 """FlexAttention forward/gradient parity and Fizz configuration coverage."""
 
-from importlib import import_module
 from itertools import product
 from unittest.mock import Mock
 
 import pytest
 import torch
-from torch._dynamo.testing import CompileCounter
 
 from lobotomy.modeling.nn.attention import (
     AttentionBackendName,

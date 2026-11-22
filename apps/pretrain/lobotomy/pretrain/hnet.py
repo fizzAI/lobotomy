@@ -11,7 +11,7 @@ from .data import build_data_loader, build_dataset
 from .defaults import DEFAULT_OPTIMIZER, DEFAULT_SEQUENCE_LENGTH
 from .evaluation import build_trainer
 from .models import MODEL_SHAPES
-from .runtime import build_train_module, precision_dtypes, resolve_parallelism
+from .runtime import build_train_module, precision_dtypes
 
 
 def build_hnet_experiment(recipe, overrides: Overrides):
