@@ -248,6 +248,33 @@ local to the function that needs them, so importing a package does not require e
 | `gpu` | Requires a GPU device. Covers Apple MPS as well as CUDA, so `-m "not gpu"` is a CPU-only lane on any machine. |
 | `slow` | Full evaluation metric integration tests. |
 | `network` | Reaches S3, GCS, or Hugging Face and needs credentials. Applied automatically to any test using a cloud fixture (`s3_checkpoint_dir`, `gcs_checkpoint_dir`, `hf_checkpoint_dir`, and the bucket-name fixtures); mark a test by hand when it fetches a URL directly. |
+| `cpu_intensive` | Sustained CPU work: Inductor/Triton code generation or autotuning, package builds, or one spawned torch process per distributed rank. |
+| `gpu_intensive` | Substantial device work: kernel autotuning, CUDA graph capture, or training a full-size model on device. Distinct from `gpu`, which only says a device is required. |
+| `memory_intensive` | Peak allocations near a gigabyte or more: full-size model builds, large logits tensors, or several concurrent torch processes. |
+| `storage_intensive` | Writes hundreds of megabytes or more to temporary storage: model checkpoints, dataset or checkpoint downloads, or package builds. |
+
+The four intensity markers are estimates for planning runs, not measurements, and they
+are orthogonal to the capability markers: a test can require a GPU (`gpu`) without
+loading it, or run on CPU and still exhaust memory. The criteria used to apply them:
+
+- `cpu_intensive`: the test deliberately compiles with a code-generating backend
+  (Inductor, `max-autotune`, Triton, CuTe), builds packages, or spawns distributed
+  workers. Each worker is a full torch process, so CPU and memory scale with the world
+  size even when the per-rank compute is tiny. Tracing-only backends (`eager`,
+  `aot_eager`, compile counters) do not qualify.
+- `gpu_intensive`: the device does substantial work (autotuning, graph capture, or
+  training a large model), not merely hosting ranks or running small kernels.
+- `memory_intensive`: a single test allocates on the order of a gigabyte, whether in
+  one process (a 271M-parameter fp32 model, 50k-vocabulary logits) or across several
+  spawned ranks.
+- `storage_intensive`: a single test writes on the order of hundreds of megabytes to
+  `tmp_path` or a download cache.
+
+To run a light lane that also skips heavy CPU, memory, and disk work:
+
+```bash
+uv run python tools/run_tests.py -m "not gpu and not slow and not network and not cpu_intensive and not memory_intensive and not storage_intensive"
+```
 
 Tests for an attention backend that is not installed are skipped by their own `skipif`
 condition, independently of these markers, so a base install still runs every torch-backend

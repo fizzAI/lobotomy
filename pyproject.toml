@@ -167,5 +167,12 @@ markers = [
     "gpu: requires a GPU device, CUDA or Apple MPS alike",
     "slow: full evaluation metric integration tests",
     "network: reaches S3, GCS, or Hugging Face and needs credentials; applied automatically to tests using a cloud fixture",
+    # Resource-intensity flags, orthogonal to the capability markers above: a test can
+    # require a GPU (gpu) without loading it, or run on CPU and still exhaust memory.
+    # They are estimates for planning runs, not measurements; see README "Markers".
+    "cpu_intensive: sustained CPU work: Inductor/Triton code generation or autotuning, package builds, or one spawned torch process per distributed rank",
+    "gpu_intensive: substantial device work: kernel autotuning, CUDA graph capture, or training a full-size model on device",
+    "memory_intensive: peak allocations near a gigabyte or more: full-size model builds, large logits tensors, or several concurrent torch processes",
+    "storage_intensive: writes hundreds of megabytes or more to temporary storage: model checkpoints, dataset or checkpoint downloads, or package builds",
 ]
 addopts = "-p no:cacheprovider"
