@@ -15,8 +15,7 @@ builder. Data loaders can be passed to :meth:`TrainerConfig.build() <lobotomy.cl
 Choosing how to describe a mix
 ------------------------------
 
-There are two supported ways to combine several shards into one training set, and one
-legacy way:
+There are two supported ways to combine several shards into one training set:
 
 1. :class:`~lobotomy.data.mixes.DataMix` for the names the pretrainer and experiment
 drivers already know. Each member is a manifest under ``lobotomy/data/mixes/<name>.txt``
@@ -24,12 +23,7 @@ with one shard per line, as ``label,path`` or ``label,data_root,path``. Use this
 named mix already describes the data you want.
 2. :mod:`lobotomy.data.composable` for programmatic mixing. ``MixingTokenSource``,
 ``MixingDocumentSource``, and ``MixingInstanceSource`` compose recursively with ratios,
-labels, and repetition limits, which is what new work should use when a named manifest
-does not fit.
-3. :class:`~lobotomy.data.source_mixture.SourceMixtureDatasetConfig` is the older
-ratio-based mixer, reached through
-:attr:`~lobotomy.data.numpy_dataset.NumpyFSLDatasetConfig.source_mixture_config`. Prefer
-the composable sources for new work.
+labels, and repetition limits. Use this when a named manifest does not fit.
 """
 
 from . import composable

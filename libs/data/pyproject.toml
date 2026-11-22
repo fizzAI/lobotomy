@@ -35,7 +35,7 @@ modeling = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["lobotomy"]
-artifacts = ["lobotomy/data/mixes/*.txt", "lobotomy/data/mixes/**/*.txt", "lobotomy/data/source_mixtures/*.yaml"]
+artifacts = ["lobotomy/data/mixes/*.txt", "lobotomy/data/mixes/**/*.txt"]
 
 [tool.hatch.build.targets.sdist]
 exclude = ["tests", "tests/**"]

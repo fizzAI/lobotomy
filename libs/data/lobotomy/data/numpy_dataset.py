@@ -32,7 +32,6 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import Dataset
 
-from lobotomy.utils.exceptions import OLMoEnvironmentError
 from lobotomy.config.exceptions import OLMoConfigurationError
 
 from lobotomy.io.aliases import PathOrStr
@@ -40,7 +39,6 @@ from lobotomy.config import Config, StrEnum
 from lobotomy.runtime.distributed import barrier, get_fs_local_rank
 from lobotomy.io import get_file_size, is_url, normalize_path, s3
 from .mixes import DataMix, DataMixBase
-from .source_mixture import SourceMixtureDatasetConfig
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from .types import LongDocStrategy, NumpyDatasetDType, NumpyUIntTypes
 from .utils import (
@@ -65,7 +63,6 @@ __all__ = [
     "NumpyDatasetBase",
     "NumpyFSLDatasetBase",
     "NumpyFSLDataset",
-    "NumpyFSLDatasetMixture",
     "NumpyPaddedFSLDataset",
     "NumpyPackedFSLDataset",
     "NumpyInterleavedFSLDataset",
@@ -666,159 +663,6 @@ class NumpyFSLDataset(NumpyFSLDatasetBase):
             )
         else:
             raise RuntimeError("invalid 'max_target_sequence_length' or 'sequence_length'")
-
-
-class NumpyFSLDatasetMixture(NumpyFSLDataset):
-    """
-    A version of :class:`NumpyFSLDataset` built from a mixture of sources and their expected token ratios relative to each other.
-    A ``path_offset_index`` is used to determine the number of instances to retain from a path when constructing the local indices.
-    """
-
-    def __init__(
-        self,
-        *paths: PathOrStr,
-        path_offset_index: Dict[Tuple[str, int], int],
-        seed: int,
-        sequence_length: int,
-        pad_token_id: int,
-        eos_token_id: int,
-        vocab_size: int,
-        dtype: NumpyUIntTypes = np.uint16,
-        metadata: Optional[Union[List[Dict[str, Any]], Dict[str, Any]]] = None,
-        include_instance_metadata: Optional[bool] = None,
-        generate_doc_lengths: bool = False,
-        bos_token_id: Optional[int] = None,
-        max_target_sequence_length: Optional[int] = None,
-        instance_filter_config: Optional[InstanceFilterConfig] = None,
-    ):
-        if max_target_sequence_length is not None and (
-            max_target_sequence_length < sequence_length
-            or max_target_sequence_length % sequence_length != 0
-        ):
-            raise OLMoConfigurationError(
-                f"'max_target_sequence_length'({max_target_sequence_length}) should be a multiple of 'sequence_length'({sequence_length})"
-            )
-
-        super().__init__(
-            *paths,
-            pad_token_id=pad_token_id,
-            eos_token_id=eos_token_id,
-            vocab_size=vocab_size,
-            dtype=dtype,
-            sequence_length=sequence_length,
-            metadata=metadata,
-            include_instance_metadata=include_instance_metadata,
-            generate_doc_lengths=generate_doc_lengths,
-            bos_token_id=bos_token_id,
-            max_target_sequence_length=max_target_sequence_length,
-            instance_filter_config=instance_filter_config,
-        )
-        self._num_instances: Optional[int] = None
-        self._array_offsets: Optional[Tuple[Tuple[int, int], ...]] = None
-        self._lengths_dtype: Optional[NumpyUIntTypes] = None
-        self._instances_per_bucket: Optional[Tuple[Tuple[int, int], ...]] = None
-        self._path_offset_index = path_offset_index
-        self._seed = seed
-
-    @property
-    def indices_dtype(
-        self,
-    ) -> NumpyUIntTypes:
-        return np.uint32
-
-    def prepare(self):
-        if self.fs_local_rank == 0:
-            log.info("Gathering indices...")
-            self._write_document_indices()
-        barrier()
-        len(self)
-
-    def _get_instance_indices_path(self, source_path: PathOrStr) -> Path:
-        return self._get_indices_path(
-            "mixture-instance-indices", source_path, extra_ids=(self.indices_dtype.__name__,)
-        )
-
-    def _write_document_indices(self):
-        paths_needed: List[Tuple[PathOrStr, int]] = []
-        for idx, path in enumerate(self.paths):
-            indices_path = self._get_instance_indices_path(path)
-            if indices_path.is_file():
-                log.info(f"Reusing document indices for '{path}' at:\n'{indices_path}'")
-            elif path not in paths_needed:
-                paths_needed.append((path, idx))
-
-        if paths_needed:
-            with concurrent.futures.ProcessPoolExecutor() as executor:
-                futures = []
-                for path, idx in paths_needed:
-                    indices_path = self._get_instance_indices_path(path)
-                    log.info(f"Gathering instance indices for '{path}'...")
-                    # NOTE: We limit the number of instances by total target token count // sequence length
-                    max_instances = (
-                        self._path_offset_index[(str(path), idx)] // self.sequence_length
-                    )
-
-                    # Sampling from small npy files can result in 0 instance indices.
-                    # We skip processing these to avoid writing empty mmapped files.
-                    if max_instances > 0:
-                        future = executor.submit(
-                            run_worker_func,
-                            segment_documents_into_instances,
-                            path,
-                            indices_path,
-                            max_sequence_length=self.sequence_length,
-                            eos_token_id=self.eos_token_id,
-                            dtype=self.dtype,
-                            indices_dtype=self.indices_dtype,
-                            sample=(max_instances, self._seed),
-                        )
-                        futures.append(future)
-
-                concurrent.futures.wait(futures, return_when="FIRST_EXCEPTION")
-
-                # Log results.
-                for path, future in zip([item[0] for item in paths_needed], futures):
-                    _, total_instances = future.result()
-                    log.info(
-                        f"Created {total_instances:,d} instances of sequence length up to "
-                        f"{self.sequence_length} from '{path}'"
-                    )
-
-    # def _read_chunk_from_array(self, path: PathOrStr, index: int) -> torch.Tensor:
-    #     indices_path = self._get_instance_indices_path(path)
-    #     indices = load_array_slice_into_tensor(
-    #         indices_path, index * 2, index * 2 + 2, self.indices_dtype
-    #     )
-    #     start_idx, end_idx = indices
-    #     data = load_array_slice_into_tensor(path, int(start_idx), int(end_idx), self.dtype)
-    #     return data
-
-    def _get_file_size_and_length(self, path: PathOrStr, idx: int, dtype=None) -> Tuple[int, int]:
-        dtype = dtype or self.dtype
-        item_size = dtype(0).itemsize
-        file_size = self._get_size_from_offset_index((path, idx))
-        if (
-            self.max_target_sequence_length is None
-            or self.max_target_sequence_length == self.sequence_length
-        ):
-            return file_size, file_size // (item_size * self.sequence_length)
-        elif self.max_target_sequence_length > self.sequence_length:
-            num_max_seq_len_instances = file_size // (item_size * self.max_target_sequence_length)
-            return (
-                file_size,
-                num_max_seq_len_instances
-                * (self.max_target_sequence_length // self.sequence_length),
-            )
-        else:
-            raise RuntimeError("invalid 'max_target_sequence_length' or 'sequence_length'")
-
-    def _get_size_from_offset_index(self, path_index: Tuple[PathOrStr, int]) -> int:
-        try:
-            path, idx = path_index
-            # Get size in bytes from tokens in the supplied index * itemsize
-            return self._path_offset_index[(str(path), idx)] * self.dtype(0).itemsize
-        except KeyError:
-            raise OLMoEnvironmentError(f"Item not found in path index @ {path_index}")
 
 
 class NumpyPaddedFSLDataset(NumpyFSLDataset):
@@ -2607,60 +2451,13 @@ class NumpyFSLDatasetConfig(NumpyDatasetConfig):
     """
     The paths/URLs to numpy bool files indicating which tokens should be masked.
     """
-    source_mixture_config: Optional[SourceMixtureDatasetConfig] = None
-    """
-    A source mixture dataset config. If set, the dataset will be built from a mixture of sources.
-    """
-
-    @classmethod
-    def from_src_mix(
-        cls, src_mix: SourceMixtureDatasetConfig, **kwargs: Any
-    ) -> NumpyFSLDatasetConfig:
-        """
-        Initialize a dataset config from a custom fine-grained data mix.
-
-        :param src_mix: The fine-grained SourceMixtureDatasetConfig.
-        :returns: A new dataset config.
-        """
-        return cls(source_mixture_config=src_mix, paths=None, mix=None, mix_base_dir=None, **kwargs)
 
     def validate(self):
         if self.sequence_length <= 0:
             raise OLMoConfigurationError("'sequence_length' must be positive")
-        if self.source_mixture_config is not None:
-            if self.paths is not None or self.mix is not None:
-                raise OLMoConfigurationError(
-                    "Specify only one of 'paths', 'mix', or 'source_mixture_config'"
-                )
-            if self.label_mask_paths is not None:
-                raise OLMoConfigurationError(
-                    "'label_mask_paths' is not supported alongside 'source_mixture_config'"
-                )
 
     def build(self) -> NumpyDatasetBase:
         self.validate()
-
-        if self.source_mixture_config is not None:
-            mixture = self.source_mixture_config.build(
-                npdtype=self.get_dtype(), sequence_length=self.sequence_length
-            )
-            dataset = NumpyFSLDatasetMixture(
-                *mixture.to_paths(),
-                seed=self.source_mixture_config.seed,
-                path_offset_index=mixture.to_index(),
-                sequence_length=self.sequence_length,
-                max_target_sequence_length=self.max_target_sequence_length,
-                pad_token_id=self.tokenizer.pad_token_id,
-                eos_token_id=self.tokenizer.eos_token_id,
-                vocab_size=self.tokenizer.vocab_size,
-                dtype=self.get_dtype(),
-                metadata=self.metadata,
-                include_instance_metadata=self.include_instance_metadata,
-                generate_doc_lengths=self.generate_doc_lengths,
-                bos_token_id=self.tokenizer.bos_token_id,
-                instance_filter_config=self.instance_filter_config,
-            )
-            return self._finalize(dataset)
 
         paths, metadata, label_masks = self._resolve_paths_metadata(
             allow_mix=True, label_mask_paths=self.label_mask_paths
