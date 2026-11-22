@@ -5,7 +5,7 @@ import math
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import Any, Dict, Iterable, Iterator, Optional, Tuple
+from typing import Any, Dict, Iterator, Optional, Tuple
 
 import numpy as np
 import torch
@@ -29,7 +29,7 @@ from ..utils import (
     get_document_lengths,
     get_rng,
     iter_batched,
-    memmap_to_write,
+    memoize_global_indices,
 )
 from .instance_source import InstanceSource
 from .utils import SEED_NOT_SET, as_tensor, build_global_indices, resolve_seed
@@ -245,6 +245,10 @@ class ComposableDataLoader(TextDataLoaderBase):
             dp_world_size=dp_world_size,
             dp_rank=dp_rank,
             fs_local_rank=fs_local_rank,
+            num_threads=num_threads,
+            num_workers=num_workers,
+            prefetch_factor=prefetch_factor,
+            target_device_type=target_device_type,
         )
         self.tokenizer = tokenizer
         self.seed = resolve_seed(seed)
@@ -282,9 +286,6 @@ class ComposableDataLoader(TextDataLoaderBase):
                 "'global_batch_size' must be a multiple of 'sequence_length'."
             )
         self.num_threads = num_threads
-        self.num_workers = num_workers
-        self.prefetch_factor = prefetch_factor
-        self.target_device_type = target_device_type
         self.generate_doc_lengths = generate_doc_lengths
         self.instance_filter_config = instance_filter_config
         self._global_indices: Optional[np.ndarray] = None
@@ -423,38 +424,8 @@ class ComposableDataLoader(TextDataLoaderBase):
         self._epoch = epoch
         self.build_and_save_global_indices()
 
-    def _iter_batches(self) -> Iterable[Dict[str, Any]]:
-        # If we're already at the end of epoch we can skip creating the iterator.
-        if self.total_batches is not None and self.batches_processed >= self.total_batches:
-            yield from ()
-            return
-
-        def _build_batch_iterator():
-            return iter(
-                torch.utils.data.DataLoader(
-                    _IterableDataLoaderWrapper(self),
-                    batch_size=None,
-                    num_workers=self.num_workers,
-                    pin_memory=self.target_device_type == "cuda" and self.num_workers > 0,
-                    prefetch_factor=self.prefetch_factor,
-                    persistent_workers=False,
-                    timeout=0,
-                ),
-            )
-
-        current_global_batch_size = self.global_batch_size
-        batch_iterator = _build_batch_iterator()
-        while (batch := next(batch_iterator, None)) is not None:
-            yield batch
-
-            # If batch size has changed, re-initialize the workers.
-            # NOTE: base class handles the logic of adjusting `self.batches_processed` when
-            # `self.global_batch_size` is changed through the property setter.
-            if current_global_batch_size != self.global_batch_size:
-                if self.num_workers > 0:
-                    log.info("Batch size has changed, reinitializing data loading workers...")
-                current_global_batch_size = self.global_batch_size
-                batch_iterator = _build_batch_iterator()
+    def _batch_iterable(self) -> torch.utils.data.IterableDataset:
+        return _IterableDataLoaderWrapper(self)
 
     def get_mock_batch(self) -> Dict[str, Any]:
         rng = get_rng(self.seed + self.dp_rank)
@@ -557,26 +528,13 @@ class ComposableDataLoader(TextDataLoaderBase):
         return indices
 
     def build_and_save_global_indices(self):
-        self._global_indices = None
-        if self.fs_local_rank == 0:
-            if self.global_indices_file.is_file():
-                log.info(
-                    f"Using existing global indices file for seed {self.seed} and epoch {self.epoch} "
-                    f"at:\n'{self.global_indices_file}'"
-                )
-            else:
-                log.info(
-                    f"Saving global data order indices for seed {self.seed} and epoch {self.epoch} "
-                    f"to:\n'{self.global_indices_file}'..."
-                )
-                global_indices = self._build_global_indices()
-                assert len(global_indices) < np.iinfo(np.uint32).max
-                with memmap_to_write(
-                    self.global_indices_file, shape=global_indices.shape, dtype=np.uint32
-                ) as global_indices_mmap:
-                    global_indices_mmap[:] = global_indices
-                log.info(f"Global data order indices saved to:\n'{self.global_indices_file}'")
-        dist_utils.barrier()
+        self._global_indices = memoize_global_indices(
+            self.global_indices_file,
+            self._build_global_indices,
+            fs_local_rank=self.fs_local_rank,
+            seed=self.seed,
+            epoch=self.epoch,
+        )
 
     def _build_global_indices(self) -> np.ndarray:
         dtype = np.uint32

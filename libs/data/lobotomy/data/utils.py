@@ -11,6 +11,7 @@ from itertools import islice
 from pathlib import Path
 from typing import (
     Any,
+    Callable,
     Dict,
     Generator,
     Iterable,
@@ -43,6 +44,7 @@ from lobotomy.modeling.batch import (  # noqa: F401 - re-exported for data and a
     get_cumulative_document_lengths,
 )
 from lobotomy.modeling.utils import capped_powers_of_2
+from lobotomy.runtime.distributed import barrier
 
 from .types import LongDocStrategy
 
@@ -491,6 +493,57 @@ def iter_batched(
 
     if batch:
         yield tuple(batch)
+
+
+def memoize_global_indices(
+    path: Path,
+    build: Callable[[], np.ndarray],
+    *,
+    fs_local_rank: int,
+    seed: int,
+    epoch: int,
+    in_memory: bool = False,
+) -> Optional[np.ndarray]:
+    """Return this epoch's instance order, memoizing it in one file per local filesystem.
+
+    Every local rank needs the same order, but only one of them has to compute and write
+    it. The filesystem-local rank owns the write; the others read the file back through
+    ``path``. The barrier at the end keeps them from starting before the file exists.
+
+    :param path: The file holding the order for this seed and epoch.
+    :param build: Builds the order when the file is absent, or whenever ``in_memory``.
+    :param fs_local_rank: The rank relative to the local filesystem. Rank 0 does the write.
+    :param seed: The seed the order belongs to, used in the log messages.
+    :param epoch: The epoch the order belongs to, used in the log messages.
+    :param in_memory: Return the order directly instead of memoizing it in ``path``.
+    :returns: The order when ``in_memory``, otherwise ``None``.
+    """
+    if in_memory:
+        global_indices = build()
+        barrier()
+        return global_indices
+
+    if fs_local_rank == 0:
+        if path.is_file():
+            log.info(
+                f"Using existing global indices file for seed {seed} and epoch {epoch} "
+                f"at:\n'{path}'"
+            )
+        else:
+            log.info(
+                f"Saving global data order indices for seed {seed} and epoch {epoch} "
+                f"to:\n'{path}'..."
+            )
+            global_indices = build()
+            assert len(global_indices) < np.iinfo(np.uint32).max
+            with memmap_to_write(
+                path, shape=global_indices.shape, dtype=np.uint32
+            ) as global_indices_mmap:
+                global_indices_mmap[:] = global_indices
+            log.info(f"Global data order indices saved to:\n'{path}'")
+
+    barrier()
+    return None
 
 
 @contextmanager

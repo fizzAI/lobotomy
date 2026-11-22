@@ -36,7 +36,7 @@ from lobotomy.modeling.distributed.parallel import get_dp_process_group
 from lobotomy.modeling.utils import roundrobin
 from lobotomy.runtime.concurrency import threaded_generator
 from lobotomy.runtime.device import get_default_device
-from lobotomy.runtime.distributed import barrier, get_fs_local_rank, get_rank, get_world_size
+from lobotomy.runtime.distributed import get_fs_local_rank, get_rank, get_world_size
 
 from .collator import DataCollator
 from .numpy_dataset import NumpyDatasetBase, NumpyFSLDatasetBase, NumpyVSLDataset
@@ -46,6 +46,7 @@ from .utils import (
     iter_batched,
     load_array_slice,
     memmap_to_write,
+    memoize_global_indices,
 )
 
 __all__ = [
@@ -294,6 +295,12 @@ class TextDataLoaderBase(DataLoaderBase):
     :param dp_world_size: The data parallel world size.
     :param dp_rank: The local data parallel rank.
     :param fs_local_rank: The filesystem-local rank.
+    :param num_threads: The number of threads to use when loading instances.
+    :param num_workers: The number of workers to use when loading batches.
+    :param prefetch_factor: The number of batches to prefetch from each worker.
+    :param target_device_type: The target device type, i.e. the type of the device where the data
+        will ultimately end up on. Note that this data loader does not move batches any device,
+        it just uses this to optimize certain settings.
     """
 
     def __init__(
@@ -305,6 +312,10 @@ class TextDataLoaderBase(DataLoaderBase):
         dp_world_size: int = 1,
         dp_rank: int = 0,
         fs_local_rank: Optional[int] = None,
+        num_threads: Optional[int] = None,
+        num_workers: int = 0,
+        prefetch_factor: Optional[int] = None,
+        target_device_type: str = "cpu",
     ):
         super().__init__(
             work_dir=work_dir,
@@ -317,6 +328,10 @@ class TextDataLoaderBase(DataLoaderBase):
         """
         The data collator.
         """
+        self.num_threads = num_threads
+        self.num_workers = num_workers
+        self.prefetch_factor = prefetch_factor
+        self.target_device_type = target_device_type
         self.tokens_processed: int = 0
         """
         The total number of tokens processed so far in the current epoch.
@@ -339,6 +354,45 @@ class TextDataLoaderBase(DataLoaderBase):
     def global_num_tokens_in_batch(self, batch: Dict[str, Any]) -> Optional[int]:
         del batch
         return self.global_batch_size
+
+    def _batch_iterable(self) -> torch.utils.data.IterableDataset:
+        """
+        The iterable dataset that yields this rank's instances for worker fan-out.
+        """
+        raise NotImplementedError
+
+    def _iter_batches(self) -> Iterable[Dict[str, Any]]:
+        # If we're already at the end of epoch we can skip creating the iterator.
+        if self.total_batches is not None and self.batches_processed >= self.total_batches:
+            yield from ()
+            return
+
+        def _build_batch_iterator():
+            return iter(
+                torch.utils.data.DataLoader(
+                    self._batch_iterable(),
+                    batch_size=None,
+                    num_workers=self.num_workers,
+                    pin_memory=self.target_device_type == "cuda" and self.num_workers > 0,
+                    prefetch_factor=self.prefetch_factor,
+                    persistent_workers=False,
+                    timeout=0,
+                ),
+            )
+
+        current_global_batch_size = self.global_batch_size
+        batch_iterator = _build_batch_iterator()
+        while (batch := next(batch_iterator, None)) is not None:
+            yield batch
+
+            # If batch size has changed, re-initialize the workers.
+            # NOTE: base class handles the logic of adjusting `self.batches_processed` when
+            # `self.global_batch_size` is changed through the property setter.
+            if current_global_batch_size != self.global_batch_size:
+                if self.num_workers > 0:
+                    log.info("Batch size has changed, reinitializing data loading workers...")
+                current_global_batch_size = self.global_batch_size
+                batch_iterator = _build_batch_iterator()
 
 
 class NumpyDataLoaderBase(TextDataLoaderBase):
@@ -393,14 +447,14 @@ class NumpyDataLoaderBase(TextDataLoaderBase):
             dp_world_size=dp_world_size,
             dp_rank=dp_rank,
             fs_local_rank=fs_local_rank,
+            num_threads=num_threads,
+            num_workers=num_workers,
+            prefetch_factor=prefetch_factor,
+            target_device_type=target_device_type,
         )
         self.dataset = dataset
         self.seed = seed
         self.shuffle = shuffle
-        self.num_threads = num_threads
-        self.num_workers = num_workers
-        self.prefetch_factor = prefetch_factor
-        self.target_device_type = target_device_type
         self._global_indices: Optional[np.ndarray] = None
         self.ignore_fingerprint_mismatch = ignore_fingerprint_mismatch
 
@@ -527,29 +581,14 @@ class NumpyDataLoaderBase(TextDataLoaderBase):
         return np.memmap(self._global_indices_file, mode="r", dtype=np.uint32)  # type: ignore
 
     def build_and_save_global_indices(self, in_memory: bool = False):
-        if in_memory:
-            self._global_indices = self._build_global_indices()
-        else:
-            self._global_indices = None
-            if self.fs_local_rank == 0:
-                if self._global_indices_file.is_file():
-                    log.info(
-                        f"Using existing global indices file for seed {self.seed} and epoch {self.epoch} "
-                        f"at:\n'{self._global_indices_file}'"
-                    )
-                else:
-                    log.info(
-                        f"Saving global data order indices for seed {self.seed} and epoch {self.epoch} "
-                        f"to:\n'{self._global_indices_file}'..."
-                    )
-                    global_indices = self._build_global_indices()
-                    assert len(global_indices) < np.iinfo(np.uint32).max
-                    with memmap_to_write(
-                        self._global_indices_file, shape=global_indices.shape, dtype=np.uint32
-                    ) as global_indices_mmap:
-                        global_indices_mmap[:] = global_indices
-                    log.info(f"Global data order indices saved to:\n'{self._global_indices_file}'")
-        barrier()
+        self._global_indices = memoize_global_indices(
+            self._global_indices_file,
+            self._build_global_indices,
+            fs_local_rank=self.fs_local_rank,
+            seed=self.seed,
+            epoch=self.epoch,
+            in_memory=in_memory,
+        )
 
     def reshuffle(self, epoch: Optional[int] = None, in_memory: bool = False, **kwargs):
         del kwargs
@@ -587,37 +626,8 @@ class NumpyDataLoaderBase(TextDataLoaderBase):
             out["max_doc_lens"] = torch.max(out["doc_lens"], dim=-1).values.tolist()
         return out
 
-    def _iter_batches(self) -> Iterable[Dict[str, Any]]:
-        # If we're already at the end of epoch we can skip creating the iterator.
-        if self.total_batches is not None and self.batches_processed >= self.total_batches:
-            yield from ()
-
-        def _build_batch_iterator():
-            return iter(
-                torch.utils.data.DataLoader(
-                    _IterableDatasetWrapper(self),
-                    batch_size=None,
-                    num_workers=self.num_workers,
-                    pin_memory=self.target_device_type == "cuda" and self.num_workers > 0,
-                    prefetch_factor=self.prefetch_factor,
-                    persistent_workers=False,
-                    timeout=0,
-                ),
-            )
-
-        current_global_batch_size = self.global_batch_size
-        batch_iterator = _build_batch_iterator()
-        while (batch := next(batch_iterator, None)) is not None:
-            yield batch
-
-            # If batch size has changed, re-initialize the workers.
-            # NOTE: base class handles the logic of adjusting `self.batches_processed` when
-            # `self.global_batch_size` is changed through the property setter.
-            if current_global_batch_size != self.global_batch_size:
-                if self.num_workers > 0:
-                    log.info("Batch size has changed, reinitializing data loading workers...")
-                current_global_batch_size = self.global_batch_size
-                batch_iterator = _build_batch_iterator()
+    def _batch_iterable(self) -> torch.utils.data.IterableDataset:
+        return _IterableDatasetWrapper(self)
 
     def _get_dataset_item(self, idx: int) -> Dict[str, Any]:
         item = self.dataset[idx]
