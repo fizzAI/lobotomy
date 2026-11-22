@@ -1,3 +1,5 @@
+from prejac import SkipStepOptimizer
+
 from .adam import AdamConfig
 from .adamw import AdamWConfig, SkipStepAdamW, SkipStepAdamWConfig
 from .config import (
@@ -44,7 +46,6 @@ from .scheduler import (
     SchedulerUnits,
     SequentialScheduler,
 )
-from .skip_step_optimizer import SkipStepOptimizer
 
 __all__ = [
     "INITIAL_LR_FIELD",
