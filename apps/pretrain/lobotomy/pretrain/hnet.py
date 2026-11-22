@@ -1,12 +1,9 @@
 from copy import deepcopy
-from dataclasses import dataclass
-from pathlib import Path
 
-from lobotomy.config import Config
 from lobotomy.experiments.nn.hnet import HNetConfig, HNetStageConfig
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.cli import LoadStrategy
-from lobotomy.config.command_line import merge
+from lobotomy.config.command_line import Overrides, merge
 from lobotomy.train.optim import OptimGroupOverride
 from lobotomy.train.optim.scheduler import Scheduler
 
@@ -17,8 +14,8 @@ from .models import MODEL_SHAPES
 from .runtime import build_train_module, precision_dtypes, resolve_parallelism
 
 
-def build_hnet_experiment(recipe, values):
-    from .config import FizzConfig
+def build_hnet_experiment(recipe, overrides: Overrides):
+    from .config import FizzConfig, resolve_locations
 
     if recipe.hnet_stages not in (1, 2):
         raise ValueError(
@@ -28,24 +25,16 @@ def build_hnet_experiment(recipe, values):
         raise ValueError("H-Net does not support looping, Engram, or patch training")
     if recipe.download.train or recipe.download.eval:
         raise ValueError("H-Net requires explicit byte shard paths instead of BPE downloads")
-    if any(
-        k.startswith(("model.mtp", "model.loop", "model.engram", "model.attention_residual"))
-        for k in values
-    ):
-        raise ValueError("Unsupported H-Net model feature")
+    unsupported = [
+        prefix
+        for prefix in ("model.mtp", "model.loop", "model.engram", "model.attention_residual")
+        if overrides.under(prefix)
+    ]
+    if unsupported:
+        raise ValueError(f"Unsupported H-Net model feature: {', '.join(unsupported)}")
 
-    @dataclass
-    class Locations(Config):
-        save_folder: str = ""
-        work_dir: str | None = None
-
-    locations = merge(
-        Locations(),
-        {k[8:]: v for k, v in values.items() if k in ("trainer.save_folder", "trainer.work_dir")},
-    )
-    if not locations.save_folder:
-        raise ValueError("Set --trainer.save_folder=PATH")
-    work_dir = locations.work_dir or locations.save_folder
+    save_folder, configured_work_dir = resolve_locations(overrides)
+    work_dir = configured_work_dir or save_folder
     shape = MODEL_SHAPES[recipe.model_shape]
     width = shape["d_model"]
     outer_width = max(64, (width // 2 // 64) * 64)
@@ -84,14 +73,14 @@ def build_hnet_experiment(recipe, values):
             for _ in range(shape["n_layers"])
         ],
     )
-    optimizer = values.pop("train_module.optim.type", DEFAULT_OPTIMIZER)
+    optimizer = overrides.pop("train_module.optim.type", DEFAULT_OPTIMIZER)
     train_module = build_train_module(recipe, DEFAULT_SEQUENCE_LENGTH, optimizer)
     train_module.compile_model = False
     if optimizer.startswith("schedule_free"):
         train_module.optim.group_overrides = [
             OptimGroupOverride(["embeddings.weight"], {"weight_decay": 0.0})
         ]
-    scheduler = values.pop("train_module.scheduler.type", None)
+    scheduler = overrides.pop("train_module.scheduler.type")
     if scheduler is not None:
         train_module.scheduler = Scheduler.from_dict({"type": scheduler})
     config = FizzConfig(
@@ -107,11 +96,11 @@ def build_hnet_experiment(recipe, values):
             tokenizer,
             recipe.data.eval_root or recipe.data.root,
             DEFAULT_SEQUENCE_LENGTH,
-            locations.save_folder,
+            save_folder,
             work_dir,
         ),
     )
-    if any(k.startswith("train_module.ac_config.") for k in values):
+    if overrides.under("train_module.ac_config"):
         from lobotomy.train.train_module import (
             TransformerActivationCheckpointingConfig,
             TransformerActivationCheckpointingMode,
@@ -120,14 +109,14 @@ def build_hnet_experiment(recipe, values):
         config.train_module.ac_config = TransformerActivationCheckpointingConfig(
             mode=TransformerActivationCheckpointingMode.full
         )
-    config = merge(config, values)
+    config = merge(config, overrides)
     config.model.init_seed = config.init_seed
     if config.dataset.tokenizer.backend != "bytes":
         raise ValueError("Fizz H-Net recipes require byte tokenization")
     if config.model.vocab_size != config.dataset.tokenizer.vocab_size:
         raise ValueError("H-Net model and byte tokenizer vocabularies must match")
     config.model.special_tokens = config.dataset.tokenizer.special_tokens
-    if "train_module.max_sequence_length" not in values:
+    if not overrides.at("train_module.max_sequence_length"):
         config.train_module.max_sequence_length = config.dataset.sequence_length
     if hasattr(config.dataset, "max_target_sequence_length"):
         config.dataset.max_target_sequence_length = config.dataset.sequence_length

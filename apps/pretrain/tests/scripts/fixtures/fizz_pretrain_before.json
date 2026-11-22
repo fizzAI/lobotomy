@@ -124,8 +124,7 @@
     "sequence_length": 2048,
     "max_target_sequence_length": 2048,
     "generate_doc_lengths": false,
-    "label_mask_paths": null,
-    "source_mixture_config": null
+    "label_mask_paths": null
   },
   "data_loader": {
     "global_batch_size": 524288,

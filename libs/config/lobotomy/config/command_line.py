@@ -6,14 +6,16 @@ any one of them. It depends only on the standard library.
 """
 
 import argparse
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, fields, is_dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Iterable, Optional
 
 from .config import Config
 
 __all__ = [
     "CliArgs",
     "DottedParser",
+    "Overrides",
     "assignments",
     "config_help",
     "float_above",
@@ -48,7 +50,94 @@ def assignments(overrides: list[str]) -> dict[str, str]:
     return result
 
 
-def merge(config: Any, values: dict[str, str]) -> Any:
+def _is_under(key: str, prefix: str) -> bool:
+    return key == prefix or key.startswith(prefix + ".")
+
+
+class Overrides(Mapping[str, str]):
+    """Dotted assignments plus the prefix questions the config resolvers ask.
+
+    Three different prefix relations are needed, and confusing them is how a derived
+    value silently stops being checked. They are named here instead of being spelled
+    out as string comparisons at each call site:
+
+    * :meth:`at` -- this exact field was set by the caller.
+    * :meth:`under` -- this field, or a field nested beneath it, was set.
+    * :meth:`related` -- either of those, or an ancestor of this field was set.
+    """
+
+    def __init__(self, values: Optional[Mapping[str, str]] = None):
+        self._values: dict[str, str] = dict(values or {})
+
+    @classmethod
+    def parse(cls, overrides: Iterable[str]) -> "Overrides":
+        """Validate and decode ``--section.field=value`` items."""
+        return cls(assignments(list(overrides)))
+
+    def __getitem__(self, path: str) -> str:
+        return self._values[path]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._values)
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+    def __repr__(self) -> str:
+        return f"Overrides({self._values!r})"
+
+    def at(self, path: str) -> bool:
+        """Whether the caller set exactly this field."""
+        return path in self._values
+
+    def under(self, prefix: str) -> bool:
+        """Whether the caller set this field or anything nested beneath it."""
+        prefix = prefix.rstrip(".")
+        return any(_is_under(key, prefix) for key in self._values)
+
+    def related(self, path: str) -> bool:
+        """Whether the caller set this field, something beneath it, or an ancestor."""
+        path = path.rstrip(".")
+        return any(
+            _is_under(key, path) or _is_under(path, key) for key in self._values
+        )
+
+    def outside(self, prefix: str) -> list[str]:
+        """The keys that do not belong to ``prefix``, for a rejection message."""
+        prefix = prefix.rstrip(".")
+        return sorted(key for key in self._values if not _is_under(key, prefix))
+
+    def only(self, *paths: str) -> "Overrides":
+        """A copy holding just the named assignments."""
+        return Overrides({path: self._values[path] for path in paths if path in self._values})
+
+    def pop(self, path: str, default: Any = None) -> Any:
+        """Remove and return one assignment."""
+        return self._values.pop(path, default)
+
+    def matching(self, prefix: str) -> "Overrides":
+        """A copy holding only the assignments under ``prefix``, keys unchanged."""
+        prefix = prefix.rstrip(".")
+        return Overrides({k: v for k, v in self._values.items() if _is_under(k, prefix)})
+
+    def drop(self, prefix: str) -> "Overrides":
+        """A copy with every assignment under ``prefix`` removed."""
+        prefix = prefix.rstrip(".")
+        return Overrides({k: v for k, v in self._values.items() if not _is_under(k, prefix)})
+
+    def select(self, prefix: str) -> "Overrides":
+        """A copy holding only the assignments under ``prefix``, with it stripped."""
+        head = prefix.rstrip(".") + "."
+        return Overrides(
+            {
+                key[len(head) :]: value
+                for key, value in self._values.items()
+                if key.startswith(head)
+            }
+        )
+
+
+def merge(config: Any, values: Mapping[str, str]) -> Any:
     """Merge native overrides while rejecting unknown fields before decoding."""
     for key in values:
         obj = config
