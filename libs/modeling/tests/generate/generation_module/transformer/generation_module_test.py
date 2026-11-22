@@ -16,7 +16,7 @@ from lobotomy.modeling.generate.generation_module.transformer.config import (
 )
 from lobotomy.modeling.nn.attention import AttentionConfig
 from lobotomy.modeling.nn.transformer import TransformerConfig
-from lobotomy.modeling.testing import requires_multi_gpu, run_distributed_test
+from lobotomy.modeling.testing import BF16_ATOL, BF16_RTOL, requires_multi_gpu, run_distributed_test
 from lobotomy.modeling.testing.utils import (
     has_flash_attn_2,
     requires_flash_attn_2,
@@ -26,9 +26,6 @@ from lobotomy.train.train_module.transformer.config import (
     TransformerDataParallelConfig,
 )
 from lobotomy.runtime.random import seed_all
-
-BF16_RTOL = 1e-5
-BF16_ATOL = 5e-3
 
 
 def small_transformer_config(n_layers: int = 2, use_rope: bool = True, **kwargs):
