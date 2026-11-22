@@ -331,7 +331,7 @@ def test_context_extension_invalid_config(overrides, match):
 
 def loop_options(*args):
     return options(
-        "--recipe.data.mix=rambley_16k_pretrain_v1.1",
+        "--recipe.data.mix=rambley_16k_pretrain_v1_1",
         "--recipe.loop.loop_counts=[2, 4]",
         "--recipe.loop.num_prelude_blocks=1",
         "--recipe.loop.num_loop_blocks=2",
@@ -368,7 +368,7 @@ def test_loop_recipe_builds_looped_model():
 
 def test_loop_recipe_disabled():
     config = build_config(
-        options("--recipe.data.mix=rambley_16k_pretrain_v1.1", "--recipe.loop=null")
+        options("--recipe.data.mix=rambley_16k_pretrain_v1_1", "--recipe.loop=null")
     )
     assert config.model.loop is None
     assert config.model.name == TransformerType.default
@@ -379,7 +379,7 @@ def test_loop_num_loop_blocks_defaults_to_shape():
 
     config = build_config(
         options(
-            "--recipe.data.mix=rambley_16k_pretrain_v1.1",
+            "--recipe.data.mix=rambley_16k_pretrain_v1_1",
             "--recipe.loop.loop_counts=[2]",
             "--recipe.model_shape=10m",
         )
@@ -471,7 +471,7 @@ def test_looped_fizz_training(monkeypatch):
 
 
 def test_loop_model_overrides_require_the_recipe():
-    mix = "--recipe.data.mix=rambley_16k_pretrain_v1.1"
+    mix = "--recipe.data.mix=rambley_16k_pretrain_v1_1"
     with pytest.raises(ValueError, match="requires recipe.loop"):
         build_config(options(mix, "--model.loop.residual_gate.type=sigmoid"))
     with pytest.raises(ValueError, match="require recipe.loop"):
