@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from itertools import cycle, islice
-from typing import Any, Dict, List, Optional, TYPE_CHECKING, cast
+from typing import Any, Dict, List, Optional, TYPE_CHECKING, Tuple, cast
 
 from lobotomy.config import Config, StrEnum, UNSET
 from lobotomy.runtime.dtypes import DType
@@ -482,6 +482,107 @@ class LoopConfig(Config):
         return overrides
 
 
+# Preset ladders for TransformerConfig. Each entry holds exactly what its size
+# preset passes explicitly; family-wide defaults live in the *_FAMILY dict or in
+# the preset method. Values here were validated against the original hand-written
+# presets by the golden tests in libs/modeling/tests/nn/transformer/presets_test.py.
+
+_OLMO2_FAMILY_DEFAULTS = dict(
+    block_name=TransformerBlockType.reordered_norm,
+    qk_norm=True,
+    rope_theta=500_000,
+    layer_norm_eps=1e-6,
+)
+
+#: name -> (factory, per-size parameters). The OLMo2 ladder.
+_OLMO2_SIZES: Dict[str, Tuple[str, Dict[str, Any]]] = {
+    "1M": ("llama_like", dict(d_model=12, hidden_size_multiplier=1.0, n_layers=4, n_heads=4, head_dim=4)),
+    "14M": ("llama_like", dict(d_model=128, n_layers=4, n_heads=8)),
+    "30M": ("llama_like", dict(d_model=256, n_layers=4, n_heads=8)),
+    "60M": ("llama_like", dict(d_model=384, hidden_size_multiplier=1.5, n_layers=8, n_heads=8)),
+    "100M": ("llama_like", dict(d_model=512, hidden_size_multiplier=1.5, n_layers=12, n_heads=8)),
+    "190M": ("llama_like", dict(d_model=768, hidden_size_multiplier=1.5, n_layers=12, n_heads=12)),
+    "370M": ("llama_like", dict(d_model=1024, hidden_size_multiplier=1.5, n_layers=16, n_heads=16)),
+    "600M": ("llama_like", dict(d_model=1344, hidden_size_multiplier=1.5, n_layers=16, n_heads=16)),
+    "760M": ("llama_like", dict(d_model=1536, hidden_size_multiplier=1.5, n_layers=16, n_heads=16)),
+    "1B": ("llama2_1B", dict(hidden_size_multiplier=1.5)),
+    "1B_v2": ("llama2_1B", dict(n_layers=16, hidden_size_multiplier=1.5)),
+    "3B": ("llama_like", dict(d_model=3328, hidden_size_multiplier=1.5, n_layers=16, n_heads=16)),
+    "7B": ("llama2_7B", {}),
+    "13B": ("llama2_13B", {}),
+    # hidden_size_multiplier keeps the FFN at 27648 for the 8/3 expansion of d_model.
+    "32B": (
+        "llama_like",
+        dict(
+            d_model=5120,
+            n_layers=64,
+            n_heads=40,
+            n_kv_heads=8,
+            hidden_size_multiple_of=512,
+            hidden_size_multiplier=27648 / (8 * 5120 / 3),
+        ),
+    ),
+}
+
+#: name -> parameters. The Llama2-like ladder (rope_theta 10_000).
+_LLAMA2_SIZES: Dict[str, Dict[str, Any]] = {
+    "271M": dict(d_model=1024, n_layers=16, n_heads=8),
+    "1B": dict(d_model=2048, n_layers=18, n_heads=16),
+    "7B": dict(d_model=4096, n_layers=32, n_heads=32),
+    "13B": dict(d_model=5120, n_layers=40, n_heads=40),
+    "26B": dict(d_model=5120, n_layers=80, n_heads=40),
+    "70B": dict(
+        d_model=8192, n_layers=80, n_heads=64, n_kv_heads=8,
+        hidden_size_multiplier=1.3, hidden_size_multiple_of=4096,
+    ),
+}
+
+#: name -> parameters. The Llama3-like ladder (rope_theta 500_000).
+_LLAMA3_SIZES: Dict[str, Dict[str, Any]] = {
+    "1B": dict(d_model=2048, n_layers=16, n_heads=32, n_kv_heads=8, hidden_size_multiplier=1.5),
+    "8B": dict(
+        d_model=4096, n_layers=32, n_heads=32, n_kv_heads=8,
+        hidden_size_multiplier=1.3, hidden_size_multiple_of=1024,
+    ),
+    "70B": dict(
+        d_model=8196, n_layers=80, n_heads=64, n_kv_heads=8,
+        hidden_size_multiplier=1.3, hidden_size_multiple_of=4096,
+    ),
+    "405B": dict(
+        d_model=16384, n_layers=126, n_heads=128, n_kv_heads=8,
+        hidden_size_multiplier=1.2, hidden_size_multiple_of=4096,
+    ),
+}
+
+#: name -> parameters. The Gemma 3 ladder.
+_GEMMA3_SIZES: Dict[str, Dict[str, Any]] = {
+    "1B": dict(d_model=2304, n_layers=26, n_heads=8, n_kv_heads=4, hidden_size=9216),
+    "4B": dict(d_model=2560, n_layers=34, n_heads=16, n_kv_heads=4, hidden_size=10240),
+    "12B": dict(d_model=3840, n_layers=48, n_heads=24, n_kv_heads=8, hidden_size=15360),
+    "27B": dict(d_model=5376, n_layers=62, n_heads=32, n_kv_heads=16, hidden_size=21504),
+}
+
+#: name -> (d_model, n_layers, n_heads, feed-forward hidden size, tie_word_embeddings).
+#: The Qwen3 ladder (all share n_kv_heads=8, head_dim=128 and Qwen-style RMS norms).
+_QWEN3_SIZES: Dict[str, Tuple[int, int, int, int, bool]] = {
+    "0_6B": (1024, 28, 16, 3072, True),
+    "1_7B": (2048, 28, 16, 6144, True),
+    "4B": (2560, 36, 32, 9728, True),
+    "8B": (4096, 36, 32, 12288, False),
+    "14B": (5120, 48, 40, 17408, False),
+    "32B": (5120, 64, 40, 25600, False),
+}
+
+#: name -> parameters. The Qwen3.5 hybrid ladder (all share head_dim=256 and
+#: linear_num_key_heads=16).
+_QWEN3_5_SIZES: Dict[str, Dict[str, Any]] = {
+    "0_8B": dict(d_model=1024, n_layers=24, n_heads=8, n_kv_heads=2, intermediate_size=3584, linear_num_value_heads=16),
+    "4B": dict(d_model=2560, n_layers=32, n_heads=16, n_kv_heads=4, intermediate_size=9216, linear_num_value_heads=32),
+    "9B": dict(d_model=4096, n_layers=32, n_heads=16, n_kv_heads=4, intermediate_size=12288, linear_num_value_heads=32),
+    "27B": dict(d_model=5120, n_layers=64, n_heads=24, n_kv_heads=4, intermediate_size=17408, linear_num_value_heads=48),
+}
+
+
 @dataclass
 class TransformerConfig(ModelConfig):
     """
@@ -957,141 +1058,100 @@ class TransformerConfig(ModelConfig):
         return self.num_active_params - self.d_model * self.vocab_size
 
     @classmethod
-    def olmo2_1M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.llama_like(
-            d_model=12,
-            hidden_size_multiplier=1.0,
-            n_layers=kwargs.pop("n_layers", 4),
-            n_heads=kwargs.pop("n_heads", 4),
-            head_dim=kwargs.pop("head_dim", 4),
-            vocab_size=vocab_size,
-            block_name=kwargs.pop("block_name", TransformerBlockType.reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            layer_norm_eps=1e-6,
-            **kwargs,
+    def _preset(
+        cls, factory: str, vocab_size: int, overrides: Dict[str, Any], **defaults: Any
+    ) -> "TransformerConfig":
+        """Build a config by calling ``factory`` (a ``*_like`` factory or another
+        preset) with ``defaults`` merged under the caller's ``overrides``.
+
+        Every parameter a preset sets can be overridden by the caller.
+        """
+        return getattr(cls, factory)(vocab_size=vocab_size, **{**defaults, **overrides})
+
+    @classmethod
+    def _olmo2(cls, size: str, vocab_size: int, overrides: Dict[str, Any]) -> "TransformerConfig":
+        factory, params = _OLMO2_SIZES[size]
+        return cls._preset(factory, vocab_size, overrides, **{**_OLMO2_FAMILY_DEFAULTS, **params})
+
+    @classmethod
+    def _olmo3(cls, base_preset: str, vocab_size: int, overrides: Dict[str, Any]) -> "TransformerConfig":
+        """An OLMo3 preset is its OLMo2 counterpart with sliding-window attention defaults."""
+        return cls._preset(
+            base_preset,
+            vocab_size,
+            overrides,
+            sliding_window=SlidingWindowAttentionConfig(
+                force_full_attention_on_first_layer=False,
+                force_full_attention_on_last_layer=True,
+                pattern=[4096, 4096, 4096, -1],
+            ),
+            attn_backend=AttentionBackendName.flash_2,
         )
+
+    @classmethod
+    def _qwen3(cls, size: str, vocab_size: int, overrides: Dict[str, Any]) -> "TransformerConfig":
+        d_model, n_layers, n_heads, ff_hidden_size, tie_word_embeddings = _QWEN3_SIZES[size]
+        params: Dict[str, Any] = {
+            "d_model": d_model,
+            "n_layers": n_layers,
+            "n_heads": n_heads,
+            "n_kv_heads": 8,
+            "head_dim": 128,
+            "rope_theta": 1_000_000,
+            "rope_full_precision": False,
+            "layer_norm_eps": 1e-6,
+            "layer_norm_name": LayerNormType.qwen_rms,
+            "qk_norm": True,
+            "use_head_qk_norm": True,
+            "tie_word_embeddings": tie_word_embeddings,
+            **overrides,
+        }
+        params.setdefault(
+            "feed_forward",
+            FeedForwardConfig(
+                hidden_size=ff_hidden_size, bias=False, dtype=params.get("dtype", DType.float32)
+            ),
+        )
+        return cls.llama_like(vocab_size=vocab_size, **params)
+
+    @classmethod
+    def olmo2_1M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
+        return cls._olmo2("1M", vocab_size, kwargs)
 
     @classmethod
     def olmo2_14M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.llama_like(
-            d_model=128,
-            n_layers=kwargs.pop("n_layers", 4),
-            n_heads=kwargs.pop("n_heads", 8),
-            vocab_size=vocab_size,
-            block_name=kwargs.pop("block_name", TransformerBlockType.reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            layer_norm_eps=1e-6,
-            **kwargs,
-        )
+        return cls._olmo2("14M", vocab_size, kwargs)
 
     @classmethod
     def olmo2_30M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.llama_like(
-            d_model=256,
-            n_layers=kwargs.pop("n_layers", 4),
-            n_heads=kwargs.pop("n_heads", 8),
-            vocab_size=vocab_size,
-            block_name=kwargs.pop("block_name", TransformerBlockType.reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            layer_norm_eps=1e-6,
-            **kwargs,
-        )
+        return cls._olmo2("30M", vocab_size, kwargs)
 
     @classmethod
     def olmo2_60M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.llama_like(
-            d_model=384,
-            hidden_size_multiplier=1.5,
-            n_layers=kwargs.pop("n_layers", 8),
-            n_heads=kwargs.pop("n_heads", 8),
-            vocab_size=vocab_size,
-            block_name=kwargs.pop("block_name", TransformerBlockType.reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            layer_norm_eps=1e-6,
-            **kwargs,
-        )
+        return cls._olmo2("60M", vocab_size, kwargs)
 
     @classmethod
     def olmo2_100M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 100M OLMo2 model config.
         """
-        return cls.llama_like(
-            d_model=512,
-            hidden_size_multiplier=1.5,
-            n_layers=kwargs.pop("n_layers", 12),
-            n_heads=kwargs.pop("n_heads", 8),
-            vocab_size=vocab_size,
-            block_name=kwargs.pop("block_name", TransformerBlockType.reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            layer_norm_eps=1e-6,
-            **kwargs,
-        )
+        return cls._olmo2("100M", vocab_size, kwargs)
 
     @classmethod
     def olmo2_190M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.llama_like(
-            d_model=768,
-            hidden_size_multiplier=1.5,
-            n_layers=kwargs.pop("n_layers", 12),
-            n_heads=kwargs.pop("n_heads", 12),
-            vocab_size=vocab_size,
-            block_name=kwargs.pop("block_name", TransformerBlockType.reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            layer_norm_eps=1e-6,
-            **kwargs,
-        )
+        return cls._olmo2("190M", vocab_size, kwargs)
 
     @classmethod
     def olmo2_370M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.llama_like(
-            d_model=1024,
-            hidden_size_multiplier=1.5,
-            n_layers=kwargs.pop("n_layers", 16),
-            n_heads=kwargs.pop("n_heads", 16),
-            vocab_size=vocab_size,
-            block_name=kwargs.pop("block_name", TransformerBlockType.reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            layer_norm_eps=1e-6,
-            **kwargs,
-        )
+        return cls._olmo2("370M", vocab_size, kwargs)
 
     @classmethod
     def olmo2_600M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.llama_like(
-            d_model=kwargs.pop("d_model", 1344),
-            hidden_size_multiplier=1.5,
-            n_layers=kwargs.pop("n_layers", 16),
-            n_heads=kwargs.pop("n_heads", 16),
-            vocab_size=vocab_size,
-            block_name=kwargs.pop("block_name", TransformerBlockType.reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            layer_norm_eps=1e-6,
-            **kwargs,
-        )
+        return cls._olmo2("600M", vocab_size, kwargs)
 
     @classmethod
     def olmo2_760M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.llama_like(
-            d_model=1536,
-            hidden_size_multiplier=1.5,
-            n_layers=kwargs.pop("n_layers", 16),
-            n_heads=kwargs.pop("n_heads", 16),
-            vocab_size=vocab_size,
-            block_name=kwargs.pop("block_name", TransformerBlockType.reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            layer_norm_eps=1e-6,
-            **kwargs,
-        )
+        return cls._olmo2("760M", vocab_size, kwargs)
 
     @classmethod
     def olmo2_1B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
@@ -1100,15 +1160,7 @@ class TransformerConfig(ModelConfig):
 
         This is different from the OLMo 1B from the old OLMo trainer.
         """
-        return cls.llama2_1B(
-            vocab_size,
-            block_name=kwargs.pop("block_name", TransformerBlockType.reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            layer_norm_eps=1e-6,
-            hidden_size_multiplier=1.5,
-            **kwargs,
-        )
+        return cls._olmo2("1B", vocab_size, kwargs)
 
     @classmethod
     def olmo2_1B_v2(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
@@ -1117,352 +1169,121 @@ class TransformerConfig(ModelConfig):
 
         This matches the OLMo 1B from the old OLMo trainer.
         """
-        return cls.llama2_1B(
-            vocab_size,
-            block_name=kwargs.pop("block_name", TransformerBlockType.reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            layer_norm_eps=1e-6,
-            n_layers=kwargs.pop("n_layers", 16),
-            hidden_size_multiplier=kwargs.pop("hidden_size_multiplier", 1.5),
-            **kwargs,
-        )
+        return cls._olmo2("1B_v2", vocab_size, kwargs)
 
     @classmethod
     def olmo2_3B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 3B OLMo2 model config.
         """
-        return cls.llama_like(
-            d_model=3328,
-            hidden_size_multiplier=1.5,
-            n_layers=kwargs.pop("n_layers", 16),
-            n_heads=kwargs.pop("n_heads", 16),
-            vocab_size=vocab_size,
-            block_name=kwargs.pop("block_name", TransformerBlockType.reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            layer_norm_eps=1e-6,
-            **kwargs,
-        )
+        return cls._olmo2("3B", vocab_size, kwargs)
 
     @classmethod
     def olmo2_7B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 7B OLMo2 model config.
         """
-        return cls.llama2_7B(
-            vocab_size,
-            block_name=kwargs.pop("block_name", TransformerBlockType.reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            layer_norm_eps=1e-6,
-            **kwargs,
-        )
+        return cls._olmo2("7B", vocab_size, kwargs)
 
     @classmethod
     def olmo2_13B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 13B OLMo2 model config.
         """
-        return cls.llama2_13B(
-            vocab_size,
-            block_name=kwargs.pop("block_name", TransformerBlockType.reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            layer_norm_eps=1e-6,
-            **kwargs,
-        )
+        return cls._olmo2("13B", vocab_size, kwargs)
 
     @classmethod
     def olmo2_32B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 32B OLMo2 model config.
         """
-        d_model = 5120
-        return cls.llama_like(
-            vocab_size=vocab_size,
-            d_model=d_model,
-            n_layers=kwargs.pop("n_layers", 64),
-            n_heads=kwargs.pop("n_heads", 40),
-            n_kv_heads=kwargs.pop("n_kv_heads", 8),
-            block_name=kwargs.pop("block_name", TransformerBlockType.reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            hidden_size_multiple_of=kwargs.pop("hidden_size_multiple_of", 512),
-            hidden_size_multiplier=kwargs.pop("hidden_size_multiplier", 27648 / (8 * d_model / 3)),
-            layer_norm_eps=1e-6,
-            **kwargs,
-        )
+        return cls._olmo2("32B", vocab_size, kwargs)
 
     @classmethod
     def olmo3_1M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        config = cls.olmo2_1M(
-            vocab_size=vocab_size,
-            sliding_window=kwargs.pop(
-                "sliding_window",
-                SlidingWindowAttentionConfig(
-                    force_full_attention_on_first_layer=False,
-                    force_full_attention_on_last_layer=True,
-                    pattern=[4096, 4096, 4096, -1],
-                ),
-            ),
-            attn_backend=kwargs.pop("attn_backend", AttentionBackendName.flash_2),
-            **kwargs,
-        )
-        return config
+        return cls._olmo3("olmo2_1M", vocab_size, kwargs)
 
     @classmethod
     def olmo3_14M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        config = cls.olmo2_14M(
-            vocab_size=vocab_size,
-            sliding_window=kwargs.pop(
-                "sliding_window",
-                SlidingWindowAttentionConfig(
-                    force_full_attention_on_first_layer=False,
-                    force_full_attention_on_last_layer=True,
-                    pattern=[4096, 4096, 4096, -1],
-                ),
-            ),
-            attn_backend=kwargs.pop("attn_backend", AttentionBackendName.flash_2),
-            **kwargs,
-        )
-        return config
+        return cls._olmo3("olmo2_14M", vocab_size, kwargs)
 
     @classmethod
     def olmo3_30M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        config = cls.olmo2_30M(
-            vocab_size=vocab_size,
-            sliding_window=kwargs.pop(
-                "sliding_window",
-                SlidingWindowAttentionConfig(
-                    force_full_attention_on_first_layer=False,
-                    force_full_attention_on_last_layer=True,
-                    pattern=[4096, 4096, 4096, -1],
-                ),
-            ),
-            attn_backend=kwargs.pop("attn_backend", AttentionBackendName.flash_2),
-            **kwargs,
-        )
-        return config
+        return cls._olmo3("olmo2_30M", vocab_size, kwargs)
 
     @classmethod
     def olmo3_60M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        config = cls.olmo2_60M(
-            vocab_size=vocab_size,
-            sliding_window=kwargs.pop(
-                "sliding_window",
-                SlidingWindowAttentionConfig(
-                    force_full_attention_on_first_layer=False,
-                    force_full_attention_on_last_layer=True,
-                    pattern=[4096, 4096, 4096, -1],
-                ),
-            ),
-            attn_backend=kwargs.pop("attn_backend", AttentionBackendName.flash_2),
-            **kwargs,
-        )
-        return config
+        return cls._olmo3("olmo2_60M", vocab_size, kwargs)
 
     @classmethod
     def olmo3_100M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 100M OLMo3 model config.
         """
-        config = cls.olmo2_100M(
-            vocab_size=vocab_size,
-            sliding_window=kwargs.pop(
-                "sliding_window",
-                SlidingWindowAttentionConfig(
-                    force_full_attention_on_first_layer=False,
-                    force_full_attention_on_last_layer=True,
-                    pattern=[4096, 4096, 4096, -1],
-                ),
-            ),
-            attn_backend=kwargs.pop("attn_backend", AttentionBackendName.flash_2),
-            **kwargs,
-        )
-        return config
+        return cls._olmo3("olmo2_100M", vocab_size, kwargs)
 
     @classmethod
     def olmo3_190M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 190M OLMo3 model config.
         """
-        config = cls.olmo2_190M(
-            vocab_size=vocab_size,
-            sliding_window=kwargs.pop(
-                "sliding_window",
-                SlidingWindowAttentionConfig(
-                    force_full_attention_on_first_layer=False,
-                    force_full_attention_on_last_layer=True,
-                    pattern=[4096, 4096, 4096, -1],
-                ),
-            ),
-            attn_backend=kwargs.pop("attn_backend", AttentionBackendName.flash_2),
-            **kwargs,
-        )
-        return config
+        return cls._olmo3("olmo2_190M", vocab_size, kwargs)
 
     @classmethod
     def olmo3_370M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 370M OLMo3 model config.
         """
-        config = cls.olmo2_370M(
-            vocab_size=vocab_size,
-            sliding_window=kwargs.pop(
-                "sliding_window",
-                SlidingWindowAttentionConfig(
-                    force_full_attention_on_first_layer=False,
-                    force_full_attention_on_last_layer=True,
-                    pattern=[4096, 4096, 4096, -1],
-                ),
-            ),
-            attn_backend=kwargs.pop("attn_backend", AttentionBackendName.flash_2),
-            **kwargs,
-        )
-        return config
+        return cls._olmo3("olmo2_370M", vocab_size, kwargs)
 
     @classmethod
     def olmo3_600M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 600M OLMo3 model config.
         """
-        config = cls.olmo2_600M(
-            vocab_size=vocab_size,
-            d_model=kwargs.pop("d_model", 1280),
-            sliding_window=kwargs.pop(
-                "sliding_window",
-                SlidingWindowAttentionConfig(
-                    force_full_attention_on_first_layer=False,
-                    force_full_attention_on_last_layer=True,
-                    pattern=[4096, 4096, 4096, -1],
-                ),
-            ),
-            attn_backend=kwargs.pop("attn_backend", AttentionBackendName.flash_2),
-            **kwargs,
-        )
-        return config
+        return cls._olmo3("olmo2_600M", vocab_size, {"d_model": 1280, **kwargs})
 
     @classmethod
     def olmo3_760M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 760M OLMo3 model config.
         """
-        config = cls.olmo2_760M(
-            vocab_size=vocab_size,
-            sliding_window=kwargs.pop(
-                "sliding_window",
-                SlidingWindowAttentionConfig(
-                    force_full_attention_on_first_layer=False,
-                    force_full_attention_on_last_layer=True,
-                    pattern=[4096, 4096, 4096, -1],
-                ),
-            ),
-            attn_backend=kwargs.pop("attn_backend", AttentionBackendName.flash_2),
-            **kwargs,
-        )
-        return config
+        return cls._olmo3("olmo2_760M", vocab_size, kwargs)
 
     @classmethod
     def olmo3_1B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 1B OLMo3 model config.
         """
-        config = cls.olmo2_1B_v2(
-            vocab_size=vocab_size,
-            sliding_window=kwargs.pop(
-                "sliding_window",
-                SlidingWindowAttentionConfig(
-                    force_full_attention_on_first_layer=False,
-                    force_full_attention_on_last_layer=True,
-                    pattern=[4096, 4096, 4096, -1],
-                ),
-            ),
-            attn_backend=kwargs.pop("attn_backend", AttentionBackendName.flash_2),
-            **kwargs,
-        )
-        return config
+        return cls._olmo3("olmo2_1B_v2", vocab_size, kwargs)
 
     @classmethod
     def olmo3_3B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 3B OLMo3 model config.
         """
-        config = cls.olmo2_3B(
-            vocab_size=vocab_size,
-            sliding_window=kwargs.pop(
-                "sliding_window",
-                SlidingWindowAttentionConfig(
-                    force_full_attention_on_first_layer=False,
-                    force_full_attention_on_last_layer=True,
-                    pattern=[4096, 4096, 4096, -1],
-                ),
-            ),
-            attn_backend=kwargs.pop("attn_backend", AttentionBackendName.flash_2),
-            **kwargs,
-        )
-        return config
+        return cls._olmo3("olmo2_3B", vocab_size, kwargs)
 
     @classmethod
     def olmo3_7B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 7B OLMo3 model config.
         """
-        config = cls.olmo2_7B(
-            vocab_size=vocab_size,
-            sliding_window=kwargs.pop(
-                "sliding_window",
-                SlidingWindowAttentionConfig(
-                    force_full_attention_on_first_layer=False,
-                    force_full_attention_on_last_layer=True,
-                    pattern=[4096, 4096, 4096, -1],
-                ),
-            ),
-            attn_backend=kwargs.pop("attn_backend", AttentionBackendName.flash_2),
-            **kwargs,
-        )
-        return config
+        return cls._olmo3("olmo2_7B", vocab_size, kwargs)
 
     @classmethod
     def olmo3_13B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 13B OLMo3 model config.
         """
-        config = cls.olmo2_13B(
-            vocab_size=vocab_size,
-            sliding_window=kwargs.pop(
-                "sliding_window",
-                SlidingWindowAttentionConfig(
-                    force_full_attention_on_first_layer=False,
-                    force_full_attention_on_last_layer=True,
-                    pattern=[4096, 4096, 4096, -1],
-                ),
-            ),
-            attn_backend=kwargs.pop("attn_backend", AttentionBackendName.flash_2),
-            **kwargs,
-        )
-        return config
+        return cls._olmo3("olmo2_13B", vocab_size, kwargs)
 
     @classmethod
     def olmo3_32B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 32B OLMo3 model config.
         """
-        config = cls.olmo2_32B(
-            vocab_size=vocab_size,
-            sliding_window=kwargs.pop(
-                "sliding_window",
-                SlidingWindowAttentionConfig(
-                    force_full_attention_on_first_layer=False,
-                    force_full_attention_on_last_layer=True,
-                    pattern=[4096, 4096, 4096, -1],
-                ),
-            ),
-            attn_backend=kwargs.pop("attn_backend", AttentionBackendName.flash_2),
-            **kwargs,
-        )
-        return config
+        return cls._olmo3("olmo2_32B", vocab_size, kwargs)
 
     @classmethod
     def smallmoe(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
@@ -1540,40 +1361,21 @@ class TransformerConfig(ModelConfig):
         """
         A 271M nGPT model config.
         """
-        return cls.ngpt_like(
-            d_model=1024,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 16),
-            n_heads=kwargs.pop("n_heads", 16),
-            **kwargs,
-        )
+        return cls._preset("ngpt_like", vocab_size, kwargs, d_model=1024, n_layers=16, n_heads=16)
 
     @classmethod
     def ngpt_1B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 1B nGPT model config.
         """
-        return cls.ngpt_like(
-            d_model=2048,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 18),
-            n_heads=kwargs.pop("n_heads", 16),
-            **kwargs,
-        )
+        return cls._preset("ngpt_like", vocab_size, kwargs, d_model=2048, n_layers=18, n_heads=16)
 
     @classmethod
     def llama2_271M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 271M Llama2-like model config.
         """
-        return cls.llama_like(
-            d_model=1024,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 16),
-            n_heads=kwargs.pop("n_heads", 8),
-            rope_theta=kwargs.pop("rope_theta", 10_000),
-            **kwargs,
-        )
+        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["271M"])
 
     @classmethod
     def llama2_1B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
@@ -1582,392 +1384,158 @@ class TransformerConfig(ModelConfig):
 
         Note: Llama2 doesn't have a 1B. We made this up.
         """
-        return cls.llama_like(
-            d_model=2048,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 18),
-            n_heads=kwargs.pop("n_heads", 16),
-            rope_theta=kwargs.pop("rope_theta", 10_000),
-            **kwargs,
-        )
+        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["1B"])
 
     @classmethod
     def llama2_7B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 7B Llama2-like model config.
         """
-        return cls.llama_like(
-            d_model=4096,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 32),
-            n_heads=kwargs.pop("n_heads", 32),
-            rope_theta=kwargs.pop("rope_theta", 10_000),
-            **kwargs,
-        )
+        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["7B"])
 
     @classmethod
     def llama2_13B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
-        A 7B Llama2-like model config.
+        A 13B Llama2-like model config.
         """
-        return cls.llama_like(
-            d_model=5120,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 40),
-            n_heads=kwargs.pop("n_heads", 40),
-            rope_theta=kwargs.pop("rope_theta", 10_000),
-            **kwargs,
-        )
+        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["13B"])
 
     @classmethod
     def llama2_26B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 26B Llama2-like model config.
         """
-        return cls.llama_like(
-            d_model=5120,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 80),
-            n_heads=kwargs.pop("n_heads", 40),
-            rope_theta=kwargs.pop("rope_theta", 10_000),
-            **kwargs,
-        )
+        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["26B"])
 
     @classmethod
     def llama2_70B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 70B Llama2-like model config.
         """
-        return cls.llama_like(
-            d_model=8192,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 80),
-            n_heads=kwargs.pop("n_heads", 64),
-            n_kv_heads=kwargs.pop("n_kv_heads", 8),
-            rope_theta=kwargs.pop("rope_theta", 10_000),
-            hidden_size_multiplier=1.3,
-            hidden_size_multiple_of=4096,
-            **kwargs,
-        )
+        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=10_000, **_LLAMA2_SIZES["70B"])
 
     @classmethod
     def llama3_1B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 1B Llama3-like model config.
         """
-        return cls.llama_like(
-            d_model=2048,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 16),
-            n_heads=kwargs.pop("n_heads", 32),
-            n_kv_heads=kwargs.pop("n_kv_heads", 8),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            hidden_size_multiplier=1.5,
-            **kwargs,
-        )
+        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=500_000, **_LLAMA3_SIZES["1B"])
 
     @classmethod
     def llama3_8B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         An 8B Llama3-like model config.
         """
-        return cls.llama_like(
-            d_model=4096,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 32),
-            n_heads=kwargs.pop("n_heads", 32),
-            n_kv_heads=kwargs.pop("n_kv_heads", 8),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            hidden_size_multiplier=1.3,
-            hidden_size_multiple_of=1024,
-            **kwargs,
-        )
+        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=500_000, **_LLAMA3_SIZES["8B"])
 
     @classmethod
     def llama3_70B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 70B Llama3-like model config.
         """
-        return cls.llama_like(
-            d_model=8196,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 80),
-            n_heads=kwargs.pop("n_heads", 64),
-            n_kv_heads=kwargs.pop("n_kv_heads", 8),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            hidden_size_multiplier=1.3,
-            hidden_size_multiple_of=4096,
-            **kwargs,
-        )
+        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=500_000, **_LLAMA3_SIZES["70B"])
 
     @classmethod
-    def llama3_405B(
-        cls,
-        vocab_size: int,
-        **kwargs,
-    ) -> "TransformerConfig":
+    def llama3_405B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 405B Llama3-like model config.
         """
-        return cls.llama_like(
-            d_model=16384,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 126),
-            n_heads=kwargs.pop("n_heads", 128),
-            n_kv_heads=kwargs.pop("n_kv_heads", 8),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            hidden_size_multiplier=1.2,
-            hidden_size_multiple_of=4096,
-            **kwargs,
-        )
+        return cls._preset("llama_like", vocab_size, kwargs, rope_theta=500_000, **_LLAMA3_SIZES["405B"])
 
     @classmethod
     def gemma3_1B(cls, vocab_size: int = 262208, **kwargs) -> "TransformerConfig":
         """
         Gemma 3 1B model config.
         """
-        return cls.gemma3_like(
-            d_model=2304,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 26),
-            n_heads=kwargs.pop("n_heads", 8),
-            n_kv_heads=kwargs.pop("n_kv_heads", 4),
-            hidden_size=kwargs.pop("hidden_size", 9216),
-            **kwargs,
-        )
-
-    @classmethod
-    def qwen3_0_6B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.llama_like(
-            d_model=1024,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 28),
-            n_heads=kwargs.pop("n_heads", 16),
-            n_kv_heads=kwargs.pop("n_kv_heads", 8),
-            head_dim=kwargs.pop("head_dim", 128),
-            rope_theta=kwargs.pop("rope_theta", 1_000_000),
-            rope_full_precision=kwargs.pop("rope_full_precision", False),
-            layer_norm_eps=1e-6,
-            layer_norm_name=LayerNormType.qwen_rms,
-            qk_norm=kwargs.pop("qk_norm", True),
-            use_head_qk_norm=kwargs.pop("use_head_qk_norm", True),
-            feed_forward=FeedForwardConfig(
-                hidden_size=3072, bias=False, dtype=kwargs.get("dtype", DType.float32)
-            ),
-            tie_word_embeddings=kwargs.pop("tie_word_embeddings", True),
-            **kwargs,
-        )
+        return cls._preset("gemma3_like", vocab_size, kwargs, **_GEMMA3_SIZES["1B"])
 
     @classmethod
     def gemma3_4B(cls, vocab_size: int = 262208, **kwargs) -> "TransformerConfig":
         """
         Gemma 3 4B model config.
         """
-        return cls.gemma3_like(
-            d_model=2560,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 34),
-            n_heads=kwargs.pop("n_heads", 16),
-            n_kv_heads=kwargs.pop("n_kv_heads", 4),
-            hidden_size=kwargs.pop("hidden_size", 10240),
-            **kwargs,
-        )
-
-    @classmethod
-    def qwen3_1_7B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.llama_like(
-            d_model=2048,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 28),
-            n_heads=kwargs.pop("n_heads", 16),
-            n_kv_heads=kwargs.pop("n_kv_heads", 8),
-            head_dim=kwargs.pop("head_dim", 128),
-            rope_theta=kwargs.pop("rope_theta", 1_000_000),
-            rope_full_precision=kwargs.pop("rope_full_precision", False),
-            layer_norm_eps=1e-6,
-            layer_norm_name=LayerNormType.qwen_rms,
-            qk_norm=kwargs.pop("qk_norm", True),
-            use_head_qk_norm=kwargs.pop("use_head_qk_norm", True),
-            feed_forward=FeedForwardConfig(
-                hidden_size=6144, bias=False, dtype=kwargs.get("dtype", DType.float32)
-            ),
-            tie_word_embeddings=kwargs.pop("tie_word_embeddings", True),
-            **kwargs,
-        )
+        return cls._preset("gemma3_like", vocab_size, kwargs, **_GEMMA3_SIZES["4B"])
 
     @classmethod
     def gemma3_12B(cls, vocab_size: int = 262208, **kwargs) -> "TransformerConfig":
         """
         Gemma 3 12B model config.
         """
-        return cls.gemma3_like(
-            d_model=3840,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 48),
-            n_heads=kwargs.pop("n_heads", 24),
-            n_kv_heads=kwargs.pop("n_kv_heads", 8),
-            hidden_size=kwargs.pop("hidden_size", 15360),
-            **kwargs,
-        )
-
-    @classmethod
-    def qwen3_4B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.llama_like(
-            d_model=2560,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 36),
-            n_heads=kwargs.pop("n_heads", 32),
-            n_kv_heads=kwargs.pop("n_kv_heads", 8),
-            head_dim=kwargs.pop("head_dim", 128),
-            rope_theta=kwargs.pop("rope_theta", 1_000_000),
-            rope_full_precision=kwargs.pop("rope_full_precision", False),
-            layer_norm_eps=1e-6,
-            layer_norm_name=LayerNormType.qwen_rms,
-            qk_norm=kwargs.pop("qk_norm", True),
-            use_head_qk_norm=kwargs.pop("use_head_qk_norm", True),
-            feed_forward=FeedForwardConfig(
-                hidden_size=9728, bias=False, dtype=kwargs.get("dtype", DType.float32)
-            ),
-            tie_word_embeddings=kwargs.pop("tie_word_embeddings", True),
-            **kwargs,
-        )
+        return cls._preset("gemma3_like", vocab_size, kwargs, **_GEMMA3_SIZES["12B"])
 
     @classmethod
     def gemma3_27B(cls, vocab_size: int = 262208, **kwargs) -> "TransformerConfig":
         """
         Gemma 3 27B model config.
         """
-        return cls.gemma3_like(
-            d_model=5376,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 62),
-            n_heads=kwargs.pop("n_heads", 32),
-            n_kv_heads=kwargs.pop("n_kv_heads", 16),
-            hidden_size=kwargs.pop("hidden_size", 21504),
-            **kwargs,
-        )
+        return cls._preset("gemma3_like", vocab_size, kwargs, **_GEMMA3_SIZES["27B"])
+
+    @classmethod
+    def qwen3_0_6B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
+        return cls._qwen3("0_6B", vocab_size, kwargs)
+
+    @classmethod
+    def qwen3_1_7B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
+        return cls._qwen3("1_7B", vocab_size, kwargs)
+
+    @classmethod
+    def qwen3_4B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
+        return cls._qwen3("4B", vocab_size, kwargs)
 
     @classmethod
     def qwen3_8B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.llama_like(
-            d_model=4096,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 36),
-            n_heads=kwargs.pop("n_heads", 32),
-            n_kv_heads=kwargs.pop("n_kv_heads", 8),
-            head_dim=kwargs.pop("head_dim", 128),
-            rope_theta=kwargs.pop("rope_theta", 1_000_000),
-            rope_full_precision=kwargs.pop("rope_full_precision", False),
-            layer_norm_eps=1e-6,
-            layer_norm_name=LayerNormType.qwen_rms,
-            qk_norm=kwargs.pop("qk_norm", True),
-            use_head_qk_norm=kwargs.pop("use_head_qk_norm", True),
-            feed_forward=FeedForwardConfig(
-                hidden_size=12288, bias=False, dtype=kwargs.get("dtype", DType.float32)
-            ),
-            **kwargs,
-        )
+        return cls._qwen3("8B", vocab_size, kwargs)
 
     @classmethod
     def qwen3_14B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.llama_like(
-            d_model=5120,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 48),
-            n_heads=kwargs.pop("n_heads", 40),
-            n_kv_heads=kwargs.pop("n_kv_heads", 8),
-            head_dim=kwargs.pop("head_dim", 128),
-            rope_theta=kwargs.pop("rope_theta", 1_000_000),
-            rope_full_precision=kwargs.pop("rope_full_precision", False),
-            layer_norm_eps=1e-6,
-            layer_norm_name=LayerNormType.qwen_rms,
-            qk_norm=kwargs.pop("qk_norm", True),
-            use_head_qk_norm=kwargs.pop("use_head_qk_norm", True),
-            feed_forward=FeedForwardConfig(
-                hidden_size=17408, bias=False, dtype=kwargs.get("dtype", DType.float32)
-            ),
-            **kwargs,
-        )
+        return cls._qwen3("14B", vocab_size, kwargs)
 
     @classmethod
     def qwen3_32B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.llama_like(
-            d_model=5120,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 64),
-            n_heads=kwargs.pop("n_heads", 40),
-            n_kv_heads=kwargs.pop("n_kv_heads", 8),
-            head_dim=kwargs.pop("head_dim", 128),
-            rope_theta=kwargs.pop("rope_theta", 1_000_000),
-            rope_full_precision=kwargs.pop("rope_full_precision", False),
-            layer_norm_eps=1e-6,
-            layer_norm_name=LayerNormType.qwen_rms,
-            qk_norm=kwargs.pop("qk_norm", True),
-            use_head_qk_norm=kwargs.pop("use_head_qk_norm", True),
-            feed_forward=FeedForwardConfig(
-                hidden_size=25600, bias=False, dtype=kwargs.get("dtype", DType.float32)
-            ),
-            **kwargs,
-        )
+        return cls._qwen3("32B", vocab_size, kwargs)
 
     @classmethod
     def qwen3_5_0_8B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.qwen3_5_like(
-            d_model=1024,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 24),
-            n_heads=kwargs.pop("n_heads", 8),
-            n_kv_heads=kwargs.pop("n_kv_heads", 2),
-            head_dim=kwargs.pop("head_dim", 256),
-            intermediate_size=kwargs.pop("intermediate_size", 3584),
-            linear_num_key_heads=kwargs.pop("linear_num_key_heads", 16),
-            linear_num_value_heads=kwargs.pop("linear_num_value_heads", 16),
-            **kwargs,
+        return cls._preset(
+            "qwen3_5_like",
+            vocab_size,
+            kwargs,
+            head_dim=256,
+            linear_num_key_heads=16,
+            **_QWEN3_5_SIZES["0_8B"],
         )
 
     @classmethod
     def qwen3_5_4B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.qwen3_5_like(
-            d_model=2560,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 32),
-            n_heads=kwargs.pop("n_heads", 16),
-            n_kv_heads=kwargs.pop("n_kv_heads", 4),
-            head_dim=kwargs.pop("head_dim", 256),
-            intermediate_size=kwargs.pop("intermediate_size", 9216),
-            linear_num_key_heads=kwargs.pop("linear_num_key_heads", 16),
-            linear_num_value_heads=kwargs.pop("linear_num_value_heads", 32),
-            **kwargs,
+        return cls._preset(
+            "qwen3_5_like",
+            vocab_size,
+            kwargs,
+            head_dim=256,
+            linear_num_key_heads=16,
+            **_QWEN3_5_SIZES["4B"],
         )
 
     @classmethod
     def qwen3_5_9B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.qwen3_5_like(
-            d_model=4096,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 32),
-            n_heads=kwargs.pop("n_heads", 16),
-            n_kv_heads=kwargs.pop("n_kv_heads", 4),
-            head_dim=kwargs.pop("head_dim", 256),
-            intermediate_size=kwargs.pop("intermediate_size", 12288),
-            linear_num_key_heads=kwargs.pop("linear_num_key_heads", 16),
-            linear_num_value_heads=kwargs.pop("linear_num_value_heads", 32),
-            **kwargs,
+        return cls._preset(
+            "qwen3_5_like",
+            vocab_size,
+            kwargs,
+            head_dim=256,
+            linear_num_key_heads=16,
+            **_QWEN3_5_SIZES["9B"],
         )
 
     @classmethod
     def qwen3_5_27B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        return cls.qwen3_5_like(
-            d_model=5120,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 64),
-            n_heads=kwargs.pop("n_heads", 24),
-            n_kv_heads=kwargs.pop("n_kv_heads", 4),
-            head_dim=kwargs.pop("head_dim", 256),
-            intermediate_size=kwargs.pop("intermediate_size", 17408),
-            linear_num_key_heads=kwargs.pop("linear_num_key_heads", 16),
-            linear_num_value_heads=kwargs.pop("linear_num_value_heads", 48),
-            **kwargs,
+        return cls._preset(
+            "qwen3_5_like",
+            vocab_size,
+            kwargs,
+            head_dim=256,
+            linear_num_key_heads=16,
+            **_QWEN3_5_SIZES["27B"],
         )
 
     @classmethod
