@@ -11,24 +11,20 @@ from lobotomy.data.composable import (
 )
 
 
-def _write_mmap(path, data, dtype):
-    mmap = np.memmap(path, mode="w+", dtype=dtype, shape=(len(data),))
-    mmap[:] = data
-    mmap.flush()
-
-
 @pytest.mark.parametrize("long_doc_strategy", [LongDocStrategy.truncate, LongDocStrategy.fragment])
-def test_packing_intance_source(tmp_path: Path, long_doc_strategy: LongDocStrategy):
+def test_packing_intance_source(
+    tmp_path: Path, write_mmap, long_doc_strategy: LongDocStrategy
+):
     dtype = np.uint16
     tokenizer = TokenizerConfig(vocab_size=32_000, eos_token_id=0, pad_token_id=-1)
 
     path1 = tmp_path / "mmap1.npy"
     data1 = [1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 0, 1, 2, 0]
-    _write_mmap(path1, data1, dtype)
+    write_mmap(path1, data1, dtype)
 
     path2 = tmp_path / "mmap2.npy"
     data2 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 1, 2, 0]
-    _write_mmap(path2, data2, dtype)
+    write_mmap(path2, data2, dtype)
 
     instances = PackingInstanceSource(
         NumpyDocumentSource(
@@ -72,26 +68,26 @@ def test_packing_intance_source(tmp_path: Path, long_doc_strategy: LongDocStrate
 
 @pytest.mark.parametrize("long_doc_strategy", [LongDocStrategy.truncate, LongDocStrategy.fragment])
 def test_packing_instance_source_with_label_mask(
-    tmp_path: Path, long_doc_strategy: LongDocStrategy
+    tmp_path: Path, write_mmap, long_doc_strategy: LongDocStrategy
 ):
     dtype = np.uint16
     tokenizer = TokenizerConfig(vocab_size=32_000, eos_token_id=0, pad_token_id=-1)
 
     path1 = tmp_path / "mmap1.npy"
     data1 = [1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 0, 1, 2, 0]
-    _write_mmap(path1, data1, dtype)
+    write_mmap(path1, data1, dtype)
     mask_path1 = tmp_path / "mmap_mask1.npy"
     mask1 = [True] * len(data1)
     mask1[1] = False
-    _write_mmap(mask_path1, mask1, np.bool_)
+    write_mmap(mask_path1, mask1, np.bool_)
 
     path2 = tmp_path / "mmap2.npy"
     data2 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 1, 2, 0]
-    _write_mmap(path2, data2, dtype)
+    write_mmap(path2, data2, dtype)
     mask_path2 = tmp_path / "mmap_mask2.npy"
     mask2 = [True] * len(data2)
     mask2[8] = False
-    _write_mmap(mask_path2, mask2, np.bool_)
+    write_mmap(mask_path2, mask2, np.bool_)
 
     instances = PackingInstanceSource(
         NumpyDocumentSource(
@@ -135,54 +131,12 @@ def test_packing_instance_source_with_label_mask(
         raise ValueError(long_doc_strategy)
 
 
-def test_packing_intance_source_with_grouping(tmp_path: Path):
-    dtype = np.uint16
-    tokenizer = TokenizerConfig(vocab_size=32_000, eos_token_id=0, pad_token_id=-1)
-
-    path1 = tmp_path / "mmap1.npy"
-    data1 = [1, 2, 3, 0, 11, 12, 13, 14, 15, 0, 21, 22, 23, 24, 25, 0, 31, 32, 33, 0, 41, 42, 0]
-    _write_mmap(path1, data1, dtype)
-
-    path2 = tmp_path / "mmap2.npy"
-    data2 = [51, 52, 0, 61, 62, 63, 64, 65, 66, 67, 0]
-    _write_mmap(path2, data2, dtype)
-
-    path3 = tmp_path / "mmap3.npy"
-    data3 = [71, 72, 73, 74, 75, 76, 77, 78, 79, 0, 81, 82, 0]
-    _write_mmap(path3, data3, dtype)
-
-    path4 = tmp_path / "mmap4.npy"
-    data4 = [91, 92, 93, 94, 0]
-    _write_mmap(path4, data4, dtype)
-
+def test_packing_intance_source_with_grouping(tmp_path: Path, four_shard_sources):
     instances = PackingInstanceSource(
-        NumpyDocumentSource(
-            source_paths=[path1],
-            dtype=dtype,
-            tokenizer=tokenizer,
-            work_dir=tmp_path,
-        ),
-        NumpyDocumentSource(
-            source_paths=[path2],
-            dtype=dtype,
-            tokenizer=tokenizer,
-            work_dir=tmp_path,
-        ),
-        NumpyDocumentSource(
-            source_paths=[path3],
-            dtype=dtype,
-            tokenizer=tokenizer,
-            work_dir=tmp_path,
-        ),
-        NumpyDocumentSource(
-            source_paths=[path4],
-            dtype=dtype,
-            tokenizer=tokenizer,
-            work_dir=tmp_path,
-        ),
+        *four_shard_sources.sources,
         sequence_length=8,
         work_dir=tmp_path,
-        tokenizer=tokenizer,
+        tokenizer=four_shard_sources.tokenizer,
         source_group_size=2,
     )
 

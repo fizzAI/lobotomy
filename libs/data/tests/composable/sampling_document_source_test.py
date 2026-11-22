@@ -7,17 +7,11 @@ from lobotomy.data.composable.sampling_document_source import SamplingDocumentSo
 from lobotomy.modeling.tokenizer import TokenizerConfig
 
 
-def _write_mmap(path, data, dtype):
-    mmap = np.memmap(path, mode="w+", dtype=dtype, shape=(len(data),))
-    mmap[:] = data
-    mmap.flush()
-
-
-def test_sampling_document_source(tmp_path: Path):
+def test_sampling_document_source(tmp_path: Path, write_mmap):
     dtype = np.uint16
 
     path, data = tmp_path / "mmap1.npy", [1, 1, 1, 1, 0, 2, 2, 2, 0, 3, 3, 0, 4, 0]
-    _write_mmap(path, data, dtype)
+    write_mmap(path, data, dtype)
 
     og_source = NumpyDocumentSource(
         source_paths=[path],
@@ -52,11 +46,11 @@ def test_sampling_document_source(tmp_path: Path):
     ]
 
 
-def test_sampling_document_source_with_repetition(tmp_path: Path):
+def test_sampling_document_source_with_repetition(tmp_path: Path, write_mmap):
     dtype = np.uint16
 
     path, data = tmp_path / "mmap1.npy", [1, 1, 1, 1, 0, 2, 2, 2, 0, 3, 3, 0, 4, 0]
-    _write_mmap(path, data, dtype)
+    write_mmap(path, data, dtype)
 
     og_source = NumpyDocumentSource(
         source_paths=[path],
@@ -85,11 +79,11 @@ def test_sampling_document_source_with_repetition(tmp_path: Path):
     assert list(sampled_source[:]["input_ids"]) == data + [1, 1, 1, 1, 0]
 
 
-def test_sampling_document_source_random_sample(tmp_path: Path):
+def test_sampling_document_source_random_sample(tmp_path: Path, write_mmap):
     dtype = np.uint16
 
     path, data = tmp_path / "mmap1.npy", [1, 1, 1, 0, 2, 2, 2, 0, 3, 3, 3, 0]
-    _write_mmap(path, data, dtype)
+    write_mmap(path, data, dtype)
 
     og_source = NumpyDocumentSource(
         source_paths=[path],
