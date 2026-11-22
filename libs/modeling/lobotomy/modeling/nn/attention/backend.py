@@ -171,6 +171,18 @@ class AttentionBackend(nn.Module):
     Encapsulates a backend for the scaled dot-product attention (SDPA) operation.
     """
 
+    # Static capability flags. The assert_supports_* classmethods turn these into
+    # errors at the point of use, so every backend answers each capability question
+    # in one place. Features whose support depends on the environment (package
+    # availability, device) are checked by assert_supported and by the
+    # assert_supports_ring_cp / assert_supports_attention_sink overrides instead.
+    supports_swa: bool = False
+    supports_ring_cp: bool = False
+    supports_ulysses_cp: bool = False
+    supports_packed_qkv: bool = False
+    supports_kv_cache: bool = False
+    supports_attention_sink: bool = False
+
     def __init__(
         self,
         *,
@@ -204,63 +216,64 @@ class AttentionBackend(nn.Module):
         Validates that this backend is supported on the current system.
         Raises an error if not supported.
         """
-        pass
+        raise NotImplementedError
 
     @classmethod
-    @abstractmethod
     def assert_supports_swa(cls):
         """
         Validates that this backend supports sliding window attention (SWA).
         Raises an error if not supported.
         """
-        pass
+        if not cls.supports_swa:
+            raise RuntimeError(f"'{cls.__name__}' doesn't support sliding window attention")
 
     @classmethod
-    @abstractmethod
     def assert_supports_ring_cp(cls):
         """
         Validates that this backend supports ring context parallelism.
         Raises an error if not supported.
         """
-        pass
+        if not cls.supports_ring_cp:
+            raise RuntimeError(f"'{cls.__name__}' doesn't support ring context parallelism")
 
     @classmethod
-    @abstractmethod
     def assert_supports_ulysses_cp(cls):
         """
         Validates that this backend supports ulysses context parallelism.
         Raises an error if not supported.
         """
-        pass
+        if not cls.supports_ulysses_cp:
+            raise RuntimeError(f"'{cls.__name__}' doesn't support ulysses context parallelism")
 
     @classmethod
-    @abstractmethod
     def assert_supports_packed_qkv(cls):
         """
         Validates that this backend supports taking QKV as a single packed tensor.
         Raises an error if not supported.
         """
-        pass
+        if not cls.supports_packed_qkv:
+            raise RuntimeError(f"'{cls.__name__}' doesn't support packed QKV")
 
     @classmethod
-    @abstractmethod
     def assert_supports_kv_cache(cls):
         """
         Validates that this backend supports KV caching.
         Raises an error if not supported.
         """
-        pass
+        if not cls.supports_kv_cache:
+            raise RuntimeError(f"'{cls.__name__}' doesn't support KV caching")
+
+    @classmethod
+    def assert_supports_attention_sink(cls):
+        """Validate support for learned attention sink biases."""
+        if not cls.supports_attention_sink:
+            raise RuntimeError(f"'{cls.__name__}' doesn't support learned attention sink biases")
 
     def warmup_cache(self, max_seq_len: int, device: torch.device):
         """
         Warmup the buffer cache.
         """
         del max_seq_len, device
-
-    @classmethod
-    def assert_supports_attention_sink(cls):
-        """Validate support for learned attention sink biases."""
-        raise RuntimeError(f"'{cls.__name__}' doesn't support learned attention sink biases")
 
     def _get_local_sink_bias(self, sink_bias: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
         if sink_bias is not None and self.cp_enabled and self.uly is not None:
@@ -553,38 +566,15 @@ class FlexAttentionBackend(AttentionBackend):
         self._compiled_attention = _get_compiled_flex_attention(program_signature)
         self._compiled_cached_attention = _get_compiled_flex_cached_attention(program_signature)
 
+    supports_swa = True
+    supports_kv_cache = True
+    supports_attention_sink = True
+
     @classmethod
     def assert_supported(cls):
         """Require FlexAttention with differentiable log-sum-exp support."""
         if flex_attention is None or Version(torch.__version__.split("+")[0]) < Version("2.7"):
             raise RuntimeError("FlexAttentionBackend requires PyTorch >= 2.7")
-
-    @classmethod
-    def assert_supports_swa(cls):
-        """Sliding-window attention is represented by a sparse block mask."""
-
-    @classmethod
-    def assert_supports_attention_sink(cls):
-        """Sinks use the kernel's differentiable log-sum-exp output."""
-
-    @classmethod
-    def assert_supports_ring_cp(cls):
-        """Ring context parallelism is not implemented."""
-        raise RuntimeError("FlexAttentionBackend does not support ring context parallelism")
-
-    @classmethod
-    def assert_supports_ulysses_cp(cls):
-        """Ulysses context parallelism is not implemented."""
-        raise RuntimeError("FlexAttentionBackend does not support Ulysses context parallelism")
-
-    @classmethod
-    def assert_supports_packed_qkv(cls):
-        """Only separate Q/K/V inputs are accepted."""
-        raise RuntimeError("FlexAttentionBackend does not support packed QKV")
-
-    @classmethod
-    def assert_supports_kv_cache(cls):
-        """Cached decoding uses the native FlexAttention inference kernel."""
 
     def warmup_cache(self, max_seq_len: int, device: torch.device):
         """Build and cache the static causal/window mask before training."""
@@ -744,33 +734,13 @@ class TorchAttentionBackend(AttentionBackend):
     PyTorch's built-in scaled dot-product attention (SDPA) backend.
     """
 
+    supports_swa = True
+    supports_ulysses_cp = True
+    supports_kv_cache = True
+    supports_attention_sink = True
+
     @classmethod
     def assert_supported(cls):
-        pass
-
-    @classmethod
-    def assert_supports_swa(cls):
-        pass
-
-    @classmethod
-    def assert_supports_attention_sink(cls):
-        """Validate support for learned attention sink biases."""
-        pass
-
-    @classmethod
-    def assert_supports_ring_cp(cls):
-        raise RuntimeError(f"'{cls.__name__}' doesn't support ring context parallelism")
-
-    @classmethod
-    def assert_supports_ulysses_cp(cls):
-        pass
-
-    @classmethod
-    def assert_supports_packed_qkv(cls):
-        raise RuntimeError(f"'{cls.__name__}' doesn't support packed QKV")
-
-    @classmethod
-    def assert_supports_kv_cache(cls):
         pass
 
     def warmup_cache(self, max_seq_len: int, device: torch.device):
@@ -971,6 +941,11 @@ class FlashAttention2Backend(AttentionBackend):
     SDPA from the flash-attn package. Additionally, ring-flash-attn is required for context parallelism.
     """
 
+    supports_swa = True
+    supports_ulysses_cp = True
+    supports_packed_qkv = True
+    supports_kv_cache = True
+
     @classmethod
     def assert_supported(cls):
         if not has_flash_attn_2():
@@ -979,27 +954,12 @@ class FlashAttention2Backend(AttentionBackend):
             )
 
     @classmethod
-    def assert_supports_swa(cls):
-        pass
-
-    @classmethod
     def assert_supports_ring_cp(cls):
+        # Ring CP needs the ring-flash-attn package, so this is a probe, not a flag.
         if not has_ring_flash_attn():
             raise RuntimeError(
                 f"'{cls.__name__}' requires the ring-flash-attn package for context parallelism."
             )
-
-    @classmethod
-    def assert_supports_ulysses_cp(cls):
-        pass
-
-    @classmethod
-    def assert_supports_packed_qkv(cls):
-        pass
-
-    @classmethod
-    def assert_supports_kv_cache(cls):
-        pass
 
     def forward(
         self,
@@ -1202,32 +1162,17 @@ class FlashAttention3Backend(AttentionBackend):
             cache=cache,
         )
 
+    supports_swa = True
+    supports_ulysses_cp = True
+    supports_packed_qkv = True
+    supports_kv_cache = True
+
     @classmethod
     def assert_supported(cls):
         if not has_flash_attn_3():
             raise RuntimeError(
                 f"'{cls.__name__}' is missing the flash-attn 3 package or is not supported on this platform."
             )
-
-    @classmethod
-    def assert_supports_swa(cls):
-        pass
-
-    @classmethod
-    def assert_supports_ring_cp(cls):
-        raise RuntimeError(f"'{cls.__name__}' doesn't support ring context parallelism")
-
-    @classmethod
-    def assert_supports_ulysses_cp(cls):
-        pass
-
-    @classmethod
-    def assert_supports_packed_qkv(cls):
-        pass
-
-    @classmethod
-    def assert_supports_kv_cache(cls):
-        pass
 
     def forward(
         self,
@@ -1402,6 +1347,10 @@ class FlashAttention4Backend(AttentionBackend):
             cache=cache,
         )
 
+    supports_swa = True
+    supports_ulysses_cp = True
+    supports_kv_cache = True
+
     @classmethod
     def assert_supported(cls):
         if not has_flash_attn_4():
@@ -1410,31 +1359,12 @@ class FlashAttention4Backend(AttentionBackend):
             )
 
     @classmethod
-    def assert_supports_swa(cls):
-        pass
-
-    @classmethod
     def assert_supports_attention_sink(cls):
-        """Require FlashAttention 4 with native attention sink gradients."""
+        # Sink support depends on the installed flash-attn-4 version, so this is a
+        # probe, not a flag.
         from .flash_attn_api import assert_flash_attn_4_supports_attention_sink
 
         assert_flash_attn_4_supports_attention_sink()
-
-    @classmethod
-    def assert_supports_ring_cp(cls):
-        raise RuntimeError(f"'{cls.__name__}' doesn't support ring context parallelism")
-
-    @classmethod
-    def assert_supports_ulysses_cp(cls):
-        pass
-
-    @classmethod
-    def assert_supports_packed_qkv(cls):
-        raise RuntimeError(f"'{cls.__name__}' doesn't support packed QKV")
-
-    @classmethod
-    def assert_supports_kv_cache(cls):
-        pass
 
     def forward(
         self,
@@ -1571,28 +1501,16 @@ class TEAttentionBackend(AttentionBackend):
             softmax_scale=self.scale,
         )
 
+    supports_swa = True
+    supports_ring_cp = True
+    supports_ulysses_cp = True
+
     @classmethod
     def assert_supported(cls):
         if not has_te_attn():
             raise RuntimeError(
                 f"'{cls.__name__}' is missing the TransformerEngine package or is not supported on this platform."
             )
-
-    @classmethod
-    def assert_supports_swa(cls):
-        pass
-
-    @classmethod
-    def assert_supports_cp(cls):
-        pass
-
-    @classmethod
-    def assert_supports_packed_qkv(cls):
-        raise RuntimeError(f"'{cls.__name__}' doesn't support packed QKV")
-
-    @classmethod
-    def assert_supports_kv_cache(cls):
-        raise RuntimeError(f"'{cls.__name__}' doesn't support KV caching")
 
     def apply_cp(
         self,
