@@ -7,6 +7,8 @@ from dataclasses import dataclass, field, fields
 from lobotomy.config import Config
 from lobotomy.data import (
     NumpyDataLoaderBase,
+    NumpyDataLoaderConfig,
+    NumpyDatasetConfig,
     NumpyFSLDatasetConfig,
     NumpyPackedFSLDatasetConfig,
     NumpyPaddedFSLDatasetConfig,
@@ -428,6 +430,25 @@ def _configure_patch(config: FizzConfig, values) -> None:
         )
         config.trainer.max_duration = Duration.steps(module.patch.total_steps)
     config.trainer = config.trainer.with_callback("patch_training", PatchTrainingCallback())
+
+
+def configure_patch_dataset(
+    config: FizzConfig, dataset_config: NumpyDatasetConfig, loader_config: NumpyDataLoaderConfig
+) -> None:
+    """Scale one raw batch to ``patch.size`` transformer blocks for patch training.
+
+    The loader yields one long block per micro-batch, and the dataset packs each block so
+    that every patch window stays inside a single document. Mutates both configs.
+    """
+    patch = config.train_module.patch
+    if patch is None:
+        return
+    dataset_config.sequence_length *= patch.size
+    if isinstance(dataset_config, NumpyPackedFSLDatasetConfig):
+        dataset_config.document_length_multiple = patch.size
+    if isinstance(dataset_config, NumpyFSLDatasetConfig):
+        dataset_config.max_target_sequence_length = dataset_config.sequence_length
+    loader_config.global_batch_size *= patch.size
 
 
 def resolve_patch_schedule(config: FizzConfig, data_loader: NumpyDataLoaderBase) -> None:

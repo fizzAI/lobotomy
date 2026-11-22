@@ -1,16 +1,70 @@
-"""Report actual parameter groups before training and allocated state after the first step."""
+"""Print the resolved run before training and report constructed state after startup."""
 
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
+import rich
 import torch
 from prejac.algorithms.muon import muon_lr_adjust_ratio
 
 from lobotomy.cli.callbacks import Callback
+from lobotomy.cli.common import DurationUnit
+
+if TYPE_CHECKING:
+    from .config import FizzConfig
 
 log = logging.getLogger(__name__)
+
+
+def report_dry_run(config: "FizzConfig") -> None:
+    """Print the resolved experiment and its parameter budget without allocating anything.
+
+    This is the only description of a run that a `--dry-run` produces, so it has to stay
+    complete enough to catch a wrong shape or budget before a long job starts.
+    """
+    rich.print(config)
+    model = config.model
+    rich.print(f"[b blue]Total parameters:[/] {model.num_params:,d}")
+    rich.print(f"[b blue]Non-embedding parameters:[/] {model.num_non_embedding_params:,d}")
+    if (folded_params := model.num_params_with_vha_folded) is not None:
+        rich.print(f"[b blue]Estimated parameters with VHA folded:[/] {folded_params:,d}")
+        rich.print(
+            f"[b blue]Estimated non-embedding parameters with VHA folded:[/] "
+            f"{folded_params - model.d_model * model.vocab_size:,d}"
+        )
+    if model.mtp is not None:
+        rich.print(f"[b blue]MTP parameters:[/] {model.num_mtp_params:,d}")
+        rich.print(
+            f"[b blue]Parameters without MTP:[/] {model.num_params - model.num_mtp_params:,d}"
+        )
+        folded_without_mtp = model.num_params_with_vha_folded_without_mtp
+        if folded_without_mtp is not None:
+            rich.print(
+                f"[b blue]Estimated parameters with VHA folded, without MTP:[/] "
+                f"{folded_without_mtp:,d}"
+            )
+    duration = config.trainer.max_duration
+    if config.train_module.patch is not None and duration.unit == DurationUnit.epochs:
+        rich.print(
+            f"[b blue]Patch budget:[/] determined from the loaded datamix at startup "
+            f"({duration.value} epoch(s), K={config.recipe.patch.size}, "
+            f"raw-token fraction={config.recipe.patch.frac:g})"
+        )
+    elif (patch := config.train_module.patch) is not None:
+        rich.print(
+            f"[b blue]Patch phase:[/] {patch.patch_steps:,} steps, "
+            f"{patch.patch_tokens:,} raw tokens, K={patch.size}"
+        )
+        rich.print(
+            f"[b blue]Token phase:[/] {patch.token_steps:,} steps, "
+            f"{patch.total_tokens - patch.patch_tokens:,} raw tokens"
+        )
+        rich.print(
+            f"[b blue]Total:[/] {patch.total_tokens:,} raw tokens, "
+            f"{patch.total_steps * patch.batch_size:,} transformer positions"
+        )
 
 
 @dataclass

@@ -622,3 +622,61 @@ def test_looped_patch_distributed_gradients(parallelism, compiled):
     run_distributed_test(
         _run_patch_distributed, start_method="spawn", func_args=(parallelism, compiled, True)
     )
+
+
+@pytest.mark.parametrize("mode", ["chunk", "truncate", "pack"])
+def test_patch_dataset_scaling(mode):
+    """One raw batch becomes ``patch.size`` blocks, and packed documents keep their alignment."""
+    from lobotomy.data import (
+        NumpyDataLoaderConfig,
+        NumpyFSLDatasetConfig,
+        NumpyPackedFSLDatasetConfig,
+        NumpyPaddedFSLDatasetConfig,
+        TokenizerConfig,
+    )
+    from lobotomy.pretrain.config import configure_patch_dataset
+
+    config = tiny_config(f"--recipe.data.mode={mode}")
+    dataset_class = {
+        "chunk": NumpyFSLDatasetConfig,
+        "truncate": NumpyPaddedFSLDatasetConfig,
+        "pack": NumpyPackedFSLDatasetConfig,
+    }[mode]
+    dataset = dataset_class(
+        paths=["unused.npy"],
+        sequence_length=8,
+        tokenizer=TokenizerConfig(vocab_size=32, eos_token_id=31, pad_token_id=0),
+    )
+    loader = NumpyDataLoaderConfig(global_batch_size=16, num_workers=0, seed=1)
+    patch = config.train_module.patch
+    assert patch is not None
+
+    configure_patch_dataset(config, dataset, loader)
+
+    assert dataset.sequence_length == 8 * patch.size
+    assert loader.global_batch_size == 16 * patch.size
+    if mode == "pack":
+        assert dataset.document_length_multiple == patch.size
+    if mode == "chunk":
+        assert dataset.max_target_sequence_length == 8 * patch.size
+    if mode != "chunk":
+        # Only the chunking config precomputes offsets from this hint.
+        assert not hasattr(dataset, "max_target_sequence_length")
+
+
+def test_patch_dataset_scaling_is_a_noop_without_patch_training():
+    from lobotomy.data import NumpyFSLDatasetConfig, NumpyDataLoaderConfig, TokenizerConfig
+    from lobotomy.pretrain.config import configure_patch_dataset
+
+    config = tiny_config("--recipe.patch.frac=0.0")
+    assert config.train_module.patch is None
+    dataset = NumpyFSLDatasetConfig(
+        paths=["unused.npy"],
+        sequence_length=8,
+        tokenizer=TokenizerConfig(vocab_size=32, eos_token_id=31, pad_token_id=0),
+    )
+    loader = NumpyDataLoaderConfig(global_batch_size=16, num_workers=0, seed=1)
+    configure_patch_dataset(config, dataset, loader)
+    assert dataset.sequence_length == 8
+    assert loader.global_batch_size == 16
+    assert dataset.max_target_sequence_length is None
