@@ -13,7 +13,6 @@ dependencies = [
     "click",
     "huggingface_hub",
     "rich",
-    "safetensors",
     "tqdm",
     "transformers>=5.21.0",
 ]

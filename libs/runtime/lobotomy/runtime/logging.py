@@ -164,18 +164,6 @@ def setup_logging(
     _LOGGING_CONFIGURED = True
 
 
-def logging_configured() -> bool:
-    """
-    Returns ``True`` if logging has been configured (like with :func:`setup_logging()`),
-    otherwise returns ``False``.
-    """
-    if _LOGGING_CONFIGURED:
-        return True
-    else:
-        # Otherwise check if the root logger has any handlers.
-        return len(logging.getLogger().handlers) > 0
-
-
 def excepthook(exctype, value, traceback):
     """
     Used to patch ``sys.excepthook`` in order to log exceptions. Use :func:`install_excepthook()`

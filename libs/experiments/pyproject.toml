@@ -1,7 +1,7 @@
 [project]
 name = "experiments"
 version = "0.1.0"
-description = "Experimental architectures and trainers for lobotomy: RL/OPD, Model Ladder, benchmarks, Engram memory, and H-Net."
+description = "Experimental architectures and trainers for lobotomy: RL/OPD, benchmarks, Engram memory, and H-Net."
 authors = []
 dependencies = [
     "io",
@@ -16,14 +16,12 @@ dependencies = [
     "torch>=2.6.0",
     "cached-path>=1.7.2",
     "click",
-    "rich",
     "safetensors",
     "transformers>=5.21.0",
 ]
 requires-python = ">=3.12"
 
 [project.optional-dependencies]
-analysis = ["pandas", "matplotlib"]
 hf = ["tokenizers>=0.23.3", "datasets>=5.1.0"]
 wandb = ["wandb"]
 

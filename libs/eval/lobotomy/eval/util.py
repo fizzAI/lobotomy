@@ -20,10 +20,6 @@ def _get_data_traversable(data_rel_path: str) -> Traversable:
     return importlib_resources.files("lobotomy.eval").joinpath(data_rel_path)
 
 
-def is_data_dir(data_rel_path: str) -> bool:
-    return _get_data_traversable(data_rel_path).is_dir()
-
-
 def is_data_file(data_rel_path: str) -> bool:
     return _get_data_traversable(data_rel_path).is_file()
 

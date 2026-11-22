@@ -14,19 +14,6 @@ def generate_uuid() -> str:
     return str(uuid.uuid4())
 
 
-def has_flash_attn() -> bool:
-    """
-    Check if flash-attn is available.
-    """
-    try:
-        import flash_attn  # type: ignore
-
-        del flash_attn
-        return True
-    except ModuleNotFoundError:
-        return False
-
-
 def roundrobin(*iterables):
     """
     Call the given iterables in a round-robin fashion. For example:

@@ -2,8 +2,8 @@
 
 Importing this package is required for the experimental transformer extras (Engram
 memory) to resolve from transformer configs, and registers the H-Net family with the
-core checkpoint tools. It also provides the RL/OPD trainers, the Model Ladder
-orchestration, benchmark/debug scripts, and the H-Net architecture.
+core checkpoint tools. It also provides the RL/OPD trainers, benchmark/debug scripts,
+and the H-Net architecture.
 """
 
 from lobotomy.modeling.checkpoint_family import register_checkpoint_family

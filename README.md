@@ -114,7 +114,7 @@ for a complete example. Both commands are also available as Python modules:
 | [`libs/eval`](libs/eval) | `lobotomy.eval` | In-loop evaluation tasks, metrics, tokenizers, and bundled datasets |
 | [`libs/train`](libs/train) | `lobotomy.train` | Training modules, optimizers, and learning-rate schedules |
 | [`libs/cli`](libs/cli) | `lobotomy.cli` | Trainer, callbacks, evaluation, and checkpoint tools |
-| [`libs/experiments`](libs/experiments) | `lobotomy.experiments` | Experimental architectures and trainers: RL/OPD, Model Ladder, benchmarks, Engram memory, and H-Net |
+| [`libs/experiments`](libs/experiments) | `lobotomy.experiments` | Experimental architectures and trainers: RL/OPD, benchmarks, Engram memory, and H-Net |
 | [`apps/tokenize`](apps/tokenize) | `lobotomy.tokenize` | Streaming Hugging Face dataset tokenization and shard publication |
 | [`apps/pretrain`](apps/pretrain) | `lobotomy.pretrain` | The Fizz pretraining application |
 | [`apps/hf`](apps/hf) | `lobotomy.hf` | Hugging Face checkpoint import/export, merging, and Hub upload (`lobotomy-export-hf`) |
@@ -149,16 +149,16 @@ be updated. Mapping for the moved APIs:
 | `lobotomy.modeling.exceptions.OLMoCLIError` | `lobotomy.runtime.exceptions.OLMoCLIError` |
 | `lobotomy.modeling.exceptions.OLMoThreadError` | `lobotomy.runtime.exceptions.OLMoThreadError` |
 | `lobotomy.modeling.distributed.utils.*` | `lobotomy.runtime.distributed.*` |
-| `lobotomy.modeling.utils.apply_to_tensors`, `move_to_device`, `mark_dynamic`, `same_storage`, `serialize_to_tensor`, `deserialize_from_tensor`, `get_element_size`, `info_value_of_dtype`, `min_value_of_dtype` | `lobotomy.runtime.tensor.*` |
+| `lobotomy.modeling.utils.apply_to_tensors`, `move_to_device`, `mark_dynamic`, `get_element_size` | `lobotomy.runtime.tensor.*` |
 | `lobotomy.modeling.utils.get_default_device`, `has_compute_capability`, `gc_cuda`, `cuda_sync_debug_mode`, `get_or_init_stream` | `lobotomy.runtime.device.*` |
 | `lobotomy.modeling.utils.get_default_thread_count`, `wait_for`, `threaded_generator` | `lobotomy.runtime.concurrency.*` |
 | `lobotomy.modeling.utils.set_env_var`, `set_env_variables`, `filter_warnings`, `prepare_cli_environment` | `lobotomy.runtime.environment.*` |
-| `lobotomy.modeling.utils.LogFilterType`, `setup_logging`, `log_extra_field`, `logging_configured`, `excepthook`, `install_excepthook`, `log_or_print`, `log_once`, `warn_once`, `format_float`, `format_int`, `format_timedelta` | `lobotomy.runtime.logging.*` |
+| `lobotomy.modeling.utils.LogFilterType`, `setup_logging`, `log_extra_field`, `excepthook`, `install_excepthook`, `log_or_print`, `log_once`, `warn_once`, `format_float`, `format_int`, `format_timedelta` | `lobotomy.runtime.logging.*` |
 | `lobotomy.modeling.utils.seed_all`, `EnvRngStates` | `lobotomy.runtime.random.*` |
 
 The following stay in `lobotomy.modeling.utils` because they are modeling
 concerns: `generate_uuid`, `roundrobin`, `powers_of_2`, `capped_powers_of_2`,
-`flatten_dict`, `ensure_multiple_of`, `has_flash_attn`, and `record_flops`.
+`flatten_dict`, `ensure_multiple_of`, and `record_flops`.
 
 This is an intentional compatibility break. Saved configuration that names the old
 class paths through `_CLASS_`, and pickled objects referencing moved symbols, are not
@@ -216,10 +216,8 @@ One `ruff` configuration covers the workspace:
 uv run --with ruff ruff check
 ```
 
-It selects the rules that hold everywhere today: syntax-level errors, undefined names, and
-unreachable or duplicated branches. `E4`/`E7` style rules and `F401` unused-import checks
-are off because package `__init__` modules deliberately re-export names; turn them on
-package by package as those are cleaned up.
+It selects the rules that hold everywhere today: syntax-level errors, undefined names,
+unreachable or duplicated branches, and unused imports. `E4`/`E7` style rules remain off.
 
 Imports of other workspace packages (`lobotomy.*`) belong at the top of a module. Imports
 of optional or slow third-party packages (`datasets`, `transformers`, GPU kernels) stay
