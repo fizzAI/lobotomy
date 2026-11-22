@@ -22,15 +22,15 @@ to allocate its own saved-for-backward intermediates inside the wrapped
 region. The multi-layer scenario surfaces the real workload pattern: each
 layer's fat output is discarded while subsequent layers run forward.
 
-This script is intentionally outside ``src/test/`` so CI does not pick it up.
-Run manually:
+This script is not part of any test suite. Run it manually, from the repository
+root:
 
 .. code-block:: bash
 
-    python src/scripts/benchmark_odc.py
-    python src/scripts/benchmark_odc.py --n-layers 8 --d-model 8192 --d-ff 32768
-    python src/scripts/benchmark_odc.py --only swiglu rms_norm
-    python src/scripts/benchmark_odc.py --layers 1 4 8 --dtype bf16 fp32 --iters 5
+    uv run python -m lobotomy.experiments.scripts.benchmark_odc
+    uv run python -m lobotomy.experiments.scripts.benchmark_odc --n-layers 8 --d-model 8192 --d-ff 32768
+    uv run python -m lobotomy.experiments.scripts.benchmark_odc --only swiglu rms_norm
+    uv run python -m lobotomy.experiments.scripts.benchmark_odc --layers 1 4 8 --dtype bf16 fp32 --iters 5
 """
 
 from __future__ import annotations

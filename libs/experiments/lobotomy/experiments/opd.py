@@ -1,7 +1,7 @@
 """Base-model OPD with a frozen local teacher and random prefixes from a datamix.
 
-Try it without downloads: python src/scripts/opd.py --smoke-test
-Train real models: python src/scripts/opd.py --student STUDENT --teacher TEACHER
+Try it without downloads: uv run python -m lobotomy.experiments.opd --smoke-test
+Train real models: uv run python -m lobotomy.experiments.opd --student STUDENT --teacher TEACHER
     --data-root DATA_ROOT --save-folder ./opd-run
 
 STUDENT and TEACHER are OLMo-core checkpoints (or run folders containing step
