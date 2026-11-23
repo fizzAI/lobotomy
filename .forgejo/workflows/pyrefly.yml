@@ -1,0 +1,29 @@
+name: Pyrefly
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pyrefly:
+    runs-on: docker
+    container:
+      image: node:22-bookworm
+    steps:
+      - uses: actions/checkout@v4
+
+      # pyrefly checks against the environment uv builds, so every workspace package and
+      # every installed third-party dependency has to be present before it runs.
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      # --locked fails when pyproject.toml and uv.lock disagree, so a dependency edit that
+      # was not accompanied by `uv lock` is reported here instead of silently resolving.
+      - name: Install the environment
+        run: uv sync --locked
+
+      - name: Check types
+        run: uv run --no-sync pyrefly check

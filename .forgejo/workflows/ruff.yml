@@ -1,0 +1,33 @@
+name: Ruff
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  ruff:
+    runs-on: docker
+    container:
+      image: node:22-bookworm
+    steps:
+      - uses: actions/checkout@v4
+
+      # The environment is installed even though ruff is a single binary, so that CI runs
+      # the version recorded in uv.lock rather than whatever `uvx ruff` resolves to. A rule
+      # that lands in the next ruff release must not turn an unrelated change red.
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      # --locked fails when pyproject.toml and uv.lock disagree, so a dependency edit that
+      # was not accompanied by `uv lock` is reported here instead of silently resolving.
+      - name: Install the environment
+        run: uv sync --locked
+
+      - name: Check formatting
+        run: uv run --no-sync ruff format --check .
+
+      - name: Check lint rules
+        run: uv run --no-sync ruff check .
