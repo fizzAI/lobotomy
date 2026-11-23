@@ -84,11 +84,9 @@ def _empty_device_caches():
             continue
         # A failure to release caches is not a test failure; leave the memory to the
         # next collection pass rather than reporting an unrelated error.
-        try:
+        with contextlib.suppress(Exception):
             if backend.is_available():
                 backend.empty_cache()
-        except Exception:  # noqa: BLE001
-            pass
 
 
 # Cloud test locations. The cleanup after each fixture needs ``lobotomy.io``, so the

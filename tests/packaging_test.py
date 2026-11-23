@@ -138,7 +138,9 @@ for argument in sys.argv[1:]:
     name, directory = argument.split("=", 1)
     distribution = importlib.metadata.distribution(name)
     bundled = [str(path) for path in distribution.files if str(path).startswith("lobotomy/")]
-    assert all(path.startswith(f"lobotomy/{name}/") and not path.endswith(".py") for path in bundled), (name, bundled)
+    assert all(
+        path.startswith(f"lobotomy/{name}/") and not path.endswith(".py") for path in bundled
+    ), (name, bundled)
     spec = importlib.util.find_spec("lobotomy." + name)
     expected = Path(directory) / "lobotomy" / name / "__init__.py"
     assert Path(spec.origin).resolve() == expected.resolve(), (name, spec.origin)
