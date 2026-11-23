@@ -701,9 +701,9 @@ class TransformerConfig(ModelConfig):
     """Optional traditional looped transformer with prelude, looped, and coda blocks."""
 
     def __post_init__(self):
-        self._validate()
+        self.validate()
 
-    def _validate(self):
+    def validate(self):
         if self.hyper_connection is not None:
             self.hyper_connection.__post_init__()
             if self.attention_residual is not None:
@@ -828,7 +828,7 @@ class TransformerConfig(ModelConfig):
         from .looped import LoopedTransformer
         from .model import MoETransformer, NormalizedTransformer, Transformer
 
-        self._validate()
+        self.validate()
 
         log.info(
             f"Building transformer with {self.num_params:,d} total params, "

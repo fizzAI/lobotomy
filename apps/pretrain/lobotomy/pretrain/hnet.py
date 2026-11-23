@@ -19,7 +19,8 @@ def build_hnet_experiment(recipe, overrides: Overrides):
 
     if recipe.hnet_stages not in (1, 2):
         raise ValueError(
-            "Fizz H-Net presets support one or two stages; native configurations support arbitrary depth"
+            "Fizz H-Net presets support one or two stages; native configurations "
+            "support arbitrary depth"
         )
     if recipe.loop or recipe.engram.token_id_map_path or recipe.patch.frac > 0:
         raise ValueError("H-Net does not support looping, Engram, or patch training")

@@ -319,7 +319,7 @@ def test_fizz_patch_forward_and_transition(optimizer, gated_ffn):
     ["--recipe.patch.frac=1.1", "--recipe.patch.size=0"],
 )
 def test_invalid_patch_config(override):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"recipe\.patch requires size"):
         tiny_config(override)
 
 
@@ -392,6 +392,7 @@ def _run_patch_distributed(parallelism, compiled=False, looped=False):
 
     rank = dist.get_rank()
     builder = loop_patch_config if looped else tiny_config
+    residual_gate = "dynamic_sigmoid" if parallelism == "fsdp" else "infiloop"
     config = builder(
         f"--recipe.parallelism={parallelism}",
         "--data_loader.global_batch_size=32",
@@ -399,7 +400,7 @@ def _run_patch_distributed(parallelism, compiled=False, looped=False):
         *(
             [
                 "--recipe.loop.loop_counts=[2]",
-                f"--recipe.loop.residual_gate={'dynamic_sigmoid' if parallelism == 'fsdp' else 'infiloop'}",
+                f"--recipe.loop.residual_gate={residual_gate}",
             ]
             if looped
             else []

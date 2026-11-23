@@ -132,7 +132,8 @@ def build_residual_gate(name: str) -> LoopResidualGateConfig | None:
     if name == "sigmoid":
         return SigmoidResidualGateConfig()
     raise ValueError(
-        f"Unknown recipe.loop.residual_gate: {name}; choose none, infiloop, sigmoid, or dynamic_sigmoid"
+        f"Unknown recipe.loop.residual_gate: {name}; "
+        "choose none, infiloop, sigmoid, or dynamic_sigmoid"
     )
 
 

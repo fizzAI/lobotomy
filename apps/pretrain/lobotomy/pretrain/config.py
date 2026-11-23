@@ -1,8 +1,9 @@
 """Resolve and validate a Fizz recipe into a native experiment without side effects."""
 
-import os
+import tempfile
 from copy import deepcopy
 from dataclasses import dataclass, field, fields
+from pathlib import Path
 
 from lobotomy.cli import Duration, LoadStrategy
 from lobotomy.cli.callbacks.patch_training import PatchTrainingCallback
@@ -215,18 +216,20 @@ def _resolve_locations(overrides: Overrides) -> tuple[str, str]:
     """The save folder and the work directory to use, including the work-dir fallback."""
     save_folder, work_dir = resolve_locations(overrides)
     return save_folder, work_dir or (
-        "/tmp/olmo-core/dataset-cache" if is_url(save_folder) else save_folder
+        str(Path(tempfile.gettempdir()) / "olmo-core" / "dataset-cache")
+        if is_url(save_folder)
+        else save_folder
     )
 
 
 def _resolve_data_roots(recipe: Recipe, work_dir: str) -> tuple[str, str]:
     data_root = (
-        recipe.download.directory or os.path.join(work_dir, "data")
+        recipe.download.directory or str(Path(work_dir) / "data")
         if recipe.download.train
         else recipe.data.root
     )
     eval_root = (
-        os.path.join(recipe.download.directory or work_dir, "eval-data")
+        str(Path(recipe.download.directory or work_dir) / "eval-data")
         if recipe.download.eval and lm_eval_enabled(recipe)
         else get_eval_data_root(recipe.data.mix, recipe.data.root, recipe.data.eval_root)
     )

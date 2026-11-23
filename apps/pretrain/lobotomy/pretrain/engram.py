@@ -1,6 +1,7 @@
 """Finalize native Engram configuration and optimizer exclusions."""
 
 import json
+from pathlib import Path
 
 from lobotomy.data import TokenizerConfig
 from lobotomy.experiments.nn.engram import EngramType
@@ -20,7 +21,7 @@ def configure_engram(recipe: Recipe, model: TransformerConfig, tokenizer: Tokeni
     if recipe.engram.token_id_map_path is not None:
         if model.engram.token_id_map is not None:
             raise ValueError("Choose model.engram.token_id_map or recipe.engram.token_id_map_path")
-        with open(recipe.engram.token_id_map_path) as f:
+        with Path(recipe.engram.token_id_map_path).open() as f:
             mapping = json.load(f)
         if not isinstance(mapping, list) or any(type(i) is not int or i < 0 for i in mapping):
             raise ValueError(

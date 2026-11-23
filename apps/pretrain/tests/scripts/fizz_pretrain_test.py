@@ -474,9 +474,9 @@ def test_looped_fizz_training(monkeypatch):
 
 def test_loop_model_overrides_require_the_recipe():
     mix = "--recipe.data.mix=rambley_16k_pretrain_v1_1"
-    with pytest.raises(ValueError, match="requires recipe.loop"):
+    with pytest.raises(ValueError, match=r"requires recipe\.loop"):
         build_config(options(mix, "--model.loop.residual_gate.type=sigmoid"))
-    with pytest.raises(ValueError, match="require recipe.loop"):
+    with pytest.raises(ValueError, match=r"require recipe\.loop"):
         build_config(options(mix, "--model.loop.loop_counts=[3]"))
 
 

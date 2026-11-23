@@ -98,7 +98,8 @@ class RuntimeReportCallback(Callback):
         )
         if (patch := getattr(module, "patch", None)) is not None:
             log.info(
-                "Patch schedule: K=%d; patch steps=%d; token steps=%d; raw tokens=%d; model positions=%d",
+                "Patch schedule: K=%d; patch steps=%d; token steps=%d; raw tokens=%d; "
+                "model positions=%d",
                 patch.size,
                 patch.patch_steps,
                 patch.token_steps,

@@ -78,7 +78,7 @@ def validate_runtime(config, recipe: Recipe) -> None:
     """Validate final merged settings so dotted overrides cannot silently change precision."""
     tm = config.train_module
     if config.model.hyper_connection is not None:
-        config.model._validate()
+        config.model.validate()
         if any(
             value is not None for value in (tm.pp_config, tm.tp_config, tm.cp_config, tm.ep_config)
         ):
@@ -89,7 +89,8 @@ def validate_runtime(config, recipe: Recipe) -> None:
         raise ValueError("BF16 residuals require recipe.precision=bf16-mixed or bf16-native")
     if config.model.dtype != expected_dtype or tm.autocast_precision != expected_autocast:
         raise ValueError(
-            "Precision overrides conflict with recipe.precision; select the precision mode explicitly"
+            "Precision overrides conflict with recipe.precision; "
+            "select the precision mode explicitly"
         )
     if mode == "single" and tm.dp_config is not None:
         raise ValueError("Use recipe.parallelism=ddp or fsdp to enable data parallelism")
@@ -129,7 +130,8 @@ def validate_runtime(config, recipe: Recipe) -> None:
                 AttentionBackendName.flash_4,
             ):
                 raise ValueError(
-                    "Learned attention sinks require the torch, flex, flex_flash, or flash_4 backend"
+                    "Learned attention sinks require the torch, flex, flex_flash, "
+                    "or flash_4 backend"
                 )
         if recipe.precision == "fp32" and str(attention.backend) == "flash_4":
             raise ValueError("FP32 computation requires model.block.sequence_mixer.backend=torch")
@@ -145,7 +147,8 @@ def validate_runtime(config, recipe: Recipe) -> None:
         raise ValueError("dataset.sequence_length and train_module.max_sequence_length must match")
     if microbatch % sequence_length or global_batch % (microbatch * world_size):
         raise ValueError(
-            "Microbatch must divide into sequences; global batch must divide into microbatch * WORLD_SIZE"
+            "Microbatch must divide into sequences; global batch must divide "
+            "into microbatch * WORLD_SIZE"
         )
     if tm.ac_config is not None and not tm.compile_model:
         raise ValueError("Activation memory budget requires train_module.compile_model")

@@ -433,18 +433,18 @@ def test_invalid_transformer_loop_config():
     config = make_config(prelude=1, looped=1, coda=1)
     config.n_layers = 4
     with pytest.raises(OLMoConfigurationError):
-        config._validate()
+        config.validate()
 
     config = make_config()
     config.engram = MagicMock()
     with pytest.raises(OLMoConfigurationError):
-        config._validate()
+        config.validate()
 
     config = make_config()
     config.loop.loop_block = deepcopy(config.block)
     config.loop.loop_block.name = TransformerBlockType.normalized
     with pytest.raises(OLMoConfigurationError):
-        config._validate()
+        config.validate()
 
     with pytest.raises(OLMoConfigurationError):
         TransformerConfig.llama_like(
