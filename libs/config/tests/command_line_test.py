@@ -76,7 +76,7 @@ def test_parse_rejects_duplicates_and_parent_child_conflicts():
         Overrides.parse(["--a.b=1", "--a.b=2"])
     with pytest.raises(ValueError, match="Conflicting parent and child"):
         Overrides.parse(["--a.b=1", "--a.b.c=2"])
-    with pytest.raises(ValueError, match="Expected --section.field=value"):
+    with pytest.raises(ValueError, match=r"Expected --section\.field=value"):
         Overrides.parse(["--nope"])
 
 

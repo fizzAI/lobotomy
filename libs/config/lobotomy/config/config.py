@@ -5,6 +5,7 @@ from collections.abc import Callable, Collection, Generator, Sequence
 from dataclasses import dataclass
 from difflib import get_close_matches
 from enum import Enum
+from enum import StrEnum as _StdStrEnum
 from types import UnionType
 from typing import (
     Any,
@@ -34,14 +35,11 @@ __all__ = [
 ]
 
 
-class StrEnum(str, Enum):
+class StrEnum(_StdStrEnum):
     """
-    This is equivalent to Python's :class:`enum.StrEnum` since version 3.11.
-    We include this here for compatibility with older version of Python.
+    Python's :class:`enum.StrEnum`, with a ``repr`` that reads as the bare value so
+    configuration output shows ``'red'`` rather than ``<Color.red: 'red'>``.
     """
-
-    def __str__(self) -> str:
-        return self.value
 
     def __repr__(self) -> str:
         return f"'{self!s}'"
@@ -53,7 +51,7 @@ C = TypeVar("C", bound="Config")
 def _validate_enum_values(config_class: type[Any], data: dict[str, Any], prefix: str) -> None:
     """Report invalid enum fields with their full path and allowed values before decoding."""
     if issubclass(config_class, Registrable):
-        name = data.get("type", config_class._default_type)
+        name = data.get("type")
         if name is not None and name != config_class.registered_name:
             config_class = config_class.get_registered_class(name)
     hints = get_type_hints(config_class)
@@ -79,9 +77,10 @@ def _validate_enum_value(value: Any, annotation: Any, path: str) -> None:
         for enum in enums:
             try:
                 enum(value)
-                return
             except (TypeError, ValueError):
                 pass
+            else:
+                return
         if value not in choices:
             allowed = ", ".join(map(repr, choices))
             message = f"Invalid value {value!r} for '{path}'; choose from {allowed}."

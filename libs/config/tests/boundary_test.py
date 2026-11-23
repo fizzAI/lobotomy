@@ -9,7 +9,10 @@ import sys
 import lobotomy.config
 import lobotomy.config.exceptions
 
-forbidden = ("torch", "lobotomy.modeling", "lobotomy.runtime", "lobotomy.data", "lobotomy.train", "lobotomy.cli", "lobotomy.experiments", "lobotomy.pretrain")
+forbidden = (
+    "torch", "lobotomy.modeling", "lobotomy.runtime", "lobotomy.data", "lobotomy.train",
+    "lobotomy.cli", "lobotomy.experiments", "lobotomy.pretrain",
+)
 loaded = [
     name
     for name in sys.modules
@@ -17,5 +20,7 @@ loaded = [
 ]
 assert not loaded, f"unexpected modules loaded: {sorted(loaded)}"
 """
-    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=False
+    )
     assert result.returncode == 0, result.stderr
