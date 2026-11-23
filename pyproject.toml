@@ -152,6 +152,13 @@ ignore = [
 [tool.ruff.lint.isort]
 known-first-party = ["lobotomy"]
 
+[tool.ruff.lint.flake8-type-checking]
+# ``Config.from_dict`` resolves field annotations with ``get_type_hints``, so the names a
+# config field mentions are needed at runtime even though annotations are strings. Without
+# this, the type-checking rules move those imports into ``TYPE_CHECKING`` blocks and every
+# config that mentions them fails with ``NameError`` the first time it is built.
+runtime-evaluated-base-classes = ["lobotomy.config.Config"]
+
 [tool.pytest.ini_options]
 # Only the repository-level suite. Each package's tests must run in their own pytest
 # process, because most of them declare a ``tests/__init__.py`` and so claim the same

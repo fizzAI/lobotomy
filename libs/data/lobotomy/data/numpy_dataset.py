@@ -29,6 +29,7 @@ from torch.utils.data import Dataset
 from lobotomy.config import Config, StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.io import get_file_size, is_url, normalize_path, s3
+from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.runtime.distributed import barrier, get_fs_local_rank
 
 from .mixes import DataMix, DataMixBase
@@ -55,7 +56,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from lobotomy.io.aliases import PathOrStr
-    from lobotomy.modeling.tokenizer import TokenizerConfig
 
 __all__ = [
     "NumpyDatasetBase",
