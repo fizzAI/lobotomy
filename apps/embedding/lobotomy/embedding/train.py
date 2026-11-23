@@ -4,13 +4,13 @@ import json
 import logging
 import math
 import os
-import random
 import re
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
@@ -312,16 +312,16 @@ def load_pairs(
         splits = {split: splits[split]}
     per_source_buffer = max(1, shuffle_buffer // len(splits))
     sources = {}
-    for index, (name, dataset) in enumerate(splits.items()):
-        dataset = dataset.select_columns(columns).shuffle(
+    for index, (name, source) in enumerate(splits.items()):
+        shuffled = source.select_columns(columns).shuffle(
             seed=seed + index, buffer_size=per_source_buffer
         )
-        sources[name] = dataset.filter(has_text_pairs)
+        sources[name] = shuffled.filter(has_text_pairs)
     return sources
 
 
 def source_groups(sources, batch_size, accumulation_steps, seed, collate):
-    rng = random.Random(seed)
+    rng = np.random.default_rng(seed)
     active = list(sources)
     loaders = {
         name: DataLoader(source, batch_size=batch_size, collate_fn=collate, drop_last=False)
@@ -329,7 +329,7 @@ def source_groups(sources, batch_size, accumulation_steps, seed, collate):
     }
     iterators = {}
     while active:
-        name = rng.choice(active)
+        name = active[rng.integers(len(active))]
         if name not in iterators:
             iterators[name] = iter(loaders[name])
         group = []
@@ -673,10 +673,10 @@ def parse_arguments(argv=None):
 
     try:
         values = assignments(overrides)
-        if any(not key.startswith("model.") for key in values):
-            raise ValueError("Only --model.* dotted overrides are supported")
     except ValueError as exc:
         parser.error(str(exc))
+    if any(not key.startswith("model.") for key in values):
+        parser.error("Only --model.* dotted overrides are supported")
     if args.checkpoint_dir and args.checkpoint_interval is None:
         parser.error("--checkpoint-dir requires --checkpoint-interval")
     if args.activation_checkpointing == "budget" and not args.compile_model:
@@ -722,7 +722,7 @@ def prepare_model(args, values, device) -> "LoadedCheckpoint":
                 "Checkpoint input and output embeddings differ; "
                 "using trained input embeddings for tied weights"
             )
-        model._tie_weights()
+        model.tie_weights()
     if model.lm_head is None or not hasattr(model.lm_head, "norm"):
         raise ValueError("Checkpoint must have a transformer language model head with a final norm")
     if args.activation_checkpointing:
@@ -762,7 +762,7 @@ def prepare_evaluation_data(args, work_dir, retrieval_tasks):
 
 
 def make_collate(args, tokenizer, tokenizer_config):
-    negative_rng = random.Random(args.seed)
+    negative_rng = np.random.default_rng(args.seed)
 
     def tokenize(texts):
         return tokenize_texts(
@@ -782,8 +782,12 @@ def make_collate(args, tokenizer, tokenizer_config):
                 if args.hard_negatives is None:
                     negatives.extend(candidates)
                 else:
+                    sample_count = min(args.hard_negatives, len(candidates))
                     negatives.extend(
-                        negative_rng.sample(candidates, min(args.hard_negatives, len(candidates)))
+                        candidates[index]
+                        for index in negative_rng.choice(
+                            len(candidates), size=sample_count, replace=False
+                        )
                     )
             if negatives:
                 batches.append(tokenize(negatives))
@@ -876,6 +880,11 @@ class TrainingPhase:
     def __call__(self, name: str):
         self.current = name
         yield
+
+
+def _require_full_batch(completed: int) -> None:
+    if completed == 0:
+        raise RuntimeError("Dataset did not provide a full batch")
 
 
 def train(setup: TrainingSetup):
@@ -988,8 +997,7 @@ def train(setup: TrainingSetup):
                 if device.type == "cuda":
                     torch.cuda.reset_peak_memory_stats(device)
             phase.current = "loading data"
-        if completed == 0:
-            raise RuntimeError("Dataset did not provide a full batch")
+        _require_full_batch(completed)
         save_checkpoint(args.output, model, checkpoint.config)
         if args.steps is None or completed < args.steps:
             log.info("Dataset exhausted after %d steps", completed)

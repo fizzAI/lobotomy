@@ -45,7 +45,8 @@ def prepare_tokenizer(path, tokenizer_config, max_length):
     if not matches():
         if not tokenizer.is_fast:
             raise ValueError(
-                "Tokenizer must append EOS without other special tokens and preserve EOS when truncating; automatic conversion requires a fast tokenizer"
+                "Tokenizer must append EOS without other special tokens and preserve EOS "
+                "when truncating; automatic conversion requires a fast tokenizer"
             )
         eos = tokenizer.convert_ids_to_tokens(tokenizer_config.eos_token_id)
         tokenizer.backend_tokenizer.post_processor = TemplateProcessing(

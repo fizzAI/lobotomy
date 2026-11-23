@@ -274,7 +274,7 @@ class Transformer(nn.Module):
 
         self.tie_word_embeddings = tie_word_embeddings
         if tie_word_embeddings:
-            self._tie_weights()
+            self.tie_weights()
 
         self.init_device = init_device
         self.init_method = InitMethod(init_method)
@@ -304,7 +304,7 @@ class Transformer(nn.Module):
         self.num_params
         self.num_non_embedding_params
 
-    def _tie_weights(self) -> None:
+    def tie_weights(self) -> None:
         if self.embeddings is None or self.lm_head is None:
             raise OLMoConfigurationError(
                 "Cannot tie word embeddings without both embeddings and an LM head"
@@ -449,7 +449,7 @@ class Transformer(nn.Module):
 
         # Re-establish weight tying since `to_empty` above allocates fresh storage.
         if self.tie_word_embeddings:
-            self._tie_weights()
+            self.tie_weights()
 
         for block in self._all_blocks():
             # This might fail if it's wrapped.
@@ -1151,7 +1151,7 @@ class Transformer(nn.Module):
         # weight along the vocab dimension, so re-point the head at the embedding's sharded
         # parameter to restore the tie that `parallelize_module` broke.
         if self.tie_word_embeddings and self.embeddings is not None and self.lm_head is not None:
-            self._tie_weights()
+            self.tie_weights()
 
         self._tp_enabled = True
         self._tp_mesh = tp_mesh
