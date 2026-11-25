@@ -155,14 +155,6 @@ def test_ungated_feed_forward_with_hyper_connections(preset):
     assert all(parameter.grad is not None for parameter in feed_forward_parameters)
 
 
-def test_hyper_connections_reject_normalized_feed_forward():
-    """nGPT needs a post-step renormalization only NormalizedTransformerBlock performs."""
-    with pytest.raises(OLMoConfigurationError, match="dense FFNs"):
-        _hyper_connection_config(
-            "gated_residual", FeedForwardConfig(hidden_size=32, name=FeedForwardType.normalized)
-        )
-
-
 def test_doubly_stochastic_rejected():
     with pytest.raises(OLMoConfigurationError, match="not implemented"):
         HyperConnectionConfig(mixer=HyperMixerConfig(kind="doubly_stochastic"))

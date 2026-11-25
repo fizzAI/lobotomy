@@ -155,24 +155,13 @@ def test_feed_forward_activations(activation: ActivationFunction):
     assert ff.w1.weight.grad is not None
 
 
-@pytest.mark.parametrize(
-    "name",
-    [FeedForwardType.default, FeedForwardType.normalized],
-)
 @pytest.mark.parametrize("limit", [None, 10.0])
-def test_swiglu_clamping(name: FeedForwardType, limit: float | None):
-    config = FeedForwardConfig(
-        hidden_size=4,
-        name=name,
-        bias=False if name == FeedForwardType.default else None,
-        swiglu_limit=limit,
-    )
+def test_swiglu_clamping(limit: float | None):
+    config = FeedForwardConfig(hidden_size=4, bias=False, swiglu_limit=limit)
     ff = config.build(4)
     with torch.no_grad():
         for projection in (ff.w1, ff.w2, ff.w3):
             projection.weight.copy_(torch.eye(4))
-        if name == FeedForwardType.normalized:
-            ff.sw1.fill_(0.5)
 
     x = torch.tensor([[-20.0, -2.0, 2.0, 20.0]], requires_grad=True)
     y = ff(x)
@@ -250,18 +239,10 @@ def test_ungated_num_params(bias: bool | None):
 
 @pytest.mark.parametrize(
     "name",
-    [
-        FeedForwardType.default,
-        FeedForwardType.normalized,
-        FeedForwardType.ungated,
-    ],
+    [FeedForwardType.default, FeedForwardType.ungated],
 )
 def test_num_params_matches_built_module(name: FeedForwardType):
-    config = (
-        FeedForwardConfig(hidden_size=32, name=name)
-        if name == FeedForwardType.normalized
-        else FeedForwardConfig(hidden_size=32, name=name, bias=False)
-    )
+    config = FeedForwardConfig(hidden_size=32, name=name, bias=False)
 
     ff = config.build(16)
     assert config.num_params(16) == sum(p.numel() for p in ff.parameters())

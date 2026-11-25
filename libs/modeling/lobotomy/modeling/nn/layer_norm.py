@@ -18,7 +18,6 @@ __all__ = [
     "LayerNormType",
     "QwenRMSNorm",
     "RMSNorm",
-    "UnitSphereNorm",
 ]
 
 
@@ -47,10 +46,6 @@ class LayerNormType(StrEnum):
     """
     ➡️ :class:`FusedRMSNorm`
     """
-    unit_sphere_norm = "unit_sphere_norm"
-    """
-    ➡️ :class:`UnitSphereNorm`
-    """
 
 
 @dataclass
@@ -78,11 +73,9 @@ class LayerNormConfig(ModuleConfig):
         :param size: The size of the input along the dimension to be normalized.
         """
         elementwise_affine = (
-            self.elementwise_affine
-            if self.elementwise_affine is not None
-            else self.name != LayerNormType.unit_sphere_norm
+            self.elementwise_affine if self.elementwise_affine is not None else True
         )
-        bias = self.bias if self.bias is not None else self.name != LayerNormType.unit_sphere_norm
+        bias = self.bias if self.bias is not None else True
         ln_params = 0
         if elementwise_affine:
             ln_params += size
@@ -113,8 +106,6 @@ class LayerNormConfig(ModuleConfig):
                 return CuTeRMSNorm(size=size, init_device=init_device, **kwargs)
             if self.name == LayerNormType.fused_rms:
                 return FusedRMSNorm(size=size, init_device=init_device, **kwargs)
-            if self.name == LayerNormType.unit_sphere_norm:
-                return UnitSphereNorm(**kwargs)
             raise NotImplementedError(self.name)
         except TypeError as e:
             raise OLMoConfigurationError(
@@ -363,27 +354,3 @@ class FusedRMSNorm(RMSNorm):
             None if self.bias is None else self.bias.type_as(x),
             eps=self.eps,
         ).to(og_dtype)
-
-
-class UnitSphereNorm(nn.Module):
-    """
-    Unit Sphere Norm, a parameter-free theoretical replacement for RMSNorm
-    that normalizes onto the unit sphere rather than the RMS.
-    """
-
-    def __init__(self, eps: float = 1e-6, full_precision: bool = True):
-        super().__init__()
-        self.eps = eps
-        self.full_precision = full_precision
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        with torch.autocast(enabled=False, device_type=x.device.type):
-            og_dtype = x.dtype
-
-            if self.full_precision:
-                x = x.float()
-
-            norm = x.square().sum(-1, keepdim=True).sqrt()
-            x = x / norm.clamp_min(self.eps)
-
-            return x.to(og_dtype)

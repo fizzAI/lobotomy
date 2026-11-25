@@ -132,7 +132,6 @@ def test_layer_norm_scaled_block_accepts_the_mask():
     [
         TransformerBlockType.reordered_norm,
         TransformerBlockType.peri_norm,
-        TransformerBlockType.normalized,
         TransformerBlockType.moe,
         TransformerBlockType.moe_reordered_norm,
         TransformerBlockType.moe_hybrid,

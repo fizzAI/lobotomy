@@ -251,13 +251,12 @@ class GatedDeltaNet(SequenceMixer):
     ) -> None:
         from lobotomy.modeling.nn.transformer.init import InitMethod, init_linear
 
+        del d_model  # Only the per-branch initializers need the model width.
+
         if init_method == InitMethod.fan_in:
             raise NotImplementedError(
                 f"init method '{init_method}' is not supported for GatedDeltaNet"
             )
-
-        if init_method == InitMethod.normalized:
-            std = d_model**-0.5
 
         for w in (self.w_q, self.w_k, self.w_v, self.w_a, self.w_b, self.w_g):
             init_linear(w, std=std, generator=generator)
@@ -279,8 +278,6 @@ class GatedDeltaNet(SequenceMixer):
             std = std / (2 * num_blocks) ** 0.5
         elif init_method == InitMethod.llama_depth:
             std = std / (2 * (block_idx + 1)) ** 0.5
-        elif init_method == InitMethod.normalized:
-            std = std / (2 * num_blocks) ** 0.5
 
         init_linear(self.w_out, std=std, generator=generator)
 

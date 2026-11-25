@@ -15,7 +15,6 @@ from lobotomy.modeling.nn.transformer import (
     MTPConfig,
     SigmoidResidualGateConfig,
     TransformerActivationCheckpointingMode,
-    TransformerBlockType,
     TransformerConfig,
     TransformerType,
 )
@@ -437,12 +436,6 @@ def test_invalid_transformer_loop_config():
 
     config = make_config()
     config.engram = MagicMock()
-    with pytest.raises(OLMoConfigurationError):
-        config.validate()
-
-    config = make_config()
-    config.loop.loop_block = deepcopy(config.block)
-    config.loop.loop_block.name = TransformerBlockType.normalized
     with pytest.raises(OLMoConfigurationError):
         config.validate()
 

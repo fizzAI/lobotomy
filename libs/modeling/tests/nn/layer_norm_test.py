@@ -1,14 +1,10 @@
 import pytest
 import torch
 
-from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.layer_norm import (
     CuTeRMSNorm,
     FusedRMSNorm,
-    LayerNormConfig,
-    LayerNormType,
     RMSNorm,
-    UnitSphereNorm,
 )
 from lobotomy.modeling.testing import requires_flash_attn_2, requires_gpu, requires_quack
 
@@ -50,11 +46,3 @@ def test_cute_rms_norm():
     assert x.grad is not None
     assert x_ref.grad is not None
     torch.testing.assert_close(x.grad, x_ref.grad)
-
-
-def test_layer_norm_builder_config():
-    norm = LayerNormConfig(name=LayerNormType.unit_sphere_norm).build()
-    assert isinstance(norm, UnitSphereNorm)
-
-    with pytest.raises(OLMoConfigurationError):
-        LayerNormConfig(name=LayerNormType.unit_sphere_norm, elementwise_affine=True).build()

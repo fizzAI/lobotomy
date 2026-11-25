@@ -125,10 +125,6 @@ class AttentionType(StrEnum):
     """
     ➡️ :class:`FusedAttention`
     """
-    normalized = "normalized"
-    """
-    ➡️ :class:`NormalizedAttention`
-    """
     virtual = "virtual"
 
 
@@ -207,7 +203,7 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
         n_heads = self.n_heads
         n_kv_heads = self.n_kv_heads or n_heads
         head_dim = self.head_dim or d_model // n_heads
-        bias = self.bias if self.bias is not None else self.name != AttentionType.normalized
+        bias = self.bias if self.bias is not None else True
 
         params = 0
         if self.use_attention_sink:
@@ -262,11 +258,6 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
                 if bias:
                     params += n_heads * head_dim
 
-        # Block QK scaling factors.
-        if self.name == AttentionType.normalized:
-            params += n_heads * head_dim
-            params += n_kv_heads * head_dim
-
         return params
 
     def build(
@@ -318,7 +309,7 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
         )
 
         # Imported here so that configuration can be imported without the implementations.
-        from .attention import Attention, FusedAttention, NormalizedAttention, VirtualHeadAttention
+        from .attention import Attention, FusedAttention, VirtualHeadAttention
 
         try:
             if self.name == "default":
@@ -335,12 +326,6 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
                         "'window_size' is not supported with fused attention"
                     )
                 return FusedAttention(**kwargs)
-            if self.name == "normalized":
-                if "window_size" in kwargs:
-                    raise OLMoConfigurationError(
-                        "'window_size' is not supported with normalized attention"
-                    )
-                return NormalizedAttention(**kwargs)
             raise NotImplementedError(self.name)
         except TypeError as e:
             raise OLMoConfigurationError(

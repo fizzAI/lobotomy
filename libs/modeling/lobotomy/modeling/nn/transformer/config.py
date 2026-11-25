@@ -29,7 +29,7 @@ from ..dropout import DropoutConfig
 from ..feed_forward import ActivationFunction, FeedForwardConfig, FeedForwardType
 from ..hyper_connection import HyperConnectionConfig
 from ..layer_norm import LayerNormConfig, LayerNormType
-from ..lm_head import LMHeadConfig, LMHeadType
+from ..lm_head import LMHeadConfig
 from ..moe import MoEConfig, MoERouterConfig, MoEType
 from ..rope import RoPEConfig, RoPEScalingConfig, RoPEType
 from .init import InitMethod
@@ -41,9 +41,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: Feed-forward variants that hyper-connection blocks support. ``normalized`` is absent
-#: because nGPT weights need renormalizing after every optimizer step, and only
-#: ``NormalizedTransformerBlock`` performs that step.
+#: Feed-forward variants that hyper-connection blocks support.
 _HYPER_CONNECTION_FEED_FORWARD_TYPES = (
     FeedForwardType.default,
     FeedForwardType.ungated,
@@ -99,11 +97,6 @@ class TransformerType(StrEnum):
     ➡️ :class:`Transformer`
     """
 
-    normalized = "normalized"
-    """
-    ➡️ :class:`NormalizedTransformer` (nGPT)
-    """
-
     moe = "moe"
     """
     ➡️ :class:`MoETransformer`
@@ -138,11 +131,6 @@ class TransformerBlockType(StrEnum):
     peri_norm = "peri_norm"
     """
     ➡️ :class:`PeriNormTransformerBlock`
-    """
-
-    normalized = "normalized"
-    """
-    ➡️ :class:`NormalizedTransformerBlock`
     """
 
     moe = "moe"
@@ -235,7 +223,6 @@ class TransformerBlockConfig(ModuleConfig):
             MoEHybridTransformerBlock,
             MoEReorderedNormTransformerBlock,
             MoETransformerBlock,
-            NormalizedTransformerBlock,
             PeriNormTransformerBlock,
             ReorderedNormTransformerBlock,
             TransformerBlock,
@@ -303,8 +290,6 @@ class TransformerBlockConfig(ModuleConfig):
                 return ReorderedNormTransformerBlock(**kwargs)
             if self.name == TransformerBlockType.peri_norm:
                 return PeriNormTransformerBlock(**kwargs)
-            if self.name == TransformerBlockType.normalized:
-                return NormalizedTransformerBlock(**kwargs)
             if self.name == TransformerBlockType.moe:
                 return MoETransformerBlock(**kwargs)
             if self.name == TransformerBlockType.moe_reordered_norm:
@@ -321,10 +306,6 @@ class TransformerBlockConfig(ModuleConfig):
 
     def num_params(self, d_model: int) -> int:
         block_params = 0
-
-        # Block attn and MLP scaling factors.
-        if self.name == TransformerBlockType.normalized:
-            block_params += 2 * d_model
 
         # Block attention params.
         block_params += self.sequence_mixer.num_params(d_model)
@@ -780,12 +761,6 @@ class TransformerConfig(ModelConfig):
         memory_config = self.engram
         if memory_config is not None:
             memory_config.validate_dimensions(self.vocab_size, self.n_layers)
-            if self.name == TransformerType.normalized:
-                raise OLMoConfigurationError("Engram is not supported with normalized transformers")
-        if self.tie_word_embeddings and self.name == TransformerType.normalized:
-            raise OLMoConfigurationError(
-                "Tying word embeddings is not supported with the normalized transformer"
-            )
         validate_block_resolution_config(
             n_layers=self.n_layers,
             block=self.block,
@@ -804,13 +779,8 @@ class TransformerConfig(ModelConfig):
     def _validate_mtp(self):
         if self.mtp is not None:
             self.mtp.__post_init__()
-            if self.name == TransformerType.normalized:
-                raise OLMoConfigurationError("MTP does not support normalized transformers")
             if self.n_layers < 1:
                 raise OLMoConfigurationError("MTP requires at least one backbone block")
-            block = self.mtp.block or self.resolved_block_configs[-1]
-            if block.name == TransformerBlockType.normalized:
-                raise OLMoConfigurationError("MTP does not support normalized blocks")
 
     def _validate_loop(self):
         if self.loop is None:
@@ -841,12 +811,6 @@ class TransformerConfig(ModelConfig):
             )
         if self.engram is not None:
             raise OLMoConfigurationError("Engram is not supported with looped transformers")
-        for segment in ("prelude_block", "loop_block", "coda_block"):
-            block = getattr(self.loop, segment)
-            if block is not None and block.name == TransformerBlockType.normalized:
-                raise OLMoConfigurationError(
-                    "Normalized blocks are not supported with looped transformers"
-                )
 
     def build(
         self,
@@ -860,7 +824,7 @@ class TransformerConfig(ModelConfig):
             distributed setting it usually makes sense to set this to "meta".
         """
         from .looped import LoopedTransformer
-        from .model import MoETransformer, NormalizedTransformer, Transformer
+        from .model import MoETransformer, Transformer
 
         self.validate()
 
@@ -896,23 +860,6 @@ class TransformerConfig(ModelConfig):
                 tie_word_embeddings=self.tie_word_embeddings,
                 engram=self.engram,
                 mtp=self.mtp,
-            )
-        elif self.name == TransformerType.normalized:
-            assert self.embedding_norm is None
-            model = NormalizedTransformer(
-                d_model=self.d_model,
-                vocab_size=self.vocab_size,
-                n_layers=self.n_layers,
-                block=self.block,
-                lm_head=self.lm_head,
-                dtype=self.dtype.as_pt(),
-                init_method=self.init_method,
-                init_device=init_device,
-                init_seed=self.init_seed,
-                init_std=self.init_std,
-                embedding_init_std=self.embedding_init_std,
-                block_overrides=self.block_overrides,
-                block_pattern=self.block_pattern,
             )
         elif self.name == TransformerType.moe:
             model = MoETransformer(
@@ -1473,20 +1420,6 @@ class TransformerConfig(ModelConfig):
         )
 
     @classmethod
-    def ngpt_271M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        """
-        A 271M nGPT model config.
-        """
-        return cls._preset("ngpt_like", vocab_size, kwargs, d_model=1024, n_layers=16, n_heads=16)
-
-    @classmethod
-    def ngpt_1B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        """
-        A 1B nGPT model config.
-        """
-        return cls._preset("ngpt_like", vocab_size, kwargs, d_model=2048, n_layers=18, n_heads=16)
-
-    @classmethod
     def llama2_271M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         """
         A 271M Llama2-like model config.
@@ -1938,63 +1871,6 @@ class TransformerConfig(ModelConfig):
                 lb_loss_weight=lb_loss_weight,
                 z_loss_weight=z_loss_weight,
             ),
-            **kwargs,
-        )
-
-    @classmethod
-    def ngpt_like(
-        cls,
-        *,
-        d_model: int,
-        vocab_size: int,
-        n_layers: int,
-        n_heads: int,
-        n_kv_heads: int | None = None,
-        qk_norm: bool = True,
-        rope_theta: int = 500_000,
-        hidden_size_multiple_of: int = 256,
-        hidden_size_multiplier: float | None = None,
-        attn_backend: AttentionBackendName | None = None,
-        dtype: DType = DType.float32,
-        **kwargs,
-    ) -> "TransformerConfig":
-        """
-        Create an nGPT-like model configuration.
-        """
-        # Resolve hidden size of FFN in blocks.
-        hidden_size = int(8 * d_model / 3)
-        if hidden_size_multiplier is not None:
-            hidden_size = int(hidden_size_multiplier * hidden_size)
-        hidden_size = ensure_multiple_of(hidden_size, hidden_size_multiple_of)
-
-        # Configure blocks.
-        block = TransformerBlockConfig(
-            name=TransformerBlockType.normalized,
-            sequence_mixer=AttentionConfig(
-                name=AttentionType.normalized,
-                n_heads=n_heads,
-                n_kv_heads=n_kv_heads,
-                qk_norm=None
-                if not qk_norm
-                else LayerNormConfig(name=LayerNormType.unit_sphere_norm),
-                rope=RoPEConfig(name=RoPEType.default, theta=rope_theta),
-                backend=attn_backend,
-                dtype=dtype,
-            ),
-            feed_forward=FeedForwardConfig(
-                name=FeedForwardType.normalized, hidden_size=hidden_size, dtype=dtype
-            ),
-        )
-
-        return cls(
-            name=TransformerType.normalized,
-            d_model=d_model,
-            vocab_size=vocab_size,
-            n_layers=n_layers,
-            block=block,
-            lm_head=LMHeadConfig(name=LMHeadType.normalized, dtype=dtype),
-            dtype=dtype,
-            init_method=InitMethod.normalized,
             **kwargs,
         )
 

@@ -6,7 +6,7 @@ recurrent mixers in :mod:`.recurrent` and :mod:`.mamba2`, and context-parallel l
 balancers in :mod:`.ring`.
 """
 
-from .attention import Attention, FusedAttention, NormalizedAttention, VirtualHeadAttention
+from .attention import Attention, FusedAttention, VirtualHeadAttention
 from .backend import (
     AttentionBackend,
     AttentionBackendName,
@@ -63,7 +63,6 @@ __all__ = [
     "KVCacheManager",
     "Mamba2",
     "Mamba2Config",
-    "NormalizedAttention",
     "RingAttentionLlama3LoadBalancer",
     "RingAttentionLoadBalancer",
     "RingAttentionLoadBalancerType",

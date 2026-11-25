@@ -44,14 +44,12 @@ from ..attention import (
 )
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
 from ..buffer_cache import BufferCache
-from ..functional import l2_normalize
 from ..hyper_connection import HyperConnection, HyperConnectionConfig, StreamRead
 from ..layer_norm import LayerNormConfig
 from ..lm_head import (
     LMHeadConfig,
     LMLossImplementation,
     LMOutputWithLoss,
-    NormalizedLMHead,
 )
 from ..moe import MoEBase
 from ..residual_stream import ResidualStream
@@ -59,7 +57,6 @@ from ..rope import RoPEBuffers, RotaryEmbeddingBase
 from ..utils import selective_checkpointing_context_fn
 from .block import (
     MoETransformerBlock,
-    NormalizedTransformerBlock,
     TransformerBlock,
     TransformerBlockBase,
 )
@@ -80,7 +77,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "MoETransformer",
-    "NormalizedTransformer",
     "Transformer",
     "TransformerActivationCheckpointingMode",
     "TransformerDataParallelWrappingStrategy",
@@ -252,10 +248,6 @@ class Transformer(nn.Module):
             if not block_configs:
                 raise OLMoConfigurationError("MTP requires at least one backbone block")
             mtp_block = mtp.block or block_configs[-1]
-            if isinstance(self, NormalizedTransformer) or mtp_block.name == "normalized":
-                raise OLMoConfigurationError(
-                    "MTP does not support normalized transformers or blocks"
-                )
             for depth in range(mtp.num_layers):
                 self.mtp_modules[str(depth)] = MTPModule(
                     d_model=d_model,
@@ -810,8 +802,6 @@ class Transformer(nn.Module):
                 raise NotImplementedError(
                     "Patch training requires a dense model with data parallelism only, without MTP or Engram"
                 )
-            if self.lm_head is not None and isinstance(self.lm_head, NormalizedLMHead):
-                raise NotImplementedError("Patch training does not support normalized LM heads")
             if input_embeddings is not None:
                 raise NotImplementedError(
                     "Patch training does not support precomputed input embeddings"
@@ -1508,99 +1498,6 @@ class Transformer(nn.Module):
             from torchao.float8 import precompute_float8_dynamic_scale_for_fsdp
 
             precompute_float8_dynamic_scale_for_fsdp(self)
-
-
-@beta_feature
-class NormalizedTransformer(Transformer):
-    """
-    A nGPT transformer implementation, to be used with the :class:`NormalizedTransformerBlock` block
-    type.
-    """
-
-    def __init__(
-        self,
-        *,
-        d_model: int,
-        vocab_size: int,
-        n_layers: int,
-        block: TransformerBlockConfig | dict[str, TransformerBlockConfig],
-        lm_head: LMHeadConfig,
-        dtype: torch.dtype = torch.float32,
-        init_method: InitMethod = InitMethod.normalized,
-        init_device: str = "cpu",
-        init_seed: int = 0,
-        init_std: float = 0.02,
-        embedding_init_std: float | None = None,
-        block_overrides: dict[int, TransformerBlockConfig] | None = None,
-        block_pattern: list[str] | None = None,
-    ):
-        super().__init__(
-            d_model=d_model,
-            vocab_size=vocab_size,
-            n_layers=n_layers,
-            block=block,
-            lm_head=lm_head,
-            dtype=dtype,
-            init_method=init_method,
-            init_device=init_device,
-            init_seed=init_seed,
-            init_std=init_std,
-            embedding_init_std=embedding_init_std,
-            block_overrides=block_overrides,
-            block_pattern=block_pattern,
-        )
-
-    def _validate_block(self, block: TransformerBlockBase) -> TransformerBlockBase:
-        if not isinstance(block, NormalizedTransformerBlock):
-            raise OLMoConfigurationError(
-                f"'{self.__class__.__name__}' requires a '{NormalizedTransformerBlock.__name__}' block"
-            )
-        return block
-
-    @torch.no_grad()
-    def init_weights(self, *args, **kwargs) -> torch.Generator:
-        generator = super().init_weights(*args, **kwargs)
-        self.normalize_matrices()
-        return generator
-
-    @torch.no_grad()
-    def normalize_matrices(self):
-        """
-        Normalize the weights in all matrices. This should be called after each optimizer step, which
-        the :class:`~lobotomy.modeling.train.train_module.TransformerTrainModule` will handle for you.
-        """
-        if self.embeddings is not None:
-            self._normalize_matrix(self.embeddings.weight)
-
-        for block in self.blocks.values():
-            if hasattr(block, "normalize_matrices"):
-                block.normalize_matrices()  # type: ignore
-
-        if self.lm_head is not None:
-            self.lm_head.normalize_matrices()  # type: ignore
-
-    def _normalize_matrix(self, w: torch.Tensor, dim: int = -1):
-        w.copy_(l2_normalize(w, dim=dim))
-
-    def apply_tp(
-        self,
-        tp_mesh: DeviceMesh,
-        float8_enabled: bool | None = None,
-    ):
-        del tp_mesh, float8_enabled
-
-        raise NotImplementedError(
-            "TP is not implemented yet for the normalized transformer variant"
-        )
-
-    def apply_compile(self, *, mode: str = "default"):
-        """Compile model regions and matrix normalization with the selected mode."""
-        super().apply_compile(mode=mode)
-        self.normalize_matrices = torch.compile(self.normalize_matrices, mode=mode)
-
-    def post_optim_step(self):
-        super().post_optim_step()
-        self.normalize_matrices()
 
 
 @beta_feature

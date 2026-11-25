@@ -16,7 +16,6 @@ from lobotomy.runtime.dtypes import DType
 
 from ..doc_utils import beta_feature
 from .config import ModuleConfig
-from .functional import l2_normalize
 from .utils import get_tp_wrappers
 
 __all__ = [
@@ -24,7 +23,6 @@ __all__ = [
     "FeedForward",
     "FeedForwardConfig",
     "FeedForwardType",
-    "NormalizedFeedForward",
     "UngatedFeedForward",
 ]
 
@@ -75,11 +73,6 @@ class FeedForwardType(StrEnum):
     ➡️ :class:`FeedForward`
     """
 
-    normalized = "normalized"
-    """
-    ➡️ :class:`NormalizedFeedForward`
-    """
-
     ungated = "ungated"
     """
     ➡️ :class:`UngatedFeedForward`
@@ -120,7 +113,7 @@ class FeedForwardConfig(ModuleConfig):
 
         :param d_model: The model dimensionality.
         """
-        bias = self.bias if self.bias is not None else self.name != FeedForwardType.normalized
+        bias = self.bias if self.bias is not None else True
         num_projections = 2 if self.name in _UNGATED_TYPES else 3
 
         params = 0
@@ -128,10 +121,6 @@ class FeedForwardConfig(ModuleConfig):
         params += num_projections * d_model * self.hidden_size
         if bias:
             params += (num_projections - 1) * self.hidden_size + d_model
-
-        # w1 + w3 scaling factors
-        if self.name == FeedForwardType.normalized:
-            params += 2 * self.hidden_size
 
         return params
 
@@ -157,13 +146,6 @@ class FeedForwardConfig(ModuleConfig):
                 return FeedForward(**kwargs)
             if self.name == FeedForwardType.ungated:
                 return UngatedFeedForward(**kwargs)
-            if self.name == FeedForwardType.normalized:
-                activation = kwargs.get("activation", ActivationFunction.silu)
-                if activation != ActivationFunction.silu:
-                    raise OLMoConfigurationError(
-                        f"NormalizedFeedForward only supports 'silu' activation, got '{activation}'"
-                    )
-                return NormalizedFeedForward(**kwargs)
             raise NotImplementedError(self.name)
         except TypeError as e:
             raise OLMoConfigurationError(
@@ -340,81 +322,3 @@ class UngatedFeedForward(_DenseFeedForward):
 
     def hidden_activation(self, x: torch.Tensor) -> torch.Tensor:
         return self.activation_fn(self.w1(x))
-
-
-@beta_feature
-class NormalizedFeedForward(FeedForward):
-    """
-    An nGPT feed-forward implementation.
-
-    :param swiglu_limit: Optional SwiGLU clamping limit, applied after the learned branch scales.
-    """
-
-    def __init__(
-        self,
-        *,
-        d_model: int,
-        hidden_size: int,
-        dtype: torch.dtype = torch.float32,
-        init_device: str = "cpu",
-        activation: ActivationFunction = ActivationFunction.silu,
-        swiglu_limit: float | None = None,
-    ):
-        if activation != ActivationFunction.silu:
-            raise OLMoConfigurationError(
-                f"NormalizedFeedForward only supports 'silu' activation, got '{activation}'"
-            )
-        super().__init__(
-            d_model=d_model,
-            hidden_size=hidden_size,
-            dtype=dtype,
-            init_device=init_device,
-            bias=False,
-            activation=activation,
-            swiglu_limit=swiglu_limit,
-        )
-        self.sw_init_value = 1.0
-        self.sw_init_scaling = 1.0
-        self.sw1 = torch.nn.Parameter(torch.empty(hidden_size, dtype=dtype, device=init_device))
-        self.sw3 = torch.nn.Parameter(torch.empty(hidden_size, dtype=dtype, device=init_device))
-        self.sqrt_d_model = math.sqrt(d_model)
-        self.reset_parameters()
-
-    def reset_parameters(self):
-        nn.init.ones_(self.sw1)
-        nn.init.ones_(self.sw3)
-        with torch.no_grad():
-            self.sw1.mul_(self.sw_init_scaling)
-            self.sw3.mul_(self.sw_init_scaling)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        sw1 = self.sw1 * ((self.sw_init_value / self.sw_init_scaling) * self.sqrt_d_model)
-        sw3 = self.sw3 * (self.sw_init_value / self.sw_init_scaling)
-        return self.w2(self._gated_activation(sw1 * self.w1(x), sw3 * self.w3(x)))
-
-    def apply_tp(
-        self,
-        tp_mesh: DeviceMesh,
-        input_layout: Placement | None = None,
-        output_layout: Placement | None = None,
-        use_local_output: bool = True,
-        float8_enabled: bool = False,
-    ):
-        del tp_mesh, input_layout, output_layout, use_local_output, float8_enabled
-
-        raise NotImplementedError(
-            "TP is not implemented yet for the normalized feed-forward variant"
-        )
-
-    @torch.no_grad()
-    def normalize_matrices(self):
-        """
-        Normalize the weights in all matrices. This should be called after each optimizer step, which
-        the :class:`~lobotomy.modeling.train.train_module.TransformerTrainModule` will handle for you.
-        """
-        self._normalize_matrix(self.w1.weight)
-        self._normalize_matrix(self.w2.weight, dim=0)
-        self._normalize_matrix(self.w3.weight)
-
-    def _normalize_matrix(self, w: torch.Tensor, dim: int = -1):
-        w.copy_(l2_normalize(w, dim=dim))

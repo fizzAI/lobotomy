@@ -20,7 +20,6 @@ from lobotomy.modeling.nn.attention import (
     GateActivation,
     GateConfig,
     GateGranularity,
-    NormalizedAttention,
     RingAttentionLoadBalancerType,
     SlidingWindowAttentionConfig,
 )
@@ -134,7 +133,6 @@ _ATTENTION_FEATURES = [
 
 
 def _check_batch_consistency(
-    attention_cls,
     device: torch.device,
     dtype: torch.dtype,
     n_kv_heads: int | None,
@@ -147,22 +145,13 @@ def _check_batch_consistency(
         pytest.skip("flash-attn requires a low precision dtype")
     if dtype == torch.bfloat16 and device.type == "cpu":
         pytest.skip("bf16 requires GPU")
-    if attention_cls is NormalizedAttention:
-        if "clip_qkv" in kwargs:
-            pytest.skip("clip_qkv is not supported for NormalizedAttention")
-        if "use_head_qk_norm" in kwargs:
-            pytest.skip("use_head_qk_norm is not supported for NormalizedAttention")
-        if backend in ("flash_2", "flash_3", "flash_4", "te"):
-            pytest.xfail(
-                f"NormalizedAttention is broken with '{backend}' backend because it creates activation tensors in fp32"
-            )
 
     seed_all(0)
 
     d_model = 128
     seq_len = 32
 
-    attention = attention_cls(
+    attention = Attention(
         d_model=d_model,
         n_heads=4,
         n_kv_heads=n_kv_heads,
@@ -198,23 +187,7 @@ def test_attention_batch_consistency(
     kwargs: dict[str, Any],
 ):
     """Batched output of :class:`Attention` matches the output for each item alone."""
-    _check_batch_consistency(Attention, device, dtype, n_kv_heads, backend, kwargs)
-
-
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("dtype", _DTYPES)
-@pytest.mark.parametrize("n_kv_heads", _N_KV_HEADS)
-@pytest.mark.parametrize("backend", _ATTENTION_BACKENDS)
-@pytest.mark.parametrize("kwargs", _ATTENTION_FEATURES)
-def test_normalized_attention_batch_consistency(
-    device: torch.device,
-    dtype: torch.dtype,
-    n_kv_heads: int | None,
-    backend: str,
-    kwargs: dict[str, Any],
-):
-    """Batched output of :class:`NormalizedAttention` matches the output for each item alone."""
-    _check_batch_consistency(NormalizedAttention, device, dtype, n_kv_heads, backend, kwargs)
+    _check_batch_consistency(device, dtype, n_kv_heads, backend, kwargs)
 
 
 @pytest.mark.parametrize("device", DEVICES)

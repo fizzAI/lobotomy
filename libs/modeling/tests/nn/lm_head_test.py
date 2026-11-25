@@ -5,7 +5,6 @@ import torch
 import torch.distributed as dist
 from torch.distributed.tensor import Replicate, Shard, distribute_tensor
 
-from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,
@@ -25,9 +24,6 @@ def test_lm_head_builder_config():
 
     lm_head = LMHeadConfig(name=LMHeadType.default, bias=False).build(d_model=64, vocab_size=128)
     assert lm_head.w_out.bias is None
-
-    with pytest.raises(OLMoConfigurationError):
-        LMHeadConfig(name=LMHeadType.normalized, bias=True).build(d_model=64, vocab_size=128)
 
 
 @pytest.mark.parametrize("reduction", ["none", "sum", "mean"])
@@ -230,7 +226,7 @@ def test_lm_head_tp(
 
 
 @requires_gpu
-@pytest.mark.parametrize("head_type", [LMHeadType.default, LMHeadType.normalized])
+@pytest.mark.parametrize("head_type", [LMHeadType.default])
 def test_lm_head_logits_to_keep(head_type):
     seed_all(42)
     device = torch.device("cuda")
@@ -267,7 +263,7 @@ def test_lm_head_logits_to_keep(head_type):
     assert logits.shape == (B, logits_to_keep, vocab_size)
 
 
-@pytest.mark.parametrize("head_type", [LMHeadType.default, LMHeadType.normalized])
+@pytest.mark.parametrize("head_type", [LMHeadType.default])
 @pytest.mark.parametrize(
     "loss_implementation", [LMLossImplementation.default, LMLossImplementation.fused_linear]
 )

@@ -52,11 +52,6 @@ class InitMethod(StrEnum):
     with standard deviation 0.02.
     """
 
-    normalized = "normalized"
-    """
-    Follow the nGPT initialization scheme.
-    """
-
     llama = "llama"
     """
     Like :data:`normal`, but "output" layers are initialized with a standard deviation that's
@@ -87,10 +82,10 @@ class InitMethod(StrEnum):
         std: float = 0.02,
         generator: torch.Generator | None = None,
     ):
+        del d_model  # Embedding init scales by the requested std, not the model width.
+
         if self in (InitMethod.llama, InitMethod.llama_depth):
             _apply_init(nn.init.normal_, m.weight, generator=generator)
-        elif self == InitMethod.normalized:
-            _apply_init(nn.init.normal_, m.weight, generator=generator, std=d_model**-0.5)
         elif self == InitMethod.fan_in:
             # Fan-in init uses std = 1.0 for embeddings, scaled down by embed_scale if set
             emb_std = 1.0 / embed_scale if embed_scale is not None else 1.0
@@ -117,7 +112,6 @@ class InitMethod(StrEnum):
         if self in (
             InitMethod.llama,
             InitMethod.llama_depth,
-            InitMethod.normalized,
             InitMethod.fan_in,
         ):
             std = d_model**-0.5
@@ -152,12 +146,12 @@ class InitMethod(StrEnum):
         std: float = 0.02,
         generator: torch.Generator | None = None,
     ):
+        del d_model  # Every projection here scales by its own fan-in.
+
         # Compute std for w1 initialization
         if self == InitMethod.fan_in:
             # For fan_in, w1 uses 1/√d_in where d_in = d_model (ignores base std parameter)
             std = m.w1.in_features**-0.5
-        elif self == InitMethod.normalized:
-            std = d_model**-0.5
 
         init_linear(m.w1, std=std, generator=generator)
 
@@ -179,8 +173,6 @@ class InitMethod(StrEnum):
         if self == InitMethod.fan_in:
             # For fan_in, w2 uses 1/√d_in where d_in = hidden_size
             std = m.w2.in_features**-0.5
-        elif self == InitMethod.normalized:
-            std = std / (2 * num_blocks) ** 0.5
 
         init_linear(m.w2, std=std, generator=generator)
 

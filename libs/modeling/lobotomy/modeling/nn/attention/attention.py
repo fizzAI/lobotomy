@@ -1,7 +1,6 @@
 """Sequence mixer implementations built by :class:`~lobotomy.modeling.nn.attention.AttentionConfig`."""
 
 import logging
-import math
 import warnings
 from typing import TYPE_CHECKING, Literal
 
@@ -14,10 +13,8 @@ from torch.distributed.tensor.parallel import parallelize_module
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.distributed.parallel.tensor_parallel import SequenceParallel
-from lobotomy.modeling.doc_utils import beta_feature
 
 from ..buffer_cache import BufferCache
-from ..functional import l2_normalize
 from ..layer_norm import LayerNorm, LayerNormConfig
 from ..rope import (
     ComplexRotaryEmbedding,
@@ -40,7 +37,7 @@ from .ring import (
 if TYPE_CHECKING:
     from lobotomy.modeling.nn.transformer.init import InitMethod
 
-__all__ = ["Attention", "FusedAttention", "NormalizedAttention", "VirtualHeadAttention"]
+__all__ = ["Attention", "FusedAttention", "VirtualHeadAttention"]
 
 log = logging.getLogger(__name__)
 
@@ -570,6 +567,8 @@ class Attention(SequenceMixer):
     ) -> None:
         from lobotomy.modeling.nn.transformer.init import InitMethod, init_linear
 
+        del d_model  # Only the per-branch initializers need the model width.
+
         self.reset_parameters()
 
         for conv in (self.dynamic_conv_q, self.dynamic_conv_k, self.dynamic_conv_v):
@@ -585,8 +584,6 @@ class Attention(SequenceMixer):
                 w_std = w.in_features**-0.5
                 init_linear(w, std=w_std, generator=generator)
         else:
-            if init_method == InitMethod.normalized:
-                std = d_model**-0.5
             for w in (self.w_q, self.w_k, self.w_v):
                 init_linear(w, std=std, generator=generator)
 
@@ -602,8 +599,6 @@ class Attention(SequenceMixer):
             std = std / (2 * num_blocks) ** 0.5
         elif init_method == InitMethod.llama_depth:
             std = std / (2 * (block_idx + 1)) ** 0.5
-        elif init_method == InitMethod.normalized:
-            std = std / (2 * num_blocks) ** 0.5
 
         init_linear(self.w_out, std=std, generator=generator)
 
@@ -813,165 +808,6 @@ class VirtualHeadAttention(Attention):
         return added_query - self.premix.numel() - self.postmix_a.numel() - self.postmix_b.numel()
 
 
-@beta_feature
-class NormalizedAttention(Attention):
-    """
-    An nGPT attention implementation.
-    """
-
-    def __init__(
-        self,
-        *,
-        d_model: int,
-        n_heads: int,
-        n_kv_heads: int | None = None,
-        rope: RoPEConfig | None = None,
-        qk_norm: LayerNormConfig | None = None,
-        backend: AttentionBackendName | None = None,
-        dtype: torch.dtype = torch.float32,
-        init_device: str = "cpu",
-        cache: BufferCache | None = None,
-        use_attention_sink: bool = False,
-    ):
-        super().__init__(
-            d_model=d_model,
-            n_heads=n_heads,
-            n_kv_heads=n_kv_heads,
-            rope=rope,
-            qk_norm=qk_norm,
-            backend=backend,
-            softmax_scale=math.sqrt(d_model // n_heads),
-            bias=False,
-            dtype=dtype,
-            init_device=init_device,
-            cache=cache,
-            use_attention_sink=use_attention_sink,
-        )
-
-        self.sq_init_value = 1.0
-        self.sq_init_scaling = 1.0 / math.sqrt(d_model)
-        self.sq = nn.Parameter(
-            torch.empty(self.head_dim * self.n_heads, dtype=dtype, device=init_device)
-        )
-
-        self.sk_init_value = 1.0
-        self.sk_init_scaling = 1.0 / math.sqrt(d_model)
-        self.sk = nn.Parameter(
-            torch.empty(self.head_dim * self.n_kv_heads, dtype=dtype, device=init_device)
-        )
-
-        self.reset_parameters()
-
-    def reset_parameters(self):
-        super().reset_parameters()
-        nn.init.ones_(self.sq)
-        nn.init.ones_(self.sk)
-        with torch.no_grad():
-            self.sq.mul_(self.sq_init_scaling)
-            self.sk.mul_(self.sk_init_scaling)
-
-    def forward(
-        self,
-        x: torch.Tensor,
-        cu_doc_lens: torch.Tensor | None = None,
-        cu_doc_lens_q: torch.Tensor | None = None,
-        cu_doc_lens_k: torch.Tensor | None = None,
-        max_doc_len: int | None = None,
-        max_doc_len_q: int | None = None,
-        max_doc_len_k: int | None = None,
-        local_k_slice: slice | None = None,
-        pos_sin: torch.Tensor | None = None,
-        pos_cos: torch.Tensor | None = None,
-        freqs_cis: torch.Tensor | None = None,
-        cache_leftpad: torch.Tensor | None = None,
-    ) -> torch.Tensor:
-        if cache_leftpad:
-            raise NotImplementedError(
-                "cache_leftpad is not supported for the normalized attention variant"
-            )
-
-        B, T, _ = x.shape
-
-        # shape: (batch_size, seq_len, n_heads * head_dim),
-        #        (batch_size, seq_len, n_kv_heads * head_dim),
-        #        (batch_size, seq_len, n_kv_heads * head_dim)
-        q, k, v = self.w_q(x), self.w_k(x), self.w_v(x)
-
-        if self.q_norm is not None and self.k_norm is not None:
-            q = self.q_norm(q)
-            k = self.k_norm(k)
-
-        sq = (self.sq * (self.sq_init_value / self.sq_init_scaling)).view(1, 1, -1)
-        q = sq * q
-
-        sk = (self.sk * (self.sk_init_value / self.sk_init_scaling)).view(1, 1, -1)
-        k = sk * k
-
-        # shape: (batch_size, seq_len, n_heads, head_dim)
-        q = q.view(B, T, self.n_heads, self.head_dim)
-        # shape: (batch_size, seq_len, n_kv_heads, head_dim)
-        k = k.view(B, T, self.n_kv_heads, self.head_dim)
-        # shape: (batch_size, seq_len, n_kv_heads, head_dim)
-        v = v.view(B, T, self.n_kv_heads, self.head_dim)
-
-        if self.rope is not None:
-            if self.cp_enabled and pos_sin is None and pos_cos is None and freqs_cis is None:
-                raise RuntimeError(
-                    "RoPE buffers must be passed through to attention after being properly "
-                    "sharded by the context parallel load balancer"
-                )
-
-            start_pos = self.kv_cache_manager.current_position() if self.kv_cache_manager else None
-            q, k = self._apply_rope(q, k, start_pos, pos_sin, pos_cos, freqs_cis, cu_doc_lens)
-
-        # shape: (batch_size, seq_len, n_heads, head_dim)
-        att = self.sdpa(
-            q,
-            k,
-            v,
-            cu_doc_lens=cu_doc_lens,
-            cu_doc_lens_q=cu_doc_lens_q,
-            cu_doc_lens_k=cu_doc_lens_k,
-            max_doc_len=max_doc_len,
-            max_doc_len_q=max_doc_len_q,
-            max_doc_len_k=max_doc_len_k,
-            local_k_slice=local_k_slice,
-            cache_leftpad=cache_leftpad,
-        )
-
-        # shape: (batch_size, seq_len, d_model)
-        att = att.view(B, T, -1)
-
-        # shape: (batch_size, seq_len, d_model)
-        return self.w_out(att)
-
-    def apply_tp(
-        self,
-        tp_mesh: DeviceMesh,
-        input_layout: Placement | None = None,
-        output_layout: Placement | None = None,
-        use_local_output: bool = True,
-        float8_enabled: bool = False,
-    ):
-        del tp_mesh, input_layout, output_layout, use_local_output, float8_enabled
-
-        raise NotImplementedError("TP is not implemented yet for the normalized attention variant")
-
-    @torch.no_grad()
-    def normalize_matrices(self):
-        """
-        Normalize the weights in all matrices. This should be called after each optimizer step, which
-        the :class:`~lobotomy.modeling.train.train_module.TransformerTrainModule` will handle for you.
-        """
-        self._normalize_matrix(self.w_q.weight)
-        self._normalize_matrix(self.w_k.weight)
-        self._normalize_matrix(self.w_v.weight)
-        self._normalize_matrix(self.w_out.weight, dim=0)
-
-    def _normalize_matrix(self, w: torch.Tensor, dim: int = -1):
-        w.copy_(l2_normalize(w, dim=dim))
-
-
 class FusedAttention(SequenceMixer):
     """
     An "fused" implementation of multi-head self-attention.
@@ -1133,11 +969,11 @@ class FusedAttention(SequenceMixer):
     ) -> None:
         from lobotomy.modeling.nn.transformer.init import InitMethod, init_linear
 
+        del d_model  # Only the per-branch initializers need the model width.
+
         # Compute std for fused QKV initialization
         if init_method == InitMethod.fan_in:
             std = self.w_qkv.in_features**-0.5
-        elif init_method == InitMethod.normalized:
-            std = d_model**-0.5
 
         init_linear(self.w_qkv, std=std, generator=generator)
 
@@ -1148,8 +984,6 @@ class FusedAttention(SequenceMixer):
             std = std / (2 * num_blocks) ** 0.5
         elif init_method == InitMethod.llama_depth:
             std = std / (2 * (block_idx + 1)) ** 0.5
-        elif init_method == InitMethod.normalized:
-            std = std / (2 * num_blocks) ** 0.5
 
         init_linear(self.w_out, std=std, generator=generator)
 

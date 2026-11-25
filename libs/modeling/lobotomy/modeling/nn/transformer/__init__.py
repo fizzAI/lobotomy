@@ -12,7 +12,6 @@ from .block import (
     MoEHybridTransformerBlockBase,
     MoEReorderedNormTransformerBlock,
     MoETransformerBlock,
-    NormalizedTransformerBlock,
     PeriNormTransformerBlock,
     ReorderedNormTransformerBlock,
     TransformerBlock,
@@ -30,7 +29,7 @@ from .config import (
 )
 from .init import InitMethod
 from .looped import LoopedTransformer
-from .model import MoETransformer, NormalizedTransformer, Transformer
+from .model import MoETransformer, Transformer
 from .mtp import MTPModule
 from .residual_gate import (
     DynamicSigmoidResidualGate,
@@ -68,8 +67,6 @@ __all__ = [
     "MoEReorderedNormTransformerBlock",
     "MoETransformer",
     "MoETransformerBlock",
-    "NormalizedTransformer",
-    "NormalizedTransformerBlock",
     "PeriNormTransformerBlock",
     "ReorderedNormTransformerBlock",
     "SigmoidResidualGate",

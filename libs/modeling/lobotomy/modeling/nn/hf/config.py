@@ -26,7 +26,6 @@ from lobotomy.modeling.nn.transformer.block import (
 )
 from lobotomy.modeling.nn.transformer.model import (
     MoETransformer,
-    NormalizedTransformer,
     Transformer,
 )
 
@@ -327,10 +326,6 @@ def _get_flex_olmo_config(model: MoETransformer) -> PretrainedConfig:
 def get_hf_config(model: Transformer, *, vha_export: str = "unfolded") -> PretrainedConfig:
     if vha_export not in ("folded", "unfolded", "fold-premix", "fold-postmix"):
         raise ValueError("vha_export must be unfolded, folded, fold-premix, or fold-postmix")
-    if isinstance(model, NormalizedTransformer):
-        raise NotImplementedError(
-            f"Building HF config not implemented for {model.__class__.__name__}"
-        )
 
     if isinstance(model, MoETransformer):
         if any(isinstance(module, VirtualHeadAttention) for module in model.modules()):

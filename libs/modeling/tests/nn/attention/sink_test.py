@@ -93,9 +93,10 @@ def test_attention_sink_extremes_and_autocast(dtype):
         assert torch.isfinite(tensor.grad).all()
 
 
-@pytest.mark.parametrize("attention_type", [AttentionType.default, AttentionType.normalized])
-def test_attention_sink_config_and_initialization(attention_type):
-    config = AttentionConfig(name=attention_type, n_heads=4, n_kv_heads=2, use_attention_sink=True)
+def test_attention_sink_config_and_initialization():
+    config = AttentionConfig(
+        name=AttentionType.default, n_heads=4, n_kv_heads=2, use_attention_sink=True
+    )
     attention = config.build(32, layer_idx=0, n_layers=1, init_device="meta")
     assert config.num_params(32) == sum(p.numel() for p in attention.parameters())
     attention.to_empty(device="cpu")

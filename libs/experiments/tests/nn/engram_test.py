@@ -1,5 +1,3 @@
-from dataclasses import replace
-
 import numpy as np
 import pytest
 import torch
@@ -14,7 +12,7 @@ from lobotomy.experiments.nn.engram import (
 )
 from lobotomy.experiments.nn.tensorized_engram import TensorizedEngram
 from lobotomy.experiments.testing import tiny_engram_config as tiny_config
-from lobotomy.modeling.nn.transformer import TransformerConfig, TransformerType
+from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.runtime.dtypes import DType
 
 
@@ -288,8 +286,6 @@ def test_invalid_engram_configuration(kwargs):
 
 def test_invalid_model_configuration_and_unsupported_execution():
     config = model_config(small_memory_config())
-    with pytest.raises(OLMoConfigurationError, match="normalized"):
-        replace(config, name=TransformerType.normalized)
     for memory_config in (
         small_memory_config(token_id_map=[0]),
         small_memory_config(layers=(3,)),

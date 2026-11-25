@@ -30,7 +30,7 @@ GOLDEN_VOCAB_SIZE = 128
 #: The generic factories (llama_like, gemma3_like, ...qwen3_5_like) and utility
 #: methods are not presets.
 _PRESET_NAME = re.compile(
-    r"^(?:olmo2|olmo3|llama2|llama3|gemma3|qwen3)_\d|^ngpt_\d|^smallmoe$|^small_hybrid_moe$|^olmoe_"
+    r"^(?:olmo2|olmo3|llama2|llama3|gemma3|qwen3)_\d|^smallmoe$|^small_hybrid_moe$|^olmoe_"
 )
 
 

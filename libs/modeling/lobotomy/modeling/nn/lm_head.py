@@ -1,5 +1,4 @@
 import logging
-import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
@@ -18,7 +17,6 @@ from torch.utils.checkpoint import checkpoint
 
 from lobotomy.config import StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
-from lobotomy.modeling.doc_utils import beta_feature
 from lobotomy.runtime.distributed import get_local_tensor
 from lobotomy.runtime.dtypes import DType
 
@@ -26,7 +24,6 @@ from .config import ModuleConfig
 from .functional import (
     cross_entropy_loss,
     fused_linear_cross_entropy_loss,
-    l2_normalize,
 )
 from .functional.patch_loss import fused_linear_patch_cross_entropy_loss
 from .layer_norm import LayerNormConfig
@@ -40,7 +37,6 @@ __all__ = [
     "LMHeadType",
     "LMLossImplementation",
     "LMOutputWithLoss",
-    "NormalizedLMHead",
 ]
 
 
@@ -55,11 +51,6 @@ class LMHeadType(StrEnum):
     default = "default"
     """
     ➡️ :class:`LMHead`
-    """
-
-    normalized = "normalized"
-    """
-    ➡️ :class:`NormalizedLMHead`
     """
 
 
@@ -101,7 +92,7 @@ class LMHeadConfig(ModuleConfig):
         """
         The number of parameters in the module once built.
         """
-        bias = self.bias if self.bias is not None else self.name != LMHeadType.normalized
+        bias = self.bias if self.bias is not None else True
 
         params = 0
         if self.layer_norm is not None:
@@ -109,10 +100,6 @@ class LMHeadConfig(ModuleConfig):
 
         params += d_model * vocab_size
         if bias:
-            params += vocab_size
-
-        # Final scaling factor.
-        if self.name == LMHeadType.normalized:
             params += vocab_size
 
         return params
@@ -136,8 +123,6 @@ class LMHeadConfig(ModuleConfig):
         try:
             if self.name == LMHeadType.default:
                 return LMHead(**kwargs)
-            if self.name == LMHeadType.normalized:
-                return NormalizedLMHead(**kwargs)
             raise NotImplementedError(self.name)
         except TypeError as e:
             raise OLMoConfigurationError(
@@ -534,137 +519,3 @@ class LMHead(nn.Module):
         del seq_len
         # 6 FLOPs per parameter (2 ops * 3 for forward+backward)
         return 6 * sum(p.numel() for p in self.parameters())
-
-
-@beta_feature
-class NormalizedLMHead(LMHead):
-    """
-    An nGPT LM head implementation.
-    """
-
-    def __init__(
-        self,
-        *,
-        d_model: int,
-        vocab_size: int,
-        dtype: torch.dtype = torch.float32,
-        init_device: str = "cpu",
-        loss_implementation: LMLossImplementation = LMLossImplementation.default,
-    ):
-        super().__init__(
-            d_model=d_model,
-            vocab_size=vocab_size,
-            layer_norm=None,
-            bias=False,
-            dtype=dtype,
-            init_device=init_device,
-            loss_implementation=loss_implementation,
-        )
-        self.sz_init_value = 1.0
-        self.sz_init_scaling = 1.0 / math.sqrt(d_model)
-        self.sz = nn.Parameter(torch.empty(vocab_size, dtype=dtype, device=init_device))
-        self.reset_parameters()
-
-    def reset_parameters(self):
-        """
-        Reset the scaling parameter.
-        """
-        nn.init.ones_(self.sz)
-        with torch.no_grad():
-            self.sz.mul_(self.sz_init_scaling)
-
-    def forward(
-        self,
-        x: torch.Tensor,
-        *,
-        labels: torch.Tensor | None = None,
-        ignore_index: int = -100,
-        loss_reduction: Literal["mean", "sum", "none"] = "mean",
-        z_loss_multiplier: float | None = None,
-        loss_div_factor: torch.Tensor | float | None = None,
-        return_logits: bool | None = None,
-        logits_to_keep: int | torch.Tensor = 0,
-    ) -> torch.Tensor | LMOutputWithLoss:
-        B = x.shape[0]
-
-        if isinstance(logits_to_keep, int):
-            if logits_to_keep != 0:
-                # Keep only the last logits_to_keep positions
-                x = x[:, -logits_to_keep:, :]
-                if labels is not None:
-                    labels = labels[:, -logits_to_keep:]
-        else:  # logits_to_keep is a tensor specifying positions to keep
-            x = x.gather(1, logits_to_keep.unsqueeze(-1).expand(-1, -1, x.size(-1)))
-            if labels is not None:
-                labels = labels.gather(1, logits_to_keep)
-
-        sz = self.sz * (self.sz_init_value / self.sz_init_scaling)
-        logits = sz * self.w_out(x)
-        if labels is None:
-            if return_logits is False:
-                raise RuntimeError("'return_logits=False' is only valid when 'labels' is provided")
-            return logits
-
-        loss: torch.Tensor
-        ce_loss: torch.Tensor
-        z_loss: torch.Tensor | None
-        if self.loss_implementation == LMLossImplementation.default:
-            ce_loss, z_loss = cross_entropy_loss(
-                get_local_tensor(logits).view(-1, self.vocab_size),
-                get_local_tensor(labels).contiguous().view(-1),
-                ignore_index=ignore_index,
-                reduction=loss_reduction,
-                compute_z_loss=z_loss_multiplier is not None,
-                z_loss_multiplier=z_loss_multiplier or 1e-4,
-            )
-            loss = ce_loss + z_loss if z_loss is not None else ce_loss
-        else:
-            raise NotImplementedError(
-                f"'{self.loss_implementation}' loss implementation is not supported by '{self.__class__.__name__}'"
-            )
-
-        if return_logits is False:
-            logits = None
-        elif return_logits is True and logits is None:
-            raise RuntimeError(
-                f"'return_logits=True' is not compatible '{self.loss_implementation}' loss implementation"
-            )
-
-        return LMOutputWithLoss(
-            logits=logits,
-            loss=self._finalize_loss(
-                loss, B, loss_reduction=loss_reduction, loss_div_factor=loss_div_factor
-            ),
-            ce_loss=self._finalize_loss(
-                ce_loss.detach(),
-                B,
-                loss_reduction=loss_reduction,
-                loss_div_factor=loss_div_factor,
-                reduce_across_tp_group=False,
-            ),
-            z_loss=None
-            if z_loss is None
-            else self._finalize_loss(
-                z_loss.detach(),
-                B,
-                loss_reduction=loss_reduction,
-                loss_div_factor=loss_div_factor,
-                reduce_across_tp_group=False,
-            ),
-        )
-
-    def apply_tp(
-        self,
-        tp_mesh: DeviceMesh,
-        input_layouts: tuple[Placement, Placement] | None = None,
-    ):
-        del tp_mesh, input_layouts
-
-        raise NotImplementedError("TP is not implemented yet for the normalized LM head variant")
-
-    @torch.no_grad()
-    def normalize_matrices(self):
-        self._normalize_matrix(self.w_out.weight)
-
-    def _normalize_matrix(self, w: torch.Tensor, dim: int = -1):
-        w.copy_(l2_normalize(w, dim=dim))
