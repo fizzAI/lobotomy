@@ -25,6 +25,7 @@ from ..attention.recurrent import GatedDeltaNetConfig
 from ..attention_residual import AttentionResidualConfig
 from ..buffer_cache import BufferCache
 from ..config import ModelConfig, ModuleConfig
+from ..dropout import DropoutConfig
 from ..feed_forward import ActivationFunction, FeedForwardConfig, FeedForwardType
 from ..hyper_connection import HyperConnectionConfig
 from ..layer_norm import LayerNormConfig, LayerNormType
@@ -185,7 +186,13 @@ class TransformerBlockConfig(ModuleConfig):
     """
     dropout: float | None = None
     """
-    Dropout probability.
+    Dropout probability, applied to each branch output before it is added to the residual
+    stream.
+    """
+    branch_input_dropout: DropoutConfig | None = None
+    """
+    A mask on each normalized branch input, where :attr:`dropout` masks each branch output
+    instead. Omitted means the branches read the norm output directly.
     """
     attention_residual_alpha: float | None = None
     """
@@ -235,6 +242,25 @@ class TransformerBlockConfig(ModuleConfig):
             init_device=init_device,
             cache=cache,
         )
+
+        if self.branch_input_dropout is not None:
+            if attention_residual is not None:
+                raise OLMoConfigurationError(
+                    "Branch input dropout is not supported with attention residuals"
+                )
+            if self.name not in (
+                TransformerBlockType.default,
+                TransformerBlockType.default_scaled,
+            ):
+                raise OLMoConfigurationError(
+                    "Branch input dropout is supported by the default and default_scaled "
+                    f"blocks; '{self.name}' does not support it"
+                )
+            if hyper_connection is not None and not hyper_connection.branch_norm:
+                raise OLMoConfigurationError(
+                    "Branch input dropout needs hyperconnection branch norms, because the "
+                    "branches otherwise read the unnormalized stream"
+                )
 
         if hyper_connection is not None:
             if (

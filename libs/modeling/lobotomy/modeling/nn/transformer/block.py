@@ -18,6 +18,7 @@ from ..attention.base import SequenceMixerConfig
 from ..attention.ring import RingContextParallelStyle, UlyssesContextParallelStyle
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
 from ..buffer_cache import BufferCache
+from ..dropout import DropoutConfig
 from ..feed_forward import FeedForward, FeedForwardConfig
 from ..functional import l2_normalize
 from ..hyper_connection import HyperConnection, HyperConnectionConfig
@@ -43,6 +44,20 @@ class TransformerBlockBase(nn.Module):
     @property
     def is_moe(self) -> bool:
         return False
+
+    def branch_input(
+        self, state: torch.Tensor, norm: nn.Module, dropout: nn.Module
+    ) -> torch.Tensor:
+        """Return the tensor a branch reads: its norm output, masked if a mask is configured.
+
+        The mask belongs on the normalized input rather than on the branch output, because the
+        norm after the residual addition divides by a shared root mean square, and masking the
+        branch output before that addition shifts the mean the following linear layer sees.
+        See https://arxiv.org/abs/2610.04518 for the analysis, and
+        :class:`~lobotomy.modeling.nn.dropout.VariancePreservingDropout` for the mask that
+        keeps the variance as well as the mean.
+        """
+        return dropout(norm(state))
 
     @abstractmethod
     def forward(
@@ -145,7 +160,10 @@ class TransformerBlock(TransformerBlockBase):
     :param sequence_mixer: The sequence mixer module config (e.g. attention, recurrent, convolution, etc.).
     :param feed_forward: The feed forward module config.
     :param layer_norm: The layer norm config for both the attention LN and the feed forward LN.
-    :param dropout: Dropout probability.
+    :param dropout: Dropout probability, applied to each branch output before it is added to
+        the residual stream.
+    :param branch_input_dropout: A mask on each normalized branch input, where ``dropout``
+        masks each branch output instead. Omitted means no mask on the branch inputs.
     :param init_device: The device used when initializing parameters.
     :param hyper_connection: Replace the plain residual streams with hyperconnections, which
         carry ``streams`` copies of the residual stream between branches.
@@ -161,6 +179,7 @@ class TransformerBlock(TransformerBlockBase):
         feed_forward: FeedForwardConfig,
         layer_norm: LayerNormConfig,
         dropout: float = 0.0,
+        branch_input_dropout: DropoutConfig | None = None,
         attention_residual_alpha: float = 1.0,
         feed_forward_residual_alpha: float = 1.0,
         init_device: str = "cpu",
@@ -182,6 +201,9 @@ class TransformerBlock(TransformerBlockBase):
         self.feed_forward_norm = build_branch_norm(
             layer_norm, d_model, init_device, hyper_connection
         )
+        branch_input_dropout = branch_input_dropout or DropoutConfig()
+        self.attention_input_dropout = branch_input_dropout.build()
+        self.feed_forward_input_dropout = branch_input_dropout.build()
         # Both a plain residual stream and a hyperconnection carry the state across a branch, so
         # they share these attributes regardless of which one is built.
         self.attention_residual_stream = build_residual_connection(
@@ -219,12 +241,19 @@ class TransformerBlock(TransformerBlockBase):
         h = self._branch(
             x,
             self.attention_residual_stream,
-            lambda branch_input: self.attention(self.attention_norm(branch_input), **kwargs),
+            lambda branch_input: self.attention(
+                self.branch_input(branch_input, self.attention_norm, self.attention_input_dropout),
+                **kwargs,
+            ),
         )
         return self._branch(
             h,
             self.feed_forward_residual_stream,
-            lambda branch_input: self.feed_forward(self.feed_forward_norm(branch_input)),
+            lambda branch_input: self.feed_forward(
+                self.branch_input(
+                    branch_input, self.feed_forward_norm, self.feed_forward_input_dropout
+                )
+            ),
         )
 
     def apply_tp(
@@ -243,6 +272,9 @@ class TransformerBlock(TransformerBlockBase):
             self.attention_norm, device_mesh=tp_mesh, parallelize_plan=SequenceParallel()
         )
         parallelize_module(
+            self.attention_input_dropout, device_mesh=tp_mesh, parallelize_plan=SequenceParallel()
+        )
+        parallelize_module(
             self.attention_residual_stream.dropout,
             device_mesh=tp_mesh,
             parallelize_plan=SequenceParallel(),
@@ -258,6 +290,11 @@ class TransformerBlock(TransformerBlockBase):
 
         parallelize_module(
             self.feed_forward_norm, device_mesh=tp_mesh, parallelize_plan=SequenceParallel()
+        )
+        parallelize_module(
+            self.feed_forward_input_dropout,
+            device_mesh=tp_mesh,
+            parallelize_plan=SequenceParallel(),
         )
         parallelize_module(
             self.feed_forward_residual_stream.dropout,
@@ -472,6 +509,7 @@ class LayerNormScaledTransformerBlock(TransformerBlock):
         feed_forward: FeedForwardConfig,
         layer_norm: LayerNormConfig,
         dropout: float = 0.0,
+        branch_input_dropout: DropoutConfig | None = None,
         attention_residual_alpha: float = 1.0,
         feed_forward_residual_alpha: float = 1.0,
         init_device: str = "cpu",
@@ -485,6 +523,7 @@ class LayerNormScaledTransformerBlock(TransformerBlock):
             feed_forward=feed_forward,
             layer_norm=layer_norm,
             dropout=dropout,
+            branch_input_dropout=branch_input_dropout,
             attention_residual_alpha=attention_residual_alpha,
             feed_forward_residual_alpha=feed_forward_residual_alpha,
             init_device=init_device,
@@ -508,13 +547,20 @@ class LayerNormScaledTransformerBlock(TransformerBlock):
             x,
             self.attention_residual_stream,
             lambda branch_input: self.attention(
-                self.attention_norm(branch_input) * scale, **kwargs
+                self.branch_input(branch_input, self.attention_norm, self.attention_input_dropout)
+                * scale,
+                **kwargs,
             ),
         )
         return self._branch(
             h,
             self.feed_forward_residual_stream,
-            lambda branch_input: self.feed_forward(self.feed_forward_norm(branch_input) * scale),
+            lambda branch_input: self.feed_forward(
+                self.branch_input(
+                    branch_input, self.feed_forward_norm, self.feed_forward_input_dropout
+                )
+                * scale
+            ),
         )
 
 
