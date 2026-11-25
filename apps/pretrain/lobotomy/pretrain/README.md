@@ -34,7 +34,7 @@ Add `--model.block.sequence_mixer.dynamic_conv='{width: 4, rank: 16}'` to enable
 low-rank dynamic short convolutions on Q, K, and V. With virtual attention, Q is
 convolved before virtual expansion. CUDA uses the vendored Triton kernel for ordinary
 sequences; packed documents use a boundary-aware PyTorch implementation. Dynamic
-convolutions do not currently support tensor or context parallelism. The query
+convolutions do not currently support tensor parallelism. The query
 convolution sits between the physical query projection and virtual premix, so the
 reported folded VHA parameter count is a hypothetical estimate for this combination.
 
@@ -115,8 +115,7 @@ pretraining runs. Changing the target length alone therefore changes the cutoff.
 
 Use documents with substantial content beyond the original window and evaluate retrieval/copying
 at different depths alongside short-context regressions and long-document perplexity. Packing
-many short, independently masked documents does not teach long-range attention. Fizz supports
-single-device, DDP, and FSDP execution; context parallelism requires a separate experiment entry point.
+many short, independently masked documents does not teach long-range attention. Fizz supports single-device, DDP, and FSDP execution.
 
 HF exports retain the original cutoff, per-layer PI/YaRN parameters, and magnitude scaling,
 including MTP configurations. Keep the same settings for inference as for continued pretraining.
@@ -453,8 +452,7 @@ FlexAttention requires PyTorch >= 2.7 and compiles its attention kernels even wi
 and sliding attention, supports GQA, and keeps sink normalization and Q/K/V/sink gradients
 in the compiled graph. It does not materialize the dense attention score matrix.
 The first step includes compilation; compare speed after warmup. This backend currently
-requires zero attention dropout, and does not support intra-document masking, KV caching,
-or context parallelism. MTP inherits the backbone backend; for an explicitly configured
+requires zero attention dropout, and does not support intra-document masking or KV caching. MTP inherits the backbone backend; for an explicitly configured
 MTP block, also set `--model.mtp.block.sequence_mixer.backend=flex`.
 
 For GPUs supported by PyTorch's
@@ -1071,7 +1069,7 @@ Hyperconnections are mutually exclusive with attention residuals.
 They support standard and ungated pre-norm FFNs, patch training,
 FP8 backbone projections, activation checkpointing, compilation, and data
 parallelism. Gate projections stay in model precision under FP8. Loop models,
-MTP, Engram, embedding norms, tensor/pipeline/context parallelism, and
+MTP, Engram, embedding norms, tensor/pipeline parallelism, and
 The exact `gated_residual` and `identity_hc` presets support standalone Rambley V2 HF export.
 Other hyperconnection variants are not supported.
 

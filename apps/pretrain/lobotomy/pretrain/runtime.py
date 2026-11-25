@@ -80,7 +80,7 @@ def validate_runtime(config, recipe: Recipe) -> None:
     if config.model.hyper_connection is not None:
         config.model.validate()
         if any(
-            value is not None for value in (tm.pp_config, tm.tp_config, tm.cp_config)
+            value is not None for value in (tm.pp_config, tm.tp_config)
         ):
             raise ValueError("Gated residuals support data parallelism only")
     expected_dtype, expected_autocast = precision_dtypes(recipe.precision)
@@ -107,7 +107,7 @@ def validate_runtime(config, recipe: Recipe) -> None:
             "FSDP does not support the mousse, kl_soap, or skip_step_kl_soap optimizers; "
             "use a supported optimizer such as muon, or recipe.parallelism=ddp"
         )
-    if tm.tp_config is not None or tm.cp_config is not None:
+    if tm.tp_config is not None:
         raise ValueError("This entry point supports single-GPU, DDP, and FSDP execution only")
     blocks = (
         [config.model.block]

@@ -225,7 +225,7 @@ with the formatter or with the package layout; each one is commented where it is
 Per-file ignores cover test fixtures, standalone scripts, and Triton kernel signatures.
 
 Pyrefly reads `pyrefly.toml` at the repository root and checks the same files. Optional
-extras (`triton`, `fla`, `torchao`, `wandb`, `comet_ml`, `ring_flash_attn`) are listed under
+extras (`triton`, `fla`, `torchao`, `wandb`, `comet_ml`) are listed under
 `ignore-missing-imports` because a base install does not contain them.
 
 The tools can also be run directly:

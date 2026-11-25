@@ -4,7 +4,7 @@ import pytest
 import torch
 import torch.distributed as dist
 from torch import nn
-from torch.distributed.tensor import DTensor, Shard, init_device_mesh
+from torch.distributed.tensor import DTensor, init_device_mesh
 
 from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
@@ -19,12 +19,7 @@ from lobotomy.modeling.nn.attention import (
     AttentionBackendName,
     AttentionConfig,
     GatedDeltaNetConfig,
-    RingAttentionLoadBalancerType,
     SlidingWindowAttentionConfig,
-)
-from lobotomy.modeling.nn.attention.ring import (
-    RingContextParallelStyle,
-    UlyssesContextParallelStyle,
 )
 from lobotomy.modeling.nn.feed_forward import ActivationFunction, FeedForwardConfig
 from lobotomy.modeling.nn.layer_norm import LayerNorm, LayerNormConfig, LayerNormType
@@ -36,13 +31,7 @@ from lobotomy.modeling.nn.transformer import (
 )
 from lobotomy.modeling.testing import (
     BACKENDS,
-    BF16_ATOL,
-    BF16_RTOL,
-    FLASH_2_MARKS,
-    FLASH_3_MARKS,
     GPU_MARKS,
-    TE_MARKS,
-    requires_flash_attn_2,
     requires_multi_gpu,
     run_distributed_test,
 )
@@ -194,139 +183,6 @@ def test_tensor_parallel_transformer(backend: str, architecture: str, tmp_path):
             checkpoint_dir,
             outputs_path,
             architecture,
-        ),
-    )
-
-
-def run_context_parallel_transformer_ring(checkpoint_dir, outputs_path, architecture: str):
-    device = get_default_device()
-    config = get_transformer_config(
-        architecture, dtype=torch.bfloat16, attn_backend=AttentionBackendName.flash_2
-    )
-
-    mesh = init_device_mesh(
-        device.type,
-        (get_world_size(),),
-        mesh_dim_names=("cp",),
-    )
-
-    model = config.build()
-    ring_style = RingContextParallelStyle(load_balancer=RingAttentionLoadBalancerType.zig_zag)
-    model.apply_cp(mesh["cp"], ring=ring_style)
-    model.init_weights(device=device, max_seq_len=512)
-    load_model_and_optim_state(checkpoint_dir, model)
-
-    input_ids = get_transformer_inputs().to(device)
-    local_logits = model(input_ids=input_ids)
-    logits = DTensor.from_local(local_logits, mesh, (Shard(1),))
-
-    og_logits = torch.load(outputs_path, map_location=device)
-    torch.testing.assert_close(og_logits, get_full_tensor(logits), rtol=BF16_RTOL, atol=BF16_ATOL)
-
-
-@requires_multi_gpu
-@requires_flash_attn_2
-@pytest.mark.parametrize("architecture", ["olmo2"])
-@pytest.mark.skip("known precision issues with ring-flash-attn")
-@pytest.mark.cpu_intensive
-@pytest.mark.memory_intensive
-def test_context_parallel_transformer_ring(architecture: str, tmp_path):
-    seed_all(0)
-    device = torch.device("cuda")
-    config = get_transformer_config(
-        architecture, dtype=torch.bfloat16, attn_backend=AttentionBackendName.flash_2
-    )
-
-    model = config.build()
-    model.init_weights(device=device, max_seq_len=512)
-    input_ids = get_transformer_inputs().to(device)
-    logits = model(input_ids=input_ids)
-
-    outputs_path = tmp_path / "logits.pt"
-    torch.save(logits, outputs_path)
-
-    checkpoint_dir = tmp_path / "checkpoint"
-    save_model_and_optim_state(checkpoint_dir, model)
-
-    run_distributed_test(
-        run_context_parallel_transformer_ring,
-        backend="nccl",
-        start_method="spawn",
-        func_args=(
-            checkpoint_dir,
-            outputs_path,
-            architecture,
-        ),
-    )
-
-
-def run_context_parallel_transformer_ulysses(
-    checkpoint_dir, outputs_path, architecture: str, backend_name: AttentionBackendName | None
-):
-    device = get_default_device()
-    config = get_transformer_config(architecture, dtype=torch.bfloat16, attn_backend=backend_name)
-
-    mesh = init_device_mesh(
-        device.type,
-        (get_world_size(),),
-        mesh_dim_names=("cp",),
-    )
-
-    model = config.build()
-    model.apply_cp(mesh["cp"], uly=UlyssesContextParallelStyle())
-    model.init_weights(device=device, max_seq_len=512)
-    load_model_and_optim_state(checkpoint_dir, model)
-
-    input_ids = get_transformer_inputs().to(device)
-    local_logits = model(input_ids=input_ids)
-    logits = DTensor.from_local(local_logits, mesh, (Shard(1),))
-
-    og_logits = torch.load(outputs_path, map_location=device)
-    tol_scale = 4.0  # requires slightly more tolerance than default
-    torch.testing.assert_close(
-        og_logits, get_full_tensor(logits), rtol=BF16_RTOL * tol_scale, atol=BF16_ATOL * tol_scale
-    )
-
-
-@requires_multi_gpu
-@pytest.mark.parametrize(
-    ("architecture", "backend_name"),
-    [
-        pytest.param("olmo2", AttentionBackendName.flash_2, id="olmo2-fa2", marks=FLASH_2_MARKS),
-        pytest.param("olmo2", AttentionBackendName.flash_3, id="olmo2-fa3", marks=FLASH_3_MARKS),
-        pytest.param("olmo2", AttentionBackendName.te, id="olmo2-te-attn", marks=TE_MARKS),
-        pytest.param("gdn", None, id="gdn", marks=FLA_MARKS),
-    ],
-)
-@pytest.mark.cpu_intensive
-@pytest.mark.memory_intensive
-def test_context_parallel_transformer_ulysses(
-    architecture: str, backend_name: AttentionBackendName | None, tmp_path
-):
-    seed_all(0)
-    device = torch.device("cuda")
-    config = get_transformer_config(architecture, dtype=torch.bfloat16, attn_backend=backend_name)
-
-    model = config.build()
-    model.init_weights(device=device, max_seq_len=512)
-    input_ids = get_transformer_inputs().to(device)
-    logits = model(input_ids=input_ids)
-
-    outputs_path = tmp_path / "logits.pt"
-    torch.save(logits, outputs_path)
-
-    checkpoint_dir = tmp_path / "checkpoint"
-    save_model_and_optim_state(checkpoint_dir, model)
-
-    run_distributed_test(
-        run_context_parallel_transformer_ulysses,
-        backend="nccl",
-        start_method="spawn",
-        func_args=(
-            checkpoint_dir,
-            outputs_path,
-            architecture,
-            backend_name,
         ),
     )
 

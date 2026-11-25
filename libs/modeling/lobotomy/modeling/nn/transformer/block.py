@@ -12,7 +12,6 @@ from torch.distributed.tensor.parallel import PrepareModuleInput, parallelize_mo
 from lobotomy.modeling.distributed.parallel.tensor_parallel import SequenceParallel
 
 from ..attention.base import SequenceMixerConfig
-from ..attention.ring import RingContextParallelStyle, UlyssesContextParallelStyle
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
 from ..buffer_cache import BufferCache
 from ..dropout import DropoutConfig
@@ -65,15 +64,6 @@ class TransformerBlockBase(nn.Module):
     @abstractmethod
     def apply_tp(
         self, tp_mesh: DeviceMesh, *, input_layout: Placement, float8_enabled: bool = False
-    ):
-        raise NotImplementedError
-
-    @abstractmethod
-    def apply_cp(
-        self,
-        cp_mesh: DeviceMesh,
-        ring: RingContextParallelStyle | None = None,
-        uly: UlyssesContextParallelStyle | None = None,
     ):
         raise NotImplementedError
 
@@ -291,14 +281,6 @@ class TransformerBlock(TransformerBlockBase):
             use_local_output=False,
             float8_enabled=float8_enabled,
         )
-
-    def apply_cp(
-        self,
-        cp_mesh: DeviceMesh,
-        ring: RingContextParallelStyle | None = None,
-        uly: UlyssesContextParallelStyle | None = None,
-    ):
-        self.attention.apply_cp(cp_mesh, ring=ring, uly=uly)
 
     def apply_fsdp(
         self,

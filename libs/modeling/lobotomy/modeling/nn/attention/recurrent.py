@@ -8,19 +8,10 @@ from torch.distributed.device_mesh import DeviceMesh
 from torch.distributed.tensor import Placement
 from torch.nn import functional as F
 
-from lobotomy.modeling.distributed.parallel.context_parallel import (
-    all_to_all_cp2hp,
-    all_to_all_single_cp2hp,
-    all_to_all_single_hp2cp,
-)
 from lobotomy.modeling.nn.attention.base import SequenceMixer, SequenceMixerConfig
 from lobotomy.modeling.nn.attention.flash_linear_attn_api import (
     dispatch_chunk_gated_delta_rule,
     has_fla,
-)
-from lobotomy.modeling.nn.attention.ring import (
-    RingContextParallelStyle,
-    UlyssesContextParallelStyle,
 )
 from lobotomy.modeling.nn.buffer_cache import BufferCache
 from lobotomy.modeling.nn.convolution import CausalConv1d
@@ -131,7 +122,6 @@ class GatedDeltaNet(SequenceMixer):
         self.o_norm = FusedRMSNormGated(self.head_v_dim, eps=norm_eps, device=init_device)  # type: ignore
         self.w_out = nn.Linear(self.value_dim, d_model, bias=False, dtype=dtype, device=init_device)
 
-        self.cp_enabled = False
 
     def forward(
         self,
@@ -162,13 +152,6 @@ class GatedDeltaNet(SequenceMixer):
             beta = beta * 2.0
         g = -self.A_log.float().exp() * F.softplus(self.w_a(x).float() + self.dt_bias)
 
-        if self.cp_enabled and self.uly is not None:
-            assert self._cp_group is not None
-            # [B, T_local, C] -> [B, T_total, C/CP]
-            q, k = all_to_all_cp2hp([q, k], self._cp_group)
-            v = all_to_all_single_cp2hp(v, self._cp_group)
-            g, beta = all_to_all_cp2hp([g, beta], self._cp_group)
-
         q = self.q_conv1d(x=q, cu_seqlens=cu_doc_lens)
         k = self.k_conv1d(x=k, cu_seqlens=cu_doc_lens)
         v = self.v_conv1d(x=v, cu_seqlens=cu_doc_lens)
@@ -187,11 +170,6 @@ class GatedDeltaNet(SequenceMixer):
             q=q, k=k, v=v, g=g, beta=beta, cu_seqlens=cu_doc_lens, use_qk_l2norm_in_kernel=True
         )
 
-        if self.cp_enabled and self.uly is not None:
-            assert self._cp_group is not None
-            # [B, T, H/CP, D] -> [B, T/CP, H, D]
-            o = all_to_all_single_hp2cp(o, self._cp_group)
-
         g = self.w_g(x).view(B, T, -1, self.head_v_dim)
 
         # shape: (batch_size, seq_len, d_model)
@@ -207,36 +185,6 @@ class GatedDeltaNet(SequenceMixer):
     ):
         del tp_mesh, input_layout, output_layout, use_local_output, float8_enabled
         raise NotImplementedError("Tensor parallelism is not yet implemented for GatedDeltaNet")
-
-    def apply_cp(
-        self,
-        cp_mesh: DeviceMesh,
-        ring: RingContextParallelStyle | None = None,
-        uly: UlyssesContextParallelStyle | None = None,
-    ):
-        if ring is not None:
-            raise NotImplementedError("Ring context parallelism is not supported for GatedDeltaNet")
-        assert uly is not None
-
-        cp_world_size = cp_mesh.size()
-        if cp_world_size == 1:
-            return
-
-        # Ulysses CP requires divisibility by CP world size for:
-        # 1. n_v_heads - for head partitioning in the recurrent kernel
-        # 2. key_dim and value_dim - for channel partitioning in the conv layers
-        assert self.n_v_heads % cp_world_size == 0
-        assert self.key_dim % cp_world_size == 0
-        assert self.value_dim % cp_world_size == 0
-
-        self.uly = uly
-        self._cp_mesh = cp_mesh
-        self._cp_group = cp_mesh.get_group()
-        self.cp_enabled = True
-
-        self.q_conv1d.apply_cp(cp_mesh)
-        self.k_conv1d.apply_cp(cp_mesh)
-        self.v_conv1d.apply_cp(cp_mesh)
 
     @torch.no_grad()
     def init_weights(

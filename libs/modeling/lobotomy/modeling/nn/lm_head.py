@@ -166,7 +166,6 @@ class LMHead(nn.Module):
         self._vocab_size = vocab_size
         self._loss_implementation = loss_implementation
         self._tp_mesh: DeviceMesh | None = None
-        self._cp_mesh: DeviceMesh | None = None
         self._compiled_patch_chunk_loss: Callable[..., tuple[torch.Tensor, torch.Tensor]] | None = (
             None
         )
@@ -193,10 +192,6 @@ class LMHead(nn.Module):
     @property
     def tp_enabled(self) -> bool:
         return self._tp_mesh is not None
-
-    @property
-    def cp_enabled(self) -> bool:
-        return self._cp_mesh is not None
 
     def forward(
         self,
@@ -350,7 +345,7 @@ class LMHead(nn.Module):
         loss_div_factor: torch.Tensor | float | None,
         return_logits: bool | None,
     ) -> LMOutputWithLoss:
-        if self.tp_enabled or self.cp_enabled:
+        if self.tp_enabled:
             raise NotImplementedError("Patch loss currently supports data parallelism only")
         if labels.shape[:2] != h.shape[:2]:
             raise ValueError(
@@ -450,9 +445,6 @@ class LMHead(nn.Module):
             if self.tp_enabled and not reduce_across_tp_group:
                 assert self._tp_mesh is not None
                 loss_div_factor = loss_div_factor / self._tp_mesh.size()
-            if self.cp_enabled:
-                assert self._cp_mesh is not None
-                loss_div_factor = loss_div_factor / self._cp_mesh.size()
 
             # Apply divide factor.
             loss = loss / loss_div_factor
@@ -511,9 +503,6 @@ class LMHead(nn.Module):
             )
 
         self._tp_mesh = tp_mesh
-
-    def apply_cp(self, cp_mesh: DeviceMesh):
-        self._cp_mesh = cp_mesh
 
     def num_flops_per_token(self, seq_len: int) -> int:
         del seq_len

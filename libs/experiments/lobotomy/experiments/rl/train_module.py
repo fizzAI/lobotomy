@@ -58,11 +58,11 @@ def _validate_local_model(model: nn.Module):
             isinstance(part, (nn.parallel.DistributedDataParallel, nn.DataParallel))
             or any(
                 getattr(part, flag, False)
-                for flag in ("pp_enabled", "tp_enabled", "cp_enabled", "ep_enabled")
+                for flag in ("pp_enabled", "tp_enabled")
             )
             or any(
                 getattr(part, mesh, None) is not None
-                for mesh in ("_cp_load_balancer", "_ep_mesh", "_dp_mesh")
+                for mesh in ("_dp_mesh",)
             )
         ):
             raise OLMoConfigurationError("RL training does not support parallelized models")

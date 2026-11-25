@@ -7,10 +7,6 @@ import torch
 from torch.distributed import DeviceMesh
 
 from lobotomy.config.exceptions import OLMoConfigurationError
-from lobotomy.modeling.nn.attention.ring import (
-    RingContextParallelStyle,
-    UlyssesContextParallelStyle,
-)
 
 from ..layer_norm import LayerNormConfig
 from ..lm_head import LMHeadConfig
@@ -203,11 +199,3 @@ class LoopedTransformer(Transformer):
 
     def apply_tp(self, tp_mesh: DeviceMesh, float8_enabled: bool | None = None):
         raise NotImplementedError("Looped transformers do not yet support tensor parallelism")
-
-    def apply_cp(
-        self,
-        cp_mesh: DeviceMesh,
-        ring: RingContextParallelStyle | None = None,
-        uly: UlyssesContextParallelStyle | None = None,
-    ):
-        raise NotImplementedError("Looped transformers do not yet support context parallelism")

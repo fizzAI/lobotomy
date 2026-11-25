@@ -11,7 +11,6 @@ from lobotomy.config import Registrable
 
 from ..buffer_cache import BufferCache
 from ..config import ModuleConfig
-from .ring import RingContextParallelStyle, UlyssesContextParallelStyle
 
 if TYPE_CHECKING:
     from lobotomy.modeling.nn.transformer.init import InitMethod
@@ -30,15 +29,6 @@ class SequenceMixer(nn.Module):
         output_layout: Placement | None = None,
         use_local_output: bool = True,
         float8_enabled: bool = False,
-    ):
-        raise NotImplementedError
-
-    @abstractmethod
-    def apply_cp(
-        self,
-        cp_mesh: DeviceMesh,
-        ring: RingContextParallelStyle | None = None,
-        uly: UlyssesContextParallelStyle | None = None,
     ):
         raise NotImplementedError
 

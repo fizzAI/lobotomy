@@ -112,8 +112,8 @@ class LMEvaluator(Evaluator):
     def update_metrics(
         self, batch: dict[str, Any], ce_loss: torch.Tensor | None, logits: torch.Tensor | None
     ) -> None:
-        # ``logits`` may be ``None`` when context parallelism (CP) or tensor parallelism (TP) is
-        # enabled, since gathering the full logits across ranks is unnecessary for perplexity.
+        # ``logits`` may be ``None`` when tensor parallelism (TP) is enabled, since
+        # gathering the full logits across ranks is unnecessary for perplexity.
         # Only ``ce_loss`` (already local per-token values) is needed here.
         if ce_loss is None:
             return

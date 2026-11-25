@@ -1,27 +1,12 @@
-from typing import Any
 
 import pytest
 import torch
-from torch.distributed.device_mesh import init_device_mesh
-from torch.distributed.tensor import DTensor, Shard
 
-from lobotomy.modeling.distributed.checkpoint import (
-    load_model_and_optim_state,
-    save_model_and_optim_state,
-)
 from lobotomy.modeling.nn.attention import AttentionConfig, GatedDeltaNetConfig
-from lobotomy.modeling.nn.attention.recurrent import GatedDeltaNet
-from lobotomy.modeling.nn.attention.ring import UlyssesContextParallelStyle
 from lobotomy.modeling.testing import (
-    BF16_ATOL,
-    BF16_RTOL,
     requires_gpu,
-    run_distributed_test,
 )
-from lobotomy.modeling.testing.utils import requires_fla, requires_multi_gpu
-from lobotomy.runtime.device import get_default_device
-from lobotomy.runtime.distributed import get_full_tensor, get_rank, get_world_size
-from lobotomy.runtime.random import seed_all
+from lobotomy.modeling.testing.utils import requires_fla
 
 
 @requires_fla
@@ -86,63 +71,3 @@ def test_gated_delta_net_num_flops_per_token():
     assert 0 < gdn_flops < attn_flops
 
 
-def _run_context_parallel_gdn_ulysses(
-    checkpoint_dir: str,
-    inputs_path: str,
-    outputs_path: str,
-    gdn_kwargs: dict[str, Any],
-):
-    device = get_default_device()
-    mesh = init_device_mesh(device.type, (get_world_size(),), mesh_dim_names=("cp",))
-
-    gdn = GatedDeltaNet(init_device=device.type, **gdn_kwargs)
-    gdn.apply_cp(mesh["cp"], uly=UlyssesContextParallelStyle())
-    load_model_and_optim_state(checkpoint_dir, gdn)
-
-    # Load the input and split it across ranks on the sequence dimension.
-    x = torch.load(inputs_path, map_location=device)
-    rank, world_size = get_rank(), get_world_size()
-    chunk_size = x.size(1) // world_size
-    x_local = x[:, rank * chunk_size : (rank + 1) * chunk_size, :]
-
-    with torch.autocast(device.type, dtype=x_local.dtype):
-        local_y = gdn(x_local)
-    y = DTensor.from_local(local_y, mesh, (Shard(1),))
-
-    og_y = torch.load(outputs_path, map_location=device)
-    tol_scale = 2  # requires slightly more tolerance than default
-    torch.testing.assert_close(
-        og_y, get_full_tensor(y), rtol=BF16_RTOL * tol_scale, atol=BF16_ATOL * tol_scale
-    )
-
-
-@requires_multi_gpu
-@requires_fla
-@pytest.mark.cpu_intensive
-@pytest.mark.memory_intensive
-def test_context_parallel_gdn_ulysses(tmp_path):
-    seed_all(0)
-    device = get_default_device()
-
-    # n_heads must be divisible by CP degree (world_size=2).
-    gdn_kwargs: dict[str, Any] = {"d_model": 128, "n_heads": 8}
-    gdn = GatedDeltaNet(init_device=device.type, **gdn_kwargs)
-
-    bs, seq_len = 2, 64
-    x = torch.randn(bs, seq_len, gdn_kwargs["d_model"], device=device, dtype=torch.bfloat16)
-    with torch.autocast(device_type=device.type, dtype=torch.bfloat16):
-        y = gdn(x)
-
-    outputs_path = tmp_path / "gdn_y.pt"
-    torch.save(y, outputs_path)
-    inputs_path = tmp_path / "gdn_x.pt"
-    torch.save(x, inputs_path)
-    checkpoint_dir = tmp_path / "checkpoint"
-    save_model_and_optim_state(checkpoint_dir, gdn)
-
-    run_distributed_test(
-        _run_context_parallel_gdn_ulysses,
-        backend="nccl",
-        start_method="spawn",
-        func_args=(checkpoint_dir, inputs_path, outputs_path, gdn_kwargs),
-    )

@@ -7,7 +7,6 @@ from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.distributed import get_world_size
 
-from .context_parallel import ContextParallelConfig
 from .data_parallel import DataParallelConfig, DataParallelType, DPMeshDimName
 from .pipeline_parallel import (
     PipelineParallelConfig,
@@ -29,7 +28,6 @@ __all__ = [
     "TensorParallelConfig",
     "build_world_mesh",
     "flatten_mesh",
-    "get_cp_mesh",
     "get_device_mesh_info",
     "get_dp_mesh",
     "get_dp_model_mesh",
@@ -69,17 +67,11 @@ class MeshDimName(StrEnum):
     Tensor parallel (TP).
     """
 
-    cp = "cp"
-    """
-    Context parallel (CP).
-    """
-
     pp = "pp"
     """
     Pipeline parallel (PP).
     """
 
-    dp_cp = "dp_cp"
 
 
 _WORLD_MESH: DeviceMesh | None = None
@@ -97,7 +89,6 @@ def build_world_mesh(
     *,
     dp: DataParallelConfig | None = None,
     tp: TensorParallelConfig | None = None,
-    cp: ContextParallelConfig | None = None,
     pp: PipelineParallelConfig | None = None,
     device_type: str | None = None,
 ) -> DeviceMesh:
@@ -112,7 +103,6 @@ def build_world_mesh(
           wrappers like FSDP(2) or DDP.
         - :func:`get_dp_mesh()` gives you the 1D sub-mesh suitable for configuring *data loaders*.
         - :func:`get_tp_mesh()` gives you the 1D sub-mesh for tensor parallelism.
-        - :func:`get_cp_mesh()` gives you the 1D sub-mesh for context parallelism.
         - :func:`get_pp_mesh()` gives you the 1D sub-mesh for pipeline parallelism.
 
     .. important::
@@ -123,7 +113,6 @@ def build_world_mesh(
 
     :param dp: Data parallel config.
     :param tp: Tensor parallel config.
-    :param cp: Context parallel config.
     :param pp: Pipeline parallel config.
     :param device_type: The device type.
 
@@ -137,12 +126,12 @@ def build_world_mesh(
     device_type = device_type or get_default_device().type
     dp_world_size = get_world_size()
 
-    if pp is None and tp is None and cp is None and dp is None:
+    if pp is None and tp is None and dp is None:
         return init_device_mesh(device_type, (dp_world_size,), mesh_dim_names=(MeshDimName.dp,))
 
     if dp is None:
         raise OLMoConfigurationError(
-            "Data parallel config is required in addition to tensor/context/pipeline parallel configs"
+            "Data parallel config is required in addition to tensor/pipeline parallel configs"
         )
 
     # Validate parallelism degrees while adjust the DP degree.
@@ -152,12 +141,6 @@ def build_world_mesh(
                 f"{pp.__class__.__name__}.degree must be at least 1 and divide into the world size"
             )
         dp_world_size //= pp.degree
-    if cp is not None:
-        if cp.degree < 1 or dp_world_size % cp.degree != 0:
-            raise OLMoConfigurationError(
-                f"{cp.__class__.__name__}.degree must be at least 1 and divide into the world size"
-            )
-        dp_world_size //= cp.degree
     if tp is not None:
         if tp.degree < 1 or dp_world_size % tp.degree != 0:
             raise OLMoConfigurationError(
@@ -184,11 +167,6 @@ def build_world_mesh(
     else:
         names.append(MeshDimName.dp)
         dims.append(dp_world_size)
-
-    # Context parallel.
-    if cp is not None:
-        names.append(MeshDimName.cp)
-        dims.append(cp.degree)
 
     # And lastly tensor parallel.
     if tp is not None:
@@ -229,21 +207,6 @@ def _get_model_mesh(device_mesh: DeviceMesh) -> tuple[DeviceMesh, tuple[str, ...
     if (dim_names := device_mesh.mesh_dim_names) is None:
         raise RuntimeError("could not determine DP model sub-mesh without dimension names")
 
-    # Context parallel dimension gets flattened into the adjacent DP dimension.
-    # NOTE: We do this because for param-synchronization purposes a CP group behaves like an extra
-    # DP replica set. CP splits the context across ranks but every CP rank still holds a copy of
-    # the model parameters. Gradients need to be reduced across the union of DP ranks and CP ranks.
-    if MeshDimName.cp in dim_names:
-        last_dp_dim = dim_names[dim_names.index(MeshDimName.cp) - 1]
-        assert last_dp_dim.startswith("dp")
-        device_mesh, dim_names = _flatten_dims(
-            device_mesh,
-            last_dp_dim,
-            MeshDimName.cp,
-            name=MeshDimName.dp_cp,
-            dim_names=dim_names,
-        )
-
     return device_mesh, dim_names
 
 
@@ -276,11 +239,6 @@ def get_dp_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
     """
     if (dim_names := device_mesh.mesh_dim_names) is None:
         raise RuntimeError("could not determine DP sub-mesh without dimension names")
-
-    # Flattened context parallel dimensions should not be in this mesh since ranks within the
-    # same CP group should receive the same data instances.
-    if MeshDimName.dp_cp in dim_names:
-        raise RuntimeError("'get_dp_mesh' should be called on the original world mesh")
 
     dp_dim_names = tuple(name for name in dim_names if name.startswith("dp"))
     return device_mesh[dp_dim_names]
@@ -343,23 +301,6 @@ def get_tp_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
         return device_mesh[MeshDimName.tp]
     raise RuntimeError(
         f"could not determine tensor parallel sub-mesh from mesh with dimensions {dim_names}"
-    )
-
-
-def get_cp_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
-    """
-    Get the context parallel sub-mesh associated with a ``DeviceMesh``
-    created from :func:`build_world_mesh()`.
-
-    :param device_mesh: The world mesh created by :func:`build_world_mesh()`.
-    """
-    if device_mesh.mesh_dim_names is None:
-        raise RuntimeError("could not determine context parallel sub-mesh without dimension names")
-
-    if MeshDimName.cp in device_mesh.mesh_dim_names:
-        return device_mesh[MeshDimName.cp]
-    raise RuntimeError(
-        f"could not determine context parallel sub-mesh from mesh with dimensions {device_mesh.mesh_dim_names}"
     )
 
 

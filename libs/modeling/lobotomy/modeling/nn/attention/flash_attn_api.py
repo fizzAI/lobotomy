@@ -3,10 +3,7 @@ from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
 
 import torch
-import torch.distributed as dist
 from packaging.version import Version
-
-from .ring import RingAttentionLoadBalancerType
 
 try:
     import flash_attn as flash_attn_2  # type: ignore
@@ -27,11 +24,6 @@ try:
     import flash_attn.cute as flash_attn_4  # type: ignore
 except ImportError:
     flash_attn_4 = None  # type: ignore
-
-try:
-    import ring_flash_attn  # type: ignore
-except ImportError:
-    ring_flash_attn = None  # type: ignore
 
 log = logging.getLogger(__name__)
 
@@ -76,10 +68,6 @@ def assert_flash_attn_4_supports_attention_sink(device: torch.device | None = No
                 f"FlashAttention 4 native sinks require SM90 or SM100/SM110; got SM{major}{minor}. "
                 "Use backend=flex for compiled attention with sink gradients, or backend=torch."
             )
-
-
-def has_ring_flash_attn() -> bool:
-    return ring_flash_attn is not None
 
 
 def _flatten_batch_dim(x: torch.Tensor) -> torch.Tensor:
@@ -309,154 +297,6 @@ def dispatch_flash_attn_3_with_kvcache(
         causal=causal,
         window_size=window_size,
     )
-
-
-@torch._dynamo.disable()
-def dispatch_ring_flash_attn(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    *,
-    group: dist.ProcessGroup,
-    strategy: RingAttentionLoadBalancerType,
-    cu_seqlens: torch.Tensor | None = None,
-    cu_seqlens_q: torch.Tensor | None = None,
-    cu_seqlens_k: torch.Tensor | None = None,
-    max_seqlen: int | None = None,
-    max_seqlen_q: int | None = None,
-    max_seqlen_k: int | None = None,
-    heads_k_stride: int | None = None,
-    local_k_slice: slice | None = None,
-    dropout_p: float = 0.0,
-    softmax_scale: float | None = None,
-    causal: bool = False,
-    window_size: tuple[int, int] = (-1, -1),
-) -> torch.Tensor:
-    if ring_flash_attn is None:
-        raise RuntimeError("flash-attn and ring-flash-attn are required!")
-
-    if strategy == RingAttentionLoadBalancerType.zig_zag:
-        if any(x is not None for x in (cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k)):
-            raise RuntimeError(
-                f"{strategy} load balancing strategy requires unified QK doc lengths"
-            )
-
-        if local_k_slice is not None:
-            raise RuntimeError(f"'local_k_slice' is invalid for {strategy} load balancing strategy")
-
-        if window_size != (-1, -1):
-            # See https://github.com/zhuzilin/ring-flash-attention/issues/35
-            raise RuntimeError(
-                f"SWA is currently not supported for {strategy} load balancing strategy"
-            )
-
-        if cu_seqlens is not None and max_seqlen is not None:
-            out = ring_flash_attn.zigzag_ring_flash_attn_varlen_func(
-                _flatten_batch_dim(q),
-                _flatten_batch_dim(k),
-                _flatten_batch_dim(v),
-                cu_seqlens,
-                max_seqlen,
-                dropout_p=dropout_p,
-                softmax_scale=softmax_scale,
-                causal=causal,
-                group=group,
-                window_size=window_size,
-            )
-        else:
-            out = ring_flash_attn.zigzag_ring_flash_attn_func(
-                q,
-                k,
-                v,
-                dropout_p=dropout_p,
-                softmax_scale=softmax_scale,
-                causal=causal,
-                group=group,
-                window_size=window_size,
-            )
-    elif strategy == RingAttentionLoadBalancerType.llama3:
-        if any(x is not None for x in (cu_seqlens, max_seqlen)):
-            raise RuntimeError(
-                f"{strategy} load balancing strategy requires separate QK doc lengths"
-            )
-
-        if (
-            cu_seqlens_q is None
-            or cu_seqlens_k is None
-            or max_seqlen_q is None
-            or max_seqlen_k is None
-            or heads_k_stride is None
-            or local_k_slice is None
-        ):
-            raise RuntimeError(
-                f"{strategy} load balancing strategy is only implemented for 'varlen' variant.\n"
-                "The following arguments are required: 'cu_seqlens_(q|k)', 'max_seqlen_(q|k)', "
-                "'heads_k_stride', and 'local_k_slice'."
-            )
-
-        out = ring_flash_attn.llama3_flash_attn_varlen_func(
-            _flatten_batch_dim(q),
-            _flatten_batch_dim(k),
-            _flatten_batch_dim(v),
-            cu_seqlens_q,
-            cu_seqlens_k,
-            max_seqlen_q,
-            max_seqlen_k,
-            heads_k_stride,
-            local_k_slice,
-            dropout_p=dropout_p,
-            softmax_scale=softmax_scale,
-            causal=causal,
-            group=group,
-            window_size=window_size,
-        )
-    else:
-        raise NotImplementedError(strategy)
-
-    return out  # type: ignore
-
-
-@torch._dynamo.disable()
-def dispatch_ring_flash_attn_qkvpacked(
-    qkv: torch.Tensor,
-    *,
-    group: dist.ProcessGroup,
-    strategy: RingAttentionLoadBalancerType,
-    cu_seqlens: torch.Tensor | None = None,
-    max_seqlen: int | None,
-    dropout_p: float = 0.0,
-    softmax_scale: float | None = None,
-    causal: bool = False,
-    window_size: tuple[int, int] = (-1, -1),
-) -> torch.Tensor:
-    if ring_flash_attn is None:
-        raise RuntimeError("flash-attn and ring-flash-attn are required!")
-
-    if strategy == RingAttentionLoadBalancerType.zig_zag:
-        if cu_seqlens is not None and max_seqlen is not None:
-            out = ring_flash_attn.zigzag_ring_flash_attn_varlen_qkvpacked_func(
-                _flatten_batch_dim(qkv),
-                cu_seqlens,
-                max_seqlen,
-                dropout_p=dropout_p,
-                softmax_scale=softmax_scale,
-                causal=causal,
-                group=group,
-                window_size=window_size,
-            )
-        else:
-            out = ring_flash_attn.zigzag_ring_flash_attn_qkvpacked_func(
-                qkv,
-                dropout_p=dropout_p,
-                softmax_scale=softmax_scale,
-                causal=causal,
-                group=group,
-                window_size=window_size,
-            )
-    else:
-        raise NotImplementedError(strategy)
-
-    return out  # type: ignore
 
 
 @torch._dynamo.disable()

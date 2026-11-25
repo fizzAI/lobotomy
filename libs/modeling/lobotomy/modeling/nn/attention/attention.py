@@ -29,10 +29,6 @@ from .base import SequenceMixer
 from .config import AttentionConfig, AttentionType, GateActivation, GateConfig, GateGranularity
 from .dynamic_conv import DynamicConvConfig, DynamicShortConv
 from .kv_cache import KVCacheManager
-from .ring import (
-    RingContextParallelStyle,
-    UlyssesContextParallelStyle,
-)
 
 if TYPE_CHECKING:
     from lobotomy.modeling.nn.transformer.init import InitMethod
@@ -239,10 +235,6 @@ class Attention(SequenceMixer):
         )
         self.kv_cache_manager: KVCacheManager | None = None
 
-    @property
-    def cp_enabled(self) -> bool:
-        return self.backend.cp_enabled
-
     def reset_parameters(self):
         """Reset the attention sink biases to zero, if enabled."""
         if self.sink_bias is not None:
@@ -354,10 +346,8 @@ class Attention(SequenceMixer):
             v.clamp_(min=-self.clip_qkv, max=self.clip_qkv)
 
         if self.dynamic_conv_q is not None:
-            if self.cp_enabled or any(
-                arg is not None for arg in (cu_doc_lens_q, cu_doc_lens_k, local_k_slice)
-            ):
-                raise RuntimeError("dynamic convolution does not support context parallelism")
+            if any(arg is not None for arg in (cu_doc_lens_q, cu_doc_lens_k, local_k_slice)):
+                raise RuntimeError("dynamic convolution does not support document masking")
             q, k, v = self._convolve_qkv(x, q, k, v, cu_doc_lens, cache_leftpad)
 
         q = self._expand_queries(q, B, T)
@@ -384,13 +374,6 @@ class Attention(SequenceMixer):
                 k = self.k_norm(k)
 
         if self.rope is not None:
-            # In context-parallel mode we must be given pre-sharded buffers
-            if self.cp_enabled and pos_sin is None and pos_cos is None and freqs_cis is None:
-                raise RuntimeError(
-                    "RoPE buffers must be passed through to attention after being properly "
-                    "sharded by the context parallel load balancer"
-                )
-
             start_pos = self.kv_cache_manager.current_position() if self.kv_cache_manager else None
             q, k = self._apply_rope(q, k, start_pos, pos_sin, pos_cos, freqs_cis, cu_doc_lens)
 
@@ -534,26 +517,6 @@ class Attention(SequenceMixer):
             device_mesh=tp_mesh,
             parallelize_plan=plan,
         )
-
-    def apply_cp(
-        self,
-        cp_mesh: DeviceMesh,
-        ring: RingContextParallelStyle | None = None,
-        uly: UlyssesContextParallelStyle | None = None,
-    ):
-        """
-        Prepare the module for context-parallelism (ring attention).
-
-        .. important::
-            This requires a backend that supports CP, such as "flash_2" or "te".
-
-        :param cp_mesh: The context parallel device sub-mesh.
-        :param ring: The ring context parallel style.
-        :param uly: The ulysses context parallel style.
-        """
-        if self.dynamic_conv_q is not None:
-            raise OLMoConfigurationError("dynamic convolution does not support context parallelism")
-        self.backend.apply_cp(cp_mesh, ring=ring, uly=uly)
 
     def init_weights(
         self,
@@ -873,10 +836,6 @@ class FusedAttention(SequenceMixer):
             head_dim=self.head_dim, n_heads=self.n_heads, dropout_p=dropout, cache=cache
         )
 
-    @property
-    def cp_enabled(self) -> bool:
-        return self.backend.cp_enabled
-
     def forward(
         self,
         x: torch.Tensor,
@@ -918,11 +877,6 @@ class FusedAttention(SequenceMixer):
             qkv.clamp_(min=-self.clip_qkv, max=self.clip_qkv)
 
         if self.rope is not None:
-            if self.cp_enabled and pos_sin is None and pos_cos is None and freqs_cis is None:
-                raise RuntimeError(
-                    "RoPE buffers must be passed through to attention after being properly "
-                    "sharded by the context parallel load balancer"
-                )
             qkv = self.rope(qkv, pos_sin=pos_sin, pos_cos=pos_cos, freqs_cis=freqs_cis)
 
         att = self.backend(
@@ -948,14 +902,6 @@ class FusedAttention(SequenceMixer):
         del tp_mesh, input_layout, output_layout, use_local_output, float8_enabled
 
         raise NotImplementedError("TP is not implemented yet for the fused attention variant")
-
-    def apply_cp(
-        self,
-        cp_mesh: DeviceMesh,
-        ring: RingContextParallelStyle | None = None,
-        uly: UlyssesContextParallelStyle | None = None,
-    ):
-        self.backend.apply_cp(cp_mesh, ring=ring, uly=uly)
 
     def init_weights(
         self,

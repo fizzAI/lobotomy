@@ -37,9 +37,6 @@ class Mamba2(SequenceMixer):
     def apply_tp(self, *args, **kwargs):
         raise NotImplementedError("Mamba-2 tensor parallelism is not supported")
 
-    def apply_cp(self, *args, **kwargs):
-        raise NotImplementedError("Mamba-2 context parallelism is not supported")
-
 
 @SequenceMixerConfig.register("mamba2")
 @dataclass

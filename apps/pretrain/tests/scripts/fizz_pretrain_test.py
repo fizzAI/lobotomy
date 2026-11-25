@@ -1668,6 +1668,7 @@ def test_rambley_command_preserves_effective_configuration():
     expected["model"]["attention_residual"] = None
     expected["model"]["block"].pop("feed_forward_moe")
     expected["train_module"].pop("ep_config")
+    expected["train_module"].pop("cp_config")
     expected["model"]["mtp"] = None
     expected["model"]["block"]["feed_forward"]["swiglu_limit"] = None
     expected["model"]["block"]["sequence_mixer"]["use_attention_sink"] = False

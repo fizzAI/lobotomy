@@ -294,7 +294,7 @@ def test_invalid_model_configuration_and_unsupported_execution():
         with pytest.raises(OLMoConfigurationError):
             model_config(memory_config).build()
     model = config.build()
-    for method in (model.apply_tp, model.apply_cp, model.apply_pp):
+    for method in (model.apply_tp, model.apply_pp):
         with pytest.raises(NotImplementedError, match="Engram"):
             method(None)
     model.blocks["0"].attention.kv_cache_manager = object()

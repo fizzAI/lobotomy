@@ -26,7 +26,6 @@ from lobotomy.modeling.nn.lm_head import LMOutputWithLoss
 from lobotomy.modeling.nn.transformer import Transformer
 from lobotomy.modeling.nn.transformer.parallel import (
     TransformerActivationCheckpointingConfig,
-    TransformerContextParallelConfig,
     TransformerDataParallelConfig,
     TransformerTensorParallelConfig,
     parallelize_model,
@@ -95,7 +94,6 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
     :param float8_config: Float8 configuration for the model.
     :param dp_config: Data parallel configuration for the model.
     :param tp_config: Tensor parallel configuration for the model.
-    :param cp_config: Context parallel configuration for the model.
     :param pp_config: Pipeline parallel configuration for the model.
     :param ac_config: Activation checkpointing configuration for the model.
     :param z_loss_multiplier: Use Z-loss with this multiplier.
@@ -122,7 +120,6 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
         float8_config: Float8Config | None = None,
         dp_config: TransformerDataParallelConfig | None = None,
         tp_config: TransformerTensorParallelConfig | None = None,
-        cp_config: TransformerContextParallelConfig | None = None,
         ac_config: TransformerActivationCheckpointingConfig | None = None,
         z_loss_multiplier: float | None = None,
         autocast_precision: torch.dtype | None = None,
@@ -147,7 +144,7 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
         # Build world mesh.
         self.device = device or get_default_device()
         self.world_mesh = build_world_mesh(
-            dp=dp_config, tp=tp_config, cp=cp_config, pp=pp_config, device_type=self.device.type
+            dp=dp_config, tp=tp_config, pp=pp_config, device_type=self.device.type
         )
         self.dp_world_size = get_world_size(self.dp_process_group)
         log.info(f"Data parallel world size = {self.dp_world_size:,d}")
@@ -190,13 +187,11 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
             float8_config=float8_config,
             dp_config=dp_config,
             tp_config=tp_config,
-            cp_config=cp_config,
             ac_config=ac_config,
             pp_enabled=True,
         )
 
         self._dp_config = dp_config
-        self._cp_config = cp_config
         self._tp_config = tp_config
         self.label_ignore_index = label_ignore_index
         self.z_loss_multiplier = z_loss_multiplier
@@ -240,10 +235,6 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
     @property
     def tp_enabled(self) -> bool:
         return self._tp_config is not None
-
-    @property
-    def cp_enabled(self) -> bool:
-        return self._cp_config is not None
 
     @property
     def train_pp_schedule(self) -> PipelineSchedule:

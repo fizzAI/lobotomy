@@ -450,7 +450,7 @@ def test_invalid_transformer_loop_config():
         )
 
 
-@pytest.mark.parametrize("method", ["apply_pp", "apply_tp", "apply_cp"])
+@pytest.mark.parametrize("method", ["apply_pp", "apply_tp"])
 def test_unsupported_parallelism_is_rejected(method):
     with pytest.raises(NotImplementedError, match="Looped"):
         getattr(make_config().build(), method)(MagicMock())

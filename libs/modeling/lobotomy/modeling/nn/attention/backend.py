@@ -5,19 +5,11 @@ from types import FunctionType
 from typing import ClassVar
 
 import torch
-import torch.distributed as dist
 import torch.nn.functional as F
 from packaging.version import Version
 from torch import nn
-from torch.distributed import DeviceMesh
 
 from lobotomy.config import StrEnum
-from lobotomy.modeling.distributed.parallel.context_parallel import (
-    all_to_all_cp2hp,
-    all_to_all_single_cp2hp,
-    all_to_all_single_cp2hp_qkvpacked,
-    all_to_all_single_hp2cp,
-)
 from lobotomy.modeling.nn.attention.kv_cache import KVCacheManager
 from lobotomy.modeling.nn.buffer_cache import BufferCache
 
@@ -29,17 +21,9 @@ from .flash_attn_api import (
     dispatch_flash_attn_4,
     dispatch_flash_attn_qkvpacked,
     dispatch_flash_attn_with_kvcache,
-    dispatch_ring_flash_attn,
-    dispatch_ring_flash_attn_qkvpacked,
     has_flash_attn_2,
     has_flash_attn_3,
     has_flash_attn_4,
-    has_ring_flash_attn,
-)
-from .ring import (
-    RingAttentionLoadBalancerType,
-    RingContextParallelStyle,
-    UlyssesContextParallelStyle,
 )
 from .te_attn_api import TEDotProductAttention, has_te_attn
 
@@ -82,8 +66,7 @@ class AttentionBackendName(StrEnum):
     """
     Flash attention 2 from the `flash-attn <https://github.com/Dao-AILab/flash-attention>`_ library.
     Supports Ampere (SM 8.0+) and newer NVIDIA GPUs.
-    To use this with context-parallelism, `ring-flash-attn <https://github.com/zhuzilin/ring-flash-attention>`_
-    is also required. ➡️ :class:`FlashAttention2Backend`
+    ➡️ :class:`FlashAttention2Backend`
     """
     flash_3 = "flash_3"
     """
@@ -165,18 +148,14 @@ class AttentionBackend(nn.Module):
     # errors at the point of use, so every backend answers each capability question
     # in one place. Features whose support depends on the environment (package
     # availability, device) are checked by assert_supported and by the
-    # assert_supports_ring_cp / assert_supports_attention_sink overrides instead.
+    # assert_supports_attention_sink overrides instead.
     supports_swa: bool = False
-    supports_ring_cp: bool = False
-    supports_ulysses_cp: bool = False
     supports_packed_qkv: bool = False
     supports_kv_cache: bool = False
     supports_attention_sink: bool = False
 
     CAPABILITY_DESCRIPTIONS: ClassVar[dict[str, str]] = {
         "swa": "sliding window attention",
-        "ring_cp": "ring context parallelism",
-        "ulysses_cp": "ulysses context parallelism",
         "packed_qkv": "packed QKV",
         "kv_cache": "KV caching",
         "attention_sink": "learned attention sink biases",
@@ -205,9 +184,6 @@ class AttentionBackend(nn.Module):
         self.dropout_p = dropout_p
         self.window_size = window_size
         self.cache = cache
-        self.cp_pg: dist.ProcessGroup | None = None
-        self.cp_enabled = False
-        self.head_stride: int = 1
 
     @classmethod
     @abstractmethod
@@ -240,20 +216,8 @@ class AttentionBackend(nn.Module):
         cls.assert_capability("swa")
 
     @classmethod
-    def assert_supports_ring_cp(cls):
-        """
-        Validates that this backend supports ring context parallelism.
-        Raises an error if not supported.
-        """
-        cls.assert_capability("ring_cp")
 
     @classmethod
-    def assert_supports_ulysses_cp(cls):
-        """
-        Validates that this backend supports ulysses context parallelism.
-        Raises an error if not supported.
-        """
-        cls.assert_capability("ulysses_cp")
 
     @classmethod
     def assert_supports_packed_qkv(cls):
@@ -283,12 +247,6 @@ class AttentionBackend(nn.Module):
         del max_seq_len, device
 
     def _get_local_sink_bias(self, sink_bias: torch.Tensor | None) -> torch.Tensor | None:
-        if sink_bias is not None and self.cp_enabled and self.uly is not None:
-            assert self.cp_pg is not None
-            # Ulysses scatters heads in rank order; select the corresponding sink biases.
-            sink_bias = sink_bias.chunk(dist.get_world_size(self.cp_pg))[
-                dist.get_rank(self.cp_pg)
-            ].contiguous()
         return sink_bias
 
     @abstractmethod
@@ -313,26 +271,6 @@ class AttentionBackend(nn.Module):
         """
         raise NotImplementedError
 
-    def apply_cp(
-        self,
-        cp_mesh: DeviceMesh,
-        ring: RingContextParallelStyle | None = None,
-        uly: UlyssesContextParallelStyle | None = None,
-    ):
-        """
-        Apply context parallelism if supported by the backend.
-        """
-        if ring is not None:
-            self.assert_supports_ring_cp()
-        elif uly is not None:
-            self.assert_supports_ulysses_cp()
-        else:
-            raise ValueError("One of ring or uly must be specified")
-
-        self.cp_pg = cp_mesh.get_group()
-        self.ring = ring
-        self.uly = uly
-        self.cp_enabled = True
 
 
 @lru_cache(maxsize=16)
@@ -548,8 +486,7 @@ class FlexAttentionBackend(AttentionBackend):
     Uses block-sparse masks and differentiable log-sum-exp normalization for sinks.
     The compiled kernel is used even when the enclosing model is not compiled.
     Packed documents use shared cumulative Q/K boundaries. Cached decoding uses a
-    tensor-offset mask over fixed KV storage. Attention dropout
-    and context parallelism are not supported.
+    tensor-offset mask over fixed KV storage. Attention dropout is not supported.
 
     Static attention layouts and grad/inference contexts use isolated compile
     caches, while sequence lengths stay dynamic within each compiled program.
@@ -612,8 +549,6 @@ class FlexAttentionBackend(AttentionBackend):
         """Run compiled attention with native Q/K/V and sink gradients."""
         if not isinstance(qkv, tuple):
             raise TypeError("FlexAttentionBackend requires unpacked QKV")
-        if local_k_slice is not None or self.cp_enabled:
-            raise RuntimeError("FlexAttentionBackend does not support context parallelism")
         if any(
             value is not None
             for value in (
@@ -742,7 +677,6 @@ class TorchAttentionBackend(AttentionBackend):
     """
 
     supports_swa = True
-    supports_ulysses_cp = True
     supports_kv_cache = True
     supports_attention_sink = True
 
@@ -794,16 +728,8 @@ class TorchAttentionBackend(AttentionBackend):
                 f"'{self.__class__.__name__}' doesn't support intra-document masking"
             )
 
-        if self.cp_enabled and self.uly is not None:
-            assert self.cp_pg is not None
-            # Transform from context-parallel to head-parallel partitioning
-            # [B, T/CP, H, D] -> [B, T, H/CP, D]
-            q = all_to_all_single_cp2hp(q, self.cp_pg)
-            k, v = all_to_all_cp2hp([k, v], self.cp_pg)
 
         if kv_cache_manager is not None:
-            if self.cp_enabled:
-                raise RuntimeError("Torch KV caching does not support context parallelism")
             start = kv_cache_manager.current_position()
             end = start + q.shape[1]
             k, v = _update_kv_cache(k, v, kv_cache_manager)
@@ -874,11 +800,6 @@ class TorchAttentionBackend(AttentionBackend):
         # shape: (batch_size, seq_len, n_heads, head_dim)
         att = att.transpose(1, 2)
 
-        if self.cp_enabled and self.uly is not None:
-            assert self.cp_pg is not None
-            # Transform back from head-parallel to context-parallel partitioning
-            # [B, T, H/CP, D] -> [B, T/CP, H, D]
-            att = all_to_all_single_hp2cp(att, self.cp_pg)
 
         return att.contiguous()
 
@@ -945,11 +866,10 @@ class TorchAttentionBackend(AttentionBackend):
 
 class FlashAttention2Backend(AttentionBackend):
     """
-    SDPA from the flash-attn package. Additionally, ring-flash-attn is required for context parallelism.
+    SDPA from the flash-attn package.
     """
 
     supports_swa = True
-    supports_ulysses_cp = True
     supports_packed_qkv = True
     supports_kv_cache = True
 
@@ -958,14 +878,6 @@ class FlashAttention2Backend(AttentionBackend):
         if not has_flash_attn_2():
             raise RuntimeError(
                 f"'{cls.__name__}' is missing the flash-attn package or is not supported on this platform."
-            )
-
-    @classmethod
-    def assert_supports_ring_cp(cls):
-        # Ring CP needs the ring-flash-attn package, so this is a probe, not a flag.
-        if not has_ring_flash_attn():
-            raise RuntimeError(
-                f"'{cls.__name__}' requires the ring-flash-attn package for context parallelism."
             )
 
     def forward(
@@ -995,44 +907,6 @@ class FlashAttention2Backend(AttentionBackend):
                     f"'{self.__class__.__name__}' doesn't support packed QKV with sliding window attention"
                 )
 
-            if self.cp_enabled:
-                assert self.cp_pg is not None
-                if self.ring is not None:
-                    return dispatch_ring_flash_attn_qkvpacked(
-                        qkv,
-                        group=self.cp_pg,
-                        strategy=self.ring.load_balancer,
-                        cu_seqlens=cu_doc_lens,
-                        max_seqlen=max_doc_len,
-                        dropout_p=self.dropout_p,
-                        softmax_scale=self.scale,
-                        causal=True,
-                        window_size=self.window_size,
-                    )
-                if self.uly is not None:
-                    # Transform packed qkv from context-parallel to head-parallel partitioning
-                    # [B, T/CP, 3, H, D] -> [B, T, 3, H/CP, D]
-                    qkv = all_to_all_single_cp2hp_qkvpacked(qkv, self.cp_pg)
-                    B, T, _, H_local, D = qkv.shape
-
-                    # NOTE: cu_doc_lens and max_doc_len are assumed to describe the FULL sequence
-                    # (same on all CP ranks), so we use them directly after gathering the full sequence.
-
-                    # Run attention with full sequence, partitioned heads
-                    out = dispatch_flash_attn_qkvpacked(
-                        qkv,
-                        cu_seqlens=cu_doc_lens,
-                        max_seqlen=max_doc_len,
-                        dropout_p=self.dropout_p,
-                        softmax_scale=self.scale,
-                        causal=True,
-                        window_size=self.window_size,
-                    )
-
-                    # Transform back from head-parallel to context-parallel partitioning
-                    # [B, T, H/CP, D] -> [B, T/CP, H, D]
-                    return all_to_all_single_hp2cp(out.view(B, T, H_local, D), self.cp_pg)
-                raise RuntimeError("One of ring or uly must be specified")
             return dispatch_flash_attn_qkvpacked(
                 qkv,
                 cu_seqlens=cu_doc_lens,
@@ -1046,10 +920,6 @@ class FlashAttention2Backend(AttentionBackend):
         q, k, v = qkv
 
         if kv_cache_manager:
-            if self.cp_enabled:
-                raise RuntimeError(
-                    f"'{self.__class__.__name__}' doesn't support KV caching with context parallelism"
-                )
 
             return dispatch_flash_attn_with_kvcache(
                 q,
@@ -1066,60 +936,6 @@ class FlashAttention2Backend(AttentionBackend):
                 ).contiguous(),
             )
 
-        if self.cp_enabled:
-            assert self.cp_pg is not None
-            if self.ring is not None:
-                return dispatch_ring_flash_attn(
-                    q,
-                    k,
-                    v,
-                    group=self.cp_pg,
-                    strategy=self.ring.load_balancer,
-                    cu_seqlens=cu_doc_lens,
-                    cu_seqlens_q=cu_doc_lens_q,
-                    cu_seqlens_k=cu_doc_lens_k,
-                    max_seqlen=max_doc_len,
-                    max_seqlen_q=max_doc_len_q,
-                    max_seqlen_k=max_doc_len_k,
-                    heads_k_stride=self.ring.head_stride,
-                    local_k_slice=local_k_slice,
-                    dropout_p=self.dropout_p,
-                    causal=True,
-                    softmax_scale=self.scale,
-                    window_size=self.window_size,
-                )
-            if self.uly is not None:
-                # Transform from context-parallel to head-parallel partitioning
-                # [B, T/CP, H, D] -> [B, T, H/CP, D]
-                q = all_to_all_single_cp2hp(q, self.cp_pg)
-                k, v = all_to_all_cp2hp([k, v], self.cp_pg)
-                B, T, H_local, D = q.shape
-
-                # NOTE: cu_doc_lens and max_doc_len are assumed to describe the FULL sequence
-                # (same on all CP ranks), so we use them directly after gathering the full sequence.
-                # This is the default state of cu_doc_lens and max_doc_len before a load balancer is applied.
-
-                # Run attention with full sequence, partitioned heads
-                out = dispatch_flash_attn(
-                    q,
-                    k,
-                    v,
-                    cu_seqlens=cu_doc_lens,
-                    cu_seqlens_q=cu_doc_lens_q,
-                    cu_seqlens_k=cu_doc_lens_k,
-                    max_seqlen=max_doc_len,
-                    max_seqlen_q=max_doc_len_q,
-                    max_seqlen_k=max_doc_len_k,
-                    dropout_p=self.dropout_p,
-                    causal=True,
-                    softmax_scale=self.scale,
-                    window_size=self.window_size,
-                )
-
-                # Transform back from head-parallel to context-parallel partitioning
-                # [B, T, H/CP, D] -> [B, T/CP, H, D]
-                return all_to_all_single_hp2cp(out.view(B, T, H_local, D), self.cp_pg)
-            raise RuntimeError("One of ring or uly must be specified")
 
         return dispatch_flash_attn(
             q,
@@ -1140,7 +956,7 @@ class FlashAttention2Backend(AttentionBackend):
 
 class FlashAttention3Backend(AttentionBackend):
     """
-    SDPA from the flash-attn 3 package. Does not currently support context parallelism.
+    SDPA from the flash-attn 3 package.
     """
 
     def __init__(
@@ -1167,7 +983,6 @@ class FlashAttention3Backend(AttentionBackend):
         )
 
     supports_swa = True
-    supports_ulysses_cp = True
     supports_packed_qkv = True
     supports_kv_cache = True
 
@@ -1205,35 +1020,6 @@ class FlashAttention3Backend(AttentionBackend):
                     f"'{self.__class__.__name__}' doesn't support packed QKV with sliding window attention"
                 )
 
-            if self.cp_enabled:
-                assert self.cp_pg is not None
-                if self.ring is not None:
-                    raise RuntimeError(
-                        f"'{self.__class__.__name__}' doesn't support ring context parallelism"
-                    )
-                if self.uly is not None:
-                    # Transform packed qkv from context-parallel to head-parallel partitioning
-                    # [B, T/CP, 3, H, D] -> [B, T, 3, H/CP, D]
-                    qkv = all_to_all_single_cp2hp_qkvpacked(qkv, self.cp_pg)
-                    B, T, _, H_local, D = qkv.shape
-
-                    # NOTE: cu_doc_lens and max_doc_len are assumed to describe the FULL sequence
-                    # (same on all CP ranks), so we use them directly after gathering the full sequence.
-
-                    # Run attention with full sequence, partitioned heads
-                    out = dispatch_flash_attn_3_qkvpacked(
-                        qkv,
-                        cu_seqlens=cu_doc_lens,
-                        max_seqlen=max_doc_len,
-                        softmax_scale=self.scale,
-                        causal=True,
-                        window_size=self.window_size,
-                    )
-
-                    # Transform back from head-parallel to context-parallel partitioning
-                    # [B, T, H/CP, D] -> [B, T/CP, H, D]
-                    return all_to_all_single_hp2cp(out.view(B, T, H_local, D), self.cp_pg)
-                raise RuntimeError("One of ring or uly must be specified")
 
             return dispatch_flash_attn_3_qkvpacked(
                 qkv,
@@ -1247,10 +1033,6 @@ class FlashAttention3Backend(AttentionBackend):
         q, k, v = qkv
 
         if kv_cache_manager:
-            if self.cp_enabled:
-                raise RuntimeError(
-                    f"'{self.__class__.__name__}' doesn't support KV caching with context parallelism"
-                )
             return dispatch_flash_attn_3_with_kvcache(
                 q,
                 k=k,
@@ -1266,44 +1048,6 @@ class FlashAttention3Backend(AttentionBackend):
                 ).contiguous(),
             )
 
-        if self.cp_enabled:
-            if self.ring is not None:
-                raise RuntimeError(
-                    f"'{self.__class__.__name__}' doesn't support ring context parallelism"
-                )
-            if self.uly is not None:
-                assert self.cp_pg is not None
-
-                # Transform from context-parallel to head-parallel partitioning
-                # [B, T/CP, H, D] -> [B, T, H/CP, D]
-                q = all_to_all_single_cp2hp(q, self.cp_pg)
-                k, v = all_to_all_cp2hp([k, v], self.cp_pg)
-                B, T, H_local, D = q.shape
-
-                # NOTE: cu_doc_lens and max_doc_len are assumed to describe the FULL sequence
-                # (same on all CP ranks), so we use them directly after gathering the full sequence.
-                # This is the default state of cu_doc_lens and max_doc_len before a load balancer is applied.
-
-                # Run attention with full sequence, partitioned heads
-                out = dispatch_flash_attn_3(
-                    q,
-                    k,
-                    v,
-                    cu_seqlens=cu_doc_lens,
-                    cu_seqlens_q=cu_doc_lens_q,
-                    cu_seqlens_k=cu_doc_lens_k,
-                    max_seqlen=max_doc_len,
-                    max_seqlen_q=max_doc_len_q,
-                    max_seqlen_k=max_doc_len_k,
-                    softmax_scale=self.scale,
-                    causal=True,
-                    window_size=self.window_size,
-                )
-
-                # Transform back from head-parallel to context-parallel partitioning
-                # [B, T, H/CP, D] -> [B, T/CP, H, D]
-                return all_to_all_single_hp2cp(out.view(B, T, H_local, D), self.cp_pg)
-            raise RuntimeError("One of ring or uly must be specified")
 
         return dispatch_flash_attn_3(
             q,
@@ -1350,7 +1094,6 @@ class FlashAttention4Backend(AttentionBackend):
         )
 
     supports_swa = True
-    supports_ulysses_cp = True
     supports_kv_cache = True
 
     @classmethod
@@ -1390,10 +1133,6 @@ class FlashAttention4Backend(AttentionBackend):
         sink_bias = self._get_local_sink_bias(sink_bias)
 
         if kv_cache_manager is not None:
-            if self.cp_enabled:
-                raise RuntimeError(
-                    f"'{self.__class__.__name__}' doesn't support KV caching with context parallelism"
-                )
             pos = int(kv_cache_manager.cache_seqlens.item())
             T_new = k.shape[1]
             kv_cache_manager.k_cache[:, pos : pos + T_new] = k
@@ -1410,45 +1149,6 @@ class FlashAttention4Backend(AttentionBackend):
                 sink_bias=sink_bias,
             )
 
-        if self.cp_enabled:
-            if self.ring is not None:
-                raise RuntimeError(
-                    f"'{self.__class__.__name__}' doesn't support ring context parallelism"
-                )
-            if self.uly is not None:
-                assert self.cp_pg is not None
-
-                # Transform from context-parallel to head-parallel partitioning
-                # [B, T/CP, H, D] -> [B, T, H/CP, D]
-                q = all_to_all_single_cp2hp(q, self.cp_pg)
-                k, v = all_to_all_cp2hp([k, v], self.cp_pg)
-                B, T, H_local, D = q.shape
-
-                # NOTE: cu_doc_lens and max_doc_len are assumed to describe the FULL sequence
-                # (same on all CP ranks), so we use them directly after gathering the full sequence.
-                # This is the default state of cu_doc_lens and max_doc_len before a load balancer is applied.
-
-                # Run attention with full sequence, partitioned heads
-                out = dispatch_flash_attn_4(
-                    q,
-                    k,
-                    v,
-                    cu_seqlens=cu_doc_lens,
-                    cu_seqlens_q=cu_doc_lens_q,
-                    cu_seqlens_k=cu_doc_lens_k,
-                    max_seqlen=max_doc_len,
-                    max_seqlen_q=max_doc_len_q,
-                    max_seqlen_k=max_doc_len_k,
-                    softmax_scale=self.scale,
-                    causal=True,
-                    window_size=self.window_size,
-                    sink_bias=sink_bias,
-                )
-
-                # Transform back from head-parallel to context-parallel partitioning
-                # [B, T, H/CP, D] -> [B, T/CP, H, D]
-                return all_to_all_single_hp2cp(out.view(B, T, H_local, D), self.cp_pg)
-            raise RuntimeError("One of ring or uly must be specified")
 
         return dispatch_flash_attn_4(
             q,
@@ -1503,8 +1203,6 @@ class TEAttentionBackend(AttentionBackend):
         )
 
     supports_swa = True
-    supports_ring_cp = True
-    supports_ulysses_cp = True
 
     @classmethod
     def assert_supported(cls):
@@ -1513,38 +1211,6 @@ class TEAttentionBackend(AttentionBackend):
                 f"'{cls.__name__}' is missing the TransformerEngine package or is not supported on this platform."
             )
 
-    def apply_cp(
-        self,
-        cp_mesh: DeviceMesh,
-        ring: RingContextParallelStyle | None = None,
-        uly: UlyssesContextParallelStyle | None = None,
-    ):
-        super().apply_cp(cp_mesh, ring=ring, uly=uly)
-        if self.ring is not None:
-            if self.ring.load_balancer == RingAttentionLoadBalancerType.zig_zag:
-                cp_comm_type = "p2p"  # Note: zig-zag/p2p is preferred bc it overlaps with the attention computation
-            elif self.ring.load_balancer == RingAttentionLoadBalancerType.llama3:
-                cp_comm_type = "all_gather"
-            else:
-                raise ValueError(self.ring.load_balancer)
-
-            self.te_attn.set_context_parallel_group(
-                cp_group=cp_mesh.get_group(),
-                cp_global_ranks=dist.get_process_group_ranks(cp_mesh.get_group()),
-                cp_stream=torch.cuda.default_stream(),
-                #  cp_stream=get_or_init_stream("cp"),  # this doesn't seem to help
-                cp_comm_type=cp_comm_type,
-            )
-        elif self.uly is not None:
-            self.te_attn.set_context_parallel_group(
-                cp_group=cp_mesh.get_group(),
-                cp_global_ranks=dist.get_process_group_ranks(cp_mesh.get_group()),
-                cp_stream=torch.cuda.default_stream(),
-                #  cp_stream=get_or_init_stream("cp"),  # this doesn't seem to help
-                cp_comm_type="a2a",
-            )
-        else:
-            raise ValueError("One of ring or uly must be specified")
 
     @torch.compiler.disable(
         reason="Transformer Engine attention uses Python/pybind setup that Dynamo should not trace"

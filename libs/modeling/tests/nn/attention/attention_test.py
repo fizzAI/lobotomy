@@ -20,12 +20,7 @@ from lobotomy.modeling.nn.attention import (
     GateActivation,
     GateConfig,
     GateGranularity,
-    RingAttentionLoadBalancerType,
     SlidingWindowAttentionConfig,
-)
-from lobotomy.modeling.nn.attention.ring import (
-    RingContextParallelStyle,
-    UlyssesContextParallelStyle,
 )
 from lobotomy.modeling.nn.layer_norm import LayerNormConfig
 from lobotomy.modeling.nn.rope import RoPEConfig, RoPEType
@@ -41,7 +36,6 @@ from lobotomy.modeling.testing import (
     TE_MARKS,
     requires_flash_attn_2,
     requires_gpu,
-    requires_multi_gpu,
     run_distributed_test,
 )
 from lobotomy.modeling.testing.utils import requires_compute_capability
@@ -1225,197 +1219,6 @@ def test_tensor_parallel_attention(backend: str, attn_kwargs: dict[str, Any], tm
         backend=backend,
         start_method="spawn",
         func_args=(checkpoint_dir, inputs_path, outputs_path, attn_kwargs),
-    )
-
-
-def _run_context_parallel_attention_ring(
-    checkpoint_dir: str,
-    inputs_path: str,
-    outputs_path: str,
-    attn_kwargs: dict[str, Any],
-    load_balancer_type,
-    head_stride: int,
-):
-    device = get_default_device()
-    mesh = init_device_mesh(device.type, (get_world_size(),), mesh_dim_names=("cp",))
-
-    attn = Attention(init_device=device.type, **attn_kwargs)
-    ring_style = RingContextParallelStyle(load_balancer=load_balancer_type, head_stride=head_stride)
-    attn.apply_cp(mesh["cp"], ring=ring_style)
-    load_model_and_optim_state(checkpoint_dir, attn)
-
-    # Load the input and split it across ranks on the sequence dimension.
-    x = torch.load(inputs_path, map_location=device)
-    rank, world_size = get_rank(), get_world_size()
-    chunk_size = x.size(1) // world_size
-    x_local = x[:, rank * chunk_size : (rank + 1) * chunk_size, :]
-
-    with torch.autocast(device.type, dtype=x_local.dtype):
-        y_local = attn(x_local)
-
-    # Backward to exercise graph in CP mode.
-    y_local.sum().backward()
-
-    # Load the reference output and split it across ranks on the sequence dimension.
-    y_ref = torch.load(outputs_path, map_location=device)
-    y_ref_local = y_ref[:, rank * chunk_size : (rank + 1) * chunk_size, :]
-
-    # Compare the local output with the reference output.
-    torch.testing.assert_close(y_ref_local, y_local, rtol=BF16_RTOL, atol=BF16_ATOL)
-
-
-@requires_multi_gpu
-@requires_flash_attn_2
-@pytest.mark.parametrize(
-    "load_balancer_type",
-    [pytest.param(RingAttentionLoadBalancerType.zig_zag, id="zig_zag")],
-)
-@pytest.mark.parametrize("head_stride", [pytest.param(1), pytest.param(8)])
-@pytest.mark.skip("known precision issues with ring-flash-attn")
-@pytest.mark.cpu_intensive
-@pytest.mark.memory_intensive
-def test_context_parallel_attention(load_balancer_type, head_stride: int, tmp_path):
-    seed_all(0)
-    device = torch.device("cuda")
-
-    # CP requires flash-attn and low precision dtypes.
-    attn_kwargs: dict[str, Any] = {"d_model": 128, "n_heads": 8, "backend": "flash_2"}
-    attn = Attention(init_device=device.type, **attn_kwargs)
-
-    bs, seq_len = 2, 64
-    x = torch.randn(bs, seq_len, attn_kwargs["d_model"], device=device, dtype=torch.bfloat16)
-    with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
-        y = attn(x)
-
-    outputs_path = tmp_path / "attn_y.pt"
-    torch.save(y, outputs_path)
-    inputs_path = tmp_path / "attn_x.pt"
-    torch.save(x, inputs_path)
-    checkpoint_dir = tmp_path / "checkpoint"
-    save_model_and_optim_state(checkpoint_dir, attn)
-
-    run_distributed_test(
-        _run_context_parallel_attention_ring,
-        backend="nccl",
-        start_method="spawn",
-        func_args=(
-            checkpoint_dir,
-            inputs_path,
-            outputs_path,
-            attn_kwargs,
-            load_balancer_type,
-            head_stride,
-        ),
-    )
-
-
-def _run_context_parallel_attention_ulysses(
-    checkpoint_dir: str,
-    inputs_path: str,
-    outputs_path: str,
-    attn_kwargs: dict[str, Any],
-):
-    device = get_default_device()
-    mesh = init_device_mesh(device.type, (get_world_size(),), mesh_dim_names=("cp",))
-
-    attn = Attention(init_device=device.type, **attn_kwargs)
-    attn.apply_cp(mesh["cp"], uly=UlyssesContextParallelStyle())
-    load_model_and_optim_state(checkpoint_dir, attn)
-
-    # Load the input and split it across ranks on the sequence dimension.
-    x = torch.load(inputs_path, map_location=device)
-    rank, world_size = get_rank(), get_world_size()
-    chunk_size = x.size(1) // world_size
-    x_local = x[:, rank * chunk_size : (rank + 1) * chunk_size, :]
-
-    with torch.autocast(device.type, dtype=x_local.dtype):
-        y_local = attn(x_local)
-
-    # Backward to exercise graph in CP mode.
-    y_local.sum().backward()
-
-    # Load the reference output and split it across ranks on the sequence dimension.
-    y_ref = torch.load(outputs_path, map_location=device)
-    y_ref_local = y_ref[:, rank * chunk_size : (rank + 1) * chunk_size, :]
-
-    # Compare the local output with the reference output.
-    tol_scale = 2  # requires slightly more tolerance than default
-    torch.testing.assert_close(
-        y_ref_local, y_local, rtol=BF16_RTOL * tol_scale, atol=BF16_ATOL * tol_scale
-    )
-
-
-@requires_multi_gpu
-@pytest.mark.parametrize(
-    "attn_backend",
-    [
-        pytest.param(AttentionBackendName.torch, id="torch-SDPA"),
-        pytest.param(AttentionBackendName.flash_2, id="flash-attn-2", marks=FLASH_2_MARKS),
-        pytest.param(AttentionBackendName.flash_3, id="flash-attn-3", marks=FLASH_3_MARKS),
-        pytest.param(AttentionBackendName.flash_4, id="flash-attn-4", marks=FLASH_4_MARKS),
-        pytest.param(AttentionBackendName.te, id="te-attn", marks=TE_MARKS),
-    ],
-)
-@pytest.mark.parametrize("use_attention_sink", [False, True])
-@pytest.mark.cpu_intensive
-@pytest.mark.memory_intensive
-def test_context_parallel_attention_ulysses(
-    tmp_path, attn_backend: AttentionBackendName, use_attention_sink: bool
-):
-    """
-    Test Ulysses-style context parallelism.
-
-    Unlike ring attention, Ulysses-style CP uses all-to-all communication to gather the full
-    sequence while partitioning heads, then runs standard flash attention, and finally uses
-    all-to-all to restore the sequence-partitioned layout. This doesn't require a load balancer
-    or ring-flash-attn.
-    """
-    seed_all(0)
-    device = get_default_device()
-    if use_attention_sink:
-        try:
-            attn_backend.assert_supports_attention_sink()
-        except RuntimeError as e:
-            pytest.skip(str(e))
-
-    # n_heads must be divisible by CP degree (world_size).
-    attn_kwargs: dict[str, Any] = {
-        "d_model": 128,
-        "n_heads": 8,
-        "backend": attn_backend,
-        "use_attention_sink": use_attention_sink,
-    }
-    attn = Attention(init_device=device.type, **attn_kwargs)
-    if attn.sink_bias is not None:
-        with torch.no_grad():
-            attn.sink_bias.copy_(torch.linspace(-2, 2, attn.n_heads, device=device))
-    if device.type == "cpu":
-        attn = attn.to(dtype=torch.bfloat16)
-
-    bs, seq_len = 2, 64
-    x = torch.randn(bs, seq_len, attn_kwargs["d_model"], device=device, dtype=torch.bfloat16)
-    with torch.autocast(
-        device_type=device.type, dtype=torch.bfloat16, enabled=device.type != "cpu"
-    ):
-        y = attn(x)
-
-    outputs_path = tmp_path / "attn_y.pt"
-    torch.save(y, outputs_path)
-    inputs_path = tmp_path / "attn_x.pt"
-    torch.save(x, inputs_path)
-    checkpoint_dir = tmp_path / "checkpoint"
-    save_model_and_optim_state(checkpoint_dir, attn)
-
-    run_distributed_test(
-        _run_context_parallel_attention_ulysses,
-        backend="nccl",
-        start_method="spawn",
-        func_args=(
-            checkpoint_dir,
-            inputs_path,
-            outputs_path,
-            attn_kwargs,
-        ),
     )
 
 

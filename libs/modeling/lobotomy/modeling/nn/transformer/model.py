@@ -26,10 +26,6 @@ from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.batch import get_cumulative_document_lengths
 from lobotomy.modeling.distributed.parallel import get_pp_mesh
 from lobotomy.modeling.float8 import Float8Config
-from lobotomy.modeling.nn.attention.ring import (
-    RingContextParallelStyle,
-    UlyssesContextParallelStyle,
-)
 from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.distributed import hide_from_torch, unhide_from_torch
 from lobotomy.runtime.tensor import mark_dynamic, move_to_device
@@ -37,7 +33,6 @@ from lobotomy.runtime.tensor import mark_dynamic, move_to_device
 from ..attention import (
     Attention,
     FusedAttention,
-    RingAttentionLoadBalancer,
     SequenceMixer,
     VirtualHeadAttention,
 )
@@ -112,7 +107,6 @@ class Transformer(nn.Module):
     # of these sets the flag to False and is rejected before the strategy is applied,
     # instead of failing partway through it.
     supports_tensor_parallel = True
-    supports_context_parallel = True
     supports_pipeline_parallel = True
     supports_float8 = True
     supports_patch_training = True
@@ -276,7 +270,6 @@ class Transformer(nn.Module):
         self._precompute_float8_dynamic_scale_for_fsdp = False
         self._compile_enabled = False
         self._device: torch.device | None = None
-        self._cp_load_balancer: RingAttentionLoadBalancer | None = None
         self._tp_enabled = False
         self._tp_mesh: DeviceMesh | None = None
         self._fsdp_enabled = False
@@ -541,92 +534,16 @@ class Transformer(nn.Module):
             max_doc_len = max(max_doc_lens)
             cu_doc_lens = get_cumulative_document_lengths(doc_lens)
 
-        # Shard inputs and RoPE buffers on sequence dimension if using context parallelism.
-        if (cp_load_balancer := self._cp_load_balancer) is not None:
-            inputs = [input_ids]
-            seq_dims = [1]
-            pad_values: list[int | float] = [0]
-            keys = ["input_ids"]
+        input_ids = move_to_device(input_ids, self.device)
+        labels = move_to_device(labels, self.device)
 
-            # NOTE: initialize buffer(s) on CPU to avoid possible host-device sync when sharding.
-            for block_idx, rope_buffers in self.get_rope_buffers(S, torch.device("cpu")).items():
-                if rope_buffers is not None:
-                    # Also shard RoPE buffers based on the context parallelism load balancer.
-                    if rope_buffers.pos_sin is not None:
-                        inputs.append(rope_buffers.pos_sin)
-                        seq_dims.append(0)
-                        pad_values.append(0.0)
-                        keys.append(f"block_{block_idx}.pos_sin")
-                    if rope_buffers.pos_cos is not None:
-                        inputs.append(rope_buffers.pos_cos)
-                        seq_dims.append(0)
-                        pad_values.append(0.0)
-                        keys.append(f"block_{block_idx}.pos_cos")
-                    if rope_buffers.freqs_cis is not None:
-                        inputs.append(rope_buffers.freqs_cis)
-                        seq_dims.append(0)
-                        pad_values.append(0.0)
-                        keys.append(f"block_{block_idx}.freqs_cis")
-
-            if labels is not None:
-                inputs.append(labels)
-                seq_dims.append(1)
-                pad_values.append(ignore_index)
-                keys.append("labels")
-
-            if cache_leftpad is not None:
-                raise NotImplementedError("cache_leftpad is not supported with context parallelism")
-
-            if cu_doc_lens is not None:
-                # NOTE: Can only shard properly here if 'input_ids' is flat, i.e. a single instance.
-                # TODO: (epwalsh) We could just flatten all of the inputs here, but then we risk going
-                # beyond the model's maximum sequence length, which might be okay at least
-                # with relative positional encodings, but then again if you're resorting to context
-                # parallelism you can probably only fit a single instance at a time anyway.
-                if B != 1:
-                    raise RuntimeError(
-                        f"Rank micro-batches must consist of a single instance when using "
-                        f"context parallelism with intra-document masking (got {B} instances)"
-                    )
-                inputs, additional_inputs = cp_load_balancer.batch_shard_by_document(
-                    inputs=inputs,
-                    seq_dims=seq_dims,
-                    cu_doc_lens=cu_doc_lens,
-                    pad_values=pad_values,
-                    length_multiple=16,
-                )
-                for key, value in additional_inputs.items():
-                    all_block_kwargs[key] = move_to_device(value, self.device)
-
-            else:
-                inputs = cp_load_balancer.batch_shard(
-                    inputs=inputs,
-                    seq_dims=seq_dims,
-                    pad_values=pad_values,
-                )
-
-            for key, value in zip(keys, inputs, strict=False):
-                if key.startswith("block_"):
-                    block_key, key = key.split(".", 1)
-                    block_idx = int(block_key.replace("block_", ""))
-                    per_block_kwargs[block_idx][key] = move_to_device(value, self.device)
-                else:
-                    all_block_kwargs[key] = move_to_device(value, self.device)
-
-            input_ids = all_block_kwargs.pop("input_ids")
-            labels = all_block_kwargs.pop("labels", None)
-        else:
-            input_ids = move_to_device(input_ids, self.device)
-            labels = move_to_device(labels, self.device)
-
-            if (max_doc_len is not None or cu_doc_lens is not None) and cache_leftpad is not None:
-                raise ValueError("max_doc_len/cu_doc_lens and cache_leftpad are mutually exclusive")
-            if max_doc_len is not None or cu_doc_lens is not None:
-                all_block_kwargs["max_doc_len"] = max_doc_len
-                all_block_kwargs["cu_doc_lens"] = move_to_device(cu_doc_lens, self.device)
-            if cache_leftpad is not None:
-                all_block_kwargs["cache_leftpad"] = move_to_device(cache_leftpad, self.device)
-
+        if (max_doc_len is not None or cu_doc_lens is not None) and cache_leftpad is not None:
+            raise ValueError("max_doc_len/cu_doc_lens and cache_leftpad are mutually exclusive")
+        if max_doc_len is not None or cu_doc_lens is not None:
+            all_block_kwargs["max_doc_len"] = max_doc_len
+            all_block_kwargs["cu_doc_lens"] = move_to_device(cu_doc_lens, self.device)
+        if cache_leftpad is not None:
+            all_block_kwargs["cache_leftpad"] = move_to_device(cache_leftpad, self.device)
         if "cu_doc_lens" in all_block_kwargs:
             mark_dynamic(all_block_kwargs["cu_doc_lens"], 0, strict=False)  # type: ignore[arg-type]
 
@@ -739,7 +656,6 @@ class Transformer(nn.Module):
             ``(batch_size, seq_len, d_model)``.  When provided the embedding lookup,
             scale, and norm steps are all skipped.  Intended for multimodal use-cases
             where image features have already been spliced into the embedding sequence.
-            Not supported with context parallelism.
         :param labels: Token targets of shape ``(batch_size, seq_len)``, or next-patch
             targets of shape ``(batch_size, seq_len / patch_size, patch_size)``.
         :param ignore_index: The index to ignore in the loss computation. Default is -100.
@@ -772,7 +688,6 @@ class Transformer(nn.Module):
                 or self.engrams
                 or self.pp_enabled
                 or self.tp_enabled
-                or self._cp_load_balancer is not None
             ):
                 raise NotImplementedError(
                     "Patch training requires a dense model with data parallelism only, without MTP or Engram"
@@ -815,10 +730,8 @@ class Transformer(nn.Module):
                 raise NotImplementedError(
                     "MTP training requires full sequences, not cached decoding"
                 )
-        if self.engrams and (
-            self.pp_enabled or self.tp_enabled or self._cp_load_balancer is not None
-        ):
-            raise NotImplementedError("Engram does not yet support PP, TP, or CP")
+        if self.engrams and (self.pp_enabled or self.tp_enabled):
+            raise NotImplementedError("Engram does not yet support PP or TP")
         if self.engrams and (
             kwargs.get("cache_leftpad") is not None
             or any(
@@ -827,13 +740,6 @@ class Transformer(nn.Module):
             )
         ):
             raise NotImplementedError("Engram requires full sequences, not cached decoding")
-        if input_embeddings is not None and self._cp_load_balancer is not None:
-            raise RuntimeError(
-                "`input_embeddings` is not supported with context parallelism: `_prepare_inputs` "
-                "shards `input_ids`/`labels`/RoPE while `input_embeddings` stays full-size, which "
-                "would misalign the hidden states."
-            )
-
         (
             input_ids,
             labels,
@@ -1120,35 +1026,6 @@ class Transformer(nn.Module):
 
         self._tp_enabled = True
         self._tp_mesh = tp_mesh
-
-    def apply_cp(
-        self,
-        cp_mesh: DeviceMesh,
-        ring: RingContextParallelStyle | None = None,
-        uly: UlyssesContextParallelStyle | None = None,
-    ):
-        """
-        Prepare the model for context-parallelism (CP).
-
-        :param cp_mesh: The CP device mesh.
-        :param ring: The ring context parallel style.
-        :param uly: The ulysses context parallel style.
-        """
-        if self.hyper_connection is not None:
-            raise NotImplementedError("Hyperconnections support data parallelism only")
-        if self.mtp is not None:
-            raise NotImplementedError("MTP does not yet support context parallelism")
-        if self.engrams:
-            raise NotImplementedError("Engram does not yet support context parallelism")
-        if ring is not None:
-            self._cp_load_balancer = ring.load_balancer.build(cp_mesh)
-        elif uly is not None:
-            self._cp_load_balancer = uly.load_balancer.build(cp_mesh)
-
-        for block in self.blocks.values():
-            cast("TransformerBlockBase", block).apply_cp(cp_mesh, ring=ring, uly=uly)
-        if self.lm_head is not None:
-            self.lm_head.apply_cp(cp_mesh)
 
     def apply_activation_checkpointing(
         self,

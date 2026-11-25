@@ -2,7 +2,7 @@
 
 This module is the public index for the package: implementations live in
 :mod:`.attention`, configuration in :mod:`.config`, backend selection in :mod:`.backend`,
-recurrent mixers in :mod:`.recurrent` and :mod:`.mamba2`, and context-parallel load
+recurrent mixers in :mod:`.recurrent` and :mod:`.mamba2`, and
 balancers in :mod:`.ring`.
 """
 
@@ -31,15 +31,6 @@ from .dynamic_conv import DynamicConvConfig, DynamicShortConv
 from .kv_cache import KVCacheManager
 from .mamba2 import Mamba2, Mamba2Config
 from .recurrent import GatedDeltaNet, GatedDeltaNetConfig
-from .ring import (
-    RingAttentionLlama3LoadBalancer,
-    RingAttentionLoadBalancer,
-    RingAttentionLoadBalancerType,
-    RingAttentionZigZagLoadBalancer,
-    RingContextParallelStyle,
-    UlyssesContextParallelStyle,
-    UlyssesLoadBalancer,
-)
 
 __all__ = [
     "Attention",
@@ -63,17 +54,10 @@ __all__ = [
     "KVCacheManager",
     "Mamba2",
     "Mamba2Config",
-    "RingAttentionLlama3LoadBalancer",
-    "RingAttentionLoadBalancer",
-    "RingAttentionLoadBalancerType",
-    "RingAttentionZigZagLoadBalancer",
-    "RingContextParallelStyle",
     "SequenceMixer",
     "SequenceMixerConfig",
     "SlidingWindowAttentionConfig",
     "TEAttentionBackend",
     "TorchAttentionBackend",
-    "UlyssesContextParallelStyle",
-    "UlyssesLoadBalancer",
     "VirtualHeadAttention",
 ]

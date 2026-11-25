@@ -8,11 +8,9 @@ from torch.distributed import DeviceMesh
 from lobotomy.config import Config
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.distributed.parallel import (
-    ContextParallelConfig,
     DataParallelConfig,
     DataParallelType,
     TensorParallelConfig,
-    get_cp_mesh,
     get_device_mesh_info,
     get_dp_model_mesh,
     get_pp_mesh,
@@ -20,11 +18,6 @@ from lobotomy.modeling.distributed.parallel import (
 )
 from lobotomy.modeling.doc_utils import beta_feature
 from lobotomy.modeling.float8 import Float8Config
-from lobotomy.modeling.nn.attention.ring import (
-    RingAttentionLoadBalancerType,
-    RingContextParallelStyle,
-    UlyssesContextParallelStyle,
-)
 from lobotomy.modeling.nn.transformer import (
     Transformer,
     TransformerActivationCheckpointingMode,
@@ -55,52 +48,6 @@ class TransformerTensorParallelConfig(TensorParallelConfig):
     """
     Transformer-specific tensor parallel config.
     """
-
-
-@dataclass
-class TransformerContextParallelConfig(ContextParallelConfig):
-    """
-    Transformer-specific context parallel config.
-    """
-
-    ring: RingContextParallelStyle | None = None
-    uly: UlyssesContextParallelStyle | None = None
-
-    def __post_init__(self):
-        if self.ring is not None and self.uly is not None:
-            raise NotImplementedError(
-                "Only one of ring or ulysses can be specified. While not technically "
-                "mutually exclusive, a combined context parallel style is not yet supported."
-            )
-        if self.ring is None and self.uly is None:
-            raise OLMoConfigurationError("One of ring or uly must be specified")
-
-    @classmethod
-    def zig_zag(cls, degree: int, head_stride: int = 1) -> "TransformerContextParallelConfig":
-        return cls(
-            degree=degree,
-            ring=RingContextParallelStyle(
-                load_balancer=RingAttentionLoadBalancerType.zig_zag,
-                head_stride=head_stride,
-            ),
-        )
-
-    @classmethod
-    def llama3(cls, degree: int, head_stride: int = 1) -> "TransformerContextParallelConfig":
-        return cls(
-            degree=degree,
-            ring=RingContextParallelStyle(
-                load_balancer=RingAttentionLoadBalancerType.llama3,
-                head_stride=head_stride,
-            ),
-        )
-
-    @classmethod
-    def ulysses(cls, degree: int) -> "TransformerContextParallelConfig":
-        return cls(
-            degree=degree,
-            uly=UlyssesContextParallelStyle(),
-        )
 
 
 @beta_feature
@@ -165,7 +112,6 @@ def reject_unsupported_parallelism[M: (Transformer, list[Transformer])](
     model: M,
     *,
     tp_config: TransformerTensorParallelConfig | None,
-    cp_config: TransformerContextParallelConfig | None,
     pp_enabled: bool,
     float8_config: Float8Config | None,
 ) -> None:
@@ -176,7 +122,6 @@ def reject_unsupported_parallelism[M: (Transformer, list[Transformer])](
     """
     requested = (
         ("tensor_parallel", tp_config is not None),
-        ("context_parallel", cp_config is not None),
         ("pipeline_parallel", pp_enabled),
         ("float8", bool(float8_config and float8_config.enabled)),
     )
@@ -200,14 +145,12 @@ def parallelize_model[M: (Transformer, list[Transformer])](
     float8_config: Float8Config | None = None,
     dp_config: TransformerDataParallelConfig | None = None,
     tp_config: TransformerTensorParallelConfig | None = None,
-    cp_config: TransformerContextParallelConfig | None = None,
     ac_config: TransformerActivationCheckpointingConfig | None = None,
     pp_enabled: bool = False,
 ) -> M:
     reject_unsupported_parallelism(
         model,
         tp_config=tp_config,
-        cp_config=cp_config,
         pp_enabled=pp_enabled,
         float8_config=float8_config,
     )
@@ -225,14 +168,6 @@ def parallelize_model[M: (Transformer, list[Transformer])](
         for m in model_parts:
             m.apply_fp8(float8_config)
             log.info("Swapped linear layers to Float8 linear layers\n%s", m)
-
-    # Maybe apply context parallelism.
-    if cp_config is not None:
-        assert world_mesh is not None
-        cp_mesh = get_cp_mesh(world_mesh)
-        for m in model_parts:
-            m.apply_cp(cp_mesh, ring=cp_config.ring, uly=cp_config.uly)
-        log.info(f"Applied context parallelism to the model with {get_device_mesh_info(cp_mesh)}")
 
     # Maybe apply tensor.
     if tp_config is not None:

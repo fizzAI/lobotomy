@@ -27,7 +27,6 @@ from lobotomy.modeling.nn.transformer import LoopedTransformer, Transformer
 from lobotomy.modeling.nn.transformer.config import TransformerActivationCheckpointingMode
 from lobotomy.modeling.nn.transformer.parallel import (
     TransformerActivationCheckpointingConfig,
-    TransformerContextParallelConfig,
     TransformerDataParallelConfig,
     TransformerTensorParallelConfig,
     parallelize_model,
@@ -97,7 +96,6 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
     :param float8_config: Float8 configuration for the model.
     :param dp_config: Data parallel configuration for the model.
     :param tp_config: Tensor parallel configuration for the model.
-    :param cp_config: Context parallel configuration for the model.
     :param ac_config: Activation checkpointing configuration for the model.
     :param z_loss_multiplier: Use Z-loss with this multiplier.
     :param autocast_precision: Enable AMP with this data type.
@@ -123,7 +121,6 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         float8_config: Float8Config | None = None,
         dp_config: TransformerDataParallelConfig | None = None,
         tp_config: TransformerTensorParallelConfig | None = None,
-        cp_config: TransformerContextParallelConfig | None = None,
         ac_config: TransformerActivationCheckpointingConfig | None = None,
         z_loss_multiplier: float | None = None,
         autocast_precision: torch.dtype | None = None,
@@ -142,7 +139,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         super().__init__()
 
         if getattr(model, "hyper_connection", None) is not None:
-            if any(value is not None for value in (tp_config, cp_config)):
+            if tp_config is not None:
                 raise OLMoConfigurationError("Gated residuals support data parallelism only")
 
         # Validate some options.
@@ -152,7 +149,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             raise OLMoConfigurationError(
                 "Prediction diagnostics require an SF+ diagnostics interval"
             )
-        if sfplus_diagnostics_interval and (tp_config or cp_config):
+        if sfplus_diagnostics_interval and tp_config:
             raise OLMoConfigurationError("SF+ diagnostics currently support data parallelism only")
         if sfplus_diagnostics_prediction_tokens and float8_config and float8_config.enabled:
             raise OLMoConfigurationError("Prediction diagnostics require a dense, non-FP8 model")
@@ -167,7 +164,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             )
 
         self.patch = patch
-        if patch is not None and (tp_config or cp_config or model.mtp is not None or model.engrams):
+        if patch is not None and (tp_config or model.mtp is not None or model.engrams):
             raise OLMoConfigurationError(
                 "Patch training supports dense data parallel models without MTP or Engram"
             )
@@ -178,11 +175,11 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         self.world_mesh: DeviceMesh | None = None
         if is_distributed():
             self.world_mesh = build_world_mesh(
-                dp=dp_config, tp=tp_config, cp=cp_config, device_type=self.device.type
+                dp=dp_config, tp=tp_config, device_type=self.device.type
             )
             log.info(f"Data parallel world size = {get_world_size(self.dp_process_group):,d}")
         elif (
-            dp_config is not None or tp_config is not None or cp_config is not None
+            dp_config is not None or tp_config is not None
         ):
             raise OLMoConfigurationError(
                 "Training parallelism configs are only valid for distributed training"
@@ -209,13 +206,11 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             float8_config=float8_config,
             dp_config=dp_config,
             tp_config=tp_config,
-            cp_config=cp_config,
             ac_config=ac_config,
         )
         self._model_mode: Literal["train", "eval"] | None = None
 
         self._dp_config = dp_config
-        self._cp_config = cp_config
         self._tp_config = tp_config
         # Single-device dense training can keep persistent gradient buffers. Sharded
         # models and conditional expert parameters manage gradient lifetimes separately.
@@ -224,7 +219,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             and compile_mode in ("reduce-overhead", "max-autotune")
             and self.device.type == "cuda"
             and get_world_size() == 1
-            and all(config is None for config in (dp_config, tp_config, cp_config))
+            and all(config is None for config in (dp_config, tp_config))
         )
         self.label_ignore_index = label_ignore_index
         self.z_loss_multiplier = z_loss_multiplier
@@ -278,10 +273,6 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
     @property
     def tp_enabled(self) -> bool:
         return self._tp_config is not None
-
-    @property
-    def cp_enabled(self) -> bool:
-        return self._cp_config is not None
 
     @cached_property
     def world_size(self) -> int:
@@ -583,24 +574,14 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         labels: torch.Tensor | None = None,
         num_loops: int | None = None,
     ) -> torch.Tensor | LMOutputWithLoss:
-        # CP and TP are supported for PPL evals (LMEvaluator) since they only need per-token
-        # CE loss. Downstream evals that require full logits will fail naturally if attempted
-        # with CP or TP.
+        # TP is supported for PPL evals (LMEvaluator) since they only need per-token CE
+        # loss. Downstream evals that require full logits will fail naturally if attempted
+        # with TP.
 
         input_ids, labels, model_kwargs = self._prepare_batch(batch, labels)
 
-        # When using CP/TP, shard the label_mask along the sequence dimension to match the
-        # sharded ce_loss output shape. CP shards first (S -> S/CP), then TP shards further
-        # (S/CP -> S/(CP*TP)).
-        if self.cp_enabled and "label_mask" in model_kwargs:
-            assert self.model._cp_load_balancer is not None
-            (label_mask,) = self.model._cp_load_balancer.batch_shard(
-                inputs=[model_kwargs["label_mask"]],
-                seq_dims=[1],
-                pad_values=[0],
-            )
-            model_kwargs["label_mask"] = label_mask.to(torch.bool)
-
+        # When using TP, shard the label_mask along the sequence dimension to match the
+        # sharded ce_loss output shape.
         if self.tp_enabled and "label_mask" in model_kwargs:
             tp_mesh = self.model._tp_mesh
             assert tp_mesh is not None
@@ -618,7 +599,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
                 labels=labels,
                 ignore_index=self.label_ignore_index,
                 loss_reduction="none",
-                return_logits=not (self.cp_enabled or self.tp_enabled),
+                return_logits=not self.tp_enabled,
                 **model_kwargs,
             )
 

@@ -10,7 +10,7 @@ def _make_evaluator(labels=("c4", "wiki")) -> LMEvaluator:
 
 
 def test_update_metrics_with_logits_none():
-    """update_metrics should work when logits is None (as with CP)."""
+    """update_metrics should work when logits is None (as with TP)."""
     evaluator = _make_evaluator(labels=("c4",))
     ce_loss = torch.tensor([[1.0, 2.0, 3.0]])
     batch = {"metadata": [{"label": "c4"}]}
@@ -49,9 +49,9 @@ def test_update_metrics_with_label_mask():
 
 
 def test_update_metrics_with_sharded_ce_loss_and_label_mask():
-    """Simulate CP: sharded ce_loss (B, T/CP) with matching sharded label_mask."""
+    """Simulate TP: a sharded ce_loss (B, T/TP) with a matching label_mask."""
     evaluator = _make_evaluator(labels=("c4",))
-    # Simulate CP=2, rank 0: only sees first half of the sequence.
+    # Simulate TP=2, rank 0: only sees the first half of the sequence.
     sharded_ce_loss = torch.tensor([[1.0, 2.0]])
     sharded_label_mask = torch.tensor([[True, True]])
     batch = {"metadata": [{"label": "c4"}], "label_mask": sharded_label_mask}
