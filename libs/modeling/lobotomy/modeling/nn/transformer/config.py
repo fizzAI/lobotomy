@@ -41,6 +41,15 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+#: Feed-forward variants that hyper-connection blocks support. ``normalized`` is absent
+#: because nGPT weights need renormalizing after every optimizer step, and only
+#: ``NormalizedTransformerBlock`` performs that step.
+_HYPER_CONNECTION_FEED_FORWARD_TYPES = (
+    FeedForwardType.default,
+    FeedForwardType.bottleneck_gated,
+    FeedForwardType.ungated,
+)
+
 
 class TransformerDataParallelWrappingStrategy(StrEnum):
     """
@@ -267,7 +276,7 @@ class TransformerBlockConfig(ModuleConfig):
                 attention_residual is not None
                 or self.name != TransformerBlockType.default
                 or self.feed_forward is None
-                or self.feed_forward.name not in ("default", "bottleneck_gated")
+                or self.feed_forward.name not in _HYPER_CONNECTION_FEED_FORWARD_TYPES
             ):
                 raise OLMoConfigurationError(
                     "Hyperconnections require pre-norm blocks without other residual variants"
@@ -749,10 +758,10 @@ class TransformerConfig(ModelConfig):
                 if (
                     block.name != TransformerBlockType.default
                     or block.feed_forward is None
-                    or block.feed_forward.name not in ("default", "bottleneck_gated")
+                    or block.feed_forward.name not in _HYPER_CONNECTION_FEED_FORWARD_TYPES
                 ):
                     raise OLMoConfigurationError(
-                        "Hyperconnections require pre-norm blocks with standard or bottleneck FFNs"
+                        "Hyperconnections require pre-norm blocks with dense FFNs"
                     )
         self._validate_mtp()
         self._validate_loop()

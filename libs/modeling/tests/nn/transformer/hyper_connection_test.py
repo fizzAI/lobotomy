@@ -6,6 +6,11 @@ import torch.nn.functional as F
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention import AttentionBackendName
+from lobotomy.modeling.nn.feed_forward import (
+    ActivationFunction,
+    FeedForwardConfig,
+    FeedForwardType,
+)
 from lobotomy.modeling.nn.hyper_connection import (
     HyperConnection,
     HyperConnectionConfig,
@@ -106,6 +111,56 @@ def test_model_training_resume_and_parameter_count(preset):
     restored.init_weights(device=torch.device("cpu"))
     restored.load_state_dict(deepcopy(model.state_dict()))
     torch.testing.assert_close(model(ids), restored(ids))
+
+
+def _hyper_connection_config(preset: str, feed_forward: FeedForwardConfig):
+    return TransformerConfig.llama_like(
+        d_model=16,
+        vocab_size=32,
+        n_layers=2,
+        n_heads=2,
+        n_kv_heads=1,
+        hidden_size_multiple_of=16,
+        attn_backend=AttentionBackendName.torch,
+        hyper_connection=HyperConnectionConfig.preset(preset),
+        feed_forward=feed_forward,
+    )
+
+
+@pytest.mark.parametrize("preset", ["gated_residual", "identity_hc"])
+def test_ungated_feed_forward_with_hyper_connections(preset):
+    """An ungated MLP needs no post-step treatment, so hyperconnections accept it."""
+    config = _hyper_connection_config(
+        preset,
+        FeedForwardConfig(
+            hidden_size=32,
+            bias=False,
+            name=FeedForwardType.ungated,
+            activation=ActivationFunction.relu2,
+        ),
+    )
+    model = config.build()
+    model.init_weights()
+    assert config.num_params == sum(p.numel() for p in model.parameters())
+    assert not hasattr(model.blocks["0"].feed_forward, "w3")
+
+    logits = model(torch.randint(0, 32, (2, 8)))
+    logits.square().mean().backward()
+    feed_forward_parameters = [
+        parameter
+        for name, parameter in model.named_parameters()
+        if name.startswith("blocks.0.feed_forward.")
+    ]
+    assert feed_forward_parameters
+    assert all(parameter.grad is not None for parameter in feed_forward_parameters)
+
+
+def test_hyper_connections_reject_normalized_feed_forward():
+    """nGPT needs a post-step renormalization only NormalizedTransformerBlock performs."""
+    with pytest.raises(OLMoConfigurationError, match="dense FFNs"):
+        _hyper_connection_config(
+            "gated_residual", FeedForwardConfig(hidden_size=32, name=FeedForwardType.normalized)
+        )
 
 
 def test_doubly_stochastic_rejected():
