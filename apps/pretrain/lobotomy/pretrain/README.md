@@ -47,6 +47,7 @@ reported folded VHA parameter count is a hypothetical estimate for this combinat
 | Multi-token prediction | `model.mtp.num_layers=1`, `model.mtp.loss_weight=0.3` |
 | Block normalization | `model.block.name=reordered_norm` or `default` |
 | SwiGLU clamping | `model.block.feed_forward.swiglu_limit=10` (`null` disables) |
+| Ungated MLP | `model.block.feed_forward.name=ungated` with `model.block.feed_forward.activation=relu2` |
 | Dropout | `recipe.regularization.dropout=none`, `pre_norm` (masks branch outputs), `pre_linear` (masks normalized branch inputs), or `vpad` (pre-linear, variance preserving); `recipe.regularization.p` sets the rate |
 | Position encoding | `recipe.positional_encoding=hope` or `rope` |
 | Data mix/root | `recipe.data.mix=rambley_16k_pretrain_v2`, `recipe.data.root=...` |
@@ -228,6 +229,16 @@ SwiGLU clamping caps the gate before SiLU and clamps the linear branch symmetric
 `silu(min(gate, limit)) * clamp(linear, -limit, limit)`. The limit must be finite and
 positive, and requires `model.block.feed_forward.activation=silu`. Clamping is disabled
 by default. It adds no parameters, so existing model checkpoints remain loadable.
+
+An ungated MLP drops the gate branch and applies the activation to the input projection
+only: `w2(activation(w1(x)))`. With `activation=relu2` this is the ReLU² MLP. Ungated
+variants have two projections instead of three. `llama_like` derives the default
+`hidden_size` from the three-projection convention, so an ungated model at that width has
+two thirds of the feed-forward parameters of the SwiGLU model. For a parameter-matched
+comparison, set `model.block.feed_forward.hidden_size` to 1.5x the width you would use for
+SwiGLU. `swiglu_limit` and `bottleneck_rank` apply only to gated variants and are rejected.
+Hugging Face export represents ungated blocks with `gate_proj` as the only input projection
+and no `up_proj`, and records `gated` and `activation` for every block in the config.
 
 Supported Fizz optimizers are `skip_step_adamw`, `muon`, `mousse`, `mechanic_adamw`,
 `mechanic_muon`, `schedule_free_adamw`, and `schedule_free_plus_adamw`. Schedule-free optimizers

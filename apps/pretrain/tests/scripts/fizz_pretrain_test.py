@@ -11,6 +11,7 @@ import torch.distributed as dist
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention import AttentionBackendName
 from lobotomy.modeling.nn.dropout import VariancePreservingDropout
+from lobotomy.modeling.nn.feed_forward import ActivationFunction, FeedForwardType
 from lobotomy.modeling.nn.rope import YaRNRoPEScalingConfig
 from lobotomy.modeling.nn.transformer import (
     DynamicSigmoidResidualGate,
@@ -562,6 +563,27 @@ def test_swiglu_clamping_override(limit):
     expected = 10.0 if limit == "10" else None
     assert restored.block.feed_forward.swiglu_limit == expected
     assert restored.block.feed_forward.build(restored.d_model).swiglu_limit == expected
+
+
+def test_ungated_relu2_override():
+    cfg = build_config(
+        options(
+            "--model.block.feed_forward.name=ungated",
+            "--model.block.feed_forward.activation=relu2",
+        )
+    )
+    restored = TransformerConfig.from_dict(cfg.model.as_config_dict())
+    feed_forward_config = restored.block.feed_forward
+    assert feed_forward_config.name == FeedForwardType.ungated
+    assert feed_forward_config.activation == ActivationFunction.relu2
+
+    feed_forward = feed_forward_config.build(restored.d_model)
+    assert not feed_forward.gated
+    assert not hasattr(feed_forward, "w3")
+
+    # The reported size counts two projections instead of three.
+    model = restored.build(init_device="meta")
+    assert restored.num_params == sum(p.numel() for p in model.parameters())
 
 
 @pytest.mark.parametrize("attention", ["default_swa", "default_noswa"])
