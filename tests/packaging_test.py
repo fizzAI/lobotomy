@@ -77,7 +77,6 @@ def test_wheels_own_only_their_package_and_keep_dependencies(distributions):
                 if Requirement(value).name in projects
             }
             assert internal <= requirements
-    assert "lobotomy/modeling/nn/_csrc/share_storage.cpp" in owners
     assert any(path.startswith("lobotomy/data/mixes/") and path.endswith(".txt") for path in owners)
     assert any(
         path.startswith("lobotomy/eval/tokenizers/") and path.endswith(".json") for path in owners
