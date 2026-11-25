@@ -38,14 +38,7 @@ _SCHEDULERS = {
     "fractionation",
     "power_lr",
     "linear_with_warmup",
-    "inv_sqrt_with_warmup",
     "cos_with_warmup",
-    "half_cos_with_warmup",
-    "cos_with_warmup_and_linear_decay",
-    "composable",
-    "sequential",
-    "wsds",
-    "exponential",
 }
 _SCHEDULER_CLASSES = {
     "ConstantScheduler",
@@ -54,14 +47,7 @@ _SCHEDULER_CLASSES = {
     "FractionationScheduler",
     "PowerLR",
     "LinearWithWarmup",
-    "InvSqrtWithWarmup",
     "CosWithWarmup",
-    "HalfCosWithWarmup",
-    "CosWithWarmupAndLinearDecay",
-    "ComposableScheduler",
-    "SequentialScheduler",
-    "WSDS",
-    "ExponentialScheduler",
 }
 _MAX_RECORD_BYTES = 64 * 1024 * 1024
 _MAX_METADATA_BYTES = 256 * 1024 * 1024
