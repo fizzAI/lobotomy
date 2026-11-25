@@ -63,8 +63,6 @@ def _get_transformer_config(
         "olmo3_32b": TransformerConfig.olmo3_32B,
         "smallmoe": TransformerConfig.smallmoe,
         "olmoe_1b_7b": TransformerConfig.olmoe_1B_7B,
-        "ngpt_271m": TransformerConfig.ngpt_271M,
-        "ngpt_1b": TransformerConfig.ngpt_1B,
         "llama2_271m": TransformerConfig.llama2_271M,
         "llama2_1b": TransformerConfig.llama2_1B,
         "llama2_7b": TransformerConfig.llama2_7B,

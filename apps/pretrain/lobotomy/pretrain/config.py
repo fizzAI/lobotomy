@@ -433,7 +433,7 @@ def _configure_patch(config: FizzConfig, overrides: Overrides) -> None:
         return
     module = config.train_module
     if (
-        config.model.name in ("moe", "normalized")
+        config.model.name == "moe"
         or config.model.mtp is not None
         or config.model.engram is not None
         or module.pp_config
@@ -446,8 +446,6 @@ def _configure_patch(config: FizzConfig, overrides: Overrides) -> None:
         config.dataset, "generate_doc_lengths", False
     ):
         raise ValueError("Document-isolated patch attention requires a packed dataset")
-    if config.model.lm_head.name == "normalized":
-        raise ValueError("Patch training does not support normalized LM heads")
     if overrides.under("train_module.patch"):
         raise ValueError("Configure patch training through recipe.patch")
     duration = config.trainer.max_duration
