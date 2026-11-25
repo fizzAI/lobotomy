@@ -58,9 +58,6 @@ class TransformerBlockBase(nn.Module):
         """
         raise NotImplementedError
 
-    def apply_pp(self, pp_mesh: DeviceMesh):
-        del pp_mesh
-
     @abstractmethod
     def apply_tp(
         self, tp_mesh: DeviceMesh, *, input_layout: Placement, float8_enabled: bool = False

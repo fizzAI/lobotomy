@@ -1,19 +1,13 @@
-import copy
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Union, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
-from torch.distributed import DeviceMesh
-from torch.distributed.pipelining import PipelineStage
 
 from lobotomy.config.exceptions import OLMoConfigurationError
-from lobotomy.modeling.distributed.parallel import PipelineParallelConfig
-from lobotomy.modeling.doc_utils import beta_feature
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.modeling.nn.transformer import (
-    LoopedTransformer,
     Transformer,
     TransformerActivationCheckpointingMode,
     TransformerDataParallelWrappingStrategy,
@@ -36,7 +30,6 @@ __all__ = [
 ]
 
 if TYPE_CHECKING:
-    from .pipeline_train_module import TransformerPipelineTrainModule
     from .train_module import TransformerTrainModule
 
 from .patch import PatchTrainingConfig
@@ -44,139 +37,13 @@ from .patch import PatchTrainingConfig
 log = logging.getLogger(__name__)
 
 
-@beta_feature
-@dataclass
-class TransformerPipelineParallelConfig(PipelineParallelConfig):
-    """
-    Transformer-specific pipeline parallel config.
-    """
-
-    split_points: list[int] | None = None
-    """
-    A list of unique, increasing block indices that define how to split the model into stages.
-
-    For example, ``split_points = [0, 2]`` with a 4-layer model means the model will be split into
-    3 stages, with the first containing just the embedding, the second containing blocks 0 and 1,
-    and the third containing blocks 2 and 3 and the language modeling head.
-
-    If not specified the split points are determined automatically based on the schedule type.
-    """
-
-    def get_split_points(self, n_layers: int) -> list[int]:
-        if self.split_points is not None:
-            return self.split_points
-
-        # Multi-stage schedules support more than 2 stages per rank, but this is the default if
-        # no pipeline split is specified.
-        num_stages_per_rank = 1 if self.schedule.is_single_stage else 2
-        total_stages = self.degree * num_stages_per_rank
-        num_layers = n_layers
-        if total_stages > num_layers:
-            raise OLMoConfigurationError("Total stages cannot be greater than the number of layers")
-
-        base_interval = num_layers // total_stages
-        extra_layers = num_layers % total_stages
-
-        splits: list[int] = []
-        current_layer = 0
-        for i in range(total_stages - 1):
-            if i == 0:
-                current_layer += base_interval
-            # Middle stages get an extra layer if there are any remaining
-            elif extra_layers > 0:
-                current_layer += base_interval + 1
-                extra_layers -= 1
-            else:
-                current_layer += base_interval
-            splits.append(current_layer)
-        log.info(f"Auto generated pipeline split points will be {splits}")
-        return splits
-
-    def split_model(
-        self, model: Transformer, *, pp_mesh: DeviceMesh, device: torch.device
-    ) -> tuple[list[PipelineStage], list[Transformer]]:
-        if model.mtp is not None:
-            raise NotImplementedError("MTP does not yet support pipeline parallelism")
-        if isinstance(model, LoopedTransformer):
-            raise NotImplementedError("Looped transformers do not yet support pipeline parallelism")
-        split_points = self.get_split_points(model.n_layers)
-        num_stages = len(split_points) + 1
-
-        if num_stages > 1 and model.tie_word_embeddings:
-            raise NotImplementedError(
-                "Pipeline parallelism with tied word embeddings is not supported: the input "
-                "embeddings and LM head are placed on different pipeline stages, so they cannot "
-                "share a weight."
-            )
-
-        pp_rank = pp_mesh.get_local_rank()
-
-        def build_stage(
-            stage_idx: int,
-            start_layer: int | None,
-            stop_layer: int | None,
-            is_first: bool = False,
-            is_last: bool = False,
-        ) -> tuple[PipelineStage, Transformer]:
-            model_chunk = copy.deepcopy(model)
-            if not is_first:
-                model_chunk.embeddings = None  # type: ignore
-
-            drop_layers = start_layer is not None
-            for block_idx in range(model.n_layers):
-                # we keep layers in a contiguous region between start (inclusive) and stop (exclusive)
-                if block_idx == start_layer:
-                    drop_layers = False
-                if block_idx == stop_layer:
-                    drop_layers = True
-                if drop_layers:
-                    del model_chunk.blocks[str(block_idx)]
-
-            if not is_last:
-                model_chunk.lm_head = None  # type: ignore
-
-            stage = PipelineStage(
-                model_chunk,
-                stage_idx,
-                num_stages,
-                device,
-                group=pp_mesh.get_group("pp"),
-            )
-            return stage, model_chunk
-
-        stage_idx = pp_rank
-
-        stages = []
-        models = []
-        for stage_idx in self.stage_ids_this_rank(pp_rank, num_stages):
-            start_layer = split_points[stage_idx - 1] if stage_idx > 0 else None
-            stop_layer = split_points[stage_idx] if stage_idx < num_stages - 1 else None
-            stage, model_chunk = build_stage(
-                stage_idx,
-                start_layer,
-                stop_layer,
-                is_first=stage_idx == 0,
-                is_last=stage_idx == num_stages - 1,
-            )
-            log.info(
-                f"PP rank {pp_rank} is building stage {stage_idx} with start layer "
-                f"{start_layer}, stop layer {stop_layer}: {model_chunk}"
-            )
-            stages.append(stage)
-            models.append(model_chunk)
-
-        return stages, models
-
-
 @dataclass
 class TransformerTrainModuleConfig(TrainModuleConfig):
     """
-    A configuration class for building :class:`TransformerTrainModule` or
-    :class:`TransformerPipelineTrainModule` instances.
+    A configuration class for building :class:`TransformerTrainModule` instances.
 
     .. seealso::
-        See the :class:`TransformerTrainModule` and :class:`TransformerPipelineTrainModule`
-        documentation for a description of the fields.
+        See the :class:`TransformerTrainModule` documentation for a description of the fields.
     """
 
     rank_microbatch_size: int
@@ -200,7 +67,6 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
     compile_mode: str = "default"
     """Mode passed to :func:`torch.compile` when model compilation is enabled."""
     float8_config: Float8Config | None = None
-    pp_config: TransformerPipelineParallelConfig | None = None
     dp_config: TransformerDataParallelConfig | None = None
     tp_config: TransformerTensorParallelConfig | None = None
     ac_config: TransformerActivationCheckpointingConfig | None = None
@@ -224,27 +90,18 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
         self,
         model: Transformer,
         device: torch.device | None = None,
-    ) -> Union["TransformerTrainModule", "TransformerPipelineTrainModule"]:
+    ) -> "TransformerTrainModule":
         """
-        Build the corresponding :class:`TransformerTrainModule` or :class:`TransformerPipelineTrainModule.
+        Build the train module.
 
         :param model: The :class:`~lobotomy.modeling.nn.transformer.Transformer` model to train.
         :param device: The device to train on.
         """
-        from .pipeline_train_module import TransformerPipelineTrainModule
         from .train_module import TransformerTrainModule
 
         if self.patch is not None and not getattr(model, "supports_patch_training", True):
             raise ValueError(f"{type(model).__name__} does not support patch training")
-        if self.pp_config is not None and not getattr(model, "supports_pipeline_parallel", True):
-            raise ValueError(f"{type(model).__name__} does not support pipeline parallelism")
-        if getattr(model, "hyper_connection", None) is not None and any(
-            value is not None
-            for value in (
-                self.pp_config,
-                self.tp_config,
-            )
-        ):
+        if getattr(model, "hyper_connection", None) is not None and self.tp_config is not None:
             raise OLMoConfigurationError("Gated residuals support data parallelism only")
         kwargs = self.as_dict(exclude_none=True, recurse=False)
         if (autocast_precision := kwargs.pop("autocast_precision", None)) is not None:
@@ -254,19 +111,6 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
         if (state_dict_load_opts := kwargs.pop("state_dict_load_opts", None)) is not None:
             kwargs["state_dict_load_opts"] = dist_cp_sd.StateDictOptions(**state_dict_load_opts)
 
-        if self.pp_config is not None:
-            if self.patch is not None:
-                raise OLMoConfigurationError("Patch training does not support pipeline parallelism")
-            kwargs.pop("patch", None)
-            if self.sfplus_diagnostics_interval or self.sfplus_diagnostics_prediction_tokens:
-                raise OLMoConfigurationError("SF+ diagnostics do not support pipeline parallelism")
-            kwargs.pop("sfplus_diagnostics_interval")
-            kwargs.pop("sfplus_diagnostics_prediction_tokens")
-            return TransformerPipelineTrainModule(
-                model=model,
-                device=device,
-                **kwargs,
-            )
         return TransformerTrainModule(
             model=model,
             device=device,
@@ -274,13 +118,3 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
         )
 
 
-@beta_feature
-@dataclass
-class TransformerPipelineTrainModuleConfig(TransformerTrainModuleConfig):
-    """
-    Kept for backwards compatibility, but please use :class:`TransformerTrainModuleConfig` instead.
-    """
-
-    def __post_init__(self):
-        if self.pp_config is None:
-            raise OLMoConfigurationError("'pp_config' is required")

@@ -450,22 +450,10 @@ def test_invalid_transformer_loop_config():
         )
 
 
-@pytest.mark.parametrize("method", ["apply_pp", "apply_tp"])
+@pytest.mark.parametrize("method", ["apply_tp"])
 def test_unsupported_parallelism_is_rejected(method):
     with pytest.raises(NotImplementedError, match="Looped"):
         getattr(make_config().build(), method)(MagicMock())
-
-
-def test_pipeline_split_rejects_loop_before_building_stages():
-    from lobotomy.train.train_module.transformer.config import (
-        TransformerPipelineParallelConfig,
-    )
-
-    config = TransformerPipelineParallelConfig(degree=1, split_points=[1])
-    mesh = MagicMock()
-    with pytest.raises(NotImplementedError, match="Looped"):
-        config.split_model(make_config().build(), pp_mesh=mesh, device=torch.device("cpu"))
-    mesh.get_local_rank.assert_not_called()
 
 
 def test_num_flops_scale_with_expected_loop_count():

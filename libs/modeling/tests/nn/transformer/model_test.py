@@ -40,9 +40,6 @@ from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.distributed import get_full_tensor, get_world_size
 from lobotomy.runtime.dtypes import DType
 from lobotomy.runtime.random import seed_all
-from lobotomy.train.train_module.transformer.config import (
-    TransformerPipelineParallelConfig,
-)
 
 log = logging.getLogger(__name__)
 
@@ -465,15 +462,6 @@ def test_qwen3_5_forward():
     with torch.no_grad():
         logits = model(input_ids)
     assert logits.shape == (2, 16, 1000)
-
-
-def test_pipeline_parallel_rejects_tied_word_embeddings():
-    config = TransformerConfig.qwen3_0_6B(vocab_size=128, n_layers=2)
-    model = config.build(init_device="cpu")
-    pp_config = TransformerPipelineParallelConfig(degree=1, split_points=[1])
-
-    with pytest.raises(NotImplementedError, match="tied word embeddings"):
-        pp_config.split_model(model, pp_mesh=None, device=torch.device("cpu"))
 
 
 def run_tensor_parallel_tied_word_embeddings():

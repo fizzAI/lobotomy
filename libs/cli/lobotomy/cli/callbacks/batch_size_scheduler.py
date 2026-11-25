@@ -8,7 +8,7 @@ import torch
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.train.optim import INITIAL_LR_FIELD, LR_FIELD, SkipStepAdamW
 from lobotomy.train.optim.scheduler import WSD, ConstantScheduler, Scheduler
-from lobotomy.train.train_module import TransformerPipelineTrainModule, TransformerTrainModule
+from lobotomy.train.train_module import TransformerTrainModule
 
 from ..common import Duration
 from .callback import Callback
@@ -90,9 +90,7 @@ class BatchSizeSchedulerCallback(Callback):
             return
 
         scheduler: Scheduler | None = None
-        if isinstance(
-            self.trainer.train_module, (TransformerTrainModule, TransformerPipelineTrainModule)
-        ):
+        if isinstance(self.trainer.train_module, TransformerTrainModule):
             scheduler = self.trainer.train_module.scheduler
 
         # If we have an LR scheduler, we need to make sure that the value it uses for `t_max`
@@ -163,9 +161,6 @@ class BatchSizeSchedulerCallback(Callback):
         scheduler: Scheduler | None = None
         if isinstance(self.trainer.train_module, TransformerTrainModule):
             optimizers = [self.trainer.train_module.optim]
-            scheduler = self.trainer.train_module.scheduler
-        elif isinstance(self.trainer.train_module, TransformerPipelineTrainModule):
-            optimizers = self.trainer.train_module.optimizers
             scheduler = self.trainer.train_module.scheduler
 
         if not optimizers:

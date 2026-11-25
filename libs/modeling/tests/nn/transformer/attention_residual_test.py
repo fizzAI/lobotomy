@@ -245,8 +245,6 @@ def test_config_roundtrip_and_parallel_guards():
     restored = TransformerConfig.from_dict(config.as_config_dict())
     assert restored.attention_residual == config.attention_residual
     model = restored.build()
-    with pytest.raises(NotImplementedError, match="pipeline"):
-        model.apply_pp(None)
     with pytest.raises(NotImplementedError, match="tensor"):
         model.apply_tp(None)
 

@@ -14,7 +14,6 @@ from lobotomy.modeling.nn.transformer.parallel import reject_unsupported_paralle
 def check(model, **kwargs) -> None:
     defaults = {
         "tp_config": None,
-        "pp_enabled": False,
         "float8_config": None,
     }
     reject_unsupported_parallelism(model, **{**defaults, **kwargs})
@@ -22,7 +21,6 @@ def check(model, **kwargs) -> None:
 
 class Restricted(nn.Module):
     supports_tensor_parallel = False
-    supports_pipeline_parallel = False
     supports_float8 = False
 
 
@@ -31,19 +29,12 @@ class Permissive(nn.Module):
 
 
 def test_a_model_without_the_flag_accepts_every_strategy():
-    check(Permissive(), tp_config=object(), pp_enabled=True)
+    check(Permissive(), tp_config=object())
 
 
 def test_declared_unsupported_strategies_are_rejected():
     with pytest.raises(ValueError, match="Restricted does not support tensor parallel"):
         check(Restricted(), tp_config=object())
-    with pytest.raises(ValueError, match="Restricted does not support pipeline parallel"):
-        check(Restricted(), pp_enabled=True)
-
-
-def test_every_part_of_a_model_list_is_checked():
-    with pytest.raises(ValueError, match="Restricted does not support tensor parallel"):
-        check([Permissive(), Restricted()], tp_config=object())
 
 
 def test_float8_is_only_rejected_when_enabled():
@@ -61,7 +52,6 @@ def test_transformer_declares_every_strategy():
 
     for capability in (
         "tensor_parallel",
-        "pipeline_parallel",
         "float8",
         "patch_training",
         "matrix_optim",

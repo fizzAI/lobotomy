@@ -1401,8 +1401,8 @@ class Trainer:
             )
             if not self._metrics_consistent:
                 msg = (
-                    "Detected inconsistent metrics between ranks. This is expected in some cases "
-                    "(like with pipeline parallelism)."
+                    "Detected inconsistent metrics between ranks. This is expected when "
+                    "ranks hold different parameter sets."
                 )
                 if not self.async_bookkeeping:
                     msg += " This may result in slower training speeds since you don't have async bookkeeping enabled."

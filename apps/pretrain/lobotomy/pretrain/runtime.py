@@ -79,9 +79,7 @@ def validate_runtime(config, recipe: Recipe) -> None:
     tm = config.train_module
     if config.model.hyper_connection is not None:
         config.model.validate()
-        if any(
-            value is not None for value in (tm.pp_config, tm.tp_config)
-        ):
+        if tm.tp_config is not None:
             raise ValueError("Gated residuals support data parallelism only")
     expected_dtype, expected_autocast = precision_dtypes(recipe.precision)
     mode = resolve_parallelism(recipe)

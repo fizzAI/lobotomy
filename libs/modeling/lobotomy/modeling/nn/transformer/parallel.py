@@ -13,7 +13,6 @@ from lobotomy.modeling.distributed.parallel import (
     TensorParallelConfig,
     get_device_mesh_info,
     get_dp_model_mesh,
-    get_pp_mesh,
     get_tp_mesh,
 )
 from lobotomy.modeling.doc_utils import beta_feature
@@ -108,11 +107,10 @@ class TransformerActivationCheckpointingConfig(Config):
 M = TypeVar("M", Transformer, list[Transformer])
 
 
-def reject_unsupported_parallelism[M: (Transformer, list[Transformer])](
-    model: M,
+def reject_unsupported_parallelism(
+    model: Transformer,
     *,
     tp_config: TransformerTensorParallelConfig | None,
-    pp_enabled: bool,
     float8_config: Float8Config | None,
 ) -> None:
     """Fail before a parallel or precision strategy is applied to a model that rejects it.
@@ -122,19 +120,17 @@ def reject_unsupported_parallelism[M: (Transformer, list[Transformer])](
     """
     requested = (
         ("tensor_parallel", tp_config is not None),
-        ("pipeline_parallel", pp_enabled),
         ("float8", bool(float8_config and float8_config.enabled)),
     )
-    for part in model if isinstance(model, list) else [model]:
-        for capability, enabled in requested:
-            if enabled and not getattr(part, f"supports_{capability}", True):
-                raise ValueError(
-                    f"{type(part).__name__} does not support {capability.replace('_', ' ')}"
-                )
+    for capability, enabled in requested:
+        if enabled and not getattr(model, f"supports_{capability}", True):
+            raise ValueError(
+                f"{type(model).__name__} does not support {capability.replace('_', ' ')}"
+            )
 
 
-def parallelize_model[M: (Transformer, list[Transformer])](
-    model: M,
+def parallelize_model(
+    model: Transformer,
     *,
     world_mesh: DeviceMesh | None,
     device: torch.device,
@@ -146,55 +142,40 @@ def parallelize_model[M: (Transformer, list[Transformer])](
     dp_config: TransformerDataParallelConfig | None = None,
     tp_config: TransformerTensorParallelConfig | None = None,
     ac_config: TransformerActivationCheckpointingConfig | None = None,
-    pp_enabled: bool = False,
-) -> M:
+) -> Transformer:
     reject_unsupported_parallelism(
         model,
         tp_config=tp_config,
-        pp_enabled=pp_enabled,
         float8_config=float8_config,
     )
-    model_parts = model if isinstance(model, list) else [model]
-
-    pp_mesh: DeviceMesh | None = None
-    if pp_enabled:
-        assert world_mesh is not None
-        pp_mesh = get_pp_mesh(world_mesh)
-        for m in model_parts:
-            m.apply_pp(pp_mesh)
-
     # Maybe apply FP8 training.
     if float8_config is not None and float8_config.enabled:
-        for m in model_parts:
-            m.apply_fp8(float8_config)
-            log.info("Swapped linear layers to Float8 linear layers\n%s", m)
+        model.apply_fp8(float8_config)
+        log.info("Swapped linear layers to Float8 linear layers\n%s", model)
 
     # Maybe apply tensor.
     if tp_config is not None:
         assert world_mesh is not None
         tp_mesh = get_tp_mesh(world_mesh)
-        for m in model_parts:
-            m.apply_tp(tp_mesh)
+        model.apply_tp(tp_mesh)
         tp_config.maybe_enable_async_tp(tp_mesh)
         log.info(f"Applied tensor parallelism to the model with {get_device_mesh_info(tp_mesh)}")
 
     # Maybe apply activation checkpointing.
     if ac_config is not None:
-        for m in model_parts:
-            m.apply_activation_checkpointing(
-                ac_config.mode,
-                block_interval=ac_config.block_interval,
-                modules=ac_config.modules,
-                activation_memory_budget=ac_config.activation_memory_budget,
-                determinism_check=ac_config.determinism_check,
-            )
+        model.apply_activation_checkpointing(
+            ac_config.mode,
+            block_interval=ac_config.block_interval,
+            modules=ac_config.modules,
+            activation_memory_budget=ac_config.activation_memory_budget,
+            determinism_check=ac_config.determinism_check,
+        )
         log.info(f"Applied '{ac_config.mode}' activation checkpointing to the model")
 
     # Maybe compile.
     if compile_model:
         if torch.cuda.is_available():
-            for m in model_parts:
-                m.apply_compile(mode=compile_mode)
+            model.apply_compile(mode=compile_mode)
             log.info("Applied torch.compile(mode=%r) to the model", compile_mode)
         else:
             log.warning("Skipping model compilation since CUDA is not available")
@@ -205,32 +186,28 @@ def parallelize_model[M: (Transformer, list[Transformer])](
         dp_mesh = get_dp_model_mesh(world_mesh)
         param_dtype = dp_config.param_dtype.as_pt() if dp_config.param_dtype is not None else None
         if dp_config.name in (DataParallelType.fsdp, DataParallelType.hsdp):
-            for m in model_parts:
-                m.apply_fsdp(
-                    dp_mesh=dp_mesh,
-                    param_dtype=param_dtype,
-                    reduce_dtype=dp_config.reduce_dtype.as_pt(),
-                    wrapping_strategy=dp_config.wrapping_strategy,
-                    pp_enabled=pp_enabled,
-                    prefetch_factor=dp_config.prefetch_factor,
-                )
+            model.apply_fsdp(
+                dp_mesh=dp_mesh,
+                param_dtype=param_dtype,
+                reduce_dtype=dp_config.reduce_dtype.as_pt(),
+                wrapping_strategy=dp_config.wrapping_strategy,
+                prefetch_factor=dp_config.prefetch_factor,
+            )
             log.info(f"Applied FSDP to the model with {get_device_mesh_info(dp_mesh)}")
         elif dp_config.name == DataParallelType.ddp:
-            for m in model_parts:
-                m.apply_ddp(dp_mesh=dp_mesh, compile_enabled=compile_model, param_dtype=param_dtype)
+            model.apply_ddp(
+                dp_mesh=dp_mesh, compile_enabled=compile_model, param_dtype=param_dtype
+            )
             log.info(f"Applied DDP to the model with {get_device_mesh_info(dp_mesh)}")
         else:
             raise NotImplementedError(dp_config.name)
 
     # Materialize and init parameters.
     log.info("Initializing model weights...")
-    for model_part_idx, m in enumerate(model_parts):
-        m.init_weights(
-            max_seq_len=max_sequence_length,
-            max_local_microbatch_size=rank_microbatch_size,
-            device=device,
-            world_mesh=world_mesh,
-            model_part_idx=model_part_idx,
-        )
+    model.init_weights(
+        max_seq_len=max_sequence_length,
+        max_local_microbatch_size=rank_microbatch_size,
+        device=device,
+    )
 
     return model

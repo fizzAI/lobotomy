@@ -194,8 +194,5 @@ class LoopedTransformer(Transformer):
         )
         return int(flops + loop_flops * (self.loop.expected_loop_count - 1))
 
-    def apply_pp(self, pp_mesh: DeviceMesh):
-        raise NotImplementedError("Looped transformers do not yet support pipeline parallelism")
-
     def apply_tp(self, tp_mesh: DeviceMesh, float8_enabled: bool | None = None):
         raise NotImplementedError("Looped transformers do not yet support tensor parallelism")

@@ -159,7 +159,7 @@ def test_invalid_model_layers_and_parallel_modes():
     with pytest.raises(OLMoConfigurationError):
         config.build()
     model = tiny_config().build()
-    for method in (model.apply_tp, model.apply_pp):
+    for method in model.apply_tp:
         with pytest.raises(NotImplementedError, match="Engram"):
             method(None)
 

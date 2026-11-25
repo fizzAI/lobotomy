@@ -7,7 +7,6 @@ from lobotomy.modeling.distributed.parallel import (
     build_world_mesh,
     get_dp_mesh,
     get_dp_model_mesh,
-    get_pp_mesh,
     get_tp_mesh,
     get_world_mesh,
 )
@@ -15,7 +14,6 @@ from lobotomy.modeling.distributed.parallel.data_parallel import (
     DataParallelConfig,
     DataParallelType,
 )
-from lobotomy.modeling.distributed.parallel.pipeline_parallel import PipelineParallelConfig
 from lobotomy.modeling.distributed.parallel.tensor_parallel import TensorParallelConfig
 from lobotomy.modeling.testing import run_distributed_test
 from lobotomy.modeling.testing.utils import requires_multi_gpu
@@ -25,28 +23,25 @@ from lobotomy.runtime.distributed import get_world_size
 pytestmark = [pytest.mark.cpu_intensive, pytest.mark.memory_intensive]
 
 
-def _get_expected_dp_world_size(world_size, tp_degree, pp_degree):
+def _get_expected_dp_world_size(world_size, tp_degree):
     """Get the expected DP world size for a given configuration."""
     divisor = 1
     if tp_degree > 0:
         divisor *= tp_degree
-    if pp_degree > 0:
-        divisor *= pp_degree
     return world_size // divisor
 
 
-def _build_and_check_world_mesh(dp_degree, tp_degree, pp_degree, dp_type):
+def _build_and_check_world_mesh(dp_degree, tp_degree, dp_type):
     """Helper that is executed on each rank under ``run_distributed_test``."""
 
     dp_cfg = DataParallelConfig(name=dp_type) if dp_degree > 0 else None
     tp_cfg = TensorParallelConfig(degree=tp_degree) if tp_degree > 0 else None
-    pp_cfg = PipelineParallelConfig(degree=pp_degree) if pp_degree > 0 else None
 
     # Build the mesh
-    mesh = build_world_mesh(dp=dp_cfg, tp=tp_cfg, pp=pp_cfg)
+    mesh = build_world_mesh(dp=dp_cfg, tp=tp_cfg)
     assert get_world_mesh() is mesh
 
-    expected_dp_world_size = _get_expected_dp_world_size(get_world_size(), tp_degree, pp_degree)
+    expected_dp_world_size = _get_expected_dp_world_size(get_world_size(), tp_degree)
 
     assert mesh.mesh_dim_names is not None
     dims_map = dict(zip(mesh.mesh_dim_names, mesh.shape, strict=False))
@@ -60,9 +55,8 @@ def _build_and_check_world_mesh(dp_degree, tp_degree, pp_degree, dp_type):
         else:
             assert dims_map.get("dp", dims_map.get("dp_ep", 0)) == expected_dp_world_size
 
-    for degree, dim_name in [(tp_degree, "tp"), (pp_degree, "pp")]:
-        if degree > 0:
-            assert dims_map[dim_name] == degree
+    if tp_degree > 0:
+        assert dims_map["tp"] == tp_degree
 
     # Check sub-meshes can be accessed
     if dp_degree > 0:  # special case for DP mesh
@@ -72,38 +66,32 @@ def _build_and_check_world_mesh(dp_degree, tp_degree, pp_degree, dp_type):
         dp_model_mesh = get_dp_model_mesh(mesh)
         assert math.prod(dp_model_mesh.shape) == expected_dp_world_size
 
-    for degree, get_mesh_fn in [
-        (tp_degree, get_tp_mesh),
-        (pp_degree, get_pp_mesh),
-    ]:
-        if degree > 0:
-            sub_mesh = get_mesh_fn(mesh)
-            assert sub_mesh.shape == (degree,)
+    if tp_degree > 0:
+        assert get_tp_mesh(mesh).shape == (tp_degree,)
 
 
 PARALLEL_MESH_TESTCONFIGS = [
-    pytest.param(2, 0, 0, 2, id="dp_only"),
-    pytest.param(1, 2, 0, 2, id="dp_tp"),
-    pytest.param(1, 0, 2, 2, id="dp_pp"),
+    pytest.param(2, 0, 2, id="dp_only"),
+    pytest.param(1, 2, 2, id="dp_tp"),
 ]
 
 
 @pytest.mark.parametrize("dp_type", [DataParallelType.fsdp, DataParallelType.hsdp])
-@pytest.mark.parametrize(("dp", "tp", "pp", "world_size"), PARALLEL_MESH_TESTCONFIGS)
-def test_build_world_mesh_cpu(dp_type: DataParallelType, dp: int, tp: int, pp: int, world_size: int):
+@pytest.mark.parametrize(("dp", "tp", "world_size"), PARALLEL_MESH_TESTCONFIGS)
+def test_build_world_mesh_cpu(dp_type: DataParallelType, dp: int, tp: int, world_size: int):
     run_distributed_test(
         _build_and_check_world_mesh,
         backend="gloo",
         world_size=world_size,
-        func_args=(dp, tp, pp, dp_type),
+        func_args=(dp, tp, dp_type),
         start_method="spawn",
     )
 
 
 @requires_multi_gpu
 @pytest.mark.parametrize("dp_type", [DataParallelType.fsdp, DataParallelType.hsdp])
-@pytest.mark.parametrize(("dp", "tp", "pp", "world_size"), PARALLEL_MESH_TESTCONFIGS)
-def test_build_world_mesh_gpu(dp_type: DataParallelType, dp: int, tp: int, pp: int, world_size: int):
+@pytest.mark.parametrize(("dp", "tp", "world_size"), PARALLEL_MESH_TESTCONFIGS)
+def test_build_world_mesh_gpu(dp_type: DataParallelType, dp: int, tp: int, world_size: int):
     if torch.cuda.device_count() < world_size:
         pytest.skip(
             f"Not enough GPUs available for this test (req: {world_size}, avail: {torch.cuda.device_count()})"
@@ -113,5 +101,5 @@ def test_build_world_mesh_gpu(dp_type: DataParallelType, dp: int, tp: int, pp: i
         _build_and_check_world_mesh,
         backend="nccl",
         world_size=world_size,
-        func_args=(dp, tp, pp, dp_type),
+        func_args=(dp, tp, dp_type),
     )

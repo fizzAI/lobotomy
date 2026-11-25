@@ -4,7 +4,6 @@ from dataclasses import dataclass
 
 from lobotomy.modeling.distributed.parallel import (
     get_dp_mesh,
-    get_pp_mesh,
     get_tp_mesh,
     get_world_mesh,
 )
@@ -67,7 +66,6 @@ class ProfilerCallback(Callback):
     - String shortcuts:
       - ``"dp"``: Profile one rank (local rank 0) in each data parallel group
       - ``"tp"``: Profile one rank (local rank 0) in each tensor parallel group
-      - ``"pp"``: Profile one rank (local rank 0) in each pipeline parallel group
       - ``"all"``: Profile all ranks
 
     Useful in conjunction with https://github.com/facebookresearch/HolisticTraceAnalysis
@@ -97,9 +95,6 @@ class ProfilerCallback(Callback):
                 if self.ranks == "tp":
                     tp_mesh = get_tp_mesh(world_mesh)
                     return tp_mesh.get_local_rank() == 0
-                if self.ranks == "pp":
-                    pp_mesh = get_pp_mesh(world_mesh)
-                    return pp_mesh.get_local_rank() == 0
                 if self.ranks == "all":
                     return True
                 raise ValueError(f"Unknown rank shortcut '{self.ranks}'")

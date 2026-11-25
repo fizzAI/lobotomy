@@ -493,7 +493,7 @@ groups two transformer blocks. Setting either nested field enables AttnRes;
 `--model.attention_residual=null` disables it. Reordered norm applies each branch's
 norm to its output before saving/accumulating it as an AttnRes source. This adds
 learned parameters, so existing standard-residual checkpoints need conversion.
-Engram, other block variants, and tensor/pipeline parallelism are not supported.
+Engram, other block variants, and tensor parallelism are not supported.
 
 HF export uses the `rambley_v2` architecture for default pre-norm blocks, with or without
 Full or Block AttnRes, headwise or elementwise gates, and learned attention sinks.
@@ -936,7 +936,7 @@ The phase transition retains model weights and the data cursor, rebuilds the opt
 (including schedule-free averaging state), and restarts the learning-rate schedule
 using phase-local progress. It runs exactly once across checkpoint resumes. Dense
 and looped models support single-device, DDP, and FSDP execution. MTP, Engram,
-normalized models, and tensor/context/pipeline parallelism are currently rejected.
+normalized models, and tensor/context parallelism are currently rejected.
 Combine the normal loop recipe with patch settings, for example
 `--recipe.loop.loop_counts=[2,4] --recipe.patch.size=4 --recipe.patch.frac=0.80`.
 Each microbatch samples its loop count normally in both training phases. Patch embeddings
@@ -1069,7 +1069,7 @@ Hyperconnections are mutually exclusive with attention residuals.
 They support standard and ungated pre-norm FFNs, patch training,
 FP8 backbone projections, activation checkpointing, compilation, and data
 parallelism. Gate projections stay in model precision under FP8. Loop models,
-MTP, Engram, embedding norms, tensor/pipeline parallelism, and
+MTP, Engram, embedding norms, tensor parallelism, and
 The exact `gated_residual` and `identity_hc` presets support standalone Rambley V2 HF export.
 Other hyperconnection variants are not supported.
 

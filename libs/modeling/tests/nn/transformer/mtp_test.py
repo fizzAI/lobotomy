@@ -250,22 +250,10 @@ def test_invalid_mtp_config(options):
         MTPConfig(**options)
 
 
-@pytest.mark.parametrize("method", ["apply_pp", "apply_tp"])
+@pytest.mark.parametrize("method", ["apply_tp"])
 def test_unsupported_parallelism_is_rejected(method):
     with pytest.raises(NotImplementedError, match="MTP"):
         getattr(make_config().build(), method)(MagicMock())
-
-
-def test_pipeline_split_rejects_mtp_before_building_stages():
-    from lobotomy.train.train_module.transformer.config import (
-        TransformerPipelineParallelConfig,
-    )
-
-    config = TransformerPipelineParallelConfig(degree=1, split_points=[1])
-    mesh = MagicMock()
-    with pytest.raises(NotImplementedError, match="MTP"):
-        config.split_model(make_config().build(), pp_mesh=mesh, device=torch.device("cpu"))
-    mesh.get_local_rank.assert_not_called()
 
 
 def test_mtp_preserves_causality():

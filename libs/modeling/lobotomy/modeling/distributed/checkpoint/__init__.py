@@ -239,7 +239,7 @@ def save_model_and_optim_state(
     :param save_overwrite: Overwrite existing files.
     :param flatten_optimizer_state: Flatten the optimizer state before saving. This should match
         the setting used when loading the state dict and is needed in a distributed setting when
-        the params in some param groups may differ between ranks, such as with pipeline parallelism.
+        the params in some param groups may differ between ranks, such as when ranks shard the model differently.
     :param thread_count: Set this to override the number of threads used while writing data.
     :param process_count: Set this to use a process pool instead of a thread pool when possible
         (currently not compatible with ``throttle_uploads``).
@@ -368,7 +368,7 @@ def load_model_and_optim_state(
     :param strict: Load keys strictly.
     :param flatten_optimizer_state: Flatten the optimizer state when loading. This should match
         the setting used when saving the state dict and is needed in a distributed setting when
-        the params in some param groups may differ between ranks, such as with pipeline parallelism.
+        the params in some param groups may differ between ranks, such as when ranks shard the model differently.
     :param thread_count: Set the number of threads used for certain operations.
     """
     dir = normalize_path(dir)

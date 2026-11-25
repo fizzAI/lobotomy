@@ -8,12 +8,6 @@ from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.distributed import get_world_size
 
 from .data_parallel import DataParallelConfig, DataParallelType, DPMeshDimName
-from .pipeline_parallel import (
-    PipelineParallelConfig,
-    PipelineSchedule,
-    PipelineScheduleType,
-    PipelineSplitStyle,
-)
 from .tensor_parallel import TensorParallelConfig
 
 __all__ = [
@@ -21,10 +15,6 @@ __all__ = [
     "DataParallelConfig",
     "DataParallelType",
     "MeshDimName",
-    "PipelineParallelConfig",
-    "PipelineSchedule",
-    "PipelineScheduleType",
-    "PipelineSplitStyle",
     "TensorParallelConfig",
     "build_world_mesh",
     "flatten_mesh",
@@ -32,8 +22,6 @@ __all__ = [
     "get_dp_mesh",
     "get_dp_model_mesh",
     "get_dp_process_group",
-    "get_pp_mesh",
-    "get_pp_stage_mesh",
     "get_tp_mesh",
     "get_world_mesh",
 ]
@@ -67,11 +55,6 @@ class MeshDimName(StrEnum):
     Tensor parallel (TP).
     """
 
-    pp = "pp"
-    """
-    Pipeline parallel (PP).
-    """
-
 
 
 _WORLD_MESH: DeviceMesh | None = None
@@ -89,7 +72,6 @@ def build_world_mesh(
     *,
     dp: DataParallelConfig | None = None,
     tp: TensorParallelConfig | None = None,
-    pp: PipelineParallelConfig | None = None,
     device_type: str | None = None,
 ) -> DeviceMesh:
     """
@@ -103,7 +85,6 @@ def build_world_mesh(
           wrappers like FSDP(2) or DDP.
         - :func:`get_dp_mesh()` gives you the 1D sub-mesh suitable for configuring *data loaders*.
         - :func:`get_tp_mesh()` gives you the 1D sub-mesh for tensor parallelism.
-        - :func:`get_pp_mesh()` gives you the 1D sub-mesh for pipeline parallelism.
 
     .. important::
         A data parallel config is required if any other parallel config is set.
@@ -113,7 +94,6 @@ def build_world_mesh(
 
     :param dp: Data parallel config.
     :param tp: Tensor parallel config.
-    :param pp: Pipeline parallel config.
     :param device_type: The device type.
 
     :returns: The world mesh with a shape compatible with the given parallel configs.
@@ -126,21 +106,15 @@ def build_world_mesh(
     device_type = device_type or get_default_device().type
     dp_world_size = get_world_size()
 
-    if pp is None and tp is None and dp is None:
+    if tp is None and dp is None:
         return init_device_mesh(device_type, (dp_world_size,), mesh_dim_names=(MeshDimName.dp,))
 
     if dp is None:
         raise OLMoConfigurationError(
-            "Data parallel config is required in addition to tensor/pipeline parallel configs"
+            "Data parallel config is required in addition to a tensor parallel config"
         )
 
     # Validate parallelism degrees while adjust the DP degree.
-    if pp is not None:
-        if pp.degree < 1 or dp_world_size % pp.degree != 0:
-            raise OLMoConfigurationError(
-                f"{pp.__class__.__name__}.degree must be at least 1 and divide into the world size"
-            )
-        dp_world_size //= pp.degree
     if tp is not None:
         if tp.degree < 1 or dp_world_size % tp.degree != 0:
             raise OLMoConfigurationError(
@@ -150,11 +124,6 @@ def build_world_mesh(
     # Build up mesh dimensions.
     names: list[str] = []
     dims: list[int] = []
-
-    # Pipeline parallel first.
-    if pp is not None:
-        names.append(MeshDimName.pp)
-        dims.append(pp.degree)
 
     # Then data parallel.
     if dp.name == DataParallelType.hsdp:
@@ -302,43 +271,6 @@ def get_tp_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
     raise RuntimeError(
         f"could not determine tensor parallel sub-mesh from mesh with dimensions {dim_names}"
     )
-
-
-def get_pp_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
-    """
-    Get the pipeline parallel sub-mesh associated with a ``DeviceMesh``
-    created from :func:`build_world_mesh()`.
-
-    :param device_mesh: The world mesh created by :func:`build_world_mesh()`.
-    """
-    if device_mesh.mesh_dim_names is None:
-        raise RuntimeError("could not determine pipeline parallel sub-mesh without dimension names")
-
-    if MeshDimName.pp in device_mesh.mesh_dim_names:
-        return device_mesh[MeshDimName.pp]
-    raise RuntimeError(
-        f"could not determine pipeline parallel sub-mesh from mesh with dimensions {device_mesh.mesh_dim_names}"
-    )
-
-
-def get_pp_stage_mesh(device_mesh: DeviceMesh, pp_mesh: DeviceMesh | None = None) -> DeviceMesh:
-    """
-    Get the sub-mesh for a single pipeline stage.
-
-    :param device_mesh: The world mesh created by :func:`build_world_mesh()`.
-    :param pp_mesh: Optional pipeline parallel mesh. If not provided, it will be
-        extracted from the device_mesh using :func:`get_pp_mesh()`.
-    """
-    if pp_mesh is None:
-        pp_mesh = get_pp_mesh(device_mesh)
-
-    if device_mesh.mesh_dim_names is None or pp_mesh.mesh_dim_names is None:
-        raise RuntimeError(
-            "could not determine pipeline parallel stage sub-mesh without dimension names"
-        )
-
-    target_dims = tuple(n for n in device_mesh.mesh_dim_names if n not in pp_mesh.mesh_dim_names)
-    return device_mesh[target_dims]
 
 
 def _flatten_dims(

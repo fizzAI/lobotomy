@@ -24,7 +24,6 @@ from torch.distributed.tensor.parallel import (
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.batch import get_cumulative_document_lengths
-from lobotomy.modeling.distributed.parallel import get_pp_mesh
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.distributed import hide_from_torch, unhide_from_torch
@@ -107,7 +106,6 @@ class Transformer(nn.Module):
     # of these sets the flag to False and is rejected before the strategy is applied,
     # instead of failing partway through it.
     supports_tensor_parallel = True
-    supports_pipeline_parallel = True
     supports_float8 = True
     supports_patch_training = True
     #: Whether the parameter layout is known well enough to assign matrix and vector
@@ -264,8 +262,6 @@ class Transformer(nn.Module):
         self.embedding_init_std = embedding_init_std
 
         self._cache = cache
-        self._pp_enabled = False
-        self._pp_group_size = 1
         self._fp8_enabled = False
         self._precompute_float8_dynamic_scale_for_fsdp = False
         self._compile_enabled = False
@@ -278,7 +274,7 @@ class Transformer(nn.Module):
 
     def _cache_param_counts(self) -> None:
         # Cache the value of these properties up-front in case the parameters are removed
-        # later, like for pipeline parallelism.
+        # later.
         self.__dict__.pop("num_params", None)
         self.__dict__.pop("num_non_embedding_params", None)
         self.num_params
@@ -313,10 +309,6 @@ class Transformer(nn.Module):
 
     def reset_auxiliary_metrics(self):
         self._mtp_metrics.clear()
-
-    @property
-    def pp_enabled(self) -> bool:
-        return self._pp_enabled
 
     @property
     def fp8_enabled(self) -> bool:
@@ -377,8 +369,6 @@ class Transformer(nn.Module):
         max_seq_len: int | None = None,
         max_local_microbatch_size: int | None = None,
         device: torch.device | None = None,
-        world_mesh: DeviceMesh | None = None,
-        model_part_idx: int = 0,
     ) -> torch.Generator:
         """
         Initialize the model weights.
@@ -388,10 +378,6 @@ class Transformer(nn.Module):
         :param max_local_microbatch_size: The maximum local (rank) micro-batch size (in
             tokens) expected.
         :param device: The device the local copy of the model will be trained on.
-        :param model_part_idx: The local index of this model part on the current rank.
-            With interleaved pipeline schedules a single rank can own multiple model
-            chunks, and each must receive a distinct seed; otherwise their parameters
-            would be identical.
         """
         device = device or self.device
         self.to_empty(device=device)
@@ -401,10 +387,6 @@ class Transformer(nn.Module):
                 module.reset_parameters()  # type: ignore
 
         seed = self.init_seed
-        if world_mesh is not None and self.pp_enabled:
-            pp_mesh = get_pp_mesh(world_mesh)
-            seed += pp_mesh.get_local_rank() + model_part_idx * pp_mesh.size()
-
         generator = torch.Generator(device).manual_seed(seed)
 
         if self.embeddings is not None:
@@ -504,8 +486,6 @@ class Transformer(nn.Module):
         dict[int, dict[str, Any]],
         dict[str, Any],
     ]:
-        # NOTE: with pipeline parallelism input_ids might actually be an intermediate output,
-        # so we have to be careful here.
         B, S = input_ids.shape[:2]
 
         all_block_kwargs: dict[str, Any] = {}
@@ -683,12 +663,7 @@ class Transformer(nn.Module):
             raise ValueError("'return_hidden_states' cannot be combined with 'labels'")
         raw_patch_ids = None
         if patch_size > 1:
-            if (
-                self.mtp is not None
-                or self.engrams
-                or self.pp_enabled
-                or self.tp_enabled
-            ):
+            if self.mtp is not None or self.engrams or self.tp_enabled:
                 raise NotImplementedError(
                     "Patch training requires a dense model with data parallelism only, without MTP or Engram"
                 )
@@ -730,8 +705,8 @@ class Transformer(nn.Module):
                 raise NotImplementedError(
                     "MTP training requires full sequences, not cached decoding"
                 )
-        if self.engrams and (self.pp_enabled or self.tp_enabled):
-            raise NotImplementedError("Engram does not yet support PP or TP")
+        if self.engrams and self.tp_enabled:
+            raise NotImplementedError("Engram does not yet support TP")
         if self.engrams and (
             kwargs.get("cache_leftpad") is not None
             or any(
@@ -758,8 +733,7 @@ class Transformer(nn.Module):
             **kwargs,
         )
 
-        # Get embeddings but pass-through for non-existent layers to allow easy
-        # pipeline parallel configuration.
+        # Get embeddings, or pass through a precomputed embedding tensor.
         if input_embeddings is not None:
             h = move_to_device(input_embeddings, self.device)
         else:
@@ -846,7 +820,7 @@ class Transformer(nn.Module):
             norm = getattr(self.lm_head, "norm", None) if self.lm_head is not None else None
             return h if norm is None else norm(h)
 
-        # Get final logits but again pass-through in case of pipeline parallelism.
+        # Get final logits, passing hidden states through when there is no LM head.
         if self.lm_head is not None:
             if self.compile_enabled:
                 mark_dynamic(h, (0, 1), strict=False)
@@ -944,24 +918,6 @@ class Transformer(nn.Module):
         self._precompute_float8_dynamic_scale_for_fsdp = (
             float8_config.should_precompute_float8_dynamic_scale_for_fsdp
         )
-
-    def apply_pp(self, pp_mesh: DeviceMesh):
-        """
-        Prepare the model for pipeline parallelism after it's been split into stages.
-        """
-        if self.hyper_connection is not None:
-            raise NotImplementedError("Hyperconnections support data parallelism only")
-        if self.mtp is not None:
-            raise NotImplementedError("MTP does not yet support pipeline parallelism")
-        if self.final_attention_residual is not None:
-            raise NotImplementedError("Attention residuals do not yet support pipeline parallelism")
-        if self.engrams:
-            raise NotImplementedError("Engram does not yet support pipeline parallelism")
-        for block in self.blocks.values():
-            block = cast("TransformerBlockBase", block)
-            block.apply_pp(pp_mesh)
-        self._pp_enabled = True
-        self._pp_group_size = pp_mesh.size()
 
     def apply_tp(self, tp_mesh: DeviceMesh, float8_enabled: bool | None = None):
         """
@@ -1167,7 +1123,6 @@ class Transformer(nn.Module):
         dp_mesh: DeviceMesh | None = None,
         param_dtype: torch.dtype | None = None,
         reduce_dtype: torch.dtype = torch.float32,
-        pp_enabled: bool = False,
         prefetch_factor: int = 0,
         wrapping_strategy: TransformerDataParallelWrappingStrategy = TransformerDataParallelWrappingStrategy.full,
     ):
@@ -1181,7 +1136,6 @@ class Transformer(nn.Module):
         :param dp_mesh: The model data parallel device mesh.
         :param param_dtype: The data type to materialize params in. Defaults to the current param dtype.
         :param reduce_dtype: The data type for gradient reduction.
-        :pp_enabled: If pipeline parallelism is also enabled.
         :prefetch_factor: For tuning the prefetch settings. 0 is the default, and higher values result
             in more aggressive prefetching.
         :wrapping_strategy: The wrapping strategy.
@@ -1190,17 +1144,12 @@ class Transformer(nn.Module):
             param_dtype=param_dtype or self.dtype, reduce_dtype=reduce_dtype
         )
         fsdp_config = {"mesh": dp_mesh, "mp_policy": mp_policy}
-        # For PP, do not reshard after forward to avoid per-microbatch all-gathers,
-        # which can be expensive and non-overlapped
-        reshard_after_forward = not pp_enabled
-
         for block in self._all_blocks():
             block = cast("TransformerBlockBase", block)
             block.apply_fsdp(
                 dp_mesh=dp_mesh,
                 prefetch_factor=prefetch_factor,
                 wrapping_strategy=wrapping_strategy,
-                reshard_after_forward=reshard_after_forward,
                 mp_policy=mp_policy,
             )
 
@@ -1208,7 +1157,6 @@ class Transformer(nn.Module):
         if self.embeddings is not None and not self.tie_word_embeddings and self.mtp is None:
             fully_shard(
                 self.embeddings,
-                reshard_after_forward=reshard_after_forward,
                 **fsdp_config,
             )
             # Embedding params are not needed for backwards computation.
@@ -1220,7 +1168,7 @@ class Transformer(nn.Module):
             if self.lm_head is not None and not self.tie_word_embeddings and self.mtp is None:
                 fully_shard(self.lm_head, reshard_after_forward=False, **fsdp_config)
 
-        fully_shard(self, reshard_after_forward=reshard_after_forward, **fsdp_config)
+        fully_shard(self, **fsdp_config)
         # Some inputs need to be on CPU initially, but FSDP will move everything to model's
         # device if we don't hide it.
         self.register_forward_pre_hook(_hide_cpu_inputs_from_torch, prepend=True, with_kwargs=True)
