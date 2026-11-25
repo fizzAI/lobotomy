@@ -7,9 +7,11 @@ from torch.distributed.tensor import DTensor
 from lobotomy.config import StrEnum
 from lobotomy.runtime.distributed import distribute_like, get_local_tensor
 
+from ..feed_forward import FeedForward
+
 if TYPE_CHECKING:
     from ..attention import SequenceMixer
-    from ..feed_forward import FeedForward
+    from ..feed_forward import UngatedFeedForward
     from ..moe import DroplessMoEMLP, MoEBase, MoELinearRouter, MoEMLP
 
 
@@ -142,7 +144,7 @@ class InitMethod(StrEnum):
 
     def init_feed_forward(
         self,
-        m: "FeedForward",
+        m: "FeedForward | UngatedFeedForward",
         *,
         d_model: int,
         block_idx: int,
@@ -159,16 +161,19 @@ class InitMethod(StrEnum):
 
         init_linear(m.w1, std=std, generator=generator)
 
-        # Compute std for w3 initialization
+        # Compute the std shared by the gate branch and the down projection. For gated
+        # MLPs both w3 and w2 receive it; an ungated MLP only has w2.
         if self == InitMethod.fan_in:
-            # For fan_in, w3 uses 1/√d_in where d_in = d_model
-            std = m.w3.in_features**-0.5
+            # w3 shares the d_model fan-in with w1.
+            std = m.w1.in_features**-0.5
         elif self == InitMethod.llama:
             std = std / (2 * num_blocks) ** 0.5
         elif self == InitMethod.llama_depth:
             std = std / (2 * (block_idx + 1)) ** 0.5
 
-        init_linear(m.w3, std=std, generator=generator)
+        # Only gated variants have a w3 gate branch.
+        if isinstance(m, FeedForward):
+            init_linear(m.w3, std=std, generator=generator)
 
         # Compute std for w2 initialization
         if self == InitMethod.fan_in:

@@ -10,7 +10,11 @@ import torch
 from lobotomy.modeling.nn.attention import AttentionConfig, GateConfig, GateGranularity
 from lobotomy.modeling.nn.attention.flash_linear_attn_api import has_fla as _has_fla
 from lobotomy.modeling.nn.attention.recurrent import GatedDeltaNetConfig
-from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
+from lobotomy.modeling.nn.feed_forward import (
+    ActivationFunction,
+    FeedForwardConfig,
+    FeedForwardType,
+)
 from lobotomy.modeling.nn.layer_norm import LayerNormConfig, LayerNormType
 from lobotomy.modeling.nn.lm_head import LMHeadConfig
 from lobotomy.modeling.nn.moe import MoEConfig
@@ -287,6 +291,47 @@ def test_init_weights_model_part_idx_ignored_without_pp():
         part_a.blocks["0"].attention.w_q.weight,
         part_b.blocks["0"].attention.w_q.weight,
     )
+
+
+def _build_ungated_model(init_method: InitMethod, *, d_model: int = 128, hidden_size: int = 512):
+    return TransformerConfig.llama_like(
+        d_model=d_model,
+        vocab_size=1000,
+        n_layers=2,
+        n_heads=d_model // 64,
+        feed_forward=FeedForwardConfig(
+            hidden_size=hidden_size,
+            bias=False,
+            name=FeedForwardType.ungated,
+            activation=ActivationFunction.relu2,
+        ),
+        init_method=init_method,
+    ).build()
+
+
+def test_fan_in_init_ungated_feed_forward():
+    """An ungated MLP initializes w1 and w2 by their own fan-in and has no w3."""
+    d_model, hidden_size = 128, 512
+    model = _build_ungated_model(InitMethod.fan_in, d_model=d_model, hidden_size=hidden_size)
+    model.init_weights(device=torch.device("cpu"))
+
+    ff = model.blocks["0"].feed_forward
+    assert not hasattr(ff, "w3")
+    expected_d = 1.0 / math.sqrt(d_model)
+    expected_h = 1.0 / math.sqrt(hidden_size)
+    assert abs(ff.w1.weight.std().item() - expected_d) < expected_d * 0.2
+    assert abs(ff.w2.weight.std().item() - expected_h) < expected_h * 0.2
+
+
+def test_llama_depth_init_ungated_scales_down_projection():
+    """The depth scaling that w3 receives in a gated MLP lands on w2 when there is no gate."""
+    model = _build_ungated_model(InitMethod.llama_depth)
+    model.init_weights(device=torch.device("cpu"))
+
+    ff = model.blocks["1"].feed_forward
+    expected_w2 = model.init_std / (2 * (1 + 1)) ** 0.5
+    assert abs(ff.w2.weight.std().item() - expected_w2) < expected_w2 * 0.2
+    assert abs(ff.w1.weight.std().item() - model.init_std) < model.init_std * 0.2
 
 
 if __name__ == "__main__":

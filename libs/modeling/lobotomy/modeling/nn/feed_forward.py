@@ -7,7 +7,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 from torch.distributed import DeviceMesh
-from torch.distributed.tensor.parallel import parallelize_module
+from torch.distributed.tensor.parallel import ParallelStyle, parallelize_module
 from torch.distributed.tensor.placement_types import Placement, Replicate
 
 from lobotomy.config import StrEnum
@@ -26,7 +26,13 @@ __all__ = [
     "FeedForwardConfig",
     "FeedForwardType",
     "NormalizedFeedForward",
+    "UngatedFeedForward",
 ]
+
+
+def _relu2(x: torch.Tensor) -> torch.Tensor:
+    """Squared ReLU, the activation of a ReLU² MLP."""
+    return F.relu(x).square()
 
 
 class ActivationFunction(StrEnum):
@@ -44,11 +50,19 @@ class ActivationFunction(StrEnum):
     GELU with tanh approximation, used for GeGLU.
     """
 
+    relu2 = "relu2"
+    """
+    Squared ReLU, ``relu(x) ** 2``. Combined with
+    :attr:`FeedForwardType.ungated` this is the ReLU² MLP.
+    """
+
     def build(self) -> Callable[[torch.Tensor], torch.Tensor]:
         if self == ActivationFunction.silu:
             return F.silu
         if self == ActivationFunction.gelu_tanh:
             return functools.partial(F.gelu, approximate="tanh")
+        if self == ActivationFunction.relu2:
+            return _relu2
         raise NotImplementedError(self)
 
 
@@ -71,6 +85,15 @@ class FeedForwardType(StrEnum):
     """
     ➡️ :class:`BottleneckGatedFeedForward`
     """
+
+    ungated = "ungated"
+    """
+    ➡️ :class:`UngatedFeedForward`
+    """
+
+
+_UNGATED_TYPES = frozenset({FeedForwardType.ungated})
+"""Feed-forward implementations without a ``w3`` gate branch."""
 
 
 @dataclass
@@ -118,12 +141,13 @@ class FeedForwardConfig(ModuleConfig):
         :param d_model: The model dimensionality.
         """
         bias = self.bias if self.bias is not None else self.name != FeedForwardType.normalized
+        num_projections = 2 if self.name in _UNGATED_TYPES else 3
 
         params = 0
 
-        params += 3 * d_model * self.hidden_size
+        params += num_projections * d_model * self.hidden_size
         if bias:
-            params += 2 * self.hidden_size + d_model
+            params += (num_projections - 1) * self.hidden_size + d_model
 
         # w1 + w3 scaling factors
         if self.name == FeedForwardType.normalized:
@@ -140,7 +164,7 @@ class FeedForwardConfig(ModuleConfig):
 
     def build(
         self, d_model: int, *, dtype: torch.dtype | None = None, init_device: str = "cpu"
-    ) -> "FeedForward":
+    ) -> "FeedForward | UngatedFeedForward":
         """
         Build the corresponding feed-forward module.
 
@@ -164,6 +188,8 @@ class FeedForwardConfig(ModuleConfig):
         try:
             if self.name == FeedForwardType.default:
                 return FeedForward(**kwargs)
+            if self.name == FeedForwardType.ungated:
+                return UngatedFeedForward(**kwargs)
             if self.name == FeedForwardType.normalized:
                 activation = kwargs.get("activation", ActivationFunction.silu)
                 if activation != ActivationFunction.silu:
@@ -181,13 +207,17 @@ class FeedForwardConfig(ModuleConfig):
             ) from e
 
 
-class FeedForward(nn.Module):
+class _DenseFeedForward(nn.Module):
     """
-    Basic feed-forward module with gated activation (SwiGLU or GeGLU).
+    A dense MLP with ``w1``/``w2`` projections and a shared tensor-parallel layout.
 
-    :param swiglu_limit: Optional finite, positive limit for the SwiGLU gate and linear
-        branch. The gate is capped above and the linear branch is clamped symmetrically.
+    Subclasses decide what the activation receives. :class:`FeedForward` multiplies an
+    activated ``w1`` branch with a ``w3`` branch, while :class:`UngatedFeedForward`
+    applies the activation to ``w1`` alone.
     """
+
+    gated: bool = False
+    """Whether the module has a ``w3`` projection that multiplies the activated branch."""
 
     def __init__(
         self,
@@ -198,21 +228,19 @@ class FeedForward(nn.Module):
         dtype: torch.dtype = torch.float32,
         init_device: str = "cpu",
         activation: ActivationFunction = ActivationFunction.silu,
-        swiglu_limit: float | None = None,
     ):
         super().__init__()
-        if swiglu_limit is not None:
-            if not math.isfinite(swiglu_limit) or swiglu_limit <= 0:
-                raise OLMoConfigurationError("swiglu_limit must be finite and positive")
-            if activation != ActivationFunction.silu:
-                raise OLMoConfigurationError("swiglu_limit only supports 'silu' activation")
         self.d_model = d_model
         self.hidden_size = hidden_size
+        self.activation = activation
         self.activation_fn = activation.build()
-        self.swiglu_limit = swiglu_limit
+        self.swiglu_limit: float | None = None
         self.w1 = nn.Linear(d_model, hidden_size, bias=bias, dtype=dtype, device=init_device)
         self.w2 = nn.Linear(hidden_size, d_model, bias=bias, dtype=dtype, device=init_device)
-        self.w3 = nn.Linear(d_model, hidden_size, bias=bias, dtype=dtype, device=init_device)
+
+    def hidden_activation(self, x: torch.Tensor) -> torch.Tensor:
+        """Map the module input to the hidden state consumed by ``w2``."""
+        raise NotImplementedError
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
@@ -220,13 +248,7 @@ class FeedForward(nn.Module):
 
         :param x: The input of shape ``(*, d_model)``.
         """
-        return self.w2(self._gated_activation(self.w1(x), self.w3(x)))
-
-    def _gated_activation(self, gate: torch.Tensor, linear: torch.Tensor) -> torch.Tensor:
-        if self.swiglu_limit is not None:
-            gate = gate.clamp(max=self.swiglu_limit)
-            linear = linear.clamp(min=-self.swiglu_limit, max=self.swiglu_limit)
-        return self.activation_fn(gate) * linear
+        return self.w2(self.hidden_activation(x))
 
     def apply_tp(
         self,
@@ -249,22 +271,111 @@ class FeedForward(nn.Module):
             ),
         )
 
+        parallelize_plan: dict[str, ParallelStyle] = {
+            "w1": colwise_parallel(),
+            "w2": rowwise_parallel(output_layouts=output_layout, use_local_output=use_local_output),
+        }
+        if self.gated:
+            parallelize_plan["w3"] = colwise_parallel()
+
         parallelize_module(
             module=self,
             device_mesh=tp_mesh,
-            parallelize_plan={
-                "w1": colwise_parallel(),
-                "w2": rowwise_parallel(
-                    output_layouts=output_layout, use_local_output=use_local_output
-                ),
-                "w3": colwise_parallel(),
-            },
+            parallelize_plan=parallelize_plan,
         )
 
     def num_flops_per_token(self, seq_len: int) -> int:
         del seq_len
         # 6 FLOPs per parameter (2 ops * 3 for forward+backward)
         return 6 * sum(p.numel() for p in self.parameters())
+
+
+class FeedForward(_DenseFeedForward):
+    """
+    Basic feed-forward module with gated activation (SwiGLU or GeGLU).
+
+    :param swiglu_limit: Optional finite, positive limit for the SwiGLU gate and linear
+        branch. The gate is capped above and the linear branch is clamped symmetrically.
+    """
+
+    gated = True
+
+    def __init__(
+        self,
+        *,
+        d_model: int,
+        hidden_size: int,
+        bias: bool = True,
+        dtype: torch.dtype = torch.float32,
+        init_device: str = "cpu",
+        activation: ActivationFunction = ActivationFunction.silu,
+        swiglu_limit: float | None = None,
+    ):
+        if swiglu_limit is not None:
+            if not math.isfinite(swiglu_limit) or swiglu_limit <= 0:
+                raise OLMoConfigurationError("swiglu_limit must be finite and positive")
+            if activation != ActivationFunction.silu:
+                raise OLMoConfigurationError("swiglu_limit only supports 'silu' activation")
+        super().__init__(
+            d_model=d_model,
+            hidden_size=hidden_size,
+            bias=bias,
+            dtype=dtype,
+            init_device=init_device,
+            activation=activation,
+        )
+        self.swiglu_limit = swiglu_limit
+        self.w3 = nn.Linear(d_model, hidden_size, bias=bias, dtype=dtype, device=init_device)
+
+    def hidden_activation(self, x: torch.Tensor) -> torch.Tensor:
+        return self._gated_activation(self.w1(x), self.w3(x))
+
+    def _gated_activation(self, gate: torch.Tensor, linear: torch.Tensor) -> torch.Tensor:
+        if self.swiglu_limit is not None:
+            gate = gate.clamp(max=self.swiglu_limit)
+            linear = linear.clamp(min=-self.swiglu_limit, max=self.swiglu_limit)
+        return self.activation_fn(gate) * linear
+
+
+@beta_feature
+class UngatedFeedForward(_DenseFeedForward):
+    """
+    Dense feed-forward without a gate branch: ``w2(activation(w1(x)))``.
+
+    With :attr:`ActivationFunction.relu2` this is the ReLU² MLP. The module has two
+    projections instead of three, so it needs a wider ``hidden_size`` than a SwiGLU MLP
+    with the same parameter count.
+
+    :param swiglu_limit: Rejected. Clamping only applies to the SwiGLU gate and linear
+        branch.
+    """
+
+    def __init__(
+        self,
+        *,
+        d_model: int,
+        hidden_size: int,
+        bias: bool = True,
+        dtype: torch.dtype = torch.float32,
+        init_device: str = "cpu",
+        activation: ActivationFunction = ActivationFunction.silu,
+        swiglu_limit: float | None = None,
+    ):
+        if swiglu_limit is not None:
+            raise OLMoConfigurationError(
+                "swiglu_limit is only supported by gated feed-forward variants"
+            )
+        super().__init__(
+            d_model=d_model,
+            hidden_size=hidden_size,
+            bias=bias,
+            dtype=dtype,
+            init_device=init_device,
+            activation=activation,
+        )
+
+    def hidden_activation(self, x: torch.Tensor) -> torch.Tensor:
+        return self.activation_fn(self.w1(x))
 
 
 @beta_feature

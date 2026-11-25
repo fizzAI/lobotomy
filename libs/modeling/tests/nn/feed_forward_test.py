@@ -15,6 +15,7 @@ from lobotomy.modeling.nn.feed_forward import (
     FeedForward,
     FeedForwardConfig,
     FeedForwardType,
+    UngatedFeedForward,
 )
 from lobotomy.modeling.testing import BACKENDS, run_distributed_test
 from lobotomy.modeling.utils import record_flops
@@ -24,12 +25,17 @@ from lobotomy.runtime.random import seed_all
 
 
 def _run_tensor_parallel_feed_forward(
-    checkpoint_dir: str, inputs_path: str, outputs_path: str, ff_kwargs: dict[str, Any]
+    checkpoint_dir: str,
+    inputs_path: str,
+    outputs_path: str,
+    ff_kwargs: dict[str, Any],
+    ungated: bool,
 ):
     device = get_default_device()
     mesh = init_device_mesh(device.type, (get_world_size(),), mesh_dim_names=("tp",))
 
-    ff = FeedForward(init_device=device.type, **ff_kwargs)
+    ff_type = UngatedFeedForward if ungated else FeedForward
+    ff = ff_type(init_device=device.type, **ff_kwargs)
 
     ff.apply_tp(mesh["tp"], output_layout=Shard(1), use_local_output=False)
     load_model_and_optim_state(checkpoint_dir, ff)
@@ -55,10 +61,12 @@ def _run_tensor_parallel_feed_forward(
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("swiglu_limit", [None, 10.0])
+@pytest.mark.parametrize(("ungated", "swiglu_limit"), [(False, None), (False, 10.0), (True, None)])
 @pytest.mark.cpu_intensive
 @pytest.mark.memory_intensive
-def test_tensor_parallel_feed_forward(backend: str, swiglu_limit: float | None, tmp_path):
+def test_tensor_parallel_feed_forward(
+    backend: str, ungated: bool, swiglu_limit: float | None, tmp_path
+):
     device = torch.device("cuda") if "nccl" in backend else torch.device("cpu")
 
     seed_all(0)
@@ -69,7 +77,8 @@ def test_tensor_parallel_feed_forward(backend: str, swiglu_limit: float | None, 
         "hidden_size": hidden,
         "swiglu_limit": swiglu_limit,
     }
-    ff = FeedForward(init_device=device.type, **ff_kwargs)
+    ff_type = UngatedFeedForward if ungated else FeedForward
+    ff = ff_type(init_device=device.type, **ff_kwargs)
 
     bs, seq_len = 2, 64
     x = torch.randn(bs, seq_len, d_model, device=device)
@@ -88,11 +97,12 @@ def test_tensor_parallel_feed_forward(backend: str, swiglu_limit: float | None, 
         _run_tensor_parallel_feed_forward,
         backend=backend,
         start_method="spawn",
-        func_args=(checkpoint_dir, inputs_path, outputs_path, ff_kwargs),
+        func_args=(checkpoint_dir, inputs_path, outputs_path, ff_kwargs, ungated),
     )
 
 
-def test_feed_forward_num_flops_per_token():
+@pytest.mark.parametrize("ungated", [False, True])
+def test_feed_forward_num_flops_per_token(ungated: bool):
     seed_all(0)
 
     d_model = 128
@@ -100,7 +110,8 @@ def test_feed_forward_num_flops_per_token():
     seq_len = 32
     batch_size = 1
 
-    ff = FeedForward(d_model=d_model, hidden_size=hidden_size, init_device="cpu")
+    ff_type = UngatedFeedForward if ungated else FeedForward
+    ff = ff_type(d_model=d_model, hidden_size=hidden_size, init_device="cpu")
 
     x = torch.randn(batch_size, seq_len, d_model, requires_grad=True)
 
@@ -119,7 +130,10 @@ def test_feed_forward_num_flops_per_token():
     )
 
 
-@pytest.mark.parametrize("activation", [ActivationFunction.silu, ActivationFunction.gelu_tanh])
+@pytest.mark.parametrize(
+    "activation",
+    [ActivationFunction.silu, ActivationFunction.gelu_tanh, ActivationFunction.relu2],
+)
 def test_feed_forward_activations(activation: ActivationFunction):
     seed_all(0)
     d_model = 128
@@ -142,7 +156,10 @@ def test_feed_forward_activations(activation: ActivationFunction):
     assert ff.w1.weight.grad is not None
 
 
-@pytest.mark.parametrize("name", list(FeedForwardType))
+@pytest.mark.parametrize(
+    "name",
+    [FeedForwardType.default, FeedForwardType.normalized, FeedForwardType.bottleneck_gated],
+)
 @pytest.mark.parametrize("limit", [None, 10.0])
 def test_swiglu_clamping(name: FeedForwardType, limit: float | None):
     config = FeedForwardConfig(
@@ -270,7 +287,10 @@ def test_bottleneck_gated_requires_rank():
         FeedForwardConfig(hidden_size=4, name=FeedForwardType.bottleneck_gated).build(4)
 
 
-@pytest.mark.parametrize("name", [FeedForwardType.default, FeedForwardType.normalized])
+@pytest.mark.parametrize(
+    "name",
+    [FeedForwardType.default, FeedForwardType.normalized, FeedForwardType.ungated],
+)
 def test_bottleneck_rank_rejected_for_other_variants(name: FeedForwardType):
     with pytest.raises(OLMoConfigurationError, match="bottleneck_rank is only supported"):
         FeedForwardConfig(hidden_size=4, name=name, bottleneck_rank=2).build(4)
@@ -290,3 +310,71 @@ def test_bottleneck_gated_tp_not_implemented():
     ).build(4)
     with pytest.raises(NotImplementedError, match="TP is not implemented"):
         ff.apply_tp(None)  # type: ignore[arg-type]
+
+
+def test_ungated_relu2_matches_manual_activation():
+    seed_all(0)
+    d_model, hidden_size = 16, 32
+    ff = UngatedFeedForward(
+        d_model=d_model,
+        hidden_size=hidden_size,
+        bias=False,
+        activation=ActivationFunction.relu2,
+    )
+
+    x = torch.randn(2, 5, d_model)
+    expected = torch.relu(ff.w1(x)).square() @ ff.w2.weight.T
+    torch.testing.assert_close(ff(x), expected)
+
+    ff(x).sum().backward()
+    assert ff.w1.weight.grad is not None
+    assert ff.w1.weight.grad.abs().sum() > 0
+    assert not hasattr(ff, "w3")
+
+
+def test_ungated_config_build():
+    config = FeedForwardConfig(
+        hidden_size=32,
+        name=FeedForwardType.ungated,
+        activation=ActivationFunction.relu2,
+        bias=False,
+    )
+    ff = config.build(16)
+
+    assert type(ff) is UngatedFeedForward
+    assert ff.activation is ActivationFunction.relu2
+    assert ff.gated is False
+    assert ff(torch.randn(2, 5, 16)).shape == (2, 5, 16)
+
+
+@pytest.mark.parametrize("bias", [True, False, None])
+def test_ungated_num_params(bias: bool | None):
+    config = FeedForwardConfig(hidden_size=32, name=FeedForwardType.ungated, bias=bias)
+    ff = config.build(16)
+    assert config.num_params(16) == sum(p.numel() for p in ff.parameters())
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        FeedForwardType.default,
+        FeedForwardType.normalized,
+        FeedForwardType.bottleneck_gated,
+        FeedForwardType.ungated,
+    ],
+)
+def test_num_params_matches_built_module(name: FeedForwardType):
+    if name == FeedForwardType.bottleneck_gated:
+        config = FeedForwardConfig(hidden_size=32, name=name, bias=False, bottleneck_rank=4)
+    elif name == FeedForwardType.normalized:
+        config = FeedForwardConfig(hidden_size=32, name=name)
+    else:
+        config = FeedForwardConfig(hidden_size=32, name=name, bias=False)
+
+    ff = config.build(16)
+    assert config.num_params(16) == sum(p.numel() for p in ff.parameters())
+
+
+def test_ungated_rejects_swiglu_limit():
+    with pytest.raises(OLMoConfigurationError, match="only supported by gated"):
+        FeedForwardConfig(hidden_size=4, name=FeedForwardType.ungated, swiglu_limit=10.0).build(4)

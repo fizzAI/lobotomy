@@ -19,7 +19,7 @@ from ..attention.ring import RingContextParallelStyle, UlyssesContextParallelSty
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
 from ..buffer_cache import BufferCache
 from ..dropout import DropoutConfig
-from ..feed_forward import FeedForward, FeedForwardConfig
+from ..feed_forward import FeedForward, FeedForwardConfig, UngatedFeedForward
 from ..functional import l2_normalize
 from ..hyper_connection import HyperConnection, HyperConnectionConfig
 from ..layer_norm import LayerNormConfig
@@ -846,7 +846,7 @@ class MoETransformerBlock(TransformerBlockBase):
         return self.feed_forward_moe.router
 
     @property
-    def shared_mlp(self) -> FeedForward | None:
+    def shared_mlp(self) -> FeedForward | UngatedFeedForward | None:
         return self.feed_forward_moe.shared_mlp
 
     @property
