@@ -7,11 +7,6 @@ from ..hyper_connection import (
 )
 from .block import (
     LayerNormScaledTransformerBlock,
-    MoEHybridReorderedNormTransformerBlock,
-    MoEHybridTransformerBlock,
-    MoEHybridTransformerBlockBase,
-    MoEReorderedNormTransformerBlock,
-    MoETransformerBlock,
     PeriNormTransformerBlock,
     ReorderedNormTransformerBlock,
     TransformerBlock,
@@ -29,7 +24,7 @@ from .config import (
 )
 from .init import InitMethod
 from .looped import LoopedTransformer
-from .model import MoETransformer, Transformer
+from .model import Transformer
 from .mtp import MTPModule
 from .residual_gate import (
     DynamicSigmoidResidualGate,
@@ -61,12 +56,6 @@ __all__ = [
     "LoopedTransformer",
     "MTPConfig",
     "MTPModule",
-    "MoEHybridReorderedNormTransformerBlock",
-    "MoEHybridTransformerBlock",
-    "MoEHybridTransformerBlockBase",
-    "MoEReorderedNormTransformerBlock",
-    "MoETransformer",
-    "MoETransformerBlock",
     "PeriNormTransformerBlock",
     "ReorderedNormTransformerBlock",
     "SigmoidResidualGate",

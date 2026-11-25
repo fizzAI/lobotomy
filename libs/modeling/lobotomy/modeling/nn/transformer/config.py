@@ -30,7 +30,6 @@ from ..feed_forward import ActivationFunction, FeedForwardConfig, FeedForwardTyp
 from ..hyper_connection import HyperConnectionConfig
 from ..layer_norm import LayerNormConfig, LayerNormType
 from ..lm_head import LMHeadConfig
-from ..moe import MoEConfig, MoERouterConfig, MoEType
 from ..rope import RoPEConfig, RoPEScalingConfig, RoPEType
 from .init import InitMethod
 from .residual_gate import LoopResidualGateConfig
@@ -97,11 +96,6 @@ class TransformerType(StrEnum):
     ➡️ :class:`Transformer`
     """
 
-    moe = "moe"
-    """
-    ➡️ :class:`MoETransformer`
-    """
-
     looped = "looped"
     """
     ➡️ :class:`LoopedTransformer`
@@ -133,26 +127,6 @@ class TransformerBlockType(StrEnum):
     ➡️ :class:`PeriNormTransformerBlock`
     """
 
-    moe = "moe"
-    """
-    ➡️ :class:`MoETransformerBlock`
-    """
-
-    moe_reordered_norm = "moe_reordered_norm"
-    """
-    ➡️ :class:`MoEReorderedNormTransformerBlock`
-    """
-
-    moe_hybrid = "moe_hybrid"
-    """
-    ➡️ :class:`MoEHybridTransformerBlock`
-    """
-
-    moe_hybrid_reordered_norm = "moe_hybrid_reordered_norm"
-    """
-    ➡️ :class:`MoEHybridReorderedNormTransformerBlock`
-    """
-
 
 @dataclass
 class TransformerBlockConfig(ModuleConfig):
@@ -170,11 +144,7 @@ class TransformerBlockConfig(ModuleConfig):
     """
     feed_forward: FeedForwardConfig | None = None
     """
-    The feed-forward config, required for non-MoE blocks.
-    """
-    feed_forward_moe: MoEConfig | None = None
-    """
-    The config for the MoE feed-forward layer. Required for MoE blocks.
+    The feed-forward config.
     """
     name: TransformerBlockType = TransformerBlockType.default
     """
@@ -219,10 +189,6 @@ class TransformerBlockConfig(ModuleConfig):
         from .block import (
             AttentionResidualTransformerBlock,
             LayerNormScaledTransformerBlock,
-            MoEHybridReorderedNormTransformerBlock,
-            MoEHybridTransformerBlock,
-            MoEReorderedNormTransformerBlock,
-            MoETransformerBlock,
             PeriNormTransformerBlock,
             ReorderedNormTransformerBlock,
             TransformerBlock,
@@ -290,14 +256,6 @@ class TransformerBlockConfig(ModuleConfig):
                 return ReorderedNormTransformerBlock(**kwargs)
             if self.name == TransformerBlockType.peri_norm:
                 return PeriNormTransformerBlock(**kwargs)
-            if self.name == TransformerBlockType.moe:
-                return MoETransformerBlock(**kwargs)
-            if self.name == TransformerBlockType.moe_reordered_norm:
-                return MoEReorderedNormTransformerBlock(**kwargs)
-            if self.name == TransformerBlockType.moe_hybrid:
-                return MoEHybridTransformerBlock(**kwargs)
-            if self.name == TransformerBlockType.moe_hybrid_reordered_norm:
-                return MoEHybridReorderedNormTransformerBlock(**kwargs)
             raise NotImplementedError(self.name)
         except TypeError as e:
             raise OLMoConfigurationError(
@@ -317,28 +275,12 @@ class TransformerBlockConfig(ModuleConfig):
             block_params += self.feed_forward.num_params(d_model)
             if self.layer_norm is not None:
                 block_params += self.layer_norm.num_params(d_model)
-        if self.feed_forward_moe is not None:
-            block_params += self.feed_forward_moe.num_params(d_model)
-            if self.layer_norm is not None:
-                block_params += self.layer_norm.num_params(d_model)
-
         # Two extra norms for Peri-LN block type.
         if self.name == TransformerBlockType.peri_norm:
             assert self.layer_norm is not None
             block_params += 2 * self.layer_norm.num_params(d_model)
 
         return block_params
-
-    def num_active_params(self, d_model: int) -> int:
-        num_params = self.num_params(d_model)
-        if self.feed_forward_moe is None:
-            return num_params
-
-        num_inactive_params = self.feed_forward_moe.num_params(
-            d_model
-        ) - self.feed_forward_moe.num_active_params(d_model)
-        return num_params - num_inactive_params
-
 
 @dataclass
 class MTPConfig(Config):
@@ -824,7 +766,7 @@ class TransformerConfig(ModelConfig):
             distributed setting it usually makes sense to set this to "meta".
         """
         from .looped import LoopedTransformer
-        from .model import MoETransformer, Transformer
+        from .model import Transformer
 
         self.validate()
 
@@ -857,26 +799,6 @@ class TransformerConfig(ModelConfig):
                 block_overrides=self.block_overrides,
                 block_pattern=self.block_pattern,
                 embed_scale=self.embed_scale,
-                tie_word_embeddings=self.tie_word_embeddings,
-                engram=self.engram,
-                mtp=self.mtp,
-            )
-        elif self.name == TransformerType.moe:
-            model = MoETransformer(
-                d_model=self.d_model,
-                vocab_size=self.vocab_size,
-                n_layers=self.n_layers,
-                block=self.block,
-                embedding_norm=self.embedding_norm,
-                lm_head=self.lm_head,
-                dtype=self.dtype.as_pt(),
-                init_method=self.init_method,
-                init_device=init_device,
-                init_seed=self.init_seed,
-                init_std=self.init_std,
-                embedding_init_std=self.embedding_init_std,
-                block_overrides=self.block_overrides,
-                block_pattern=self.block_pattern,
                 tie_word_embeddings=self.tie_word_embeddings,
                 engram=self.engram,
                 mtp=self.mtp,
@@ -1056,7 +978,7 @@ class TransformerConfig(ModelConfig):
 
         # All block active params.
         for block_config in self.resolved_block_configs:
-            num_active_params += block_config.num_active_params(self.d_model)
+            num_active_params += block_config.num_params(self.d_model)
 
         # LM head.
         num_active_params += self.lm_head.num_params(self.d_model, self.vocab_size)
@@ -1080,7 +1002,7 @@ class TransformerConfig(ModelConfig):
         if self.mtp is not None:
             block = self.mtp.block or self.resolved_block_configs[-1]
             num_active_params += self.mtp.num_layers * (
-                block.num_active_params(self.d_model) + 2 * self.d_model + 2 * self.d_model**2
+                block.num_params(self.d_model) + 2 * self.d_model + 2 * self.d_model**2
             )
         if self.loop is not None and self.loop.residual_gate is not None:
             num_active_params += self.loop.residual_gate.num_params(self.d_model)
@@ -1347,77 +1269,6 @@ class TransformerConfig(ModelConfig):
         A 32B OLMo3 model config.
         """
         return cls._olmo3("olmo2_32B", vocab_size, kwargs)
-
-    @classmethod
-    def smallmoe(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        d_model = kwargs.pop("d_model", 768)
-        return cls.llama_like(
-            d_model=d_model,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 12),
-            n_heads=kwargs.pop("n_heads", 12),
-            name=kwargs.pop("name", TransformerType.moe),
-            block_name=kwargs.pop("block_name", TransformerBlockType.moe_reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            layer_norm_eps=1e-6,
-            feed_forward_moe=MoEConfig(
-                name=MoEType.default,
-                num_experts=32,
-                hidden_size=int(0.5 * d_model),
-                router=MoERouterConfig(top_k=4),
-                shared_mlp=FeedForwardConfig(hidden_size=d_model * 2),
-                lb_loss_weight=0.01,
-                z_loss_weight=0.001,
-            ),
-        )
-
-    @classmethod
-    def small_hybrid_moe(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        d_model = kwargs.pop("d_model", 768)
-        return cls.llama_like(
-            d_model=d_model,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 12),
-            n_heads=kwargs.pop("n_heads", 12),
-            name=kwargs.pop("name", TransformerType.moe),
-            block_name=kwargs.pop("block_name", TransformerBlockType.moe_hybrid_reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            layer_norm_eps=1e-6,
-            feed_forward=FeedForwardConfig(hidden_size=d_model * 2, bias=False),
-            feed_forward_moe=MoEConfig(
-                name=MoEType.default,
-                num_experts=32,
-                hidden_size=int(0.5 * d_model),
-                router=MoERouterConfig(top_k=4),
-                lb_loss_weight=0.01,
-                z_loss_weight=0.001,
-            ),
-        )
-
-    @classmethod
-    def olmoe_1B_7B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
-        d_model = kwargs.pop("d_model", 2048)
-        return cls.llama_like(
-            d_model=d_model,
-            vocab_size=vocab_size,
-            n_layers=kwargs.pop("n_layers", 16),
-            n_heads=kwargs.pop("n_heads", 16),
-            name=kwargs.pop("name", TransformerType.moe),
-            block_name=kwargs.pop("block_name", TransformerBlockType.moe_reordered_norm),
-            qk_norm=kwargs.pop("qk_norm", True),
-            rope_theta=kwargs.pop("rope_theta", 500_000),
-            layer_norm_eps=1e-6,
-            feed_forward_moe=MoEConfig(
-                name=MoEType.dropless,
-                num_experts=64,
-                hidden_size=int(0.5 * d_model),
-                router=MoERouterConfig(top_k=8),
-                lb_loss_weight=0.01,
-                z_loss_weight=0.001,
-            ),
-        )
 
     @classmethod
     def llama2_271M(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
@@ -1728,7 +1579,6 @@ class TransformerConfig(ModelConfig):
         dtype: DType = DType.float32,
         rope_scaling: RoPEScalingConfig | None = None,
         feed_forward: FeedForwardConfig | None = None,
-        feed_forward_moe: MoEConfig | None = None,
         **kwargs,
     ) -> "TransformerConfig":
         """
@@ -1768,7 +1618,7 @@ class TransformerConfig(ModelConfig):
                 rope_type = RoPEType.fused
 
         # Feed-forward.
-        if feed_forward is None and feed_forward_moe is None:
+        if feed_forward is None:
             feed_forward = FeedForwardConfig(hidden_size=hidden_size, bias=False, dtype=dtype)
 
         # Configure blocks.
@@ -1795,7 +1645,6 @@ class TransformerConfig(ModelConfig):
                 dtype=dtype,
             ),
             feed_forward=feed_forward,
-            feed_forward_moe=feed_forward_moe,
             layer_norm=layer_norm,
         )
 
@@ -1817,60 +1666,6 @@ class TransformerConfig(ModelConfig):
             lm_head=LMHeadConfig(layer_norm=layer_norm, bias=False, dtype=dtype),
             dtype=dtype,
             block_overrides=block_overrides,
-            **kwargs,
-        )
-
-    @classmethod
-    def llama_like_moe(
-        cls,
-        *,
-        d_model: int,
-        vocab_size: int,
-        n_layers: int,
-        n_heads: int,
-        num_experts: int,
-        top_k: int,
-        expert_hidden_size: int,
-        shared_expert_hidden_size: int | None = None,
-        dropless: bool = False,
-        capacity_factor: float | None = None,
-        lb_loss_weight: float = 0.01,
-        z_loss_weight: float | None = 0.001,
-        reordered_norm: bool = False,
-        hybrid: bool = False,
-        **kwargs,
-    ) -> "TransformerConfig":
-        block_name: TransformerBlockType
-        if reordered_norm:
-            block_name = (
-                TransformerBlockType.moe_hybrid_reordered_norm
-                if hybrid
-                else TransformerBlockType.moe_reordered_norm
-            )
-        else:
-            block_name = TransformerBlockType.moe_hybrid if hybrid else TransformerBlockType.moe
-        return cls.llama_like(
-            d_model=d_model,
-            vocab_size=vocab_size,
-            n_layers=n_layers,
-            n_heads=n_heads,
-            name=TransformerType.moe,
-            block_name=block_name,
-            qk_norm=kwargs.pop("qk_norm", reordered_norm),
-            feed_forward_moe=MoEConfig(
-                name=MoEType.default if not dropless else MoEType.dropless,
-                num_experts=num_experts,
-                hidden_size=expert_hidden_size,
-                capacity_factor=capacity_factor,
-                router=MoERouterConfig(top_k=top_k),
-                shared_mlp=(
-                    None
-                    if shared_expert_hidden_size is None
-                    else FeedForwardConfig(hidden_size=shared_expert_hidden_size, bias=False)
-                ),
-                lb_loss_weight=lb_loss_weight,
-                z_loss_weight=z_loss_weight,
-            ),
             **kwargs,
         )
 

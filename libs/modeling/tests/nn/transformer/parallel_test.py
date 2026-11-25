@@ -15,7 +15,6 @@ def check(model, **kwargs) -> None:
     defaults = {
         "tp_config": None,
         "cp_config": None,
-        "ep_config": None,
         "pp_enabled": False,
         "float8_config": None,
     }
@@ -44,7 +43,7 @@ def test_declared_unsupported_strategies_are_rejected():
 
 
 def test_declared_supported_strategies_still_pass():
-    check(Restricted(), cp_config=object(), ep_config=object())
+    check(Restricted(), cp_config=object())
 
 
 def test_every_part_of_a_model_list_is_checked():
@@ -68,7 +67,6 @@ def test_transformer_declares_every_strategy():
     for capability in (
         "tensor_parallel",
         "context_parallel",
-        "expert_parallel",
         "pipeline_parallel",
         "float8",
         "patch_training",

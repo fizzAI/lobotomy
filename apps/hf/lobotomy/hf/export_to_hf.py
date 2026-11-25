@@ -104,12 +104,6 @@ def _get_config_dir(checkpoint_dir: str) -> str:
     help="Override the model's sliding window size during validation.",
 )
 @click.option(
-    "--moe-capacity-factor",
-    type=float,
-    default=None,
-    help="MoE capacity factor for validation. Higher values reduce false negatives but may run out of memory.",
-)
-@click.option(
     "--overwrite",
     is_flag=True,
     default=False,
@@ -133,7 +127,6 @@ def main(
     device: str | None,
     validation_device: str | None,
     validation_sliding_window: int | None,
-    moe_capacity_factor: float | None,
     overwrite: bool,
     quiet: bool,
 ):
@@ -198,7 +191,6 @@ def main(
             validate=validate,
             debug=debug,
             device=torch_device,
-            moe_capacity_factor=moe_capacity_factor,
             validation_device=torch_validation_device or torch_device,
             validation_sliding_window=validation_sliding_window,
             vha_export=vha_export,

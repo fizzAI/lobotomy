@@ -39,7 +39,7 @@ class StateMappingTemplate:
     """
     The template for a mapping state from one format to another format (e.g. OLMo Core to HF).
     These mappings are 'templates' since they support keys and other metadata having placeholders
-    for information like the layer number or number of MoE experts. This class can be converted
+    for information like the layer number or a repeated submodule index. This class can be converted
     to a :class:`StateMapping` by providing the placeholder information.
 
     The most standard mapping is a one-to-one state mapping, which corresponds to a single
@@ -62,8 +62,8 @@ class StateMappingTemplate:
     source_key_per_placeholder: TemplatePlaceholder | None = None
     """
     A placeholder in :data:`source_template_keys` for which this mapping should map all valid placeholder
-    values, rather than 1 specific value. For example, this enables mapping states from all experts
-    (using ``TemplatePlaceholder.EXPERT``) to a single state.
+    values, rather than 1 specific value. For example, this enables mapping states from every
+    indexed repeat (using a placeholder such as ``TemplatePlaceholder.EXPERT``) to a single state.
 
     When provided, :data:`source_template_keys` must be a string.
     """
@@ -71,7 +71,7 @@ class StateMappingTemplate:
     """
     A placeholder in :data:`dest_template_keys` for which this mapping should map all valid placeholder
     values, rather than 1 specific value. For example, this enables mapping from a single state to
-    states from all experts (using ``TemplatePlaceholder.EXPERT``).
+    states from every indexed repeat (using ``TemplatePlaceholder.EXPERT``).
 
     When provided, :data:`dest_template_keys` must be a string.
     """
@@ -84,7 +84,7 @@ class StateMappingTemplate:
     """
     This specifies that the given dimension (``unflatten_dim[0]``) should be unflattened using the shape
     given in ``unflatten_dim[1]``. A placeholder can be given instead of a number, to represent its
-    corresponding upper bound (e.g. ``TemplatePlaceholder.EXPERT`` represents the number of experts).
+    corresponding upper bound (e.g. ``TemplatePlaceholder.EXPERT`` represents the repeat count).
     """
     dims_permutation: tuple[int, ...] | None = None
     """
@@ -194,7 +194,7 @@ class StateMappingTemplate:
 
         missing_required_placeholders = required_placeholders.difference(placeholder_bounds.keys())
         if missing_required_placeholders:
-            # This may be, say, an MoE mapping for which we do not have any expert values.
+            # This may be, say, a many-to-many mapping for which we have no placeholder values.
             # This is ok; we simply discard this mapping.
             return None
 

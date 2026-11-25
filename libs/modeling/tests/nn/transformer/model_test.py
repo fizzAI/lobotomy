@@ -1,6 +1,4 @@
 import logging
-from dataclasses import replace
-from typing import cast
 
 import pytest
 import torch
@@ -31,16 +29,10 @@ from lobotomy.modeling.nn.attention.ring import (
 from lobotomy.modeling.nn.feed_forward import ActivationFunction, FeedForwardConfig
 from lobotomy.modeling.nn.layer_norm import LayerNorm, LayerNormConfig, LayerNormType
 from lobotomy.modeling.nn.lm_head import LMHeadConfig
-from lobotomy.modeling.nn.moe import MoEConfig, MoERouterConfig, MoEType
-from lobotomy.modeling.nn.rope import RoPEConfig
 from lobotomy.modeling.nn.transformer import (
-    MoEHybridTransformerBlockBase,
-    MoEReorderedNormTransformerBlock,
-    MoETransformer,
     TransformerBlockConfig,
     TransformerBlockType,
     TransformerConfig,
-    TransformerType,
 )
 from lobotomy.modeling.testing import (
     BACKENDS,
@@ -376,134 +368,6 @@ def test_init_with_hsdp(architecture: str):
         world_size=4,
         func_args=(architecture,),
     )
-
-
-def run_moe_hybrid_combined_forward(
-    dropless: bool, shared_experts: bool, reordered_norm: bool, tp: bool
-):
-    layer_norm = LayerNormConfig(name=LayerNormType.rms, bias=False)
-    config = TransformerConfig(
-        name=TransformerType.moe,
-        d_model=512,
-        vocab_size=16_000,
-        n_layers=2,
-        block=TransformerBlockConfig(
-            name=(
-                TransformerBlockType.moe_hybrid_reordered_norm
-                if reordered_norm
-                else TransformerBlockType.moe_hybrid
-            ),
-            sequence_mixer=AttentionConfig(n_heads=8, rope=RoPEConfig(), qk_norm=layer_norm),
-            layer_norm=layer_norm,
-            feed_forward=FeedForwardConfig(hidden_size=1024, bias=False),
-            feed_forward_moe=MoEConfig(
-                name=MoEType.dropless if dropless else MoEType.default,
-                num_experts=4,
-                hidden_size=256,
-                shared_mlp=(
-                    FeedForwardConfig(hidden_size=512, bias=False) if shared_experts else None
-                ),
-                router=MoERouterConfig(uniform_expert_assignment=True),
-            ),
-        ),
-        lm_head=LMHeadConfig(layer_norm=layer_norm, bias=False),
-    )
-
-    device = get_default_device()
-    model = config.build(init_device=device.type)
-    assert isinstance(model, MoETransformer)
-    mesh = init_device_mesh(
-        device.type,
-        (get_world_size(),),
-        mesh_dim_names=("tp" if tp else "ep",),
-    )
-
-    if tp:
-        model.apply_tp(mesh["tp"])
-    else:
-        model.apply_ep(mesh["ep"])
-
-    input_ids = get_transformer_inputs().to(device)
-    model.init_weights(device=device, max_seq_len=512, max_local_microbatch_size=input_ids.numel())
-
-    for block in model.blocks.values():
-        cast("MoEHybridTransformerBlockBase", block).use_combined_forward = False
-    output1 = model(input_ids)
-
-    for block in model.blocks.values():
-        cast("MoEHybridTransformerBlockBase", block).use_combined_forward = True
-    output2 = model(input_ids)
-
-    torch.testing.assert_close(output1, output2)
-
-
-@requires_multi_gpu
-@pytest.mark.parametrize(
-    "dropless", [pytest.param(True, id="dropless"), pytest.param(False, id="default-router")]
-)
-@pytest.mark.parametrize(
-    "shared_experts", [pytest.param(True, id="shared-experts"), pytest.param(False, id="no-shared")]
-)
-@pytest.mark.parametrize(
-    "reordered_norm",
-    [pytest.param(True, id="reordered-norm"), pytest.param(False, id="default-block")],
-)
-@pytest.mark.parametrize("tp", [pytest.param(True, id="TP"), pytest.param(False, id="EP")])
-@pytest.mark.cpu_intensive
-@pytest.mark.memory_intensive
-def test_moe_hybrid_combined_forward(
-    dropless: bool, shared_experts: bool, reordered_norm: bool, tp: bool
-):
-    run_distributed_test(
-        run_moe_hybrid_combined_forward,
-        backend="nccl",
-        start_method="spawn",
-        func_args=(
-            dropless,
-            shared_experts,
-            reordered_norm,
-            tp,
-        ),
-    )
-
-
-def test_build_with_block_overrides():
-    d_model = 512
-    config = TransformerConfig.llama_like_moe(
-        vocab_size=16_000,
-        d_model=d_model,
-        n_layers=8,
-        n_heads=8,
-        num_experts=32,
-        top_k=4,
-        expert_hidden_size=int(0.5 * d_model),
-        capacity_factor=1.2,
-        lb_loss_weight=0.01,
-        z_loss_weight=0.001,
-        reordered_norm=True,
-        hybrid=True,
-        qk_norm=True,
-        rope_theta=10_000,
-        layer_norm_eps=1e-6,
-        feed_forward=FeedForwardConfig(hidden_size=d_model * 2, bias=False),
-    )
-    assert not isinstance(config.block, dict)
-    assert config.block.feed_forward_moe is not None
-    moe_config = replace(config.block.feed_forward_moe, shared_mlp=config.block.feed_forward)
-    config.block_overrides = {
-        0: replace(
-            config.block,
-            name=TransformerBlockType(str(config.block.name).replace("_hybrid_", "_")),
-            feed_forward=None,
-            feed_forward_moe=moe_config,
-        )
-    }
-
-    model = config.build(init_device="cpu")
-    assert isinstance(model.blocks["0"], MoEReorderedNormTransformerBlock)
-    assert isinstance(model.blocks["1"], MoEHybridTransformerBlockBase)
-
-    assert config.num_params == model.num_params
 
 
 def test_transformer_num_flops_per_token():

@@ -57,7 +57,6 @@ def prepare_block_for_hf_conversion(
     device: torch.device | None,
     validation_device: torch.device | None,
     validate: bool,
-    moe_capacity_factor: float | None = None,
     supports_non_attention_mixers: bool = False,
 ) -> tuple[torch.device | None, torch.device | None]:
     """Rewrite one block's attention config so the model can be built and validated.
@@ -70,7 +69,6 @@ def prepare_block_for_hf_conversion(
     :param device: The device to build the model on, promoted to CUDA for fused attention.
     :param validation_device: The device to validate on, promoted the same way.
     :param validate: Whether the caller will validate the converted state dict.
-    :param moe_capacity_factor: Capacity factor to apply to MoE blocks, when given.
     :param supports_non_attention_mixers: Whether the caller can convert blocks whose
         sequence mixer is not attention, such as a hybrid GDN model. When false, such a
         block is an error instead of a block to skip.
@@ -118,9 +116,6 @@ def prepare_block_for_hf_conversion(
             f"Overriding attention backend from {backend_name} to torch for {block_label} conversion and validation to make validation less likely to fail."
         )
         attention_config.backend = AttentionBackendName.torch
-
-    if moe_capacity_factor is not None and block_config.feed_forward_moe is not None:
-        block_config.feed_forward_moe.capacity_factor = moe_capacity_factor
 
     return device, validation_device
 

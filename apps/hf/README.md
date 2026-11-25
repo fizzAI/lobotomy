@@ -28,5 +28,5 @@ in the standalone HF model. `fold-premix` folds the query expansion and keeps po
 supporting attention gating. `fold-postmix` folds the output mixing and keeps premix,
 supporting QKV clipping. `folded` absorbs both operations and requires no clipping or
 attention gating. All four use the portable Rambley v2 model and require
-`trust_remote_code=True` when loading. VHA export does not currently support MoE,
-hybrid models, or dynamic convolutions.
+`trust_remote_code=True` when loading. VHA export does not currently support hybrid
+models or dynamic convolutions.

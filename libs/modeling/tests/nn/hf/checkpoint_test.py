@@ -16,7 +16,6 @@ from lobotomy.modeling.nn.hf.checkpoint import (
     prepare_block_for_hf_conversion,
     save_hf_model,
 )
-from lobotomy.modeling.nn.moe.moe import MoEConfig
 from lobotomy.modeling.nn.transformer.config import TransformerBlockConfig, TransformerConfig
 
 
@@ -83,20 +82,6 @@ def test_prepare_block_keeps_backend_when_not_validating():
         validate=False,
     )
     assert attention.backend == AttentionBackendName.flash_2
-
-
-def test_prepare_block_applies_moe_capacity_factor():
-    moe = MoEConfig(num_experts=2)
-    block = _block(AttentionConfig(backend=AttentionBackendName.torch), feed_forward_moe=moe)
-    prepare_block_for_hf_conversion(
-        "base block",
-        block,
-        device=None,
-        validation_device=None,
-        validate=False,
-        moe_capacity_factor=1.5,
-    )
-    assert moe.capacity_factor == 1.5
 
 
 def test_load_hf_model(tmp_path: Path):

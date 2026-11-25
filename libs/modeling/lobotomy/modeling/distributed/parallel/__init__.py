@@ -1,5 +1,4 @@
 import logging
-from typing import List, Optional, Tuple
 
 from torch.distributed import DeviceMesh, ProcessGroup, init_device_mesh
 
@@ -10,7 +9,6 @@ from lobotomy.runtime.distributed import get_world_size
 
 from .context_parallel import ContextParallelConfig
 from .data_parallel import DataParallelConfig, DataParallelType, DPMeshDimName
-from .expert_parallel import ExpertParallelConfig
 from .pipeline_parallel import (
     PipelineParallelConfig,
     PipelineSchedule,
@@ -23,14 +21,12 @@ __all__ = [
     "DPMeshDimName",
     "DataParallelConfig",
     "DataParallelType",
-    "ExpertParallelConfig",
     "MeshDimName",
     "PipelineParallelConfig",
     "PipelineSchedule",
     "PipelineScheduleType",
     "PipelineSplitStyle",
     "TensorParallelConfig",
-    "build_expert_parallel_mesh",
     "build_world_mesh",
     "flatten_mesh",
     "get_cp_mesh",
@@ -38,7 +34,6 @@ __all__ = [
     "get_dp_mesh",
     "get_dp_model_mesh",
     "get_dp_process_group",
-    "get_ep_mesh",
     "get_pp_mesh",
     "get_pp_stage_mesh",
     "get_tp_mesh",
@@ -84,15 +79,6 @@ class MeshDimName(StrEnum):
     Pipeline parallel (PP).
     """
 
-    ep = "ep"
-    """
-    Expert parallel (EP).
-    """
-
-    ep_replicate = "ep_replicate"
-    ep_shard = "ep_shard"
-
-    dp_ep = "dp_ep"
     dp_cp = "dp_cp"
 
 
@@ -113,7 +99,6 @@ def build_world_mesh(
     tp: TensorParallelConfig | None = None,
     cp: ContextParallelConfig | None = None,
     pp: PipelineParallelConfig | None = None,
-    ep: ExpertParallelConfig | None = None,
     device_type: str | None = None,
 ) -> DeviceMesh:
     """
@@ -129,7 +114,6 @@ def build_world_mesh(
         - :func:`get_tp_mesh()` gives you the 1D sub-mesh for tensor parallelism.
         - :func:`get_cp_mesh()` gives you the 1D sub-mesh for context parallelism.
         - :func:`get_pp_mesh()` gives you the 1D sub-mesh for pipeline parallelism.
-        - :func:`get_ep_mesh()` gives you the 1D sub-mesh for expert parallelism.
 
     .. important::
         A data parallel config is required if any other parallel config is set.
@@ -141,7 +125,6 @@ def build_world_mesh(
     :param tp: Tensor parallel config.
     :param cp: Context parallel config.
     :param pp: Pipeline parallel config.
-    :param ep: Expert parallel config.
     :param device_type: The device type.
 
     :returns: The world mesh with a shape compatible with the given parallel configs.
@@ -154,12 +137,12 @@ def build_world_mesh(
     device_type = device_type or get_default_device().type
     dp_world_size = get_world_size()
 
-    if pp is None and tp is None and cp is None and dp is None and ep is None:
+    if pp is None and tp is None and cp is None and dp is None:
         return init_device_mesh(device_type, (dp_world_size,), mesh_dim_names=(MeshDimName.dp,))
 
     if dp is None:
         raise OLMoConfigurationError(
-            "Data parallel config is required in addition to expert/tensor/context/pipeline parallel configs"
+            "Data parallel config is required in addition to tensor/context/pipeline parallel configs"
         )
 
     # Validate parallelism degrees while adjust the DP degree.
@@ -181,24 +164,6 @@ def build_world_mesh(
                 f"{tp.__class__.__name__}.degree must be at least 1 and divide into the world size"
             )
         dp_world_size //= tp.degree
-    if ep is not None:
-        if ep.degree == 0 or dp_world_size % ep.degree != 0:
-            raise OLMoConfigurationError(
-                f"{ep.__class__.__name__}.degree must be at least 1 and divide into the world size"
-            )
-        if tp is not None:
-            raise OLMoConfigurationError(
-                "expert parallelism is mutually exclusive with tensor parallism"
-            )
-        # With HSDP we just reuse the 'dp_shard' dimension for expert sharding.
-        if dp.name != DataParallelType.hsdp:
-            dp_world_size //= ep.degree
-
-            # TODO: remove this restriction once DTensor supports cross-mesh operations.
-            raise OLMoConfigurationError(
-                "expert parallelism can currently only be used with HSDP data parallelism"
-            )
-
     # Build up mesh dimensions.
     names: list[str] = []
     dims: list[int] = []
@@ -216,21 +181,9 @@ def build_world_mesh(
         names.append(MeshDimName.dp_shard)
         dims.append(shard_degree)
 
-        # Expert parallel.
-        if ep is not None:
-            # We just reuse the 'dp_shard' dimension for expert sharding.
-            if ep.degree >= 0 and ep.degree != shard_degree:
-                raise OLMoConfigurationError(
-                    "expert parallelism + HSDP requires the same sharding degree"
-                )
     else:
         names.append(MeshDimName.dp)
         dims.append(dp_world_size)
-
-        # Expert parallel.
-        if ep is not None:
-            names.append(MeshDimName.ep)
-            dims.append(ep.degree)
 
     # Context parallel.
     if cp is not None:
@@ -272,58 +225,9 @@ def get_device_mesh_info(device_mesh: DeviceMesh) -> str:
     return f"{device_mesh.ndim}D device mesh with shape ({shape})"
 
 
-def build_expert_parallel_mesh(
-    ep_config: ExpertParallelConfig, device_type: str | None = None
-) -> DeviceMesh:
-    device_type = device_type or get_default_device().type
-    world_size = get_world_size()
-
-    # Build up mesh dimensions.
-    names: list[str] = []
-    dims: list[int] = []
-
-    ep_degree = ep_config.degree
-    if ep_degree < 0:
-        ep_degree = world_size
-
-    if world_size % ep_degree != 0:
-        raise OLMoConfigurationError(
-            f"Expert parallelism requires world size ({world_size}) to "
-            f"be divisible by 'degree' ({ep_degree})"
-        )
-    names.append(MeshDimName.ep_replicate)
-    dims.append(world_size // ep_degree)
-
-    names.append(MeshDimName.ep_shard)
-    dims.append(ep_degree)
-
-    mesh = init_device_mesh(device_type, tuple(dims), mesh_dim_names=tuple(names))
-    log.info(f"Built {get_device_mesh_info(mesh)}")
-
-    return mesh
-
-
 def _get_model_mesh(device_mesh: DeviceMesh) -> tuple[DeviceMesh, tuple[str, ...]]:
     if (dim_names := device_mesh.mesh_dim_names) is None:
         raise RuntimeError("could not determine DP model sub-mesh without dimension names")
-
-    # Expert parallel dims get flattened into a DP dimension.
-    if MeshDimName.dp in dim_names and MeshDimName.ep in dim_names:
-        device_mesh, dim_names = _flatten_dims(
-            device_mesh,
-            MeshDimName.dp,
-            MeshDimName.ep,
-            name=MeshDimName.dp_ep,
-            dim_names=dim_names,
-        )
-    elif MeshDimName.ep_replicate in dim_names and MeshDimName.ep_shard in dim_names:
-        device_mesh, dim_names = _flatten_dims(
-            device_mesh,
-            MeshDimName.ep_replicate,
-            MeshDimName.ep_shard,
-            name=MeshDimName.dp,
-            dim_names=dim_names,
-        )
 
     # Context parallel dimension gets flattened into the adjacent DP dimension.
     # NOTE: We do this because for param-synchronization purposes a CP group behaves like an extra
@@ -372,25 +276,6 @@ def get_dp_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
     """
     if (dim_names := device_mesh.mesh_dim_names) is None:
         raise RuntimeError("could not determine DP sub-mesh without dimension names")
-
-    # Expert parallel dims get flattened into DP dimension since ranks within each EP group
-    # should receive different data instances.
-    if MeshDimName.dp in dim_names and MeshDimName.ep in dim_names:
-        device_mesh, dim_names = _flatten_dims(
-            device_mesh,
-            MeshDimName.dp,
-            MeshDimName.ep,
-            name=MeshDimName.dp_ep,
-            dim_names=dim_names,
-        )
-    elif MeshDimName.ep_replicate in dim_names and MeshDimName.ep_shard in dim_names:
-        device_mesh, dim_names = _flatten_dims(
-            device_mesh,
-            MeshDimName.ep_replicate,
-            MeshDimName.ep_shard,
-            name=MeshDimName.dp,
-            dim_names=dim_names,
-        )
 
     # Flattened context parallel dimensions should not be in this mesh since ranks within the
     # same CP group should receive the same data instances.
@@ -442,27 +327,6 @@ def get_dp_replicate_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
         return device_mesh[MeshDimName.dp_replicate]
     raise RuntimeError(
         f"could not determine data parallel replicate sub-mesh from mesh with dimensions {dim_names}"
-    )
-
-
-def get_ep_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
-    """
-    Get the expert parallel sub-mesh associated with a ``DeviceMesh`` that was potentially
-    created from :func:`build_world_mesh()`.
-
-    :param device_mesh: The world mesh created by :func:`build_world_mesh()`.
-    """
-    if device_mesh.mesh_dim_names is None:
-        raise RuntimeError("could not determine expert parallel sub-mesh without dimension names")
-
-    if MeshDimName.ep in device_mesh.mesh_dim_names:
-        return device_mesh[MeshDimName.ep]
-    if MeshDimName.ep_shard in device_mesh.mesh_dim_names:
-        return device_mesh[MeshDimName.ep_shard]
-    if MeshDimName.dp_shard in device_mesh.mesh_dim_names:
-        return device_mesh[MeshDimName.dp_shard]
-    raise RuntimeError(
-        f"could not determine expert parallel sub-mesh from mesh with dimensions {device_mesh.mesh_dim_names}"
     )
 
 

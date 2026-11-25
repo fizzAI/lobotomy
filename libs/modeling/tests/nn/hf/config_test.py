@@ -8,12 +8,7 @@ from lobotomy.modeling.nn.feed_forward import (
 )
 from lobotomy.modeling.nn.hf.config import get_hf_config
 from lobotomy.modeling.nn.rope import HoPEConfig
-from lobotomy.modeling.nn.transformer.config import TransformerBlockConfig, TransformerConfig
-
-try:
-    from transformers import FlexOlmoConfig  # type: ignore
-except ImportError:
-    FlexOlmoConfig = None
+from lobotomy.modeling.nn.transformer.config import TransformerConfig
 
 
 def test_get_hf_config():
@@ -58,23 +53,6 @@ def test_get_hf_config_ungated_feed_forward():
         assert cfg["gated"] is False
         assert cfg["activation"] == "relu2"
         assert cfg["swiglu_limit"] is None
-
-
-def test_get_hf_config_moe():
-    vocab_size = 4096
-    model_config = TransformerConfig.smallmoe(vocab_size)
-    model = model_config.build()
-
-    if FlexOlmoConfig is None:
-        pytest.skip("The installed transformers version does not support FlexOlmo")
-
-    hf_config = get_hf_config(model)
-    assert isinstance(hf_config, FlexOlmoConfig)
-    assert hf_config.hidden_size == model_config.d_model
-    assert isinstance(model_config.block, TransformerBlockConfig)
-    assert model_config.block.feed_forward_moe is not None
-    assert hf_config.intermediate_size == model_config.block.feed_forward_moe.hidden_size
-    assert hf_config.num_hidden_layers == model_config.n_layers
 
 
 @pytest.mark.parametrize("sliding", [False, True])

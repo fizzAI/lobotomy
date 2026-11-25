@@ -869,8 +869,8 @@ trigger a separate compiled graph. Set `sfplus_diagnostics_prediction_tokens=0`
 for optimizer statistics alone. No gradients, moments, or step sizes are changed.
 
 The diagnostics support single-device and data-parallel SF+ Adam training,
-including DTensor-sharded optimizer statistics. Pipeline, tensor, context, and
-expert parallel configurations are rejected explicitly. Prediction probes require
+including DTensor-sharded optimizer statistics. Pipeline, tensor, and context
+parallel configurations are rejected explicitly. Prediction probes require
 a dense, non-FP8 model. The dependency pin includes the existing prejac Hyperball
 implementation needed by these configurations.
 
@@ -938,7 +938,7 @@ The phase transition retains model weights and the data cursor, rebuilds the opt
 (including schedule-free averaging state), and restarts the learning-rate schedule
 using phase-local progress. It runs exactly once across checkpoint resumes. Dense
 and looped models support single-device, DDP, and FSDP execution. MTP, Engram,
-normalized models, and tensor/context/pipeline/expert parallelism are currently rejected.
+normalized models, and tensor/context/pipeline parallelism are currently rejected.
 Combine the normal loop recipe with patch settings, for example
 `--recipe.loop.loop_counts=[2,4] --recipe.patch.size=4 --recipe.patch.frac=0.80`.
 Each microbatch samples its loop count normally in both training phases. Patch embeddings
@@ -1071,7 +1071,7 @@ Hyperconnections are mutually exclusive with attention residuals.
 They support standard and ungated pre-norm FFNs, patch training,
 FP8 backbone projections, activation checkpointing, compilation, and data
 parallelism. Gate projections stay in model precision under FP8. Loop models,
-MTP, Engram, embedding norms, tensor/pipeline/context/expert parallelism, and
+MTP, Engram, embedding norms, tensor/pipeline/context parallelism, and
 The exact `gated_residual` and `identity_hc` presets support standalone Rambley V2 HF export.
 Other hyperconnection variants are not supported.
 

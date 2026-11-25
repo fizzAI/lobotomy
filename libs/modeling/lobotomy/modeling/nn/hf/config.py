@@ -12,7 +12,6 @@ from lobotomy.modeling.nn.feed_forward import (
     UngatedFeedForward,
 )
 from lobotomy.modeling.nn.layer_norm import RMSNorm
-from lobotomy.modeling.nn.moe.mlp import DroplessMoEMLP, MoEMLP
 from lobotomy.modeling.nn.rope import (
     PIRoPEScalingConfig,
     RoPEScalingConfig,
@@ -20,14 +19,10 @@ from lobotomy.modeling.nn.rope import (
 )
 from lobotomy.modeling.nn.transformer.block import (
     AttentionResidualTransformerBlock,
-    MoEReorderedNormTransformerBlock,
     ReorderedNormTransformerBlock,
     TransformerBlock,
 )
-from lobotomy.modeling.nn.transformer.model import (
-    MoETransformer,
-    Transformer,
-)
+from lobotomy.modeling.nn.transformer.model import Transformer
 
 log = logging.getLogger(__name__)
 
@@ -261,76 +256,15 @@ def _get_rambley_v2_hf_config(
 
 
 try:
-    from transformers import FlexOlmoConfig  # type: ignore
-except ImportError:
-    FlexOlmoConfig = None
-
-try:
     from transformers import Olmo3Config  # type: ignore
 except ImportError:
     Olmo3Config = None
-
-
-def _get_flex_olmo_config(model: MoETransformer) -> PretrainedConfig:
-    blocks = list(model.blocks.values())
-    for block in blocks:
-        if not isinstance(block, MoEReorderedNormTransformerBlock):
-            raise NotImplementedError(
-                f"Block is not a {MoEReorderedNormTransformerBlock.__name__}, unable to build HF config for {model.__class__.__name__}"
-            )
-
-        if not isinstance(block.experts.mlp, (DroplessMoEMLP, MoEMLP)):
-            raise NotImplementedError(
-                f"MoE mlp is not a {DroplessMoEMLP.__name__} or {MoEMLP.__name__}, unable to build HF config for {model.__class__.__name__}"
-            )
-
-        if not isinstance(block.attention, Attention):
-            raise NotImplementedError(
-                f"Attention is not a {Attention.__name__}, unable to build HF config for {model.__class__.__name__}"
-            )
-        if block.attention.rope is None:
-            raise NotImplementedError(
-                f"Attention does not use rope, unable to build HF config for {model.__class__.__name__}"
-            )
-
-    block = blocks[0]
-    assert isinstance(block, MoEReorderedNormTransformerBlock)
-    assert isinstance(block.attention, Attention)
-    assert block.attention.rope is not None
-
-    if FlexOlmoConfig is None:
-        raise RuntimeError("The installed transformers version does not support FlexOlmo")
-
-    return FlexOlmoConfig(
-        vocab_size=model.vocab_size,
-        hidden_size=model.d_model,
-        intermediate_size=block.feed_forward_moe.experts.mlp.hidden_size,
-        num_hidden_layers=model.n_layers,
-        num_attention_heads=block.attention.n_heads,
-        num_key_value_heads=block.attention.n_kv_heads,
-        hidden_act="silu",
-        max_position_embeddings=-1,
-        attention_bias=block.attention.w_out.bias is not None,
-        rope_theta=block.attention.rope.theta,
-        pad_token_id=None,  # type: ignore
-        bos_token_id=None,
-        eos_token_id=None,  # type: ignore
-        rms_norm_eps=block.feed_forward_norm.eps,
-        num_experts_per_tok=block.feed_forward_moe.router.top_k,
-        num_experts=block.feed_forward_moe.router.num_experts,
-        tie_word_embeddings=model.tie_word_embeddings,
-    )
 
 
 @beta_feature
 def get_hf_config(model: Transformer, *, vha_export: str = "unfolded") -> PretrainedConfig:
     if vha_export not in ("folded", "unfolded", "fold-premix", "fold-postmix"):
         raise ValueError("vha_export must be unfolded, folded, fold-premix, or fold-postmix")
-
-    if isinstance(model, MoETransformer):
-        if any(isinstance(module, VirtualHeadAttention) for module in model.modules()):
-            raise NotImplementedError("VHA export is not supported for MoE models")
-        return _get_flex_olmo_config(model)
 
     blocks = list(model.blocks.values())
     first_block = blocks[0]

@@ -1,6 +1,6 @@
 import logging
 from dataclasses import dataclass
-from typing import TypeVar, cast
+from typing import TypeVar
 
 import torch
 from torch.distributed import DeviceMesh
@@ -11,12 +11,10 @@ from lobotomy.modeling.distributed.parallel import (
     ContextParallelConfig,
     DataParallelConfig,
     DataParallelType,
-    ExpertParallelConfig,
     TensorParallelConfig,
     get_cp_mesh,
     get_device_mesh_info,
     get_dp_model_mesh,
-    get_ep_mesh,
     get_pp_mesh,
     get_tp_mesh,
 )
@@ -28,7 +26,6 @@ from lobotomy.modeling.nn.attention.ring import (
     UlyssesContextParallelStyle,
 )
 from lobotomy.modeling.nn.transformer import (
-    MoETransformer,
     Transformer,
     TransformerActivationCheckpointingMode,
     TransformerDataParallelWrappingStrategy,
@@ -106,13 +103,6 @@ class TransformerContextParallelConfig(ContextParallelConfig):
         )
 
 
-@dataclass
-class TransformerExpertParallelConfig(ExpertParallelConfig):
-    """
-    Transformer-specific expert parallel config.
-    """
-
-
 @beta_feature
 @dataclass
 class TransformerActivationCheckpointingConfig(Config):
@@ -176,7 +166,6 @@ def reject_unsupported_parallelism[M: (Transformer, list[Transformer])](
     *,
     tp_config: TransformerTensorParallelConfig | None,
     cp_config: TransformerContextParallelConfig | None,
-    ep_config: TransformerExpertParallelConfig | None,
     pp_enabled: bool,
     float8_config: Float8Config | None,
 ) -> None:
@@ -188,7 +177,6 @@ def reject_unsupported_parallelism[M: (Transformer, list[Transformer])](
     requested = (
         ("tensor_parallel", tp_config is not None),
         ("context_parallel", cp_config is not None),
-        ("expert_parallel", ep_config is not None),
         ("pipeline_parallel", pp_enabled),
         ("float8", bool(float8_config and float8_config.enabled)),
     )
@@ -213,7 +201,6 @@ def parallelize_model[M: (Transformer, list[Transformer])](
     dp_config: TransformerDataParallelConfig | None = None,
     tp_config: TransformerTensorParallelConfig | None = None,
     cp_config: TransformerContextParallelConfig | None = None,
-    ep_config: TransformerExpertParallelConfig | None = None,
     ac_config: TransformerActivationCheckpointingConfig | None = None,
     pp_enabled: bool = False,
 ) -> M:
@@ -221,7 +208,6 @@ def parallelize_model[M: (Transformer, list[Transformer])](
         model,
         tp_config=tp_config,
         cp_config=cp_config,
-        ep_config=ep_config,
         pp_enabled=pp_enabled,
         float8_config=float8_config,
     )
@@ -250,24 +236,12 @@ def parallelize_model[M: (Transformer, list[Transformer])](
 
     # Maybe apply tensor.
     if tp_config is not None:
-        if ep_config is not None:
-            raise NotImplementedError("TP + EP is not implemented yet")
         assert world_mesh is not None
         tp_mesh = get_tp_mesh(world_mesh)
         for m in model_parts:
             m.apply_tp(tp_mesh)
         tp_config.maybe_enable_async_tp(tp_mesh)
         log.info(f"Applied tensor parallelism to the model with {get_device_mesh_info(tp_mesh)}")
-
-    # Maybe apply expert parallelism.
-    if ep_config is not None:
-        assert world_mesh is not None
-        ep_mesh = get_ep_mesh(world_mesh)
-        for m in model_parts:
-            if not m.is_moe:
-                raise OLMoConfigurationError("Expert parallelism is only valid for MoE models")
-            cast("MoETransformer", m).apply_ep(ep_mesh)
-        log.info(f"Applied expert parallelism to the model with {get_device_mesh_info(ep_mesh)}")
 
     # Maybe apply activation checkpointing.
     if ac_config is not None:
@@ -297,13 +271,6 @@ def parallelize_model[M: (Transformer, list[Transformer])](
         param_dtype = dp_config.param_dtype.as_pt() if dp_config.param_dtype is not None else None
         if dp_config.name in (DataParallelType.fsdp, DataParallelType.hsdp):
             for m in model_parts:
-                if m.is_moe:
-                    cast("MoETransformer", m).prepare_experts_for_fsdp(
-                        world_mesh,
-                        param_dtype=param_dtype,
-                        reduce_dtype=dp_config.reduce_dtype.as_pt(),
-                        pp_enabled=pp_enabled,
-                    )
                 m.apply_fsdp(
                     dp_mesh=dp_mesh,
                     param_dtype=param_dtype,
@@ -315,8 +282,6 @@ def parallelize_model[M: (Transformer, list[Transformer])](
             log.info(f"Applied FSDP to the model with {get_device_mesh_info(dp_mesh)}")
         elif dp_config.name == DataParallelType.ddp:
             for m in model_parts:
-                if m.is_moe:
-                    cast("MoETransformer", m).prepare_experts_for_ddp(world_mesh)
                 m.apply_ddp(dp_mesh=dp_mesh, compile_enabled=compile_model, param_dtype=param_dtype)
             log.info(f"Applied DDP to the model with {get_device_mesh_info(dp_mesh)}")
         else:

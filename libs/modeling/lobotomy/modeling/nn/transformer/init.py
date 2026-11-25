@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import torch
 from torch import nn
@@ -12,7 +12,6 @@ from ..feed_forward import FeedForward
 if TYPE_CHECKING:
     from ..attention import SequenceMixer
     from ..feed_forward import UngatedFeedForward
-    from ..moe import DroplessMoEMLP, MoEBase, MoELinearRouter, MoEMLP
 
 
 def _apply_init(init_fun, x: torch.Tensor, *args, **kwargs):
@@ -175,76 +174,3 @@ class InitMethod(StrEnum):
             std = m.w2.in_features**-0.5
 
         init_linear(m.w2, std=std, generator=generator)
-
-    def init_feed_forward_moe(
-        self,
-        m: "MoEBase",
-        *,
-        d_model: int,
-        block_idx: int,
-        num_blocks: int,
-        std: float = 0.02,
-        generator: torch.Generator | None = None,
-    ):
-
-        if self == InitMethod.llama:
-            std = std / (2 * num_blocks) ** 0.5
-        elif self == InitMethod.llama_depth:
-            std = std / (2 * (block_idx + 1)) ** 0.5
-        elif self == InitMethod.fan_in:
-            # For fan_in, router weight uses 1/√d_model
-            std = d_model**-0.5
-
-        _apply_init(
-            nn.init.trunc_normal_,
-            cast("MoELinearRouter", m.router).weight,
-            mean=0.0,
-            std=std,
-            a=-3 * std,
-            b=3 * std,
-            generator=generator,
-        )
-
-        mlp = cast("MoEMLP | DroplessMoEMLP", m.experts.mlp)
-
-        # Initialize w1 (maps d_model -> hidden_size, fan-in = d_model)
-        if self == InitMethod.fan_in:
-            std = mlp.d_model**-0.5
-
-        _apply_init(
-            nn.init.trunc_normal_,
-            mlp.w1,
-            mean=0.0,
-            std=std,
-            a=-3 * std,
-            b=3 * std,
-            generator=generator,
-        )
-
-        # Initialize w2 (maps hidden_size -> d_model, fan-in = hidden_size)
-        if self == InitMethod.fan_in:
-            std = mlp.hidden_size**-0.5
-
-        _apply_init(
-            nn.init.trunc_normal_,
-            mlp.w2,
-            mean=0.0,
-            std=std,
-            a=-3 * std,
-            b=3 * std,
-            generator=generator,
-        )
-
-        # Initialize w3 (maps d_model -> hidden_size, fan-in = d_model)
-        if self == InitMethod.fan_in:
-            std = mlp.d_model**-0.5
-
-        _apply_init(
-            nn.init.trunc_normal_,
-            mlp.w3,
-            mean=0.0,
-            std=std,
-            a=-3 * std,
-            b=3 * std,
-            generator=generator,
-        )

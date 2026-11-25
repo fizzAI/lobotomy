@@ -132,10 +132,6 @@ def test_layer_norm_scaled_block_accepts_the_mask():
     [
         TransformerBlockType.reordered_norm,
         TransformerBlockType.peri_norm,
-        TransformerBlockType.moe,
-        TransformerBlockType.moe_reordered_norm,
-        TransformerBlockType.moe_hybrid,
-        TransformerBlockType.moe_hybrid_reordered_norm,
     ],
 )
 def test_branch_input_dropout_needs_a_block_that_normalizes_its_branch_inputs(block_name):

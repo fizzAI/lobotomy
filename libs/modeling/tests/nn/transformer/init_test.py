@@ -7,7 +7,7 @@ import math
 import pytest
 import torch
 
-from lobotomy.modeling.nn.attention import AttentionConfig, GateConfig, GateGranularity
+from lobotomy.modeling.nn.attention import GateConfig, GateGranularity
 from lobotomy.modeling.nn.attention.flash_linear_attn_api import has_fla as _has_fla
 from lobotomy.modeling.nn.attention.recurrent import GatedDeltaNetConfig
 from lobotomy.modeling.nn.feed_forward import (
@@ -17,12 +17,9 @@ from lobotomy.modeling.nn.feed_forward import (
 )
 from lobotomy.modeling.nn.layer_norm import LayerNormConfig, LayerNormType
 from lobotomy.modeling.nn.lm_head import LMHeadConfig
-from lobotomy.modeling.nn.moe import MoEConfig
 from lobotomy.modeling.nn.transformer import (
     TransformerBlockConfig,
-    TransformerBlockType,
     TransformerConfig,
-    TransformerType,
 )
 from lobotomy.modeling.nn.transformer.init import InitMethod
 
@@ -84,63 +81,6 @@ def test_fan_in_init_dense(d_model, init_device, device):
     assert abs(lm_head_std - expected_d) < tol_d, (
         f"LM head std: expected ~{expected_d:.5f}, got {lm_head_std:.5f}"
     )
-
-
-@pytest.mark.parametrize("d_model", [256, 512])
-@pytest.mark.parametrize(
-    ("init_device", "device"),
-    [
-        pytest.param("cpu", "cpu", id="cpu->cpu"),
-        pytest.param("meta", "cpu", id="meta->cpu"),
-    ],
-)
-def test_fan_in_init_moe(d_model, init_device, device):
-    """Test that fan_in init works with MoE layers."""
-    hidden_size = d_model * 2
-    num_experts = 8
-
-    config = TransformerConfig(
-        name=TransformerType.moe,
-        d_model=d_model,
-        n_layers=2,
-        vocab_size=1000,
-        init_method=InitMethod.fan_in,
-        block=TransformerBlockConfig(
-            name=TransformerBlockType.moe,
-            sequence_mixer=AttentionConfig(n_heads=d_model // 64),
-            feed_forward_moe=MoEConfig(num_experts=num_experts, hidden_size=hidden_size),
-            layer_norm=LayerNormConfig(name=LayerNormType.rms, bias=False),
-        ),
-        lm_head=LMHeadConfig(bias=False),
-    )
-
-    model = config.build(init_device=init_device)
-    model.init_weights(device=torch.device(device))
-
-    block = model.blocks["0"]
-    assert hasattr(block, "feed_forward_moe"), "Expected MoE block to have feed_forward_moe"
-    moe = block.feed_forward_moe
-    mlp = moe.experts.mlp
-
-    expected_d = 1.0 / math.sqrt(d_model)
-    expected_h = 1.0 / math.sqrt(hidden_size)
-
-    router_std = moe.router.weight.std().item()
-    w1_std = mlp.w1.std().item()
-    w2_std = mlp.w2.std().item()
-    w3_std = mlp.w3.std().item()
-
-    # 30% tolerance (truncated normal + many experts = more variance)
-    for name, actual, expected in [
-        ("router", router_std, expected_d),
-        ("w1", w1_std, expected_d),
-        ("w2", w2_std, expected_h),
-        ("w3", w3_std, expected_d),
-    ]:
-        tolerance = expected * 0.3
-        assert abs(actual - expected) < tolerance, (
-            f"MoE {name} std: expected ~{expected:.5f}, got {actual:.5f}"
-        )
 
 
 @pytest.mark.parametrize("d_model", [256, 512])

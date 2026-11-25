@@ -83,7 +83,7 @@ class StateConverter:
 
         :param state_dict: The state dictionary in unconverted format.
         :param placeholder_bounds: Upper bound values for any relevant placeholders
-            (e.g. for ``TemplatePlaceholder.EXPERT``, the number of experts).
+            (e.g. for ``TemplatePlaceholder.EXPERT``, the repeat count).
         :param state_type: The type of state this state dict corresponds to. Defaults to ``StateType.weight``.
         """
 
@@ -100,7 +100,7 @@ class StateConverter:
 
         :param state_dict: The state dictionary to convert.
         :param placeholder_bounds: Upper bound values for any relevant placeholders
-            (e.g. for ``TemplatePlaceholder.EXPERT``, the number of experts).
+            (e.g. for ``TemplatePlaceholder.EXPERT``, the repeat count).
         :param state_type: The type of state this state dict corresponds to. Defaults to ``StateType.weight``.
         """
 

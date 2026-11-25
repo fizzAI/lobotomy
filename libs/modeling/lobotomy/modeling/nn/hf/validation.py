@@ -1,13 +1,11 @@
 """Shared Hugging Face conversion forward validation and debug capture."""
 
 import logging
-import re
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 import torch
-import torch.nn.functional as F
 from transformers import AutoConfig, AutoModelForCausalLM
 
 from lobotomy.modeling.nn.conversion.state_mapping import StateType, TemplatePlaceholder
@@ -33,52 +31,6 @@ def _register_debug_hooks(hf_model: torch.nn.Module, model: Transformer):
         args,
         output,
     ):
-        if (
-            model_type == "hf"
-            and re.match(r"model.layers.\d+.mlp$", name)
-            and isinstance(output, tuple)
-        ):
-            # Special casing for FlexOlmo moe
-            assert isinstance(output[0], torch.Tensor), (name, output)
-            output = output[0]
-        if (
-            model_type == "hf"
-            and re.match(r"model.layers.\d+.block_sparse_moe$", name)
-            and isinstance(output, tuple)
-        ):
-            # Special casing for HF moe
-            assert isinstance(output[0], torch.Tensor), (name, output)
-            output = output[0]
-        if model_type == "hf" and re.match(r"model.layers.\d+.mlp.gate$", name):
-            # Special casing for FlexOlmo router
-            assert isinstance(output, torch.Tensor), (name, output)
-            router_logits = output.detach().clone()
-            routing_weights = F.softmax(router_logits, dim=1, dtype=torch.float)
-            # Like topk, but we keep all the data. This will hopefully go ok.
-            routing_weights, routing_indices = torch.sort(routing_weights, descending=True, dim=-1)
-            output = routing_weights
-            module_hook(debug_state, model_type, f"{name}.indices", _, args, routing_indices)
-        if model_type == "hf" and re.match(r"model.layers.\d+.block_sparse_moe.gate$", name):
-            # Special casing for HF moe router
-            assert isinstance(output, torch.Tensor), (name, output)
-            router_logits = output.detach().clone()
-            routing_weights = F.sigmoid(router_logits.float())
-            # Like topk, but we keep all the data. This will hopefully go ok.
-            routing_weights, routing_indices = torch.sort(routing_weights, descending=True, dim=-1)
-            output = routing_weights
-            module_hook(debug_state, model_type, f"{name}.indices", _, args, routing_indices)
-        if model_type == "lobotomy.modeling" and re.match(
-            r"blocks.\d+.feed_forward_moe.router$", name
-        ):
-            # Special casing for OLMo Core moe router
-            assert isinstance(output, tuple), (name, output)
-            assert len(output) >= 2, (name, output)
-            assert isinstance(output[1], torch.Tensor), (name, output[1])
-            module_hook(debug_state, model_type, f"{name}.indices", _, args, output[1])
-
-            assert isinstance(output[0], torch.Tensor), (name, output[0])
-            output = output[0]
-
         if len(args) >= 1 and isinstance(args[0], torch.Tensor):
             state_name = f"{name}|input"
             input = args[0].detach()
@@ -265,11 +217,7 @@ def _compare_debug_states(
     n_layers: int = hf_config.num_hidden_layers
     if hf_config.model_type == "rambley_v2":
         n_layers = max(n_layers, len(hf_config.mtp_configs))
-    n_experts: int | None = getattr(hf_config, "num_experts", None)
-
     placeholder_bounds = {TemplatePlaceholder.LAYER: n_layers}
-    if n_experts:
-        placeholder_bounds[TemplatePlaceholder.EXPERT] = n_experts
 
     source_empty_state = {key.split("|")[0]: None for key in source_state}
     state_mapping = state_converter.get_mappings(

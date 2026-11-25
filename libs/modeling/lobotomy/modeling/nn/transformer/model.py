@@ -25,7 +25,6 @@ from torch.distributed.tensor.parallel import (
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.batch import get_cumulative_document_lengths
 from lobotomy.modeling.distributed.parallel import get_pp_mesh
-from lobotomy.modeling.doc_utils import beta_feature
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.modeling.nn.attention.ring import (
     RingContextParallelStyle,
@@ -51,12 +50,10 @@ from ..lm_head import (
     LMLossImplementation,
     LMOutputWithLoss,
 )
-from ..moe import MoEBase
 from ..residual_stream import ResidualStream
 from ..rope import RoPEBuffers, RotaryEmbeddingBase
 from ..utils import selective_checkpointing_context_fn
 from .block import (
-    MoETransformerBlock,
     TransformerBlock,
     TransformerBlockBase,
 )
@@ -76,7 +73,6 @@ if TYPE_CHECKING:
     from lobotomy.modeling.metrics import ReduceType
 
 __all__ = [
-    "MoETransformer",
     "Transformer",
     "TransformerActivationCheckpointingMode",
     "TransformerDataParallelWrappingStrategy",
@@ -117,7 +113,6 @@ class Transformer(nn.Module):
     # instead of failing partway through it.
     supports_tensor_parallel = True
     supports_context_parallel = True
-    supports_expert_parallel = True
     supports_pipeline_parallel = True
     supports_float8 = True
     supports_patch_training = True
@@ -343,10 +338,6 @@ class Transformer(nn.Module):
         return self._fsdp_enabled
 
     @property
-    def is_moe(self) -> bool:
-        return False
-
-    @property
     def eval_loop_counts(self) -> list[int] | None:
         """
         The loop counts to evaluate at during each evaluation cycle, or ``None`` when the
@@ -401,8 +392,8 @@ class Transformer(nn.Module):
 
         :param max_seq_len: The maximum sequence length expected. This is used
             to warm up the RoPE cache.
-        :param max_local_microbatch_size: The maximum local (rank) micro-batch size (in tokens)
-            expected. This is used to warm-up some MoE cache.
+        :param max_local_microbatch_size: The maximum local (rank) micro-batch size (in
+            tokens) expected.
         :param device: The device the local copy of the model will be trained on.
         :param model_part_idx: The local index of this model part on the current rank.
             With interleaved pipeline schedules a single rank can own multiple model
@@ -463,20 +454,6 @@ class Transformer(nn.Module):
             if hasattr(block, "feed_forward"):
                 self.init_method.init_feed_forward(
                     block.feed_forward,
-                    d_model=self.d_model,
-                    block_idx=block.block_idx,
-                    num_blocks=self.n_layers + len(self.mtp_modules),
-                    std=self.init_std,
-                    generator=generator,
-                )
-
-            # MoE weights.
-            if hasattr(block, "feed_forward_moe"):
-                block = cast("MoETransformerBlock", block)
-                if max_local_microbatch_size is not None:
-                    block.feed_forward_moe.warmup_cache(max_local_microbatch_size)
-                self.init_method.init_feed_forward_moe(
-                    block.feed_forward_moe,
                     d_model=self.d_model,
                     block_idx=block.block_idx,
                     num_blocks=self.n_layers + len(self.mtp_modules),
@@ -551,7 +528,6 @@ class Transformer(nn.Module):
         if loss_div_factor is not None:
             loss_div_factor = move_to_device(loss_div_factor, self.device)
             lm_head_kwargs["loss_div_factor"] = loss_div_factor
-            all_block_kwargs["loss_div_factor"] = loss_div_factor
 
         # Prepare document length inputs.
         max_doc_len: int | None = None
@@ -794,7 +770,6 @@ class Transformer(nn.Module):
             if (
                 self.mtp is not None
                 or self.engrams
-                or self.is_moe
                 or self.pp_enabled
                 or self.tp_enabled
                 or self._cp_load_balancer is not None
@@ -1235,12 +1210,6 @@ class Transformer(nn.Module):
                 else:
                     continue
 
-                if isinstance(module, MoEBase):
-                    raise OLMoConfigurationError(
-                        "Wrapping an entire MoE module for activation checkpointing is not supported. "
-                        "Please try a finer-grained wrapping strategy."
-                    )
-
                 # NOTE: have to be careful not to try to wrap submodules of modules that have been wrapped.
                 parent_name = ".".join(name.split(".")[:-1])
                 if parent_name in wrapped_modules:
@@ -1263,20 +1232,12 @@ class Transformer(nn.Module):
                 if mode == TransformerActivationCheckpointingMode.selected_blocks:
                     assert block_interval is not None
                     if block_idx % block_interval == 0:
-                        if isinstance(block, MoETransformerBlock):
-                            raise OLMoConfigurationError(
-                                "Wrapping MoE blocks for activation checkpointing is not supported."
-                            )
                         block = ptd_checkpoint_wrapper(
                             block,
                             preserve_rng_state=preserve_rng_state,
                             determinism_check=determinism_check,
                         )
                 elif mode == TransformerActivationCheckpointingMode.full:
-                    if isinstance(block, MoETransformerBlock):
-                        raise OLMoConfigurationError(
-                            "Wrapping MoE blocks for activation checkpointing is not supported."
-                        )
                     block = ptd_checkpoint_wrapper(
                         block,
                         preserve_rng_state=preserve_rng_state,
@@ -1498,117 +1459,6 @@ class Transformer(nn.Module):
             from torchao.float8 import precompute_float8_dynamic_scale_for_fsdp
 
             precompute_float8_dynamic_scale_for_fsdp(self)
-
-
-@beta_feature
-class MoETransformer(Transformer):
-    """
-    An MoE transformer implementation, to be used with one of the
-    :class:`MoETransformerBlock` block types.
-    """
-
-    @property
-    def is_moe(self) -> bool:
-        return True
-
-    def compute_auxiliary_metrics(
-        self, reset: bool = True
-    ) -> dict[str, tuple[torch.Tensor, Optional["ReduceType"]]]:
-        from lobotomy.modeling.metrics import ReduceType
-
-        mean_offset = 1.0
-        if self.pp_enabled:
-            # Change the divisor to 'world_size // pp_group_size'
-            mean_offset = self._pp_group_size
-
-        out = super().compute_auxiliary_metrics(reset=reset)
-        block_items = chain(
-            self.blocks.items(),
-            (
-                (str(self.n_layers + int(key)), module.block)
-                for key, module in self.mtp_modules.items()
-            ),
-        )
-        for block_idx, block in block_items:
-            if not block.is_moe:
-                continue
-            block = cast("MoETransformerBlock", block)
-            block_metrics = block.compute_metrics(reset=reset)
-            for metric_name, (metric_val, reduce_type) in block_metrics.items():
-                out[f"block {int(block_idx):02d}/{metric_name}"] = (
-                    metric_val,
-                    reduce_type,
-                )
-
-                if self.pp_enabled and reduce_type == ReduceType.mean:
-                    metric_val = metric_val.float() * mean_offset
-
-                if metric_name not in out:
-                    out[metric_name] = (metric_val, reduce_type)
-                elif reduce_type in (ReduceType.mean, ReduceType.sum):
-                    out[metric_name] = (
-                        out[metric_name][0] + metric_val,
-                        reduce_type,
-                    )
-                elif reduce_type == ReduceType.max:
-                    out[metric_name] = (
-                        torch.max(out[metric_name][0], metric_val),
-                        reduce_type,
-                    )
-                else:
-                    raise NotImplementedError(reduce_type)
-        return out
-
-    def reset_auxiliary_metrics(self):
-        super().reset_auxiliary_metrics()
-        for block in self._all_blocks():
-            if not block.is_moe:
-                continue
-            cast("MoETransformerBlock", block).reset_metrics()
-
-    def apply_ep(self, ep_mesh: DeviceMesh, **kwargs):
-        for block in self._all_blocks():
-            if not block.is_moe:
-                continue
-            block = cast("MoETransformerBlock", block)
-            block.apply_ep(ep_mesh, **kwargs)
-
-    def prepare_experts_for_fsdp(
-        self,
-        world_mesh: DeviceMesh,
-        param_dtype: torch.dtype | None = None,
-        reduce_dtype: torch.dtype = torch.float32,
-        pp_enabled: bool = False,
-    ):
-        for block in self._all_blocks():
-            if not block.is_moe:
-                continue
-            block = cast("MoETransformerBlock", block)
-            reshard_after_forward = True
-            if pp_enabled or block.ep_enabled or block.tp_enabled:
-                reshard_after_forward = False
-            block.feed_forward_moe.prepare_experts_for_fsdp(
-                world_mesh=world_mesh,
-                mp_policy=MixedPrecisionPolicy(
-                    param_dtype=param_dtype or self.dtype, reduce_dtype=reduce_dtype
-                ),
-                reshard_after_forward=reshard_after_forward,
-            )
-
-    def prepare_experts_for_ddp(self, world_mesh: DeviceMesh):
-        for block in self._all_blocks():
-            if not block.is_moe:
-                continue
-            cast("MoETransformerBlock", block).feed_forward_moe.prepare_experts_for_ddp(
-                world_mesh=world_mesh,
-            )
-
-    def post_batch(self, dry_run: bool = False):
-        for block in self._all_blocks():
-            if not block.is_moe:
-                continue
-            block = cast("MoETransformerBlock", block)
-            block.feed_forward_moe.post_batch(dry_run=dry_run)
 
 
 def _hide_cpu_inputs_from_torch(m, args, kwargs) -> tuple[Any, dict[str, Any]] | None:

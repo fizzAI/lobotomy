@@ -256,33 +256,6 @@ def test_unsupported_parallelism_is_rejected(method):
         getattr(make_config().build(), method)(MagicMock())
 
 
-def test_moe_parameter_counts_and_metrics_include_mtp():
-    from lobotomy.modeling.metrics import ReduceType
-
-    config = TransformerConfig.llama_like_moe(
-        d_model=16,
-        vocab_size=32,
-        n_layers=2,
-        n_heads=2,
-        num_experts=4,
-        top_k=2,
-        expert_hidden_size=32,
-        mtp=MTPConfig(),
-    )
-    model = config.build(init_device="meta")
-    assert config.num_params == model.num_params
-    assert config.num_active_params < config.num_params
-    for block in model._all_blocks():
-        block.compute_metrics = MagicMock(
-            return_value={"test metric": (torch.tensor(1.0), ReduceType.sum)}
-        )
-    model._mtp_metrics["MTP loss"] = torch.tensor(0.3)
-    metrics = model.compute_auxiliary_metrics()
-    assert metrics["test metric"][0].item() == 3
-    assert metrics["block 02/test metric"][0].item() == 1
-    assert metrics["MTP loss"][0].item() == pytest.approx(0.3)
-
-
 def test_pipeline_split_rejects_mtp_before_building_stages():
     from lobotomy.train.train_module.transformer.config import (
         TransformerPipelineParallelConfig,

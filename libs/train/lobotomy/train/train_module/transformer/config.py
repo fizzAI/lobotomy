@@ -22,7 +22,6 @@ from lobotomy.modeling.nn.transformer.parallel import (
     TransformerActivationCheckpointingConfig,
     TransformerContextParallelConfig,
     TransformerDataParallelConfig,
-    TransformerExpertParallelConfig,
     TransformerTensorParallelConfig,
 )
 from lobotomy.runtime.dtypes import DType
@@ -206,7 +205,6 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
     dp_config: TransformerDataParallelConfig | None = None
     tp_config: TransformerTensorParallelConfig | None = None
     cp_config: TransformerContextParallelConfig | None = None
-    ep_config: TransformerExpertParallelConfig | None = None
     ac_config: TransformerActivationCheckpointingConfig | None = None
 
     # Loss function settings.
@@ -248,7 +246,6 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
                 self.pp_config,
                 self.tp_config,
                 self.cp_config,
-                self.ep_config,
             )
         ):
             raise OLMoConfigurationError("Gated residuals support data parallelism only")

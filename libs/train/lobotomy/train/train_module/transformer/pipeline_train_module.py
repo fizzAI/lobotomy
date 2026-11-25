@@ -28,7 +28,6 @@ from lobotomy.modeling.nn.transformer.parallel import (
     TransformerActivationCheckpointingConfig,
     TransformerContextParallelConfig,
     TransformerDataParallelConfig,
-    TransformerExpertParallelConfig,
     TransformerTensorParallelConfig,
     parallelize_model,
 )
@@ -124,7 +123,6 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
         dp_config: TransformerDataParallelConfig | None = None,
         tp_config: TransformerTensorParallelConfig | None = None,
         cp_config: TransformerContextParallelConfig | None = None,
-        ep_config: TransformerExpertParallelConfig | None = None,
         ac_config: TransformerActivationCheckpointingConfig | None = None,
         z_loss_multiplier: float | None = None,
         autocast_precision: torch.dtype | None = None,
@@ -193,7 +191,6 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
             dp_config=dp_config,
             tp_config=tp_config,
             cp_config=cp_config,
-            ep_config=ep_config,
             ac_config=ac_config,
             pp_enabled=True,
         )
@@ -201,7 +198,6 @@ class TransformerPipelineTrainModule(CheckpointStateMixin, TrainModule):
         self._dp_config = dp_config
         self._cp_config = cp_config
         self._tp_config = tp_config
-        self._ep_config = ep_config
         self.label_ignore_index = label_ignore_index
         self.z_loss_multiplier = z_loss_multiplier
         self.rank_microbatch_size = rank_microbatch_size

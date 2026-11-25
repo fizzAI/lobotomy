@@ -1,6 +1,6 @@
 import math
 from abc import abstractmethod
-from typing import TYPE_CHECKING, Optional, cast
+from typing import cast
 
 import torch
 from torch import nn
@@ -10,25 +10,17 @@ from torch.distributed.tensor import Placement, Shard
 from torch.distributed.tensor.parallel import PrepareModuleInput, parallelize_module
 
 from lobotomy.modeling.distributed.parallel.tensor_parallel import SequenceParallel
-from lobotomy.modeling.doc_utils import beta_feature
-from lobotomy.modeling.ops import attach_auxiliary_loss
-from lobotomy.runtime.distributed import get_local_tensor
 
 from ..attention.base import SequenceMixerConfig
 from ..attention.ring import RingContextParallelStyle, UlyssesContextParallelStyle
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
 from ..buffer_cache import BufferCache
 from ..dropout import DropoutConfig
-from ..feed_forward import FeedForward, FeedForwardConfig, UngatedFeedForward
+from ..feed_forward import FeedForwardConfig
 from ..hyper_connection import HyperConnection, HyperConnectionConfig
 from ..layer_norm import LayerNormConfig
-from ..moe import MoEConfig, MoERouter
-from ..moe.parallel_mlp import ParallelMLPBase
 from ..residual_stream import ResidualConnection, ResidualStream
 from .config import TransformerDataParallelWrappingStrategy
-
-if TYPE_CHECKING:
-    from lobotomy.modeling.metrics import ReduceType
 
 
 class TransformerBlockBase(nn.Module):
@@ -39,10 +31,6 @@ class TransformerBlockBase(nn.Module):
     def __init__(self, *, n_layers: int):
         super().__init__()
         self.n_layers = n_layers
-
-    @property
-    def is_moe(self) -> bool:
-        return False
 
     def branch_input(
         self, state: torch.Tensor, norm: nn.Module, dropout: nn.Module
@@ -62,8 +50,6 @@ class TransformerBlockBase(nn.Module):
     def forward(
         self,
         x: torch.Tensor,
-        *,
-        loss_div_factor: torch.Tensor | float | None = None,
         **kwargs,
     ) -> torch.Tensor:
         """
@@ -232,11 +218,8 @@ class TransformerBlock(TransformerBlockBase):
     def forward(
         self,
         x: torch.Tensor,
-        *,
-        loss_div_factor: torch.Tensor | float | None = None,
         **kwargs,
     ) -> torch.Tensor:
-        del loss_div_factor
         h = self._branch(
             x,
             self.attention_residual_stream,
@@ -415,14 +398,13 @@ class AttentionResidualTransformerBlock(TransformerBlock):
         residual_sources=None,
         residual_rms=None,
         return_rms=False,
-        loss_div_factor=None,
         **kwargs,
     ):
         """Return the newest source, updated history, and optionally reusable RMS statistics.
 
         ``x`` is unused. Statistics describe only the unchanged history prefix.
         """
-        del x, loss_div_factor
+        del x
         if residual_sources is None:
             raise ValueError("AttnRes blocks require residual_sources")
         sources = residual_sources
@@ -536,11 +518,8 @@ class LayerNormScaledTransformerBlock(TransformerBlock):
     def forward(
         self,
         x: torch.Tensor,
-        *,
-        loss_div_factor: torch.Tensor | float | None = None,
         **kwargs,
     ) -> torch.Tensor:
-        del loss_div_factor
         scale = self.ln_scale.to(dtype=x.dtype, device=x.device)
         h = self._branch(
             x,
@@ -573,11 +552,8 @@ class ReorderedNormTransformerBlock(TransformerBlock):
     def forward(
         self,
         x: torch.Tensor,
-        *,
-        loss_div_factor: torch.Tensor | float | None = None,
         **kwargs,
     ) -> torch.Tensor:
-        del loss_div_factor
         h = self._branch(
             x,
             self.attention_residual_stream,
@@ -629,11 +605,8 @@ class PeriNormTransformerBlock(TransformerBlock):
     def forward(
         self,
         x: torch.Tensor,
-        *,
-        loss_div_factor: torch.Tensor | float | None = None,
         **kwargs,
     ) -> torch.Tensor:
-        del loss_div_factor
         h = self._branch(
             x,
             self.attention_residual_stream,
@@ -659,567 +632,3 @@ class PeriNormTransformerBlock(TransformerBlock):
         parallelize_module(
             self.post_attention_norm, device_mesh=tp_mesh, parallelize_plan=SequenceParallel()
         )
-
-
-@beta_feature
-class MoETransformerBlock(TransformerBlockBase):
-    """
-    Like :class:`TransformerBlock` except that the dense :class:`~lobotomy.modeling.nn.feed_forward.FeedForward`
-    module is replaced with a mixture-of-experts (MoE).
-    """
-
-    def __init__(
-        self,
-        *,
-        d_model: int,
-        block_idx: int,
-        n_layers: int,
-        sequence_mixer: SequenceMixerConfig,
-        feed_forward_moe: MoEConfig,
-        layer_norm: LayerNormConfig,
-        dropout: float = 0.0,
-        init_device: str = "cpu",
-        cache: BufferCache | None = None,
-    ):
-        super().__init__(n_layers=n_layers)
-        self.d_model = d_model
-        self.block_idx = block_idx
-
-        # NOTE: The `self.attention` naming is kept for backwards compatibility with old checkpoints.
-        # `self.attention` could contain any `SequenceMixer` implementation, such as a `GatedDeltaNet`.
-        # Generally it's ok to think of these as "attention" modules at the block level.
-        self.attention = sequence_mixer.build(
-            d_model, layer_idx=block_idx, n_layers=n_layers, init_device=init_device, cache=cache
-        )
-        self.attention_norm = layer_norm.build(d_model, init_device=init_device)
-        self.feed_forward_moe = feed_forward_moe.build(
-            d_model=d_model, n_layers=n_layers, init_device=init_device, cache=cache
-        )
-        self.feed_forward_norm = layer_norm.build(d_model, init_device=init_device)
-        self.dropout = nn.Dropout(dropout) if dropout > 0.0 else nn.Identity()
-        self._ep_enabled = False
-        self._tp_enabled = False
-
-    @property
-    def is_moe(self) -> bool:
-        return True
-
-    @property
-    def router(self) -> MoERouter:
-        return self.feed_forward_moe.router
-
-    @property
-    def shared_mlp(self) -> FeedForward | UngatedFeedForward | None:
-        return self.feed_forward_moe.shared_mlp
-
-    @property
-    def experts(self) -> ParallelMLPBase:
-        return self.feed_forward_moe.experts
-
-    @property
-    def top_k(self) -> int:
-        return self.feed_forward_moe.top_k
-
-    @property
-    def ep_enabled(self) -> bool:
-        return self._ep_enabled
-
-    @property
-    def tp_enabled(self) -> bool:
-        return self._tp_enabled
-
-    def compute_metrics(
-        self, reset: bool = True
-    ) -> dict[str, tuple[torch.Tensor, Optional["ReduceType"]]]:
-        return self.feed_forward_moe.compute_metrics(reset=reset)
-
-    def reset_metrics(self):
-        self.feed_forward_moe.reset_metrics()
-
-    def forward(
-        self,
-        x: torch.Tensor,
-        *,
-        loss_div_factor: torch.Tensor | float | None = None,
-        **kwargs,
-    ) -> torch.Tensor:
-        h = x + self.dropout(self.attention(self.attention_norm(x), **kwargs))
-        return h + self.dropout(
-            self.feed_forward_moe(self.feed_forward_norm(h), loss_div_factor=loss_div_factor)
-        )
-
-    def apply_pp(self, pp_mesh: DeviceMesh):
-        self.feed_forward_moe.apply_pp(pp_mesh)
-
-    def apply_ep(self, ep_mesh: DeviceMesh, **kwargs):
-        self.feed_forward_moe.apply_ep(ep_mesh, **kwargs)
-        self._ep_enabled = True
-
-    def apply_tp(
-        self, tp_mesh: DeviceMesh, *, input_layout: Placement, float8_enabled: bool = False
-    ):
-        parallelize_module(
-            self,
-            device_mesh=tp_mesh,
-            parallelize_plan=PrepareModuleInput(
-                input_layouts=(input_layout,),
-                desired_input_layouts=(Shard(1),),
-            ),
-        )
-
-        parallelize_module(
-            self.attention_norm, device_mesh=tp_mesh, parallelize_plan=SequenceParallel()
-        )
-
-        self.attention.apply_tp(
-            tp_mesh,
-            input_layout=Shard(1),
-            output_layout=Shard(1),
-            use_local_output=False,
-            float8_enabled=float8_enabled,
-        )
-
-        parallelize_module(
-            self.feed_forward_norm, device_mesh=tp_mesh, parallelize_plan=SequenceParallel()
-        )
-
-        self.feed_forward_moe.apply_tp(
-            tp_mesh,
-            input_layout=Shard(1),
-            output_layout=Shard(1),
-            use_local_output=False,
-            float8_enabled=float8_enabled,
-        )
-
-        parallelize_module(self.dropout, device_mesh=tp_mesh, parallelize_plan=SequenceParallel())
-
-        self._tp_enabled = True
-
-    def apply_cp(
-        self,
-        cp_mesh: DeviceMesh,
-        ring: RingContextParallelStyle | None = None,
-        uly: UlyssesContextParallelStyle | None = None,
-    ):
-        self.attention.apply_cp(cp_mesh, ring=ring, uly=uly)
-        self.feed_forward_moe.apply_cp(cp_mesh)
-
-    def apply_fsdp(
-        self,
-        dp_mesh: DeviceMesh | None = None,
-        prefetch_factor: int = 0,
-        wrapping_strategy: TransformerDataParallelWrappingStrategy = TransformerDataParallelWrappingStrategy.full,
-        **fsdp_kwargs,
-    ):
-        if wrapping_strategy == TransformerDataParallelWrappingStrategy.fine_grained:
-            fsdp_att = cast("FSDPModule", fully_shard(self.attention, mesh=dp_mesh, **fsdp_kwargs))
-            fsdp_moe = cast(
-                "FSDPModule", fully_shard(self.feed_forward_moe, mesh=dp_mesh, **fsdp_kwargs)
-            )
-            fsdp_root = cast("FSDPModule", fully_shard(self, mesh=dp_mesh, **fsdp_kwargs))
-            if prefetch_factor > 0:
-                fsdp_root.set_modules_to_forward_prefetch([fsdp_att])
-                fsdp_att.set_modules_to_forward_prefetch([fsdp_moe])
-        else:
-            fully_shard(self, mesh=dp_mesh, **fsdp_kwargs)
-
-    def num_flops_per_token(self, seq_len: int) -> int:
-        attn_flops = self.attention.num_flops_per_token(seq_len)
-        moe_flops = self.feed_forward_moe.num_flops_per_token(seq_len)
-        return attn_flops + moe_flops
-
-
-@beta_feature
-class MoEReorderedNormTransformerBlock(MoETransformerBlock):
-    """
-    Like :class:`MoETransformerBlock` except that the attention norm is applied on the output
-    of attention instead of the input, and likewise the feed-forward norm is applied on the
-    output of the feed-forward MoE instead of the input.
-    """
-
-    def forward(
-        self,
-        x: torch.Tensor,
-        *,
-        loss_div_factor: torch.Tensor | float | None = None,
-        **kwargs,
-    ) -> torch.Tensor:
-        h = x + self.dropout(self.attention_norm(self.attention(x, **kwargs)))
-        return h + self.dropout(
-            self.feed_forward_norm(self.feed_forward_moe(h, loss_div_factor=loss_div_factor))
-        )
-
-
-@beta_feature
-class MoEHybridTransformerBlockBase(MoETransformerBlock):
-    def __init__(
-        self,
-        *,
-        d_model: int,
-        n_layers: int,
-        sequence_mixer: SequenceMixerConfig,
-        layer_norm: LayerNormConfig,
-        feed_forward: FeedForwardConfig,
-        init_device: str = "cpu",
-        **kwargs,
-    ):
-        super().__init__(
-            d_model=d_model,
-            n_layers=n_layers,
-            sequence_mixer=sequence_mixer,
-            layer_norm=layer_norm,
-            init_device=init_device,
-            **kwargs,
-        )
-        self.feed_forward = feed_forward.build(d_model=d_model, init_device=init_device)
-        self.feed_forward_moe_norm = layer_norm.build(d_model, init_device=init_device)
-        self._use_combined_forward: bool | None = None
-
-    @property
-    def use_combined_forward(self) -> bool:
-        if self._use_combined_forward is not None:
-            return self._use_combined_forward
-        return not (not self.ep_enabled and not self.tp_enabled)
-
-    @use_combined_forward.setter
-    def use_combined_forward(self, should_use: bool):
-        if should_use and not (self.tp_enabled or self.ep_enabled):
-            raise RuntimeError(
-                "combined forward can only be used when expert parallelism is enabled"
-            )
-        self._use_combined_forward = should_use
-
-    @abstractmethod
-    def dense_forward(self, x: torch.Tensor, **kwargs) -> torch.Tensor:
-        raise NotImplementedError
-
-    @abstractmethod
-    def sparse_forward(
-        self, x: torch.Tensor, *, loss_div_factor: torch.Tensor | float | None = None
-    ) -> torch.Tensor:
-        raise NotImplementedError
-
-    @abstractmethod
-    def combined_forward(
-        self,
-        x: torch.Tensor,
-        *,
-        loss_div_factor: torch.Tensor | float | None = None,
-        **kwargs,
-    ) -> torch.Tensor:
-        raise NotImplementedError
-
-    def forward(
-        self,
-        x: torch.Tensor,
-        *,
-        loss_div_factor: torch.Tensor | float | None = None,
-        **kwargs,
-    ) -> torch.Tensor:
-        if not self.use_combined_forward:
-            return self.sparse_forward(x, loss_div_factor=loss_div_factor) + self.dense_forward(
-                x, **kwargs
-            )
-        # NOTE: alternatively could do something like this, but even with an extra stream it's
-        # not as fast as the hand-crafted 'combined_forward()'.
-        # stream = get_or_init_stream()
-        # stream.wait_stream(torch.cuda.default_stream())
-        # h_sparse = self._fwd_sparse(x)
-        # with torch.cuda.stream(stream):
-        #     h_dense = self._fwd_dense(x, **kwargs)
-        # torch.cuda.default_stream().wait_stream(stream)
-        # return h_sparse + h_dense
-        return self.combined_forward(x, loss_div_factor=loss_div_factor, **kwargs)
-
-    def apply_tp(
-        self, tp_mesh: DeviceMesh, *, input_layout: Placement, float8_enabled: bool = False
-    ):
-        super().apply_tp(tp_mesh, input_layout=input_layout, float8_enabled=float8_enabled)
-
-        self.feed_forward.apply_tp(
-            tp_mesh,
-            output_layout=Shard(1),
-            use_local_output=False,
-            float8_enabled=float8_enabled,
-        )
-
-        parallelize_module(
-            self.feed_forward_moe_norm, device_mesh=tp_mesh, parallelize_plan=SequenceParallel()
-        )
-
-    def apply_fsdp(
-        self,
-        dp_mesh: DeviceMesh | None = None,
-        prefetch_factor: int = 0,
-        wrapping_strategy: TransformerDataParallelWrappingStrategy = TransformerDataParallelWrappingStrategy.full,
-        **fsdp_kwargs,
-    ):
-        from torch.distributed.fsdp import MixedPrecisionPolicy
-
-        # Force router to be full-precision.
-        fsdp_router = cast(
-            "FSDPModule",
-            fully_shard(
-                self.feed_forward_moe.router,
-                mesh=dp_mesh,
-                mp_policy=MixedPrecisionPolicy(param_dtype=torch.float32),
-            ),
-        )
-
-        if wrapping_strategy == TransformerDataParallelWrappingStrategy.fine_grained:
-            if not self.use_combined_forward:
-                fsdp_att = cast(
-                    "FSDPModule", fully_shard(self.attention, mesh=dp_mesh, **fsdp_kwargs)
-                )
-                fsdp_mlp = cast(
-                    "FSDPModule", fully_shard(self.feed_forward, mesh=dp_mesh, **fsdp_kwargs)
-                )
-                fsdp_moe = cast(
-                    "FSDPModule", fully_shard(self.feed_forward_moe, mesh=dp_mesh, **fsdp_kwargs)
-                )
-                fsdp_root = cast("FSDPModule", fully_shard(self, mesh=dp_mesh, **fsdp_kwargs))
-                if prefetch_factor > 0:
-                    fsdp_root.set_modules_to_forward_prefetch([fsdp_router, fsdp_moe, fsdp_att])
-                    fsdp_att.set_modules_to_forward_prefetch([fsdp_mlp])
-            else:
-                fsdp_att = cast(
-                    "FSDPModule", fully_shard(self.attention, mesh=dp_mesh, **fsdp_kwargs)
-                )
-                fsdp_mlp = cast(
-                    "FSDPModule", fully_shard(self.feed_forward, mesh=dp_mesh, **fsdp_kwargs)
-                )
-                #  fsdp_moe = cast(
-                #      FSDPModule,
-                #      fully_shard(self.feed_forward_moe.experts.mlp, mesh=dp_mesh, **fsdp_kwargs),
-                #  )
-                fsdp_shared_mlp = (
-                    None
-                    if self.feed_forward_moe.shared_mlp is None
-                    else cast(
-                        "FSDPModule",
-                        fully_shard(self.feed_forward_moe.shared_mlp, mesh=dp_mesh, **fsdp_kwargs),
-                    )
-                )
-                fsdp_root = cast("FSDPModule", fully_shard(self, mesh=dp_mesh, **fsdp_kwargs))
-
-                if prefetch_factor > 0:
-                    #  fsdp_root.set_modules_to_forward_prefetch([fsdp_att, fsdp_moe])
-                    fsdp_root.set_modules_to_forward_prefetch([fsdp_att, fsdp_router])
-                    if fsdp_shared_mlp is not None:
-                        fsdp_att.set_modules_to_forward_prefetch([fsdp_mlp, fsdp_shared_mlp])
-                    else:
-                        fsdp_att.set_modules_to_forward_prefetch([fsdp_mlp])
-        else:
-            fully_shard(self, mesh=dp_mesh, **fsdp_kwargs)
-
-
-@beta_feature
-class MoEHybridTransformerBlock(MoEHybridTransformerBlockBase):
-    def dense_forward(self, x: torch.Tensor, **kwargs) -> torch.Tensor:
-        h = x + self.dropout(self.attention(self.attention_norm(x), **kwargs))
-        return h + self.dropout(self.feed_forward(self.feed_forward_norm(h)))
-
-    def sparse_forward(
-        self, x: torch.Tensor, *, loss_div_factor: torch.Tensor | float | None = None
-    ) -> torch.Tensor:
-        return self.dropout(
-            self.feed_forward_moe(self.feed_forward_moe_norm(x), loss_div_factor=loss_div_factor)
-        )
-
-    def combined_forward(
-        self,
-        x: torch.Tensor,
-        *,
-        loss_div_factor: torch.Tensor | float | None = None,
-        **kwargs,
-    ) -> torch.Tensor:
-        # NOTE: this follows the same code path as the MoE's forward pass, except that we run
-        # dense operations while we wait on expert parallel all-to-all comms.
-        B, _, D = x.shape
-
-        x_moe = get_local_tensor(self.feed_forward_moe_norm(x))
-
-        expert_weights, expert_indices, batch_size_per_expert, router_aux_loss = self.router(
-            x_moe, loss_div_factor=loss_div_factor
-        )
-
-        if router_aux_loss is not None:
-            x_moe = attach_auxiliary_loss(x_moe, router_aux_loss)
-
-        # shape: (batch_size * seq_len, d_model)
-        x_moe = x_moe.view(-1, D)
-        # shape: (batch_size * top_k,)
-        expert_weights = expert_weights.flatten()
-        # shape: (batch_size * top_k,)
-        expert_indices = expert_indices.flatten()
-
-        with torch.no_grad():
-            indices, bin_ids, bins = self.experts.indices_and_bins(
-                expert_indices, batch_size_per_expert
-            )
-
-        (
-            parallel_x,
-            parallel_indices,
-            parallel_bin_ids,
-            parallel_bins,
-            parallel_batch_size_per_expert,
-            recv_counts,
-            send_counts,
-            expert_capacity,
-            handle,
-        ) = self.experts.permute_and_all_to_all(
-            x_moe,
-            indices=indices,
-            bin_ids=bin_ids,
-            bins=bins,
-            batch_size_per_expert=batch_size_per_expert,
-        )
-
-        # Compute attention while all-to-all is in progress.
-        h = x + self.dropout(self.attention(self.attention_norm(x), **kwargs))
-
-        # Maybe compute MoE shared out while all-to-all is in progress.
-        moe_shared_out: torch.Tensor | None = None
-        if self.shared_mlp is not None:
-            # NOTE: -1 on seq dim in case of TP
-            moe_shared_out = self.shared_mlp(x_moe.view(B, -1, D))
-
-        handle.wait()
-        parallel_x = self.experts.compute_local_experts(
-            parallel_x,
-            parallel_indices=parallel_indices,
-            parallel_bin_ids=parallel_bin_ids,
-            parallel_bins=parallel_bins,
-            parallel_batch_size_per_expert=parallel_batch_size_per_expert,
-            expert_capacity=expert_capacity,
-        )
-
-        x_moe, handle = self.experts.reverse_all_to_all(
-            parallel_x, send_counts=send_counts, recv_counts=recv_counts
-        )
-
-        # Compute feed-forward while all-to-all is in progress.
-        h = h + self.dropout(self.feed_forward(self.feed_forward_norm(h)))
-
-        handle.wait()
-        x_moe = self.experts.unpermute(
-            x_moe,
-            expert_weights=expert_weights,
-            expert_indices=expert_indices,
-            indices=indices,
-            bin_ids=bin_ids,
-            bins=bins,
-        ).view(B, -1, D)
-
-        if moe_shared_out is not None:
-            moe_shared_out = moe_shared_out / (self.top_k + 1)
-            x_moe = moe_shared_out.add(x_moe, alpha=self.top_k / (self.top_k + 1))
-
-        return h + self.dropout(x_moe)
-
-
-@beta_feature
-class MoEHybridReorderedNormTransformerBlock(MoEHybridTransformerBlockBase):
-    def dense_forward(self, x: torch.Tensor, **kwargs) -> torch.Tensor:
-        h = x + self.dropout(self.attention_norm(self.attention(x, **kwargs)))
-        return h + self.dropout(self.feed_forward_norm(self.feed_forward(h)))
-
-    def sparse_forward(
-        self, x: torch.Tensor, *, loss_div_factor: torch.Tensor | float | None = None
-    ) -> torch.Tensor:
-        return self.dropout(
-            self.feed_forward_moe_norm(self.feed_forward_moe(x, loss_div_factor=loss_div_factor))
-        )
-
-    def combined_forward(
-        self,
-        x: torch.Tensor,
-        *,
-        loss_div_factor: torch.Tensor | float | None = None,
-        **kwargs,
-    ) -> torch.Tensor:
-        # NOTE: this follows the same code path as the MoE's forward pass, except that we run
-        # dense operations while we wait on expert parallel all-to-all comms.
-        B, _, D = x.shape
-
-        x_moe = get_local_tensor(x)
-
-        expert_weights, expert_indices, batch_size_per_expert, router_aux_loss = self.router(
-            x_moe, loss_div_factor=loss_div_factor
-        )
-
-        if router_aux_loss is not None:
-            x_moe = attach_auxiliary_loss(x_moe, router_aux_loss)
-
-        # shape: (batch_size * seq_len, d_model)
-        x_moe = x_moe.view(-1, D)
-        # shape: (batch_size * seq_len * top_k,)
-        expert_weights = get_local_tensor(expert_weights).flatten()
-        # shape: (batch_size * seq_len * top_k,)
-        expert_indices = get_local_tensor(expert_indices).flatten()
-
-        with torch.no_grad():
-            indices, bin_ids, bins = self.experts.indices_and_bins(
-                expert_indices, batch_size_per_expert
-            )
-
-        (
-            parallel_x,
-            parallel_indices,
-            parallel_bin_ids,
-            parallel_bins,
-            parallel_batch_size_per_expert,
-            recv_counts,
-            send_counts,
-            expert_capacity,
-            handle,
-        ) = self.experts.permute_and_all_to_all(
-            x_moe,
-            indices=indices,
-            bin_ids=bin_ids,
-            bins=bins,
-            batch_size_per_expert=batch_size_per_expert,
-        )
-
-        # Compute attention while all-to-all is in progress.
-        h = x + self.dropout(self.attention_norm(self.attention(x, **kwargs)))
-
-        # Maybe compute MoE shared out while all-to-all is in progress.
-        moe_shared_out: torch.Tensor | None = None
-        if self.shared_mlp is not None:
-            # NOTE: -1 on seq dim in case of TP
-            moe_shared_out = self.shared_mlp(x_moe.view(B, -1, D))
-
-        handle.wait()
-        parallel_x = self.experts.compute_local_experts(
-            parallel_x,
-            parallel_indices=parallel_indices,
-            parallel_bin_ids=parallel_bin_ids,
-            parallel_bins=parallel_bins,
-            parallel_batch_size_per_expert=parallel_batch_size_per_expert,
-            expert_capacity=expert_capacity,
-        )
-
-        x_moe, handle = self.experts.reverse_all_to_all(
-            parallel_x, send_counts=send_counts, recv_counts=recv_counts
-        )
-
-        # Compute feed-forward while all-to-all is in progress.
-        h = h + self.dropout(self.feed_forward_norm(self.feed_forward(h)))
-
-        handle.wait()
-        x_moe = self.experts.unpermute(
-            x_moe,
-            expert_weights=expert_weights,
-            expert_indices=expert_indices,
-            indices=indices,
-            bin_ids=bin_ids,
-            bins=bins,
-        ).view(B, -1, D)
-
-        if moe_shared_out is not None:
-            moe_shared_out = moe_shared_out / (self.top_k + 1)
-            x_moe = moe_shared_out.add(x_moe, alpha=self.top_k / (self.top_k + 1))
-
-        return h + self.dropout(self.feed_forward_moe_norm(x_moe))
