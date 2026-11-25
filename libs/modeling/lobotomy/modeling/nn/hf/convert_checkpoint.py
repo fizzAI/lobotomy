@@ -2,8 +2,8 @@
 Utilities for converting OLMo Core checkpoints to HuggingFace format.
 
 This module exposes :func:`convert_checkpoint_to_hf` and :func:`validate_conversion`
-for both programmatic use (e.g. from a training callback) and from the
-``lobotomy-export-hf`` command (``lobotomy.hf.export_to_hf``).
+for both programmatic use and from the ``lobotomy-export-hf`` command
+(``lobotomy.hf.export_to_hf``).
 
 Supports both standard architectures (olmo2, olmo3) and hybrid (GDN + attention)
 architectures. Hybrid models are saved as raw ``config.json`` + ``model.safetensors``
@@ -20,9 +20,7 @@ import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 from transformers import AutoConfig, AutoTokenizer
 
-from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.io import join_path
-from lobotomy.modeling.checkpoint_family import family_for_config
 from lobotomy.modeling.distributed.checkpoint import load_model_and_optim_state
 from lobotomy.modeling.nn.attention import AttentionConfig, AttentionType
 from lobotomy.modeling.nn.moe.moe import MoEType
@@ -73,22 +71,6 @@ def convert_checkpoint_to_hf(
     if vha_export not in ("folded", "unfolded", "fold-premix", "fold-postmix"):
         raise ValueError("vha_export must be unfolded, folded, fold-premix, or fold-postmix")
 
-    family = family_for_config(transformer_config_dict)
-    if family is not None:
-        if family.convert_to_hf is None:
-            raise OLMoConfigurationError(
-                f"The {family.name} model family does not support Hugging Face export"
-            )
-        return family.convert_to_hf(
-            original_checkpoint_path,
-            output_path,
-            transformer_config_dict,
-            tokenizer_config_dict,
-            model_state_dict=model_state_dict,
-            dtype=dtype,
-            max_sequence_length=max_sequence_length,
-            validate=validate,
-        )
     model_config = TransformerConfig.from_dict(transformer_config_dict)
     # Residual precision is a training execution policy, not a weight property.
     # Only GR exports implement this override; validation runs without autocast.
@@ -290,4 +272,3 @@ def convert_checkpoint_to_hf(
             sliding_window=validation_sliding_window,
         )
         log.info("Validation completed successful")
-    return None

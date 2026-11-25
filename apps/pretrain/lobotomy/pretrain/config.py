@@ -121,10 +121,6 @@ def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfi
     resolved = Overrides.parse([*args.overrides, *(overrides or [])])
     recipe = _resolve_recipe(resolved)
     resolved = resolved.drop("recipe")
-    if recipe.architecture == "hnet":
-        from .hnet import build_hnet_experiment
-
-        return build_hnet_experiment(recipe, resolved)
 
     _validate_recipe(recipe)
     config, defaults = _build_recipe_defaults(recipe, resolved)

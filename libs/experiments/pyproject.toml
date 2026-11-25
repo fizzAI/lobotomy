@@ -1,7 +1,7 @@
 [project]
 name = "experiments"
 version = "0.1.0"
-description = "Experimental architectures and trainers for lobotomy: RL/OPD, benchmarks, Engram memory, and H-Net."
+description = "Experimental architectures and trainers for lobotomy: RL/OPD, benchmarks, and Engram memory."
 authors = []
 dependencies = [
     "io",
@@ -17,7 +17,6 @@ dependencies = [
     "cached-path>=1.7.2",
     "click",
     "safetensors",
-    "transformers>=5.21.0",
 ]
 requires-python = ">=3.12"
 

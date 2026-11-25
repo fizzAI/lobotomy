@@ -223,27 +223,16 @@ class OptimConfig[Opt: torch.optim.Optimizer](Config, Registrable, metaclass=ABC
         group_overrides.append(default_override)
 
         groups = []
-        multipliers = getattr(getattr(model, "config", None), "stage_lr_multipliers", None)
-        if multipliers is not None:
-            if len(multipliers) != len(model.config.stages) + 1 or any(
-                value <= 0 for value in multipliers
-            ):
-                raise ValueError(
-                    "H-Net requires one positive LR multiplier per stage plus backbone"
-                )
         for go in group_overrides:
-            partitions = {}
+            partitions: dict[bool, list[torch.Tensor]] = {}
             for name in go.params:
                 parameter = all_params[name]
-                multiplier = multipliers[name.count(".inner.")] if multipliers is not None else 1.0
-                key = (bool(getattr(parameter, "_no_weight_decay", False)), multiplier)
-                partitions.setdefault(key, []).append(parameter)
-            for (no_decay, multiplier), params in partitions.items():
+                no_decay = bool(getattr(parameter, "_no_weight_decay", False))
+                partitions.setdefault(no_decay, []).append(parameter)
+            for no_decay, params in partitions.items():
                 options = dict(go.opts)
                 if no_decay:
                     options["weight_decay"] = 0.0
-                if multiplier != 1.0:
-                    options["lr"] = options.get("lr", self.lr) * multiplier
                 groups.append({"params": params, **options})
         return groups
 

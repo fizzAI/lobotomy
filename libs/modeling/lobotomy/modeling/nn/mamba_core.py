@@ -1,8 +1,7 @@
-"""Shared Mamba-2 kernels used by the ``mamba2`` sequence mixer and experimental H-Nets.
+"""Shared Mamba-2 kernels used by the ``mamba2`` sequence mixer.
 
-These reference implementations were extracted from the experimental H-Net
-implementation so both consumers can share them without the mainline modeling
-package depending on the experiments package.
+These reference implementations live here so the modeling package does not need the
+optional ``fla`` kernels for their fallback path.
 """
 
 import math

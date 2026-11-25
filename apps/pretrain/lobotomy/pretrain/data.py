@@ -68,7 +68,7 @@ def build_eval_dataset(
 
 
 def lm_eval_enabled(recipe: Recipe) -> bool:
-    if recipe.tokenizer == "bytes" or recipe.architecture == "hnet":
+    if recipe.tokenizer == "bytes":
         if recipe.eval.ppl is True and not recipe.data.eval_paths:
             raise ValueError("Byte PPL evaluation requires recipe.data.eval_paths")
         return bool(recipe.data.eval_paths) and recipe.eval.ppl is not False

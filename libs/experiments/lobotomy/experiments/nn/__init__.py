@@ -1,1 +1,1 @@
-"""Experimental neural network modules (Engram memory, H-Net)."""
+"""Experimental neural network modules (Engram memory)."""

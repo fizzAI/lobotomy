@@ -114,7 +114,7 @@ for a complete example. Both commands are also available as Python modules:
 | [`libs/eval`](libs/eval) | `lobotomy.eval` | In-loop evaluation tasks, metrics, tokenizers, and bundled datasets |
 | [`libs/train`](libs/train) | `lobotomy.train` | Training modules, optimizers, and learning-rate schedules |
 | [`libs/cli`](libs/cli) | `lobotomy.cli` | Trainer, callbacks, evaluation, and checkpoint tools |
-| [`libs/experiments`](libs/experiments) | `lobotomy.experiments` | Experimental architectures and trainers: RL/OPD, benchmarks, Engram memory, and H-Net |
+| [`libs/experiments`](libs/experiments) | `lobotomy.experiments` | Experimental architectures and trainers: RL/OPD, benchmarks, and Engram memory |
 | [`apps/tokenize`](apps/tokenize) | `lobotomy.tokenize` | Streaming Hugging Face dataset tokenization and shard publication |
 | [`apps/pretrain`](apps/pretrain) | `lobotomy.pretrain` | The Fizz pretraining application |
 | [`apps/hf`](apps/hf) | `lobotomy.hf` | Hugging Face checkpoint import/export, merging, and Hub upload (`lobotomy-export-hf`) |

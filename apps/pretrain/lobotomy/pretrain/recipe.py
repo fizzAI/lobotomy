@@ -103,9 +103,7 @@ class RegularizationRecipe(Config):
 class Recipe(Config):
     """Presets and coordinated settings, separate from native field overrides."""
 
-    architecture: Literal["transformer", "hnet"] = "transformer"
     tokenizer: Literal["auto", "bytes"] = "auto"
-    hnet_stages: int = 2
     model_shape: str = DEFAULT_MODEL_SHAPE
     attention: Literal["default_swa", "default_noswa", "128swa"] = "default_swa"
     positional_encoding: Literal["hope", "rope"] = "hope"

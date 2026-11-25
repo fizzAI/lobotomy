@@ -15,7 +15,6 @@ from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.io import is_url, join_path, normalize_path
 from lobotomy.io.aliases import PathOrStr
 from lobotomy.modeling.batch import attention_mask_to_cache_leftpad
-from lobotomy.modeling.checkpoint_family import family_for_config, family_for_object
 from lobotomy.modeling.distributed.checkpoint import (
     get_checkpoint_metadata,
     load_experiment_config_from_checkpoint,
@@ -459,12 +458,7 @@ class TransformerGenerationModule(GenerationModule):
                 config_dict = load_experiment_config_from_checkpoint(checkpoint_dir)
                 # Avoid loading the entire experiment config b/c we don't care about validation outside
                 # of the transformer config and the tokenizer config
-                family = family_for_config(config_dict["model"])
-                transformer_config = (
-                    family.load_config(config_dict["model"])
-                    if family is not None
-                    else TransformerConfig.from_dict(config_dict["model"])
-                )
+                transformer_config = TransformerConfig.from_dict(config_dict["model"])
                 tokenizer_config = TokenizerConfig.from_dict(config_dict["dataset"]["tokenizer"])
             except (KeyError, RuntimeError) as e:
                 raise OLMoConfigurationError(
@@ -481,15 +475,6 @@ class TransformerGenerationModule(GenerationModule):
             (transformer_config, work_dir, tokenizer_config)
         )
 
-        family = family_for_object(transformer_config)
-        if family is not None:
-            if family.generation_module is None:
-                raise OLMoConfigurationError(
-                    f"The {family.name} model family does not support generation"
-                )
-            return family.generation_module(
-                checkpoint_dir, generation_config=generation_config, dtype=dtype, **kwargs
-            )
         if transformer_config is None:
             raise OLMoConfigurationError(
                 "Transformer config is required. Either provide a transformer config or a "
