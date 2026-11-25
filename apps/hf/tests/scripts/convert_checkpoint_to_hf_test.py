@@ -215,7 +215,7 @@ def test_convert_checkpoint_to_hf_from_state_dict(
     tokenizer_config: TokenizerConfig,
 ):
     """When ``model_state_dict`` is passed, conversion uses those weights instead of loading
-    from disk. This is the path the ``HFConverterCallback`` exercises."""
+    from disk, so the weights do not have to be gathered from a checkpoint twice."""
     model_family, model_path = olmo_core_model_path
     _, transformer_config = model_config
 

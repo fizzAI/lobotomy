@@ -32,9 +32,8 @@ class ResidualConnection(nn.Module):
 class ResidualStream(ResidualConnection):
     """
     A parameter-free module that just handles a residual stream connection, like those in a transformer
-    block. The benefit of using this module instead of a direct add operation is that the flexible
-    to configure hooks for logging or other purposes, like with the
-    :class:`lobotomy.modeling.train.callbacks.GAPMonitorCallback`.
+    block. It exists so hooks can be attached to the read and update operations, for
+    logging or other purposes.
 
     :param dtype: Optional activation dtype for both operands of the residual addition.
     """
