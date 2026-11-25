@@ -1,13 +1,17 @@
 import logging
 from typing import Any
 
-import torch
 from transformers import Olmo2Config, PretrainedConfig
 
 from lobotomy.modeling.doc_utils import beta_feature
 from lobotomy.modeling.nn.attention import Attention, VirtualHeadAttention
 from lobotomy.modeling.nn.attention.recurrent import GatedDeltaNet
-from lobotomy.modeling.nn.feed_forward import BottleneckGatedFeedForward, FeedForward
+from lobotomy.modeling.nn.feed_forward import (
+    ActivationFunction,
+    BottleneckGatedFeedForward,
+    FeedForward,
+    UngatedFeedForward,
+)
 from lobotomy.modeling.nn.layer_norm import RMSNorm
 from lobotomy.modeling.nn.moe.mlp import DroplessMoEMLP, MoEMLP
 from lobotomy.modeling.nn.rope import (
@@ -28,6 +32,12 @@ from lobotomy.modeling.nn.transformer.model import (
 )
 
 log = logging.getLogger(__name__)
+
+#: MLP activations that the portable Rambley v2 modeling file reproduces.
+_PORTABLE_MLP_ACTIVATIONS = {
+    ActivationFunction.silu: "silu",
+    ActivationFunction.relu2: "relu2",
+}
 
 
 def _get_portable_rope_scaling(scaling: RoPEScalingConfig | None) -> dict | None:
@@ -102,8 +112,11 @@ def _get_rambley_v2_hf_config(
         if type(att) not in (Attention, VirtualHeadAttention) or type(ff) not in (
             FeedForward,
             BottleneckGatedFeedForward,
+            UngatedFeedForward,
         ):
-            raise NotImplementedError("HF rambley_v2 export requires standard attention and SwiGLU")
+            raise NotImplementedError(
+                "HF rambley_v2 export requires standard attention and a dense MLP"
+            )
         if att.dynamic_conv_q is not None:
             raise NotImplementedError("HF export does not support dynamic convolution")
         if isinstance(att, VirtualHeadAttention):
@@ -135,7 +148,9 @@ def _get_rambley_v2_hf_config(
                 raise NotImplementedError(
                     "HF rambley_v2 export requires matching Q/K norm epsilons"
                 )
-        ff_projections = [ff.w1, ff.w2, ff.w3]
+        ff_projections = [ff.w1, ff.w2]
+        if isinstance(ff, FeedForward):
+            ff_projections.append(ff.w3)
         if type(ff) is BottleneckGatedFeedForward:
             ff_projections += [ff.wb1, ff.wb2]
         if any(
@@ -143,8 +158,11 @@ def _get_rambley_v2_hf_config(
             for proj in (att.w_q, att.w_k, att.w_v, att.w_out, *ff_projections)
         ):
             raise NotImplementedError("HF rambley_v2 export requires unbiased projections")
-        if ff.activation_fn is not torch.nn.functional.silu:
-            raise NotImplementedError("HF rambley_v2 export requires SwiGLU")
+        activation = _PORTABLE_MLP_ACTIVATIONS.get(ff.activation)
+        if activation is None:
+            raise NotImplementedError(
+                f"HF rambley_v2 export does not support the '{ff.activation}' MLP activation"
+            )
         rope = att.rope
         if rope is not None and (rope.rotary_dim != rope.dim or not rope.full_precision):
             raise NotImplementedError(
@@ -161,6 +179,8 @@ def _get_rambley_v2_hf_config(
             "use_head_qk_norm": att.use_head_qk_norm,
             "eps": eps,
             "hidden_size": ff.hidden_size,
+            "gated": ff.gated,
+            "activation": activation,
             "swiglu_limit": ff.swiglu_limit,
             "bottleneck_rank": (
                 ff.bottleneck_rank if type(ff) is BottleneckGatedFeedForward else None

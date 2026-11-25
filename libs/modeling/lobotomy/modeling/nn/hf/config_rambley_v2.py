@@ -99,6 +99,8 @@ class RambleyV2Config(PretrainedConfig):
             "use_head_qk_norm": False,
             "swiglu_limit": None,
             "bottleneck_rank": None,
+            "gated": True,
+            "activation": "silu",
             "use_attention_sink": False,
             "clip_qkv": None,
             "gate": None,
@@ -123,6 +125,22 @@ class RambleyV2Config(PretrainedConfig):
                 raise ValueError("Attention head counts must be positive")
             if cfg["n_heads"] % cfg["n_kv_heads"]:
                 raise ValueError("n_heads must be divisible by n_kv_heads")
+            activation = cfg.get("activation", "silu")
+            if activation not in ("silu", "relu2"):
+                raise ValueError(f"Unsupported MLP activation: {activation}")
+            gated = cfg.get("gated", True)
+            if type(gated) is not bool:
+                raise ValueError("MLP gated must be a boolean")
+            limit = cfg.get("swiglu_limit")
+            if limit is not None:
+                if not gated:
+                    raise ValueError("swiglu_limit requires a gated MLP")
+                if activation != "silu":
+                    raise ValueError("swiglu_limit requires the silu activation")
+                if not isinstance(limit, (int, float)) or not 0 < limit < float("inf"):
+                    raise ValueError("swiglu_limit must be finite and positive")
+            if not gated and cfg.get("bottleneck_rank") is not None:
+                raise ValueError("bottleneck_rank requires a gated MLP")
             expansion = cfg.get("virtual_expansion")
             rank = cfg.get("postmix_rank")
             if expansion is not None:

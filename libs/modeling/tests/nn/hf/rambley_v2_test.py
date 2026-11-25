@@ -541,3 +541,82 @@ def test_bottleneck_gate_end_to_end_and_remote_loading(tmp_path):
     with torch.no_grad():
         actual = restored(ids, use_cache=False).logits
     torch.testing.assert_close(actual, expected)
+
+
+@pytest.mark.parametrize(
+    ("activation", "core_activation"),
+    [("relu2", "relu2"), ("silu", "silu")],
+)
+def test_ungated_mlp_matches_core_module(activation, core_activation):
+    """The HF ungated MLP reproduces UngatedFeedForward exactly."""
+    from lobotomy.modeling.nn.feed_forward import ActivationFunction, UngatedFeedForward
+    from lobotomy.modeling.nn.hf.modeling_rambley_v2 import RambleyV2MLP
+
+    d_model, hidden = 32, 64
+    torch.manual_seed(0)
+    core = UngatedFeedForward(
+        d_model=d_model,
+        hidden_size=hidden,
+        bias=False,
+        activation=ActivationFunction(core_activation),
+    )
+    cfg = {
+        "hidden_size": hidden,
+        "swiglu_limit": None,
+        "bottleneck_rank": None,
+        "gated": False,
+        "activation": activation,
+    }
+
+    class _Config:
+        hidden_size = d_model
+
+    mlp = RambleyV2MLP(_Config(), cfg)
+    assert mlp.up_proj is None
+    with torch.no_grad():
+        mlp.gate_proj.weight.copy_(core.w1.weight)
+        mlp.down_proj.weight.copy_(core.w2.weight)
+
+    x = torch.randn(2, 5, d_model)
+    torch.testing.assert_close(mlp(x), core(x))
+
+
+def test_ungated_mlp_end_to_end_and_remote_loading(tmp_path):
+    """Ungated blocks run, serialize without gate weights, and reload through the auto classes."""
+    config = _config()
+    for cfg in config.block_configs:
+        cfg["gated"] = False
+        cfg["activation"] = "relu2"
+    model = RambleyV2ForCausalLM(config).eval()
+    assert not any("up_proj" in name for name in model.state_dict())
+
+    ids = torch.tensor([[2, 3, 4, 5]])
+    with torch.no_grad():
+        expected = model(ids, use_cache=False).logits
+    model.save_pretrained(tmp_path / "lm")
+    restored, info = AutoModelForCausalLM.from_pretrained(
+        tmp_path / "lm", trust_remote_code=True, output_loading_info=True
+    )
+    assert not info["missing_keys"]
+    assert not info["unexpected_keys"]
+    with torch.no_grad():
+        actual = restored(ids, use_cache=False).logits
+    torch.testing.assert_close(actual, expected)
+
+
+@pytest.mark.parametrize(
+    ("updates", "match"),
+    [
+        ({"gated": False, "swiglu_limit": 1.0}, "swiglu_limit requires a gated"),
+        ({"activation": "relu2", "swiglu_limit": 1.0}, "swiglu_limit requires the silu"),
+        ({"gated": False, "bottleneck_rank": 4}, "bottleneck_rank requires a gated"),
+        ({"activation": "gelu"}, "Unsupported MLP activation"),
+        ({"gated": "no"}, "MLP gated must be a boolean"),
+        ({"swiglu_limit": -1.0}, "swiglu_limit must be finite and positive"),
+    ],
+)
+def test_mlp_config_validation(updates, match):
+    default_block = _config().block_configs[0]
+    block = {**default_block, **updates}
+    with pytest.raises(ValueError, match=match):
+        _config(block_configs=[{**block} for _ in range(3)])

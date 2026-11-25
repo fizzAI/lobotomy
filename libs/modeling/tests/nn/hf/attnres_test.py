@@ -14,6 +14,11 @@ from lobotomy.modeling.nn.attention import (
     GateConfig,
     SlidingWindowAttentionConfig,
 )
+from lobotomy.modeling.nn.feed_forward import (
+    ActivationFunction,
+    FeedForwardConfig,
+    FeedForwardType,
+)
 from lobotomy.modeling.nn.hf import (
     convert_checkpoint_to_hf,
     convert_state_from_hf,
@@ -25,6 +30,7 @@ from lobotomy.modeling.nn.rope import HoPEConfig, YaRNRoPEScalingConfig
 from lobotomy.modeling.nn.transformer import (
     AttentionResidualConfig,
     MTPConfig,
+    TransformerBlockConfig,
     TransformerBlockType,
     TransformerConfig,
 )
@@ -184,7 +190,9 @@ def test_hope_yarn_export_and_cached_generation(tmp_path, factor):
         torch.testing.assert_close(continuation.logits, actual[:, 35:], rtol=1e-5, atol=1e-6)
 
 
-@pytest.mark.parametrize("variant", ["rope", "no_rope", "head_qk_norm", "no_qk_norm", "mixed"])
+@pytest.mark.parametrize(
+    "variant", ["rope", "no_rope", "head_qk_norm", "no_qk_norm", "mixed", "ungated_mlp"]
+)
 def test_configurable_attention_variants(variant):
     """One modeling class reproduces position encodings, norms, and per-layer overrides."""
     config = _model_config(block_size=3, gate=None, sinks=True)
@@ -197,7 +205,11 @@ def test_configurable_attention_variants(variant):
         att.use_head_qk_norm = True
     elif variant == "no_qk_norm":
         att.qk_norm = None
+    elif variant == "ungated_mlp":
+        config.block.feed_forward.name = FeedForwardType.ungated
+        config.block.feed_forward.activation = ActivationFunction.relu2
     else:
+        assert isinstance(config.block, TransformerBlockConfig)
         override = deepcopy(config.block)
         override.sequence_mixer.rope.hope = None
         override.sequence_mixer.rope.theta = 20_000
@@ -206,11 +218,19 @@ def test_configurable_attention_variants(variant):
         override.sequence_mixer.qk_norm = None
         override.sequence_mixer.clip_qkv = 0.05
         override.sequence_mixer.gate = GateConfig(granularity="elementwise")
-        override.feed_forward.hidden_size = 128
-        override.feed_forward.swiglu_limit = 0.05
         override.attention_residual_alpha = 0.7
         override.feed_forward_residual_alpha = 1.1
-        config.block_overrides = {1: override}
+        # Layer 1 is an ungated ReLU² MLP while layer 2 keeps the SwiGLU clamp.
+        ungated = deepcopy(override)
+        ungated.feed_forward = FeedForwardConfig(
+            hidden_size=128,
+            bias=False,
+            name=FeedForwardType.ungated,
+            activation=ActivationFunction.relu2,
+        )
+        clamped = deepcopy(override)
+        clamped.feed_forward = FeedForwardConfig(hidden_size=128, bias=False, swiglu_limit=0.05)
+        config.block_overrides = {1: ungated, 2: clamped}
         config.embed_scale = 0.8
     model = config.build()
     model.init_weights()
@@ -225,6 +245,33 @@ def test_configurable_attention_variants(variant):
         torch.testing.assert_close(
             hf_model(ids, use_cache=False).logits, model(ids), rtol=1e-5, atol=1e-6
         )
+
+
+@pytest.mark.parametrize("ungated", [False, True])
+def test_mlp_state_roundtrip(ungated):
+    """Gated and ungated MLPs convert to HF state and back without losing or inventing keys."""
+    config = _model_config(block_size=None, gate=None)
+    block = config.block
+    assert isinstance(block, TransformerBlockConfig)
+    if ungated:
+        assert block.feed_forward is not None
+        block.feed_forward = FeedForwardConfig(
+            hidden_size=block.feed_forward.hidden_size,
+            bias=False,
+            name=FeedForwardType.ungated,
+            activation=ActivationFunction.relu2,
+        )
+    model = config.build()
+    model.init_weights()
+
+    hf_config = get_hf_config(model)
+    hf_state = convert_state_to_hf(hf_config, model.state_dict())
+    assert any("up_proj" in key for key in hf_state) is not ungated
+
+    roundtrip = convert_state_from_hf(hf_config, hf_state, model_type="rambley_v2")
+    assert roundtrip.keys() == model.state_dict().keys()
+    for key, value in model.state_dict().items():
+        torch.testing.assert_close(roundtrip[key], value)
 
 
 @pytest.mark.parametrize("reordered", [False, True])

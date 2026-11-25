@@ -437,13 +437,21 @@ class RambleyV2Attention(nn.Module):
 
 
 class RambleyV2MLP(nn.Module):
-    """SwiGLU feed-forward branch with optional activation limits and bottleneck gate."""
+    """Dense feed-forward with an optional gate branch, activation limit, and bottleneck gate.
+
+    Ungated blocks keep ``gate_proj`` as their only input projection and omit ``up_proj``,
+    so a single state-dict layout covers both kinds of block.
+    """
 
     def __init__(self, config, cfg):
         super().__init__()
+        self.gated = cfg.get("gated", True)
+        self.activation = cfg.get("activation", "silu")
         self.gate_proj = nn.Linear(config.hidden_size, cfg["hidden_size"], bias=False)
         self.down_proj = nn.Linear(cfg["hidden_size"], config.hidden_size, bias=False)
-        self.up_proj = nn.Linear(config.hidden_size, cfg["hidden_size"], bias=False)
+        self.up_proj = (
+            nn.Linear(config.hidden_size, cfg["hidden_size"], bias=False) if self.gated else None
+        )
         self.limit = cfg["swiglu_limit"]
         rank = cfg.get("bottleneck_rank")
         self.bottleneck_in_proj = (
@@ -453,14 +461,22 @@ class RambleyV2MLP(nn.Module):
             nn.Linear(rank, config.hidden_size, bias=False) if rank is not None else None
         )
 
+    def _activate(self, x):
+        return F.relu(x).square() if self.activation == "relu2" else F.silu(x)
+
     def forward(self, x):
-        """Apply SwiGLU, optionally clamping its two branches, with the optional bottleneck gate."""
+        """Apply the configured activation, clamp when enabled, then the down projection."""
         x = x.to(self.gate_proj.weight.dtype)
-        gate, linear = self.gate_proj(x), self.up_proj(x)
-        if self.limit is not None:
-            gate = gate.clamp(max=self.limit)
-            linear = linear.clamp(-self.limit, self.limit)
-        h = F.silu(gate) * linear
+        gate = self.gate_proj(x)
+        if self.gated:
+            assert self.up_proj is not None
+            linear = self.up_proj(x)
+            if self.limit is not None:
+                gate = gate.clamp(max=self.limit)
+                linear = linear.clamp(-self.limit, self.limit)
+            h = self._activate(gate) * linear
+        else:
+            h = self._activate(gate)
         out = self.down_proj(h)
         if self.bottleneck_in_proj is not None:
             out = out * (1 + self.bottleneck_out_proj(F.silu(self.bottleneck_in_proj(h))))
