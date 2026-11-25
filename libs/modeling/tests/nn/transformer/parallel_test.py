@@ -13,14 +13,12 @@ from lobotomy.modeling.nn.transformer.parallel import reject_unsupported_paralle
 
 def check(model, **kwargs) -> None:
     defaults = {
-        "tp_config": None,
         "float8_config": None,
     }
     reject_unsupported_parallelism(model, **{**defaults, **kwargs})
 
 
 class Restricted(nn.Module):
-    supports_tensor_parallel = False
     supports_float8 = False
 
 
@@ -28,13 +26,13 @@ class Permissive(nn.Module):
     pass
 
 
-def test_a_model_without_the_flag_accepts_every_strategy():
-    check(Permissive(), tp_config=object())
+def test_a_model_without_the_flag_accepts_float8():
+    check(Permissive(), float8_config=type("Float8Config", (), {"enabled": True})())
 
 
-def test_declared_unsupported_strategies_are_rejected():
-    with pytest.raises(ValueError, match="Restricted does not support tensor parallel"):
-        check(Restricted(), tp_config=object())
+def test_declared_unsupported_float8_is_rejected():
+    with pytest.raises(ValueError, match="Restricted does not support float8"):
+        check(Restricted(), float8_config=type("Float8Config", (), {"enabled": True})())
 
 
 def test_float8_is_only_rejected_when_enabled():
@@ -51,7 +49,6 @@ def test_transformer_declares_every_strategy():
     from lobotomy.modeling.nn.transformer import Transformer
 
     for capability in (
-        "tensor_parallel",
         "float8",
         "patch_training",
         "matrix_optim",
@@ -60,4 +57,4 @@ def test_transformer_declares_every_strategy():
 
 
 def test_bare_module_declares_no_capability():
-    assert not hasattr(nn.Module, "supports_tensor_parallel")
+    assert not hasattr(nn.Module, "supports_float8")

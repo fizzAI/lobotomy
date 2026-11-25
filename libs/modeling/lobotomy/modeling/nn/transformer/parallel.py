@@ -10,10 +10,8 @@ from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.distributed.parallel import (
     DataParallelConfig,
     DataParallelType,
-    TensorParallelConfig,
     get_device_mesh_info,
     get_dp_model_mesh,
-    get_tp_mesh,
 )
 from lobotomy.modeling.doc_utils import beta_feature
 from lobotomy.modeling.float8 import Float8Config
@@ -40,13 +38,6 @@ class TransformerDataParallelConfig(DataParallelConfig):
     """
 
     prefetch_factor: int = 0
-
-
-@dataclass
-class TransformerTensorParallelConfig(TensorParallelConfig):
-    """
-    Transformer-specific tensor parallel config.
-    """
 
 
 @beta_feature
@@ -110,7 +101,6 @@ M = TypeVar("M", Transformer, list[Transformer])
 def reject_unsupported_parallelism(
     model: Transformer,
     *,
-    tp_config: TransformerTensorParallelConfig | None,
     float8_config: Float8Config | None,
 ) -> None:
     """Fail before a parallel or precision strategy is applied to a model that rejects it.
@@ -119,7 +109,6 @@ def reject_unsupported_parallelism(
     attributes, so this check never has to know about a specific architecture.
     """
     requested = (
-        ("tensor_parallel", tp_config is not None),
         ("float8", bool(float8_config and float8_config.enabled)),
     )
     for capability, enabled in requested:
@@ -140,26 +129,16 @@ def parallelize_model(
     compile_mode: str = "default",
     float8_config: Float8Config | None = None,
     dp_config: TransformerDataParallelConfig | None = None,
-    tp_config: TransformerTensorParallelConfig | None = None,
     ac_config: TransformerActivationCheckpointingConfig | None = None,
 ) -> Transformer:
     reject_unsupported_parallelism(
         model,
-        tp_config=tp_config,
         float8_config=float8_config,
     )
     # Maybe apply FP8 training.
     if float8_config is not None and float8_config.enabled:
         model.apply_fp8(float8_config)
         log.info("Swapped linear layers to Float8 linear layers\n%s", model)
-
-    # Maybe apply tensor.
-    if tp_config is not None:
-        assert world_mesh is not None
-        tp_mesh = get_tp_mesh(world_mesh)
-        model.apply_tp(tp_mesh)
-        tp_config.maybe_enable_async_tp(tp_mesh)
-        log.info(f"Applied tensor parallelism to the model with {get_device_mesh_info(tp_mesh)}")
 
     # Maybe apply activation checkpointing.
     if ac_config is not None:

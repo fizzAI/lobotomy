@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING, Any, cast
 import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 
-from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.modeling.nn.transformer import (
     Transformer,
@@ -15,7 +14,6 @@ from lobotomy.modeling.nn.transformer import (
 from lobotomy.modeling.nn.transformer.parallel import (
     TransformerActivationCheckpointingConfig,
     TransformerDataParallelConfig,
-    TransformerTensorParallelConfig,
 )
 from lobotomy.runtime.dtypes import DType
 from lobotomy.train.optim import OptimConfig
@@ -68,7 +66,6 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
     """Mode passed to :func:`torch.compile` when model compilation is enabled."""
     float8_config: Float8Config | None = None
     dp_config: TransformerDataParallelConfig | None = None
-    tp_config: TransformerTensorParallelConfig | None = None
     ac_config: TransformerActivationCheckpointingConfig | None = None
 
     # Loss function settings.
@@ -101,8 +98,6 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
 
         if self.patch is not None and not getattr(model, "supports_patch_training", True):
             raise ValueError(f"{type(model).__name__} does not support patch training")
-        if getattr(model, "hyper_connection", None) is not None and self.tp_config is not None:
-            raise OLMoConfigurationError("Gated residuals support data parallelism only")
         kwargs = self.as_dict(exclude_none=True, recurse=False)
         if (autocast_precision := kwargs.pop("autocast_precision", None)) is not None:
             kwargs["autocast_precision"] = cast("DType", autocast_precision).as_pt()

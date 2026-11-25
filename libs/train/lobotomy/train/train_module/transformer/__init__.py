@@ -3,7 +3,6 @@ from .config import (
     TransformerActivationCheckpointingMode,
     TransformerDataParallelConfig,
     TransformerDataParallelWrappingStrategy,
-    TransformerTensorParallelConfig,
     TransformerTrainModuleConfig,
 )
 from .patch import PatchTrainingConfig
@@ -15,7 +14,6 @@ __all__ = [
     "TransformerActivationCheckpointingMode",
     "TransformerDataParallelConfig",
     "TransformerDataParallelWrappingStrategy",
-    "TransformerTensorParallelConfig",
     "TransformerTrainModule",
     "TransformerTrainModuleConfig",
 ]

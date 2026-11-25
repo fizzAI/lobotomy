@@ -4,8 +4,6 @@ from typing import TYPE_CHECKING, TypeVar
 
 import torch
 from torch import nn
-from torch.distributed import DeviceMesh
-from torch.distributed.tensor import Placement
 
 from lobotomy.config import Registrable
 
@@ -20,17 +18,6 @@ class SequenceMixer(nn.Module):
     """
     Base class for sequence mixing modules (e.g. attention, recurrent, convolution, etc.).
     """
-
-    @abstractmethod
-    def apply_tp(
-        self,
-        tp_mesh: DeviceMesh,
-        input_layout: Placement | None = None,
-        output_layout: Placement | None = None,
-        use_local_output: bool = True,
-        float8_enabled: bool = False,
-    ):
-        raise NotImplementedError
 
     @abstractmethod
     def num_flops_per_token(self, seq_len: int) -> int:

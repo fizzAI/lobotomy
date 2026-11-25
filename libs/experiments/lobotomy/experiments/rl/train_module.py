@@ -57,10 +57,6 @@ def _validate_local_model(model: nn.Module):
         if (
             isinstance(part, (nn.parallel.DistributedDataParallel, nn.DataParallel))
             or any(
-                getattr(part, flag, False)
-                for flag in ("tp_enabled",)
-            )
-            or any(
                 getattr(part, mesh, None) is not None
                 for mesh in ("_dp_mesh",)
             )

@@ -6,9 +6,6 @@ from dataclasses import dataclass
 import torch
 import torch.nn.functional as F
 from torch import nn
-from torch.distributed import DeviceMesh
-from torch.distributed.tensor.parallel import ParallelStyle, parallelize_module
-from torch.distributed.tensor.placement_types import Placement, Replicate
 
 from lobotomy.config import StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
@@ -16,7 +13,6 @@ from lobotomy.runtime.dtypes import DType
 
 from ..doc_utils import beta_feature
 from .config import ModuleConfig
-from .utils import get_tp_wrappers
 
 __all__ = [
     "ActivationFunction",
@@ -155,7 +151,7 @@ class FeedForwardConfig(ModuleConfig):
 
 class _DenseFeedForward(nn.Module):
     """
-    A dense MLP with ``w1``/``w2`` projections and a shared tensor-parallel layout.
+    A dense MLP with ``w1``/``w2`` projections and a shared layout.
 
     Subclasses decide what the activation receives. :class:`FeedForward` multiplies an
     activated ``w1`` branch with a ``w3`` branch, while :class:`UngatedFeedForward`
@@ -195,40 +191,6 @@ class _DenseFeedForward(nn.Module):
         :param x: The input of shape ``(*, d_model)``.
         """
         return self.w2(self.hidden_activation(x))
-
-    def apply_tp(
-        self,
-        tp_mesh: DeviceMesh,
-        input_layout: Placement | None = None,
-        output_layout: Placement | None = None,
-        use_local_output: bool = True,
-        float8_enabled: bool = False,
-    ):
-        rowwise_parallel, colwise_parallel, prepare_module_input = get_tp_wrappers(
-            float8_enabled=float8_enabled
-        )
-
-        parallelize_module(
-            module=self,
-            device_mesh=tp_mesh,
-            parallelize_plan=prepare_module_input(
-                input_layouts=None if input_layout is None else (input_layout,),
-                desired_input_layouts=(Replicate(),),
-            ),
-        )
-
-        parallelize_plan: dict[str, ParallelStyle] = {
-            "w1": colwise_parallel(),
-            "w2": rowwise_parallel(output_layouts=output_layout, use_local_output=use_local_output),
-        }
-        if self.gated:
-            parallelize_plan["w3"] = colwise_parallel()
-
-        parallelize_module(
-            module=self,
-            device_mesh=tp_mesh,
-            parallelize_plan=parallelize_plan,
-        )
 
     def num_flops_per_token(self, seq_len: int) -> int:
         del seq_len

@@ -3,13 +3,6 @@ from typing import Literal
 
 import torch
 from torch import nn
-from torch.distributed import DeviceMesh
-from torch.distributed.tensor import Placement, Replicate, Shard
-from torch.distributed.tensor.parallel import (
-    PrepareModuleInput,
-    PrepareModuleOutput,
-    parallelize_module,
-)
 
 from lobotomy.runtime.distributed import get_local_tensor
 
@@ -30,7 +23,6 @@ class _CELossFnWrapper(nn.Module):
         self.reduction: Literal["mean", "sum", "none"] = reduction
         self.z_loss_multiplier = z_loss_multiplier
         self.base_loss_fn = cross_entropy_loss
-        self.tp_enabled = False
 
     def forward(
         self,
@@ -61,10 +53,6 @@ class _CELossFnWrapper(nn.Module):
             ce_loss = ce_loss.view(labels.shape)
             if z_loss is not None:
                 z_loss = z_loss.view(labels.shape)
-        elif self.tp_enabled:
-            ce_loss = ce_loss.unsqueeze(0)
-            if z_loss is not None:
-                z_loss = z_loss.unsqueeze(0)
 
         return ce_loss, z_loss
 
@@ -89,7 +77,6 @@ class CrossEntropyLoss(nn.Module):
             reduction=reduction,
             z_loss_multiplier=z_loss_multiplier,
         )
-        self._tp_enabled = False
 
         self._compile_enabled = False
         if compile:
@@ -103,10 +90,6 @@ class CrossEntropyLoss(nn.Module):
     @property
     def compile_enabled(self) -> bool:
         return self._compile_enabled
-
-    @property
-    def tp_enabled(self) -> bool:
-        return self._tp_enabled
 
     @property
     def z_loss_enabled(self) -> bool:
@@ -130,86 +113,9 @@ class CrossEntropyLoss(nn.Module):
         """
         ce_loss, z_loss = self.loss_fn(get_local_tensor(logits), get_local_tensor(labels))
 
-        if self.reduction != "none" and ce_loss.numel() > 1:
-            # This will be the same case with tensor/sequence parallel loss where we have a DTensor.
-            assert self.tp_enabled
-            if self.reduction == "sum":
-                ce_loss = ce_loss.sum()
-                if z_loss is not None:
-                    z_loss = z_loss.sum()
-            elif self.reduction == "mean":
-                ce_loss = ce_loss.mean()
-                if z_loss is not None:
-                    z_loss = z_loss.mean()
-            else:
-                raise NotImplementedError(self.reduction)
-
         if div_factor is not None:
             ce_loss = ce_loss / div_factor
             if z_loss is not None:
                 z_loss = z_loss / div_factor
 
         return ce_loss, z_loss
-
-    def apply_tp(
-        self,
-        tp_mesh: DeviceMesh,
-        input_layouts: tuple[Placement, ...] | None = None,
-        shard_dimension: int = 1,
-        output_layout: Placement | None = None,
-        use_local_output: bool = False,
-    ):
-        desired_input_layouts: tuple[Placement, ...]
-        if input_layouts is None or len(input_layouts) == 3:
-            desired_input_layouts = (Shard(shard_dimension), Shard(shard_dimension), Replicate())
-        elif len(input_layouts) == 2:
-            desired_input_layouts = (Shard(shard_dimension), Shard(shard_dimension))
-        else:
-            raise ValueError(f"expected 2 or 3 input layouts, found {len(input_layouts)}")
-        parallelize_module(
-            self,
-            device_mesh=tp_mesh,
-            parallelize_plan=PrepareModuleInput(
-                input_layouts=input_layouts,  # type: ignore
-                desired_input_layouts=desired_input_layouts,  # type: ignore
-                use_local_output=False,
-            ),
-        )
-
-        inner_output_layout = Shard(shard_dimension) if self.reduction == "none" else Shard(0)
-        parallelize_module(
-            self.loss_fn,
-            device_mesh=tp_mesh,
-            parallelize_plan=PrepareModuleOutput(
-                output_layouts=(  # type: ignore
-                    inner_output_layout,
-                    None if not self.z_loss_enabled else inner_output_layout,
-                ),
-                desired_output_layouts=(  # type: ignore
-                    inner_output_layout,
-                    None if not self.z_loss_enabled else inner_output_layout,
-                ),
-                use_local_output=False,
-            ),
-        )
-
-        expected_output_layout = Shard(shard_dimension) if self.reduction == "none" else Replicate()
-        desired_output_layout = output_layout or Replicate()
-        parallelize_module(
-            self,
-            device_mesh=tp_mesh,
-            parallelize_plan=PrepareModuleOutput(
-                output_layouts=(  # type: ignore
-                    expected_output_layout,
-                    None if not self.z_loss_enabled else expected_output_layout,
-                ),
-                desired_output_layouts=(  # type: ignore
-                    desired_output_layout,
-                    None if not self.z_loss_enabled else desired_output_layout,
-                ),
-                use_local_output=use_local_output,
-            ),
-        )
-
-        self._tp_enabled = True
-        self.loss_fn.tp_enabled = True

@@ -431,7 +431,6 @@ def _configure_patch(config: FizzConfig, overrides: Overrides) -> None:
     if (
         config.model.mtp is not None
         or config.model.engram is not None
-        or module.tp_config
     ):
         raise ValueError("Fizz patch training requires a dense model without MTP or Engram")
     if not isinstance(config.dataset, NumpyPackedFSLDatasetConfig) and getattr(

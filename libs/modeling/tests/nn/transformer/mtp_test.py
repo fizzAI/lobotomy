@@ -250,12 +250,6 @@ def test_invalid_mtp_config(options):
         MTPConfig(**options)
 
 
-@pytest.mark.parametrize("method", ["apply_tp"])
-def test_unsupported_parallelism_is_rejected(method):
-    with pytest.raises(NotImplementedError, match="MTP"):
-        getattr(make_config().build(), method)(MagicMock())
-
-
 def test_mtp_preserves_causality():
     model = make_config(2).build()
     model.init_weights()

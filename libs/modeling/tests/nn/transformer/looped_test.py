@@ -450,12 +450,6 @@ def test_invalid_transformer_loop_config():
         )
 
 
-@pytest.mark.parametrize("method", ["apply_tp"])
-def test_unsupported_parallelism_is_rejected(method):
-    with pytest.raises(NotImplementedError, match="Looped"):
-        getattr(make_config().build(), method)(MagicMock())
-
-
 def test_num_flops_scale_with_expected_loop_count():
     config = make_config(loop_counts=[2, 4], prelude=1, looped=1, coda=1)
     model = config.build()

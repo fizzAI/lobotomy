@@ -4,12 +4,8 @@ import pytest
 import torch
 import torch.distributed as dist
 from torch import nn
-from torch.distributed.tensor import DTensor, init_device_mesh
+from torch.distributed.tensor import DTensor
 
-from lobotomy.modeling.distributed.checkpoint import (
-    load_model_and_optim_state,
-    save_model_and_optim_state,
-)
 from lobotomy.modeling.distributed.parallel import (
     DataParallelConfig,
     DataParallelType,
@@ -30,14 +26,13 @@ from lobotomy.modeling.nn.transformer import (
     TransformerConfig,
 )
 from lobotomy.modeling.testing import (
-    BACKENDS,
     GPU_MARKS,
     requires_multi_gpu,
     run_distributed_test,
 )
 from lobotomy.modeling.testing.utils import FLA_MARKS, has_fla, requires_fla, requires_gpu
 from lobotomy.runtime.device import get_default_device
-from lobotomy.runtime.distributed import get_full_tensor, get_world_size
+from lobotomy.runtime.distributed import get_full_tensor
 from lobotomy.runtime.dtypes import DType
 from lobotomy.runtime.random import seed_all
 
@@ -127,61 +122,6 @@ def get_transformer_config(
 
 def get_transformer_inputs() -> torch.Tensor:
     return torch.arange(0, 128).unsqueeze(0)
-
-
-def run_tensor_parallel_transformer(checkpoint_dir, outputs_path, architecture: str):
-    device = get_default_device()
-    config = get_transformer_config(architecture)
-    input_ids = get_transformer_inputs().to(device)
-
-    mesh = init_device_mesh(
-        device.type,
-        (get_world_size(),),
-        mesh_dim_names=("tp",),
-    )
-
-    model = config.build()
-    model.apply_tp(mesh["tp"])
-    model.init_weights(device=device, max_seq_len=512)
-    load_model_and_optim_state(checkpoint_dir, model)
-
-    logits = model(input_ids=input_ids)
-
-    loss = logits.sum()
-    loss.backward()
-
-    og_logits = torch.load(outputs_path, map_location=device)
-    torch.testing.assert_close(og_logits, get_full_tensor(logits))
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("architecture", ["olmo2", "llama"])
-@pytest.mark.cpu_intensive
-@pytest.mark.memory_intensive
-def test_tensor_parallel_transformer(backend: str, architecture: str, tmp_path):
-    device = torch.device("cuda") if "nccl" in backend else torch.device("cpu")
-    config = get_transformer_config(architecture)
-    model = config.build()
-    model.init_weights(device=device, max_seq_len=512)
-    input_ids = get_transformer_inputs().to(device)
-    logits = model(input_ids=input_ids)
-
-    outputs_path = tmp_path / "logits.pt"
-    torch.save(logits, outputs_path)
-
-    checkpoint_dir = tmp_path / "checkpoint"
-    save_model_and_optim_state(checkpoint_dir, model)
-
-    run_distributed_test(
-        run_tensor_parallel_transformer,
-        backend=backend,
-        start_method="spawn",
-        func_args=(
-            checkpoint_dir,
-            outputs_path,
-            architecture,
-        ),
-    )
 
 
 def run_init_with_hsdp(architecture: str):
@@ -462,43 +402,6 @@ def test_qwen3_5_forward():
     with torch.no_grad():
         logits = model(input_ids)
     assert logits.shape == (2, 16, 1000)
-
-
-def run_tensor_parallel_tied_word_embeddings():
-    device = get_default_device()
-    config = TransformerConfig.llama2_271M(
-        vocab_size=16_000, n_layers=2, fused_ops=False, tie_word_embeddings=True
-    )
-    mesh = init_device_mesh(device.type, (get_world_size(),), mesh_dim_names=("tp",))
-
-    model = config.build()
-    model.apply_tp(mesh["tp"])
-    model.init_weights(device=device, max_seq_len=512)
-
-    assert model.tie_word_embeddings
-    assert isinstance(model.embeddings.weight, DTensor)
-    # The tie survives `apply_tp` (which converts the weight to a sharded DTensor) and
-    # `init_weights` (which calls `to_empty`): both modules share one parameter.
-    assert model.lm_head.w_out.weight is model.embeddings.weight
-
-    input_ids = get_transformer_inputs().to(device)
-    logits = model(input_ids=input_ids)
-    logits.sum().backward()
-
-    # Gradients from the embedding lookup and the output projection accumulate into the single
-    # shared parameter.
-    assert model.embeddings.weight.grad is not None
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.cpu_intensive
-@pytest.mark.memory_intensive
-def test_tensor_parallel_tied_word_embeddings(backend: str):
-    run_distributed_test(
-        run_tensor_parallel_tied_word_embeddings,
-        backend=backend,
-        start_method="spawn",
-    )
 
 
 def run_fsdp_tied_word_embeddings():

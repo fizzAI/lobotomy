@@ -6,10 +6,6 @@ import torch
 from torch import nn
 from torch.distributed import DeviceMesh
 from torch.distributed.fsdp import FSDPModule, fully_shard
-from torch.distributed.tensor import Placement, Shard
-from torch.distributed.tensor.parallel import PrepareModuleInput, parallelize_module
-
-from lobotomy.modeling.distributed.parallel.tensor_parallel import SequenceParallel
 
 from ..attention.base import SequenceMixerConfig
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
@@ -56,12 +52,6 @@ class TransformerBlockBase(nn.Module):
 
         :param x: The input of shape ``(batch_size, seq_len, d_model)``.
         """
-        raise NotImplementedError
-
-    @abstractmethod
-    def apply_tp(
-        self, tp_mesh: DeviceMesh, *, input_layout: Placement, float8_enabled: bool = False
-    ):
         raise NotImplementedError
 
     def apply_compile(self, *, mode: str = "default"):
@@ -223,60 +213,6 @@ class TransformerBlock(TransformerBlockBase):
                     branch_input, self.feed_forward_norm, self.feed_forward_input_dropout
                 )
             ),
-        )
-
-    def apply_tp(
-        self, tp_mesh: DeviceMesh, *, input_layout: Placement, float8_enabled: bool = False
-    ):
-        parallelize_module(
-            self,
-            device_mesh=tp_mesh,
-            parallelize_plan=PrepareModuleInput(
-                input_layouts=(input_layout,),
-                desired_input_layouts=(Shard(1),),
-            ),
-        )
-
-        parallelize_module(
-            self.attention_norm, device_mesh=tp_mesh, parallelize_plan=SequenceParallel()
-        )
-        parallelize_module(
-            self.attention_input_dropout, device_mesh=tp_mesh, parallelize_plan=SequenceParallel()
-        )
-        parallelize_module(
-            self.attention_residual_stream.dropout,
-            device_mesh=tp_mesh,
-            parallelize_plan=SequenceParallel(),
-        )
-
-        self.attention.apply_tp(
-            tp_mesh,
-            input_layout=Shard(1),
-            output_layout=Shard(1),
-            use_local_output=False,
-            float8_enabled=float8_enabled,
-        )
-
-        parallelize_module(
-            self.feed_forward_norm, device_mesh=tp_mesh, parallelize_plan=SequenceParallel()
-        )
-        parallelize_module(
-            self.feed_forward_input_dropout,
-            device_mesh=tp_mesh,
-            parallelize_plan=SequenceParallel(),
-        )
-        parallelize_module(
-            self.feed_forward_residual_stream.dropout,
-            device_mesh=tp_mesh,
-            parallelize_plan=SequenceParallel(),
-        )
-
-        self.feed_forward.apply_tp(
-            tp_mesh,
-            input_layout=Shard(1),
-            output_layout=Shard(1),
-            use_local_output=False,
-            float8_enabled=float8_enabled,
         )
 
     def apply_fsdp(
@@ -601,13 +537,3 @@ class PeriNormTransformerBlock(TransformerBlock):
             ),
         )
 
-    def apply_tp(
-        self, tp_mesh: DeviceMesh, *, input_layout: Placement, float8_enabled: bool = False
-    ):
-        super().apply_tp(tp_mesh, input_layout=input_layout, float8_enabled=float8_enabled)
-        parallelize_module(
-            self.post_feed_forward_norm, device_mesh=tp_mesh, parallelize_plan=SequenceParallel()
-        )
-        parallelize_module(
-            self.post_attention_norm, device_mesh=tp_mesh, parallelize_plan=SequenceParallel()
-        )

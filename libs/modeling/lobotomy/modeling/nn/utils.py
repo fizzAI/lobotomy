@@ -1,11 +1,6 @@
 from collections import defaultdict
 
 import torch
-from torch.distributed.tensor.parallel import (
-    ColwiseParallel,
-    PrepareModuleInput,
-    RowwiseParallel,
-)
 
 
 def _get_custom_checkpoint_policy(meta: dict[str, int]):
@@ -44,27 +39,3 @@ def selective_checkpointing_context_fn():
 
     meta: dict[str, int] = defaultdict(int)
     return create_selective_checkpoint_contexts(_get_custom_checkpoint_policy(meta))
-
-
-def get_tp_wrappers(
-    float8_enabled: bool,
-) -> tuple[type[RowwiseParallel], type[ColwiseParallel], type[PrepareModuleInput]]:
-    if not float8_enabled:
-        return (
-            RowwiseParallel,
-            ColwiseParallel,
-            PrepareModuleInput,
-        )
-    # TODO (epwalsh): once float8 configuration supports delayed scaling,
-    # add a check here to enforce supported float8 all-gather configurations.
-    from torchao.float8.float8_tensor_parallel import (  # type: ignore
-        Float8ColwiseParallel,
-        Float8RowwiseParallel,
-        PrepareFloat8ModuleInput,
-    )
-
-    return (
-        Float8RowwiseParallel,
-        Float8ColwiseParallel,
-        PrepareFloat8ModuleInput,
-    )

@@ -149,9 +149,6 @@ class MuonConfig(MatrixAwareOptimConfig):
         - FSDP: Returns the DP mesh (parameter sharding mesh)
         - HSDP: Returns the DP shard mesh (the 1D sharded sub-mesh)
 
-        Note: TP is not directly supported by Muon. For TP configurations,
-        you may need to handle tensor parallelism separately.
-
         :returns: 1D DeviceMesh for distributed Muon, or None for single-device.
         """
         world_mesh = get_world_mesh()
@@ -165,10 +162,6 @@ class MuonConfig(MatrixAwareOptimConfig):
         # Check for HSDP (has both dp_replicate and dp_shard)
         has_dp_replicate = MeshDimName.dp_replicate in dim_names
         has_dp_shard = MeshDimName.dp_shard in dim_names
-        has_tp = MeshDimName.tp in dim_names
-        if has_tp:
-            raise NotImplementedError("Tensor parallelism is not supported for Muon")
-
         parallelism_config: dict[str, DeviceMesh | None] = {}
 
         if has_dp_replicate and has_dp_shard:

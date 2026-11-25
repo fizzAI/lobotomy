@@ -240,13 +240,10 @@ def test_invalid_block_size(block_size):
         AttentionResidualConfig(block_size=block_size)
 
 
-def test_config_roundtrip_and_parallel_guards():
+def test_config_roundtrip():
     config = make_config(3)
     restored = TransformerConfig.from_dict(config.as_config_dict())
     assert restored.attention_residual == config.attention_residual
-    model = restored.build()
-    with pytest.raises(NotImplementedError, match="tensor"):
-        model.apply_tp(None)
 
 
 @pytest.mark.parametrize("name", ["peri_norm", "default_scaled"])

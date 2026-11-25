@@ -4,15 +4,6 @@ from typing import TYPE_CHECKING, Literal, NamedTuple
 
 import torch
 from torch import nn
-from torch.distributed import DeviceMesh
-from torch.distributed.tensor import DTensor, Replicate, Shard
-from torch.distributed.tensor.parallel import (
-    ColwiseParallel,
-    PrepareModuleInput,
-    SequenceParallel,
-    parallelize_module,
-)
-from torch.distributed.tensor.placement_types import Placement
 from torch.utils.checkpoint import checkpoint
 
 from lobotomy.config import StrEnum
@@ -165,7 +156,6 @@ class LMHead(nn.Module):
         self._d_model = d_model
         self._vocab_size = vocab_size
         self._loss_implementation = loss_implementation
-        self._tp_mesh: DeviceMesh | None = None
         self._compiled_patch_chunk_loss: Callable[..., tuple[torch.Tensor, torch.Tensor]] | None = (
             None
         )
@@ -188,10 +178,6 @@ class LMHead(nn.Module):
     @property
     def loss_implementation(self) -> LMLossImplementation:
         return self._loss_implementation
-
-    @property
-    def tp_enabled(self) -> bool:
-        return self._tp_mesh is not None
 
     def forward(
         self,
@@ -304,7 +290,6 @@ class LMHead(nn.Module):
                 B,
                 loss_reduction=loss_reduction,
                 loss_div_factor=loss_div_factor,
-                reduce_across_tp_group=False,
             ),
             z_loss=None
             if z_loss is None
@@ -313,7 +298,6 @@ class LMHead(nn.Module):
                 B,
                 loss_reduction=loss_reduction,
                 loss_div_factor=loss_div_factor,
-                reduce_across_tp_group=False,
             ),
         )
 
@@ -345,8 +329,6 @@ class LMHead(nn.Module):
         loss_div_factor: torch.Tensor | float | None,
         return_logits: bool | None,
     ) -> LMOutputWithLoss:
-        if self.tp_enabled:
-            raise NotImplementedError("Patch loss currently supports data parallelism only")
         if labels.shape[:2] != h.shape[:2]:
             raise ValueError(
                 "Patch targets must match the hidden-state batch and sequence dimensions"
@@ -414,95 +396,15 @@ class LMHead(nn.Module):
         *,
         loss_reduction: str,
         loss_div_factor: torch.Tensor | float | None = None,
-        reduce_across_tp_group: bool | None = None,
     ) -> torch.Tensor:
-        if reduce_across_tp_group is None:
-            reduce_across_tp_group = self.tp_enabled
-
         if loss_reduction == "none":
             # Reshape to `(B, S)`
             loss = loss.view(B, -1)
 
-            # If TP, wrap with DTensor and mark as sharded on the sequence dimension.
-            if self.tp_enabled:
-                assert self._tp_mesh is not None
-                loss = DTensor.from_local(loss, self._tp_mesh, (Shard(1),))
-        elif reduce_across_tp_group:
-            # Wrap with DTensor and finish the reduction.
-            assert self._tp_mesh is not None
-            loss = DTensor.from_local(loss.unsqueeze(0), self._tp_mesh, (Shard(0),))
-            loss = loss.redistribute(placements=(Replicate(),))
-
-            if loss_reduction == "sum":
-                loss = loss.sum()
-            elif loss_reduction == "mean":
-                loss = loss.mean()
-            else:
-                raise NotImplementedError(loss_reduction)
-
         if loss_div_factor is not None:
-            # Adjust divide factor to account for parallel strategy.
-            if self.tp_enabled and not reduce_across_tp_group:
-                assert self._tp_mesh is not None
-                loss_div_factor = loss_div_factor / self._tp_mesh.size()
-
-            # Apply divide factor.
             loss = loss / loss_div_factor
 
         return loss
-
-    def apply_tp(
-        self,
-        tp_mesh: DeviceMesh,
-        input_layouts: tuple[Placement, Placement] | None = None,
-    ):
-        # NOTE: there's a few cases to consider...
-        # 1. If we're not using 'fused_linear' loss and we have a norm, then we do sequence-parallel through
-        #    the norm, colwise-parallel through 'w_out', then back to sequence-parallel for the loss.
-        # 2. If we're not using 'fused_linear' loss and we don't have a norm, then we start with
-        #    the input replicated and proceed the same way.
-        # 3. If we're using 'fused_linear' loss we do sequence-parallel all the way through.
-        parallelize_module(
-            module=self,
-            device_mesh=tp_mesh,
-            parallelize_plan=PrepareModuleInput(
-                input_layouts=None if input_layouts is None else input_layouts[0],
-                desired_input_layouts=Shard(1)
-                if (
-                    self.loss_implementation == LMLossImplementation.fused_linear
-                    or self.norm is not None
-                )
-                else Replicate(),
-                input_kwarg_layouts=None if input_layouts is None else {"labels": input_layouts[1]},
-                desired_input_kwarg_layouts={"labels": Shard(1)},
-            ),
-        )
-
-        if self.norm is not None:
-            parallelize_module(
-                module=self.norm,
-                device_mesh=tp_mesh,
-                parallelize_plan=SequenceParallel(),
-            )
-
-        if self.loss_implementation == LMLossImplementation.fused_linear:
-            parallelize_module(
-                module=self.w_out,
-                device_mesh=tp_mesh,
-                parallelize_plan=SequenceParallel(),
-            )
-        else:
-            parallelize_module(
-                module=self.w_out,
-                device_mesh=tp_mesh,
-                parallelize_plan=ColwiseParallel(
-                    input_layouts=Shard(1) if self.norm is not None else Replicate(),
-                    output_layouts=Shard(1),
-                    use_local_output=False,
-                ),
-            )
-
-        self._tp_mesh = tp_mesh
 
     def num_flops_per_token(self, seq_len: int) -> int:
         del seq_len

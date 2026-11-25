@@ -4,8 +4,6 @@ from typing import TYPE_CHECKING
 
 import torch
 from torch import nn
-from torch.distributed.device_mesh import DeviceMesh
-from torch.distributed.tensor import Placement
 from torch.nn import functional as F
 
 from lobotomy.modeling.nn.attention.base import SequenceMixer, SequenceMixerConfig
@@ -174,17 +172,6 @@ class GatedDeltaNet(SequenceMixer):
 
         # shape: (batch_size, seq_len, d_model)
         return self.w_out(self.o_norm(o, g).view(B, T_og, -1))
-
-    def apply_tp(
-        self,
-        tp_mesh: DeviceMesh,
-        input_layout: Placement | None = None,
-        output_layout: Placement | None = None,
-        use_local_output: bool = True,
-        float8_enabled: bool = False,
-    ):
-        del tp_mesh, input_layout, output_layout, use_local_output, float8_enabled
-        raise NotImplementedError("Tensor parallelism is not yet implemented for GatedDeltaNet")
 
     @torch.no_grad()
     def init_weights(

@@ -1,25 +1,11 @@
 from typing import Any
 
-import pytest
-import torch
-from torch.distributed.tensor import Shard, init_device_mesh
-
-from lobotomy.modeling.distributed.checkpoint import (
-    load_model_and_optim_state,
-    save_model_and_optim_state,
-)
-from lobotomy.modeling.nn.attention import AttentionConfig, AttentionType
+from lobotomy.modeling.nn.attention import AttentionConfig
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
 from lobotomy.modeling.nn.layer_norm import LayerNormConfig
 from lobotomy.modeling.nn.transformer.block import (
-    PeriNormTransformerBlock,
-    ReorderedNormTransformerBlock,
     TransformerBlock,
 )
-from lobotomy.modeling.testing import BACKENDS, run_distributed_test
-from lobotomy.runtime.device import get_default_device
-from lobotomy.runtime.distributed import get_rank, get_world_size
-from lobotomy.runtime.random import seed_all
 
 
 def _build_block(
@@ -43,79 +29,3 @@ def _build_block(
     )
 
 
-def _run_tensor_parallel_block(
-    checkpoint_dir: str,
-    inputs_path: str,
-    outputs_path: str,
-    block_cls: type[TransformerBlock],
-    d_model: int,
-    attn_kwargs: dict[str, Any],
-):
-    device = get_default_device()
-    mesh = init_device_mesh(device.type, (get_world_size(),), mesh_dim_names=("tp",))
-
-    block = _build_block(
-        block_cls, d_model=d_model, init_device=device.type, attn_kwargs=attn_kwargs
-    )
-
-    # Shard sequence dim in/out like the transformer model does.
-    block.apply_tp(mesh["tp"], input_layout=Shard(1))
-    load_model_and_optim_state(checkpoint_dir, block)
-
-    x = torch.load(inputs_path, map_location=device)
-    rank, world_size = get_rank(), get_world_size()
-    chunk = x.size(1) // world_size
-    x_local = x[:, rank * chunk : (rank + 1) * chunk, :]
-    y_local = block(x_local)
-
-    # Backward to exercise graph in TP mode.
-    y_local.sum().backward()
-
-    y_ref = torch.load(outputs_path, map_location=device)
-    y_ref_local = y_ref[:, rank * chunk : (rank + 1) * chunk, :]
-    torch.testing.assert_close(y_ref_local, y_local.to_local())
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize(
-    "attn_kwargs",
-    [
-        pytest.param({"n_heads": 8}, id="default"),
-        pytest.param({"n_heads": 8, "rope": None, "bias": False}, id="no-bias"),
-    ],
-)
-@pytest.mark.parametrize(
-    "block_cls", [TransformerBlock, ReorderedNormTransformerBlock, PeriNormTransformerBlock]
-)
-@pytest.mark.cpu_intensive
-@pytest.mark.memory_intensive
-def test_tensor_parallel_transformer_block(
-    backend: str, block_cls: type[TransformerBlock], attn_kwargs: dict[str, Any], tmp_path
-):
-    device = torch.device("cuda") if "nccl" in backend else torch.device("cpu")
-
-    seed_all(0)
-    d_model = 128
-    attn_kwargs = {**attn_kwargs, "name": AttentionType.default, "backend": "torch"}
-
-    block = _build_block(
-        block_cls, d_model=d_model, init_device=device.type, attn_kwargs=attn_kwargs
-    )
-
-    bs, seq_len = 2, 64
-    x = torch.randn(bs, seq_len, d_model, device=device)
-    y = block(x)
-
-    outputs_path = tmp_path / "block_y.pt"
-    torch.save(y, outputs_path)
-    inputs_path = tmp_path / "block_x.pt"
-    torch.save(x, inputs_path)
-    checkpoint_dir = tmp_path / "checkpoint"
-    save_model_and_optim_state(checkpoint_dir, block)
-
-    run_distributed_test(
-        _run_tensor_parallel_block,
-        backend=backend,
-        start_method="spawn",
-        func_args=(checkpoint_dir, inputs_path, outputs_path, block_cls, d_model, attn_kwargs),
-    )

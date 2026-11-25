@@ -33,8 +33,7 @@ representation for options such as query clipping or attention gating.
 Add `--model.block.sequence_mixer.dynamic_conv='{width: 4, rank: 16}'` to enable
 low-rank dynamic short convolutions on Q, K, and V. With virtual attention, Q is
 convolved before virtual expansion. CUDA uses the vendored Triton kernel for ordinary
-sequences; packed documents use a boundary-aware PyTorch implementation. Dynamic
-convolutions do not currently support tensor parallelism. The query
+sequences; packed documents use a boundary-aware PyTorch implementation. The query
 convolution sits between the physical query projection and virtual premix, so the
 reported folded VHA parameter count is a hypothetical estimate for this combination.
 
@@ -493,7 +492,7 @@ groups two transformer blocks. Setting either nested field enables AttnRes;
 `--model.attention_residual=null` disables it. Reordered norm applies each branch's
 norm to its output before saving/accumulating it as an AttnRes source. This adds
 learned parameters, so existing standard-residual checkpoints need conversion.
-Engram, other block variants, and tensor parallelism are not supported.
+Engram and other block variants are not supported.
 
 HF export uses the `rambley_v2` architecture for default pre-norm blocks, with or without
 Full or Block AttnRes, headwise or elementwise gates, and learned attention sinks.
@@ -935,8 +934,8 @@ step; evaluations use ordinary next-token prediction. Patch-only runs perform no
 The phase transition retains model weights and the data cursor, rebuilds the optimizer
 (including schedule-free averaging state), and restarts the learning-rate schedule
 using phase-local progress. It runs exactly once across checkpoint resumes. Dense
-and looped models support single-device, DDP, and FSDP execution. MTP, Engram,
-normalized models, and tensor/context parallelism are currently rejected.
+and looped models support single-device, DDP, and FSDP execution. MTP, Engram, and
+normalized models are currently rejected.
 Combine the normal loop recipe with patch settings, for example
 `--recipe.loop.loop_counts=[2,4] --recipe.patch.size=4 --recipe.patch.frac=0.80`.
 Each microbatch samples its loop count normally in both training phases. Patch embeddings
@@ -1068,8 +1067,8 @@ are not part of the identity HC preset.
 Hyperconnections are mutually exclusive with attention residuals.
 They support standard and ungated pre-norm FFNs, patch training,
 FP8 backbone projections, activation checkpointing, compilation, and data
-parallelism. Gate projections stay in model precision under FP8. Loop models,
-MTP, Engram, embedding norms, tensor parallelism, and
+parallelism. Gate projections stay in model precision under FP8. Loop models, MTP,
+Engram, and embedding norms are not supported.
 The exact `gated_residual` and `identity_hc` presets support standalone Rambley V2 HF export.
 Other hyperconnection variants are not supported.
 

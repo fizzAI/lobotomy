@@ -15,12 +15,6 @@ import torch
 from torch import nn
 from torch.distributed import DeviceMesh
 from torch.distributed.fsdp import FSDPModule, MixedPrecisionPolicy, fully_shard
-from torch.distributed.tensor import Replicate, Shard
-from torch.distributed.tensor.parallel import (
-    RowwiseParallel,
-    SequenceParallel,
-    parallelize_module,
-)
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.batch import get_cumulative_document_lengths
@@ -41,7 +35,6 @@ from ..hyper_connection import HyperConnection, HyperConnectionConfig, StreamRea
 from ..layer_norm import LayerNormConfig
 from ..lm_head import (
     LMHeadConfig,
-    LMLossImplementation,
     LMOutputWithLoss,
 )
 from ..residual_stream import ResidualStream
@@ -105,7 +98,6 @@ class Transformer(nn.Module):
     # Parallelism the trainer may apply to this model. A model class that cannot use one
     # of these sets the flag to False and is rejected before the strategy is applied,
     # instead of failing partway through it.
-    supports_tensor_parallel = True
     supports_float8 = True
     supports_patch_training = True
     #: Whether the parameter layout is known well enough to assign matrix and vector
@@ -266,8 +258,6 @@ class Transformer(nn.Module):
         self._precompute_float8_dynamic_scale_for_fsdp = False
         self._compile_enabled = False
         self._device: torch.device | None = None
-        self._tp_enabled = False
-        self._tp_mesh: DeviceMesh | None = None
         self._fsdp_enabled = False
 
         self._cache_param_counts()
@@ -313,10 +303,6 @@ class Transformer(nn.Module):
     @property
     def fp8_enabled(self) -> bool:
         return self._fp8_enabled
-
-    @property
-    def tp_enabled(self) -> bool:
-        return self._tp_enabled
 
     @property
     def fsdp_enabled(self) -> bool:
@@ -648,7 +634,7 @@ class Transformer(nn.Module):
         :param return_hidden_states: Return the final hidden states instead of logits or a loss,
             with the LM head's final normalization applied when it has one. This is the
             representation the vocabulary projection would consume. Cannot be combined with
-            ``labels`` or used with tensor parallelism.
+            ``labels``.
         :param compute_mtp: Whether to add the MTP objective. Defaults to enabled during
             training with labels and an MTP config, and disabled during evaluation.
         :param num_loops: The number of iterations of the looped body to run. Only used by
@@ -663,7 +649,7 @@ class Transformer(nn.Module):
             raise ValueError("'return_hidden_states' cannot be combined with 'labels'")
         raw_patch_ids = None
         if patch_size > 1:
-            if self.mtp is not None or self.engrams or self.tp_enabled:
+            if self.mtp is not None or self.engrams:
                 raise NotImplementedError(
                     "Patch training requires a dense model with data parallelism only, without MTP or Engram"
                 )
@@ -705,8 +691,6 @@ class Transformer(nn.Module):
                 raise NotImplementedError(
                     "MTP training requires full sequences, not cached decoding"
                 )
-        if self.engrams and self.tp_enabled:
-            raise NotImplementedError("Engram does not yet support TP")
         if self.engrams and (
             kwargs.get("cache_leftpad") is not None
             or any(
@@ -826,8 +810,6 @@ class Transformer(nn.Module):
                 mark_dynamic(h, (0, 1), strict=False)
                 if labels is not None:
                     mark_dynamic(labels, (0, 1), strict=False)
-            # NOTE: When TP is active we can't pass 'labels=None' or the hook from 'PrepareModuleInput'
-            # will throw an exception.
             if labels is not None:
                 lm_head_kwargs["labels"] = labels
             output = self.lm_head(h, **lm_head_kwargs)
@@ -918,70 +900,6 @@ class Transformer(nn.Module):
         self._precompute_float8_dynamic_scale_for_fsdp = (
             float8_config.should_precompute_float8_dynamic_scale_for_fsdp
         )
-
-    def apply_tp(self, tp_mesh: DeviceMesh, float8_enabled: bool | None = None):
-        """
-        Apply tensor parallelism to the model.
-
-        :param loss_parallel: Set to ``True`` if parallelizing the loss function as well.
-        :param float8_enabled: Set this to ``True`` if training with float8 linear layers.
-        """
-        if self.hyper_connection is not None:
-            raise NotImplementedError("Hyperconnections support data parallelism only")
-        if self.mtp is not None:
-            raise NotImplementedError("MTP does not yet support tensor parallelism")
-        if self.final_attention_residual is not None:
-            raise NotImplementedError("Attention residuals do not yet support tensor parallelism")
-        if self.engrams:
-            raise NotImplementedError("Engram does not yet support tensor parallelism")
-        if self.tie_word_embeddings and (
-            self.lm_head is None
-            or self.lm_head.loss_implementation == LMLossImplementation.fused_linear
-        ):
-            raise NotImplementedError(
-                "Tensor parallelism with tied word embeddings requires the default loss "
-                "implementation; the fused-linear loss replicates the LM head weight, which is "
-                "incompatible with the vocab-sharded embedding."
-            )
-
-        if float8_enabled is None:
-            float8_enabled = self.fp8_enabled
-        elif not float8_enabled and self.fp8_enabled:
-            raise OLMoConfigurationError(
-                "Got 'float8_enabled=False', but FP8 has already been enabled"
-            )
-
-        if self.embeddings is not None:
-            parallelize_module(
-                self.embeddings,
-                device_mesh=tp_mesh,
-                parallelize_plan=RowwiseParallel(
-                    input_layouts=Replicate(),
-                    output_layouts=Shard(1),
-                    use_local_output=False,
-                ),
-            )
-        if self.embedding_norm is not None:
-            parallelize_module(
-                self.embedding_norm, device_mesh=tp_mesh, parallelize_plan=SequenceParallel()
-            )
-
-        # Apply tensor/sequence parallelism to every transformer block.
-        for block in self.blocks.values():
-            block = cast("TransformerBlockBase", block)
-            block.apply_tp(tp_mesh, input_layout=Shard(1), float8_enabled=float8_enabled)
-
-        if self.lm_head is not None:
-            self.lm_head.apply_tp(tp_mesh, input_layouts=(Shard(1), Replicate()))
-
-        # The embedding (RowwiseParallel) and the LM head (ColwiseParallel) both shard their
-        # weight along the vocab dimension, so re-point the head at the embedding's sharded
-        # parameter to restore the tie that `parallelize_module` broke.
-        if self.tie_word_embeddings and self.embeddings is not None and self.lm_head is not None:
-            self.tie_weights()
-
-        self._tp_enabled = True
-        self._tp_mesh = tp_mesh
 
     def apply_activation_checkpointing(
         self,

@@ -34,9 +34,6 @@ class Mamba2(SequenceMixer):
     def num_flops_per_token(self, seq_len):
         return 6 * sum(p.numel() for p in self.parameters())
 
-    def apply_tp(self, *args, **kwargs):
-        raise NotImplementedError("Mamba-2 tensor parallelism is not supported")
-
 
 @SequenceMixerConfig.register("mamba2")
 @dataclass

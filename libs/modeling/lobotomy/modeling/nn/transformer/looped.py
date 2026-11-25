@@ -4,7 +4,6 @@ from contextlib import ExitStack, contextmanager
 from typing import TYPE_CHECKING, Any
 
 import torch
-from torch.distributed import DeviceMesh
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 
@@ -193,6 +192,3 @@ class LoopedTransformer(Transformer):
             for idx in range(loop_start, loop_end)
         )
         return int(flops + loop_flops * (self.loop.expected_loop_count - 1))
-
-    def apply_tp(self, tp_mesh: DeviceMesh, float8_enabled: bool | None = None):
-        raise NotImplementedError("Looped transformers do not yet support tensor parallelism")

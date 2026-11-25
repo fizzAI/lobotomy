@@ -441,10 +441,6 @@ def test_reject_distributed_and_parallel_models(monkeypatch):
     monkeypatch.setattr(train_module, "get_world_size", lambda: 2)
     with pytest.raises(OLMoConfigurationError, match="world size 1"):
         module.config.build(module.model, tokenizer=ToyTokenizer(), rewards=module.rewards)
-    monkeypatch.setattr(train_module, "get_world_size", lambda: 1)
-    module.model._tp_enabled = True
-    with pytest.raises(OLMoConfigurationError, match="parallelized"):
-        module.config.build(module.model, tokenizer=ToyTokenizer(), rewards=module.rewards)
 
 
 def test_warm_start_reference_and_resume_config_validation(tmp_path):

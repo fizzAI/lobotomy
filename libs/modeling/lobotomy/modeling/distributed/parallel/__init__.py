@@ -3,26 +3,22 @@ import logging
 from torch.distributed import DeviceMesh, ProcessGroup, init_device_mesh
 
 from lobotomy.config import StrEnum
-from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.distributed import get_world_size
 
 from .data_parallel import DataParallelConfig, DataParallelType, DPMeshDimName
-from .tensor_parallel import TensorParallelConfig
 
 __all__ = [
     "DPMeshDimName",
     "DataParallelConfig",
     "DataParallelType",
     "MeshDimName",
-    "TensorParallelConfig",
     "build_world_mesh",
-    "flatten_mesh",
     "get_device_mesh_info",
     "get_dp_mesh",
     "get_dp_model_mesh",
     "get_dp_process_group",
-    "get_tp_mesh",
+    "get_dp_shard_mesh",
     "get_world_mesh",
 ]
 
@@ -31,8 +27,10 @@ log = logging.getLogger(__name__)
 
 class MeshDimName(StrEnum):
     """
-    ``DeviceMesh`` dimensions names for different forms of parallelism.
-    This are the dimension names that you will find in the mesh created by :func:`build_world_mesh()`.
+    ``DeviceMesh`` dimension names for data parallelism.
+
+    These are the dimension names you will find in the mesh created by
+    :func:`build_world_mesh`.
     """
 
     dp = "dp"
@@ -50,12 +48,6 @@ class MeshDimName(StrEnum):
     The DP dimension over which the model is sharded.
     """
 
-    tp = "tp"
-    """
-    Tensor parallel (TP).
-    """
-
-
 
 _WORLD_MESH: DeviceMesh | None = None
 
@@ -71,32 +63,23 @@ def get_world_mesh() -> DeviceMesh | None:
 def build_world_mesh(
     *,
     dp: DataParallelConfig | None = None,
-    tp: TensorParallelConfig | None = None,
     device_type: str | None = None,
 ) -> DeviceMesh:
     """
-    Build a :class:`~torch.distributed.device_mesh.DeviceMesh` suitable for the given parallel strategies.
+    Build a :class:`~torch.distributed.device_mesh.DeviceMesh` for data parallelism.
 
     .. seealso::
         Pass the mesh created by this function to any of the ``get_*_mesh()`` functions in
-        this module to get the right sub-mesh for a any given parallel strategy.
+        this module to get the right sub-mesh.
 
         - :func:`get_dp_model_mesh()` gives you the 1 or 2D sub-mesh suitable for data parallel *model*
           wrappers like FSDP(2) or DDP.
         - :func:`get_dp_mesh()` gives you the 1D sub-mesh suitable for configuring *data loaders*.
-        - :func:`get_tp_mesh()` gives you the 1D sub-mesh for tensor parallelism.
 
-    .. important::
-        A data parallel config is required if any other parallel config is set.
-
-    .. important::
-        Not all parallel strategies are compatible with each other.
-
-    :param dp: Data parallel config.
-    :param tp: Tensor parallel config.
+    :param dp: Data parallel config. Omit for a plain 1D data parallel mesh.
     :param device_type: The device type.
 
-    :returns: The world mesh with a shape compatible with the given parallel configs.
+    :returns: The world mesh.
     """
     global _WORLD_MESH
 
@@ -104,45 +87,18 @@ def build_world_mesh(
         raise RuntimeError("world mesh already exists! You can only call 'build_world_mesh' once!")
 
     device_type = device_type or get_default_device().type
-    dp_world_size = get_world_size()
+    world_size = get_world_size()
 
-    if tp is None and dp is None:
-        return init_device_mesh(device_type, (dp_world_size,), mesh_dim_names=(MeshDimName.dp,))
-
-    if dp is None:
-        raise OLMoConfigurationError(
-            "Data parallel config is required in addition to a tensor parallel config"
+    if dp is None or dp.name != DataParallelType.hsdp:
+        mesh = init_device_mesh(device_type, (world_size,), mesh_dim_names=(MeshDimName.dp,))
+    else:
+        num_replicas, shard_degree = dp.get_replicate_and_shard_degree(world_size)
+        mesh = init_device_mesh(
+            device_type,
+            (num_replicas, shard_degree),
+            mesh_dim_names=(MeshDimName.dp_replicate, MeshDimName.dp_shard),
         )
 
-    # Validate parallelism degrees while adjust the DP degree.
-    if tp is not None:
-        if tp.degree < 1 or dp_world_size % tp.degree != 0:
-            raise OLMoConfigurationError(
-                f"{tp.__class__.__name__}.degree must be at least 1 and divide into the world size"
-            )
-        dp_world_size //= tp.degree
-    # Build up mesh dimensions.
-    names: list[str] = []
-    dims: list[int] = []
-
-    # Then data parallel.
-    if dp.name == DataParallelType.hsdp:
-        num_replicas, shard_degree = dp.get_replicate_and_shard_degree(dp_world_size)
-        names.append(MeshDimName.dp_replicate)
-        dims.append(num_replicas)
-        names.append(MeshDimName.dp_shard)
-        dims.append(shard_degree)
-
-    else:
-        names.append(MeshDimName.dp)
-        dims.append(dp_world_size)
-
-    # And lastly tensor parallel.
-    if tp is not None:
-        names.append(MeshDimName.tp)
-        dims.append(tp.degree)
-
-    mesh = init_device_mesh(device_type, tuple(dims), mesh_dim_names=tuple(names))
     log.info(f"Built {get_device_mesh_info(mesh)}")
 
     # Ensure data parallel process group is created here.
@@ -172,17 +128,16 @@ def get_device_mesh_info(device_mesh: DeviceMesh) -> str:
     return f"{device_mesh.ndim}D device mesh with shape ({shape})"
 
 
-def _get_model_mesh(device_mesh: DeviceMesh) -> tuple[DeviceMesh, tuple[str, ...]]:
+def _dp_dim_names(device_mesh: DeviceMesh) -> tuple[str, ...]:
     if (dim_names := device_mesh.mesh_dim_names) is None:
-        raise RuntimeError("could not determine DP model sub-mesh without dimension names")
-
-    return device_mesh, dim_names
+        raise RuntimeError("could not determine DP sub-mesh without dimension names")
+    return tuple(name for name in dim_names if name.startswith("dp"))
 
 
 def get_dp_model_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
     """
-    Get the right sub-mesh for a data parallel model wrapper like FSDP or DDP from a ``DeviceMesh``
-    created by :func:`build_world_mesh()`.
+    Get the right sub-mesh for a data parallel model wrapper like FSDP or DDP from a
+    ``DeviceMesh`` created by :func:`build_world_mesh()`.
 
     .. important::
         You should use :func:`get_dp_mesh()` instead for getting the sub-mesh to assign ranks
@@ -191,14 +146,12 @@ def get_dp_model_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
 
     :param device_mesh: The world mesh created by :func:`build_world_mesh()`.
     """
-    device_mesh, dim_names = _get_model_mesh(device_mesh)
-    dp_dim_names = tuple(name for name in dim_names if name.startswith("dp"))
-    return device_mesh[dp_dim_names]
+    return device_mesh[_dp_dim_names(device_mesh)]
 
 
 def get_dp_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
     """
-    Get the data parallel sub-mesh associated from a ``DeviceMesh`` created by :func:`build_world_mesh()`.
+    Get the data parallel sub-mesh from a ``DeviceMesh`` created by :func:`build_world_mesh()`.
 
     .. important::
         This is the mesh that should be used to assign ranks to data loading workers,
@@ -206,11 +159,7 @@ def get_dp_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
 
     :param device_mesh: The world mesh created by :func:`build_world_mesh()`.
     """
-    if (dim_names := device_mesh.mesh_dim_names) is None:
-        raise RuntimeError("could not determine DP sub-mesh without dimension names")
-
-    dp_dim_names = tuple(name for name in dim_names if name.startswith("dp"))
-    return device_mesh[dp_dim_names]
+    return device_mesh[_dp_dim_names(device_mesh)]
 
 
 def get_dp_process_group(device_mesh: DeviceMesh) -> ProcessGroup:
@@ -233,108 +182,13 @@ def get_dp_shard_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
     """
     Get the data parallel shard sub-mesh associated with a ``DeviceMesh``
     created from :func:`build_world_mesh()`.
+
     :param device_mesh: The world mesh created by :func:`build_world_mesh()`.
     """
-    device_mesh, dim_names = _get_model_mesh(device_mesh)
+    if (dim_names := device_mesh.mesh_dim_names) is None:
+        raise RuntimeError("could not determine data parallel shard sub-mesh without dimension names")
     if MeshDimName.dp_shard in dim_names:
         return device_mesh[MeshDimName.dp_shard]
     raise RuntimeError(
         f"could not determine data parallel shard sub-mesh from mesh with dimensions {dim_names}"
     )
-
-
-def get_dp_replicate_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
-    """
-    Get the data parallel replicate sub-mesh associated with a ``DeviceMesh``
-    created from :func:`build_world_mesh()`.
-    :param device_mesh: The world mesh created by :func:`build_world_mesh()`.
-    """
-    device_mesh, dim_names = _get_model_mesh(device_mesh)
-    if MeshDimName.dp_replicate in dim_names:
-        return device_mesh[MeshDimName.dp_replicate]
-    raise RuntimeError(
-        f"could not determine data parallel replicate sub-mesh from mesh with dimensions {dim_names}"
-    )
-
-
-def get_tp_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
-    """
-    Get the tensor parallel sub-mesh associated with a ``DeviceMesh``
-    created from :func:`build_world_mesh()`.
-
-    :param device_mesh: The world mesh created by :func:`build_world_mesh()`.
-    """
-    device_mesh, dim_names = _get_model_mesh(device_mesh)
-
-    if MeshDimName.tp in dim_names:
-        return device_mesh[MeshDimName.tp]
-    raise RuntimeError(
-        f"could not determine tensor parallel sub-mesh from mesh with dimensions {dim_names}"
-    )
-
-
-def _flatten_dims(
-    device_mesh: DeviceMesh,
-    *dims: str,
-    name: str | None = None,
-    dim_names: tuple[str, ...] | None = None,
-) -> tuple[DeviceMesh, tuple[str, ...]]:
-    """
-    Flatten *dims* into a single dimension called *name*.
-
-    :param device_mesh: The world-mesh object. Only views of *device_mesh* are actually mutated.
-    :param dims: The existing dimension names to merge.
-    :param name: New dimension name. If ``None`` we join *dims* with "_".
-    :param dim_names: Optional cached list of current dimension names. Supplying this avoids
-        relying on ``device_mesh.mesh_dim_names`` (which is stale after a prior
-        flatten) and therefore allows chaining multiple flatten operations.
-
-    :returns: The root mesh (now indexable by the new dimension names
-        as well as the original names) and the new dimension names.
-    """
-    if name is None:
-        name = "_".join(dims)
-
-    curr_names = list(dim_names or device_mesh.mesh_dim_names or [])
-    if not curr_names:
-        raise RuntimeError("Could not determine current dimension names for flattening")
-
-    log.info(f"Flattening mesh dimensions {dims} into {name}")
-
-    out_names: list[str] = []
-    for n in curr_names:
-        if n in dims:
-            if name not in out_names:
-                out_names.append(name)
-        else:
-            out_names.append(n)
-
-    flatten_mesh(device_mesh[dims], name)  # in-place flatten on sub-mesh
-    new_names = tuple(out_names)
-
-    # NOTE: device_mesh.mesh_dim_names is not updated based on the flatten operation.
-    # We need to check that the root mesh is indexable by the new dimension names.
-    # Check each dimension individually since PyTorch requires ascending order for multi-dim indexing.
-    for dim_name in new_names:
-        try:
-            _ = device_mesh[dim_name]
-        except KeyError as exc:
-            raise RuntimeError(
-                f"Flattening failed: root device mesh does not recognize dimension "
-                f"'{dim_name}'. New dims: {new_names}, original dims: {dims}."
-            ) from exc
-
-    return device_mesh, new_names
-
-
-def flatten_mesh(device_mesh: DeviceMesh, name: str | None = None) -> DeviceMesh:
-    """
-    Flatten a multi-dimensional ``DeviceMesh`` into a 1D ``DeviceMesh``.
-
-    :param device_mesh: The multi-dimensional ``DeviceMesh`` to flatten.
-    :param name: Optional name for the flattened dimension.
-
-    .. important::
-        The ``device_mesh`` is modified in-place.
-    """
-    return device_mesh._flatten(mesh_dim_name=name)

@@ -294,9 +294,6 @@ def test_invalid_model_configuration_and_unsupported_execution():
         with pytest.raises(OLMoConfigurationError):
             model_config(memory_config).build()
     model = config.build()
-    for method in model.apply_tp:
-        with pytest.raises(NotImplementedError, match="Engram"):
-            method(None)
     model.blocks["0"].attention.kv_cache_manager = object()
     with pytest.raises(NotImplementedError, match="cached decoding"):
         model(torch.ones(1, 2, dtype=torch.long))

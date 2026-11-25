@@ -4,22 +4,14 @@ import torch
 import torch.distributed as dist
 import torch.nn.functional as F
 from torch import nn
-from torch.distributed.tensor import init_device_mesh
-from torch.distributed.tensor.parallel import (
-    ColwiseParallel,
-    RowwiseParallel,
-    parallelize_module,
-)
 
 from lobotomy.modeling.distributed.checkpoint import (
     UnshardStrategy,
-    async_save_model_and_optim_state,
     load_keys,
     load_model_and_optim_state,
     merge_state_dicts,
     prune_state_dict,
     save_model_and_optim_state,
-    save_state_dict,
     unshard_checkpoint,
 )
 from lobotomy.modeling.testing import BACKENDS, requires_multi_gpu, run_distributed_test
@@ -105,108 +97,11 @@ class FeedForward(nn.Module):
         return self.w2(F.silu(self.w1(x)) * self.w3(x))
 
 
-def run_save_and_load_tensor_parallel_model(dir, take_step_before_checkpoint, run_async):
-    tp_mesh = init_device_mesh(get_default_device().type, (dist.get_world_size(),))
-
-    feed_forward = FeedForward().to(get_default_device())
-
-    # Save a checkpoint from the unsharded model.
-    save_state_dict(dir / "unsharded", {"model": feed_forward.state_dict()})
-
-    parallelize_module(
-        feed_forward,
-        tp_mesh,
-        {
-            # by default ColwiseParallel input layouts is replicated
-            # and RowwiseParallel output layouts is replicated
-            "w1": ColwiseParallel(),
-            "w2": RowwiseParallel(),
-            "w3": ColwiseParallel(),
-        },
-    )
-    optim = torch.optim.AdamW(feed_forward.parameters())
-
-    if take_step_before_checkpoint:
-        # Take a forward and backward pass.
-        feed_forward(
-            torch.rand((2, feed_forward.dim), device=get_default_device())
-        ).sum().backward()
-
-        # Take an optimizer step.
-        optim.step()
-        optim.zero_grad(set_to_none=True)
-
-    # Save checkpoint.
-    if run_async:
-        async_save_model_and_optim_state(dir / "sharded", feed_forward, optim).result()
-    else:
-        save_model_and_optim_state(dir / "sharded", feed_forward, optim)
-
-    # Create another sharded model, load the checkpoint and make sure the state matches.
-    feed_forward2 = FeedForward().to(get_default_device())
-    parallelize_module(
-        feed_forward2,
-        tp_mesh,
-        {
-            # by default ColwiseParallel input layouts is replicated
-            # and RowwiseParallel output layouts is replicated
-            "w1": ColwiseParallel(),
-            "w2": RowwiseParallel(),
-            "w3": ColwiseParallel(),
-        },
-    )
-    optim2 = torch.optim.AdamW(feed_forward2.parameters())
-    load_model_and_optim_state(dir / "sharded", feed_forward2, optim2)
-    torch.testing.assert_close(feed_forward.state_dict(), feed_forward2.state_dict())
-    torch.testing.assert_close(optim.state_dict(), optim2.state_dict())
-
-    # Now load the checkpoint with a different topology, in this case an unsharded model.
-    unsharded_feed_forward = FeedForward().to(get_default_device())
-    unsharded_optim = torch.optim.AdamW(unsharded_feed_forward.parameters())
-    load_model_and_optim_state(dir / "sharded", unsharded_feed_forward, unsharded_optim)
-
-    # Now make sure we can load the checkpoint saved from the original unsharded model into both models.
-    load_model_and_optim_state(dir / "unsharded", unsharded_feed_forward)
-    load_model_and_optim_state(dir / "unsharded", feed_forward2)
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize(
-    "take_step_before_checkpoint",
-    [pytest.param(True, id="after-step"), pytest.param(False, id="pre-step")],
-)
-@pytest.mark.parametrize(
-    "run_async",
-    [pytest.param(True, id="async"), pytest.param(False, id="sync")],
-)
-@pytest.mark.cpu_intensive
-@pytest.mark.memory_intensive
-def test_save_and_load_tensor_parallel_model(
-    backend, tmp_path, take_step_before_checkpoint, run_async
-):
-    run_distributed_test(
-        run_save_and_load_tensor_parallel_model,
-        backend=backend,
-        start_method="spawn",
-        func_args=(tmp_path, take_step_before_checkpoint, run_async),
-    )
-
-
 def run_save_sharded_checkpoint(dir):
-    tp_mesh = init_device_mesh(get_default_device().type, (dist.get_world_size(),))
+    from torch.distributed.fsdp import fully_shard
 
     feed_forward = FeedForward().to(get_default_device())
-    parallelize_module(
-        feed_forward,
-        tp_mesh,
-        {
-            # by default ColwiseParallel input layouts is replicated
-            # and RowwiseParallel output layouts is replicated
-            "w1": ColwiseParallel(),
-            "w2": RowwiseParallel(),
-            "w3": ColwiseParallel(),
-        },
-    )
+    fully_shard(feed_forward)
     optim = torch.optim.AdamW(feed_forward.parameters())
 
     # Take a forward and backward pass.

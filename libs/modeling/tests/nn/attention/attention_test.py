@@ -3,14 +3,9 @@ from typing import Any
 import pytest
 import torch
 import torch.nn.functional as F
-from torch.distributed.tensor import Shard, init_device_mesh
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data.utils import attention_mask_to_cache_leftpad
-from lobotomy.modeling.distributed.checkpoint import (
-    load_model_and_optim_state,
-    save_model_and_optim_state,
-)
 from lobotomy.modeling.nn.attention import (
     Attention,
     AttentionBackendName,
@@ -25,7 +20,6 @@ from lobotomy.modeling.nn.attention import (
 from lobotomy.modeling.nn.layer_norm import LayerNormConfig
 from lobotomy.modeling.nn.rope import RoPEConfig, RoPEType
 from lobotomy.modeling.testing import (
-    BACKENDS,
     BF16_ATOL,
     BF16_RTOL,
     DEVICES,
@@ -36,11 +30,8 @@ from lobotomy.modeling.testing import (
     TE_MARKS,
     requires_flash_attn_2,
     requires_gpu,
-    run_distributed_test,
 )
 from lobotomy.modeling.testing.utils import requires_compute_capability
-from lobotomy.runtime.device import get_default_device
-from lobotomy.runtime.distributed import get_rank, get_world_size
 from lobotomy.runtime.random import seed_all
 
 
@@ -1130,96 +1121,6 @@ def test_attention_gate_multiplier(granularity: GateGranularity, activation: Gat
     expected = expected.reshape(batch_size, seq_len, d_model)
 
     torch.testing.assert_close(gated, ungated * expected)
-
-
-def _run_tensor_parallel_attention(
-    checkpoint_dir: str, inputs_path: str, outputs_path: str, attn_kwargs: dict[str, Any]
-):
-    device = get_default_device()
-    mesh = init_device_mesh(device.type, (get_world_size(),), mesh_dim_names=("tp",))
-
-    attn = Attention(init_device=device.type, **attn_kwargs)
-
-    # Shard sequence dim in/out like the transformer block does.
-    attn.apply_tp(mesh["tp"], input_layout=Shard(1), output_layout=Shard(1), use_local_output=False)
-    load_model_and_optim_state(checkpoint_dir, attn)
-
-    x = torch.load(inputs_path, map_location=device)
-    rank, world_size = get_rank(), get_world_size()
-    chunk = x.size(1) // world_size
-    x_local = x[:, rank * chunk : (rank + 1) * chunk, :]
-    y_local = attn(x_local)
-
-    # Backward to exercise graph in TP mode.
-    y_local.sum().backward()
-
-    y_ref = torch.load(outputs_path, map_location=device)
-    y_ref_local = y_ref[:, rank * chunk : (rank + 1) * chunk, :]
-    torch.testing.assert_close(y_ref_local, y_local.to_local())
-
-    if attn.sink_bias is not None:
-        reference = Attention(init_device=device.type, **attn_kwargs)
-        load_model_and_optim_state(checkpoint_dir, reference)
-        reference(x).sum().backward()
-        assert attn.sink_bias.placements == (Shard(0),)
-        torch.testing.assert_close(
-            attn.sink_bias.grad.to_local(), reference.sink_bias.grad.chunk(world_size)[rank]
-        )
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize(
-    "attn_kwargs",
-    [
-        pytest.param({}, id="default"),
-        pytest.param({"use_attention_sink": True}, id="attention-sink"),
-        pytest.param({"use_attention_sink": True, "n_kv_heads": 2}, id="attention-sink-gqa"),
-        pytest.param({"rope": RoPEConfig()}, id="rope"),
-        pytest.param({"qk_norm": LayerNormConfig()}, id="qk-layernorm"),
-        pytest.param({"qk_norm": LayerNormConfig(), "rope": RoPEConfig()}, id="qk-layernorm-rope"),
-        pytest.param(
-            {"qk_norm": LayerNormConfig(), "use_head_qk_norm": True},
-            id="headwise-qk-layernorm",
-        ),
-        pytest.param(
-            {"qk_norm": LayerNormConfig(), "use_head_qk_norm": True, "rope": RoPEConfig()},
-            id="headwise-qk-layernorm-rope",
-        ),
-        pytest.param(
-            {"gate": GateConfig(granularity=GateGranularity.headwise)},
-            id="headwise-gating",
-        ),
-    ],
-)
-@pytest.mark.cpu_intensive
-@pytest.mark.memory_intensive
-def test_tensor_parallel_attention(backend: str, attn_kwargs: dict[str, Any], tmp_path):
-    device = torch.device("cuda") if "nccl" in backend else torch.device("cpu")
-
-    seed_all(0)
-    attn_kwargs.update({"d_model": 128, "n_heads": 8, "backend": "torch"})
-    attn = Attention(init_device=device.type, **attn_kwargs)
-    if attn.sink_bias is not None:
-        with torch.no_grad():
-            attn.sink_bias.copy_(torch.linspace(-2, 2, attn.n_heads, device=device))
-
-    bs, seq_len = 2, 64
-    x = torch.randn(bs, seq_len, attn_kwargs["d_model"], device=device)
-    y = attn(x)
-
-    outputs_path = tmp_path / "attn_y.pt"
-    torch.save(y, outputs_path)
-    inputs_path = tmp_path / "attn_x.pt"
-    torch.save(x, inputs_path)
-    checkpoint_dir = tmp_path / "checkpoint"
-    save_model_and_optim_state(checkpoint_dir, attn)
-
-    run_distributed_test(
-        _run_tensor_parallel_attention,
-        backend=backend,
-        start_method="spawn",
-        func_args=(checkpoint_dir, inputs_path, outputs_path, attn_kwargs),
-    )
 
 
 def test_attention_num_flops_per_token():

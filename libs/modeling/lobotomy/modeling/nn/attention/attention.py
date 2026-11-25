@@ -7,12 +7,9 @@ from typing import TYPE_CHECKING, Literal
 import torch
 import torch.nn.functional as F
 from torch import nn
-from torch.distributed import DeviceMesh
-from torch.distributed.tensor import DTensor, Placement, Replicate, Shard, distribute_tensor
-from torch.distributed.tensor.parallel import parallelize_module
+from torch.distributed.tensor import DTensor
 
 from lobotomy.config.exceptions import OLMoConfigurationError
-from lobotomy.modeling.distributed.parallel.tensor_parallel import SequenceParallel
 
 from ..buffer_cache import BufferCache
 from ..layer_norm import LayerNorm, LayerNormConfig
@@ -22,7 +19,6 @@ from ..rope import (
     RoPEConfig,
     RotaryEmbedding,
 )
-from ..utils import get_tp_wrappers
 from . import flash_attn_api
 from .backend import AttentionBackendName
 from .base import SequenceMixer
@@ -358,8 +354,7 @@ class Attention(SequenceMixer):
             if self.k_norm is not None:
                 k = self.k_norm(k)
 
-        # NOTE: use -1 instead of `n_heads` / `n_kv_heads` to infer actual local size when
-        # using tensor parallelism.
+        # Infer the head counts from the tensor shape.
         # shape: (batch_size, seq_len, n_heads (local), head_dim)
         q = q.view(B, T, -1, self.head_dim)
         # shape: (batch_size, seq_len, n_kv_heads (local), head_dim)
@@ -459,64 +454,6 @@ class Attention(SequenceMixer):
 
     def _mix_attention(self, att: torch.Tensor) -> torch.Tensor:
         return att
-
-    def apply_tp(
-        self,
-        tp_mesh: DeviceMesh,
-        input_layout: Placement | None = None,
-        output_layout: Placement | None = None,
-        use_local_output: bool = True,
-        float8_enabled: bool = False,
-    ):
-        if self.dynamic_conv_q is not None:
-            raise OLMoConfigurationError("dynamic convolution does not support tensor parallelism")
-        rowwise_parallel, colwise_parallel, prepare_module_input = get_tp_wrappers(
-            float8_enabled=float8_enabled
-        )
-
-        if self.sink_bias is not None:
-            self.sink_bias = nn.Parameter(distribute_tensor(self.sink_bias, tp_mesh, [Shard(0)]))
-
-        parallelize_module(
-            self,
-            device_mesh=tp_mesh,
-            parallelize_plan=prepare_module_input(
-                input_layouts=None if input_layout is None else (input_layout,),
-                desired_input_layouts=(Replicate(),),
-            ),
-        )
-
-        plan = {
-            "w_q": colwise_parallel(
-                output_layouts=None if self.q_norm is None else Shard(1),
-                use_local_output=self.q_norm is None,
-            ),
-            "w_k": colwise_parallel(
-                output_layouts=None if self.k_norm is None else Shard(1),
-                use_local_output=self.k_norm is None,
-            ),
-            "w_v": colwise_parallel(),
-            "w_out": rowwise_parallel(
-                output_layouts=output_layout, use_local_output=use_local_output
-            ),
-        }
-
-        if self.w_g is not None:
-            plan["w_g"] = colwise_parallel()
-
-        if self.q_norm is not None:
-            # if full-dim norm: output is sharded on the embedding dimension (B, T, E [sharded])
-            #    which will be reshaped into (B, T, H [sharded], D)
-            # if head-wise norm: output is sharded on the head dimension (B, T, H [sharded], D)
-            plan["q_norm"] = SequenceParallel(use_local_output=True, output_layouts=Shard(2))
-        if self.k_norm is not None:
-            plan["k_norm"] = SequenceParallel(use_local_output=True, output_layouts=Shard(2))
-
-        parallelize_module(
-            module=self,
-            device_mesh=tp_mesh,
-            parallelize_plan=plan,
-        )
 
     def init_weights(
         self,
@@ -753,9 +690,6 @@ class VirtualHeadAttention(Attention):
         mixed = torch.einsum("bthd,hr->btrd", att, self.postmix_a)
         return att + torch.einsum("btrd,hr->bthd", mixed, self.postmix_b)
 
-    def apply_tp(self, *args, **kwargs):
-        raise OLMoConfigurationError("VirtualHeadAttention does not support tensor parallelism")
-
     def num_flops_per_token(self, seq_len: int) -> int:
         mix_params = self.premix.numel() + self.postmix_a.numel() + self.postmix_b.numel()
         premix_flops = 6 * self.n_heads * self.head_dim * self.head_dim
@@ -890,18 +824,6 @@ class FusedAttention(SequenceMixer):
 
         # shape: (batch_size, seq_len, d_model)
         return self.w_out(att)
-
-    def apply_tp(
-        self,
-        tp_mesh: DeviceMesh,
-        input_layout: Placement | None = None,
-        output_layout: Placement | None = None,
-        use_local_output: bool = True,
-        float8_enabled: bool = False,
-    ):
-        del tp_mesh, input_layout, output_layout, use_local_output, float8_enabled
-
-        raise NotImplementedError("TP is not implemented yet for the fused attention variant")
 
     def init_weights(
         self,

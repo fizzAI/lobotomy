@@ -11,7 +11,6 @@ from .transformer import (
     TransformerActivationCheckpointingMode,
     TransformerDataParallelConfig,
     TransformerDataParallelWrappingStrategy,
-    TransformerTensorParallelConfig,
     TransformerTrainModule,
     TransformerTrainModuleConfig,
 )
@@ -27,7 +26,6 @@ __all__ = [
     "TransformerActivationCheckpointingMode",
     "TransformerDataParallelConfig",
     "TransformerDataParallelWrappingStrategy",
-    "TransformerTensorParallelConfig",
     "TransformerTrainModule",
     "TransformerTrainModuleConfig",
 ]

@@ -523,8 +523,7 @@ class DownstreamEvaluator(Evaluator):
         if logits is None:
             raise RuntimeError(
                 "Downstream evaluators require full logits, but logits are None. "
-                "This happens when tensor parallelism (TP) is enabled. "
-                "Please disable downstream evals when using TP."
+                "The train module did not return them."
             )
         if isinstance(self.metric, RollingBPBMetric):
             if ce_loss is None:
