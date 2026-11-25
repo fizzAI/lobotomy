@@ -10,6 +10,7 @@ import torch.distributed as dist
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.attention import AttentionBackendName
+from lobotomy.modeling.nn.dropout import VariancePreservingDropout
 from lobotomy.modeling.nn.rope import YaRNRoPEScalingConfig
 from lobotomy.modeling.nn.transformer import (
     DynamicSigmoidResidualGate,
@@ -2160,3 +2161,41 @@ def test_virtual_and_hyperconnection_kernel_backend_options():
     restored = TransformerConfig.from_dict(config.model.as_config_dict())
     assert restored.block.sequence_mixer.virtual_kernel_backend == "torch"
     assert restored.hyper_connection.kernel_backend == "torch"
+
+
+@pytest.mark.parametrize(
+    ("dropout", "expected_dropout", "expected_name"),
+    [
+        pytest.param("none", None, None, id="none"),
+        pytest.param("pre_norm", 0.2, None, id="pre-norm"),
+        pytest.param("pre_linear", None, "standard", id="pre-linear"),
+        pytest.param("vpad", None, "vpad", id="vpad"),
+    ],
+)
+def test_regularization_recipe_selects_the_dropout(dropout, expected_dropout, expected_name):
+    config = build_config(
+        options(
+            f"--recipe.regularization.dropout={dropout}",
+            "--recipe.regularization.p=0.2",
+        )
+    )
+    block = config.model.block
+    assert block.dropout == expected_dropout
+    if expected_name is None:
+        assert block.branch_input_dropout is None
+    else:
+        assert block.branch_input_dropout is not None
+        assert block.branch_input_dropout.name == expected_name
+        assert block.branch_input_dropout.p == 0.2
+
+
+def test_regularization_recipe_reaches_the_built_block():
+    config = build_config(
+        options(
+            "--recipe.regularization.dropout=vpad",
+            "--recipe.regularization.p=0.2",
+        )
+    )
+    model = config.model.build(init_device="meta")
+    block = next(iter(model.blocks.values()))
+    assert type(block.attention_input_dropout) is VariancePreservingDropout

@@ -86,6 +86,20 @@ class PatchRecipe(Config):
 
 
 @dataclass
+class RegularizationRecipe(Config):
+    """Dropout during training. Weight decay is a field of the optimizer instead."""
+
+    dropout: Literal["none", "pre_norm", "pre_linear", "vpad"] = "none"
+    """
+    ``pre_norm`` masks each branch output before it joins the residual stream. ``pre_linear``
+    masks each normalized branch input instead, and ``vpad`` does the same with a mask that
+    keeps the variance of the normalized activation.
+    """
+    p: float = 0.1
+    """The probability of dropping each element."""
+
+
+@dataclass
 class Recipe(Config):
     """Presets and coordinated settings, separate from native field overrides."""
 
@@ -104,6 +118,7 @@ class Recipe(Config):
     eval: EvalRecipe = field(default_factory=EvalRecipe)
     engram: EngramRecipe = field(default_factory=EngramRecipe)
     patch: PatchRecipe = field(default_factory=PatchRecipe)
+    regularization: RegularizationRecipe = field(default_factory=RegularizationRecipe)
     loop: LoopRecipe | None = None
     """Optional looped transformer replacing the standard dense model; set any loop field
     to enable it, or ``recipe.loop=null`` to disable."""

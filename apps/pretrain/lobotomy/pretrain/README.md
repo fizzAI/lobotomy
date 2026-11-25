@@ -47,6 +47,7 @@ reported folded VHA parameter count is a hypothetical estimate for this combinat
 | Multi-token prediction | `model.mtp.num_layers=1`, `model.mtp.loss_weight=0.3` |
 | Block normalization | `model.block.name=reordered_norm` or `default` |
 | SwiGLU clamping | `model.block.feed_forward.swiglu_limit=10` (`null` disables) |
+| Dropout | `recipe.regularization.dropout=none`, `pre_norm` (masks branch outputs), `pre_linear` (masks normalized branch inputs), or `vpad` (pre-linear, variance preserving); `recipe.regularization.p` sets the rate |
 | Position encoding | `recipe.positional_encoding=hope` or `rope` |
 | Data mix/root | `recipe.data.mix=rambley_16k_pretrain_v2`, `recipe.data.root=...` |
 | Training data mode | `recipe.data.mode=chunk` (default), `truncate`, or `pack` |

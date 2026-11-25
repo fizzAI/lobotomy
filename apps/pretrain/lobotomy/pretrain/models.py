@@ -9,6 +9,7 @@ from lobotomy.modeling.nn.attention import (
     AttentionType,
     SlidingWindowAttentionConfig,
 )
+from lobotomy.modeling.nn.dropout import DropoutConfig, DropoutType
 from lobotomy.modeling.nn.rope import HoPEConfig
 from lobotomy.modeling.nn.transformer import (
     DynamicSigmoidResidualGateConfig,
@@ -16,6 +17,7 @@ from lobotomy.modeling.nn.transformer import (
     LoopConfig,
     LoopResidualGateConfig,
     SigmoidResidualGateConfig,
+    TransformerBlockConfig,
     TransformerBlockType,
     TransformerConfig,
     TransformerType,
@@ -23,7 +25,7 @@ from lobotomy.modeling.nn.transformer import (
 from lobotomy.runtime.dtypes import DType
 
 from .defaults import DEFAULT_SEQUENCE_LENGTH
-from .recipe import LoopRecipe, Recipe
+from .recipe import LoopRecipe, Recipe, RegularizationRecipe
 
 MODEL_SHAPES: dict[str, dict[str, Any]] = {
     # 49,438,944 parameters with the tied Rambley 16k embedding (43,147,488 excluding it).
@@ -152,6 +154,28 @@ def build_loop(loop: LoopRecipe, shape_layers: int) -> tuple[LoopConfig, int]:
     return config, loop.num_prelude_blocks + num_loop_blocks + loop.num_coda_blocks
 
 
+def apply_regularization(
+    config: TransformerConfig, regularization: RegularizationRecipe
+) -> TransformerConfig:
+    """Set the dropout that the regularization recipe selects on every block config."""
+    if regularization.dropout == "none":
+        return config
+
+    def apply(block: TransformerBlockConfig) -> TransformerBlockConfig:
+        if regularization.dropout == "pre_norm":
+            return replace(block, dropout=regularization.p)
+        name = DropoutType.vpad if regularization.dropout == "vpad" else DropoutType.standard
+        return replace(block, branch_input_dropout=DropoutConfig(name=name, p=regularization.p))
+
+    assert not isinstance(config.block, dict)
+    overrides = config.block_overrides
+    return replace(
+        config,
+        block=apply(config.block),
+        block_overrides=None if overrides is None else {i: apply(b) for i, b in overrides.items()},
+    )
+
+
 def build_model(recipe: Recipe, tokenizer_config: TokenizerConfig) -> TransformerConfig:
     """Build the selected transformer preset."""
     _, sliding_window = build_attention(recipe.attention, model_shape=recipe.model_shape)
@@ -198,4 +222,5 @@ def build_model(recipe: Recipe, tokenizer_config: TokenizerConfig) -> Transforme
         model.block.sequence_mixer.rope.hope = HoPEConfig(
             training_sequence_length=DEFAULT_SEQUENCE_LENGTH
         )
-    return model
+
+    return apply_regularization(model, recipe.regularization)
