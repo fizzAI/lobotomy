@@ -103,3 +103,30 @@ def test_vpad_backward_reaches_the_input():
     assert x.grad is not None
     assert torch.isfinite(x.grad).all()
     assert x.grad.abs().sum() > 0.0
+
+
+def test_vpad_zero_variance_token_keeps_a_finite_gradient():
+    # A token whose coordinates are all equal makes the variance zero, where the derivative of
+    # sqrt diverges. Without the variance floor this poisons every other token through nan.
+    x = torch.randn(2, 64) + 2.0
+    x[1] = 3.0
+    x.requires_grad_(True)
+    VariancePreservingDropout(0.3)(x).sum().backward()
+    assert x.grad is not None
+    assert torch.isfinite(x.grad).all()
+
+
+def test_vpad_detaches_the_shift_by_default():
+    def gradient(**kwargs) -> torch.Tensor:
+        x = torch.randn(2, 1024) + 2.0
+        x.requires_grad_(True)
+        torch.manual_seed(0)
+        VariancePreservingDropout(0.3, **kwargs)(x).sum().backward()
+        assert x.grad is not None
+        return x.grad
+
+    assert VariancePreservingDropout(0.3).detach_beta
+    detached, attached = gradient(), gradient(detach_beta=False)
+    assert torch.isfinite(detached).all()
+    assert torch.isfinite(attached).all()
+    assert not torch.allclose(detached, attached)

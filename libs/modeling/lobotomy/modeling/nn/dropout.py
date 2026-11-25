@@ -93,21 +93,36 @@ class VariancePreservingDropout(nn.Module):
     parallelism. They are computed in float32 and the result is cast back to the input dtype,
     because the correction is only as accurate as the estimated variance.
 
+    Two details follow the paper's own implementation rather than the derivation.
+    :math:`c` is detached from autograd by default, so the gradient cannot move a token's
+    coordinates by pushing its mean; :math:`a` keeps its gradient. The variance is floored at
+    ``eps`` so that a token whose coordinates are all equal, where the derivative of
+    :math:`\\sqrt{\\cdot}` diverges, keeps a finite gradient instead of producing ``nan``.
+
+    The module corrects the tensor it is handed, which for a branch input is the whole norm
+    output including its elementwise weight. The paper's released implementation instead
+    corrects the normalized activation before that weight is applied, so the two differ
+    wherever the weight is not all ones; correcting after the weight is what makes the
+    preserved moments the moments of the tensor the linear layer actually reads.
+
     :param p: The probability of dropping each element.
-    :param eps: Added to the variance denominator so that a token whose coordinates are all
-        equal maps to its own mean instead of dividing by zero.
+    :param eps: Floors the variance and is added to the variance denominator, so that a token
+        whose coordinates are all equal maps to its own mean instead of dividing by zero.
+    :param detach_beta: Whether to treat the shift as a constant for autograd. Defaults to
+        ``True``, which is what the paper's released runs train with.
 
     .. warning::
         This is a beta feature! The API is subject to change even with minor and patch
         releases.
     """
 
-    def __init__(self, p: float, eps: float = 1e-6):
+    def __init__(self, p: float, eps: float = 1e-6, *, detach_beta: bool = True):
         super().__init__()
         if not 0.0 <= p < 1.0:
             raise ValueError(f"Dropout probability must be in [0, 1), got {p}")
         self.p = p
         self.eps = eps
+        self.detach_beta = detach_beta
 
     def extra_repr(self) -> str:
         return f"p={self.p}"
@@ -123,9 +138,12 @@ class VariancePreservingDropout(nn.Module):
         with torch.autocast(device_type=x.device.type, enabled=False):
             activation = x.float()
             mean = activation.mean(dim=-1, keepdim=True)
-            variance = activation.var(dim=-1, keepdim=True, unbiased=False)
+            variance = activation.var(dim=-1, keepdim=True, unbiased=False).clamp_min(self.eps)
             scale = torch.sqrt(
                 (1.0 - self.p) * variance / (variance + self.p * mean.square() + self.eps)
             )
+            shift = mean * (1.0 - scale)
+            if self.detach_beta:
+                shift = shift.detach()
             masked = F.dropout(activation, self.p, self.training)
-            return (masked * scale + mean * (1.0 - scale)).to(x.dtype)
+            return (masked * scale + shift).to(x.dtype)
