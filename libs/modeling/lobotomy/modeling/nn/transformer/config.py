@@ -46,7 +46,6 @@ log = logging.getLogger(__name__)
 #: ``NormalizedTransformerBlock`` performs that step.
 _HYPER_CONNECTION_FEED_FORWARD_TYPES = (
     FeedForwardType.default,
-    FeedForwardType.bottleneck_gated,
     FeedForwardType.ungated,
 )
 

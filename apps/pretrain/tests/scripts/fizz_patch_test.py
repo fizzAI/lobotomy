@@ -222,7 +222,7 @@ def loop_patch_config(*overrides):
 
 
 @pytest.mark.parametrize("optimizer", ["skip_step_adamw", "schedule_free_plus_adamw"])
-@pytest.mark.parametrize("gated_ffn", [None, "default", "bottleneck_gated"])
+@pytest.mark.parametrize("gated_ffn", [None, "default"])
 def test_fizz_patch_forward_and_transition(optimizer, gated_ffn):
     overrides = []
     if gated_ffn is not None:
@@ -231,8 +231,6 @@ def test_fizz_patch_forward_and_transition(optimizer, gated_ffn):
             "--model.hyper_connection.streams=3",
             f"--model.block.feed_forward.name={gated_ffn}",
         ]
-        if gated_ffn == "bottleneck_gated":
-            overrides.append("--model.block.feed_forward.bottleneck_rank=4")
     config = tiny_config(f"--train_module.optim.type={optimizer}", *overrides)
     patch = config.train_module.patch
     assert (patch.patch_steps, patch.token_steps) == (20, 20)

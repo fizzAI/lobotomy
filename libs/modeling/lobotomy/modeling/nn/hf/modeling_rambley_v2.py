@@ -437,7 +437,7 @@ class RambleyV2Attention(nn.Module):
 
 
 class RambleyV2MLP(nn.Module):
-    """Dense feed-forward with an optional gate branch, activation limit, and bottleneck gate.
+    """Dense feed-forward with an optional gate branch and activation limit.
 
     Ungated blocks keep ``gate_proj`` as their only input projection and omit ``up_proj``,
     so a single state-dict layout covers both kinds of block.
@@ -453,13 +453,6 @@ class RambleyV2MLP(nn.Module):
             nn.Linear(config.hidden_size, cfg["hidden_size"], bias=False) if self.gated else None
         )
         self.limit = cfg["swiglu_limit"]
-        rank = cfg.get("bottleneck_rank")
-        self.bottleneck_in_proj = (
-            nn.Linear(cfg["hidden_size"], rank, bias=False) if rank is not None else None
-        )
-        self.bottleneck_out_proj = (
-            nn.Linear(rank, config.hidden_size, bias=False) if rank is not None else None
-        )
 
     def _activate(self, x):
         return F.relu(x).square() if self.activation == "relu2" else F.silu(x)
@@ -477,10 +470,7 @@ class RambleyV2MLP(nn.Module):
             h = self._activate(gate) * linear
         else:
             h = self._activate(gate)
-        out = self.down_proj(h)
-        if self.bottleneck_in_proj is not None:
-            out = out * (1 + self.bottleneck_out_proj(F.silu(self.bottleneck_in_proj(h))))
-        return out
+        return self.down_proj(h)
 
 
 def _hyper_connection_config(config):

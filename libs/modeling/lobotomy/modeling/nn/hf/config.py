@@ -8,7 +8,6 @@ from lobotomy.modeling.nn.attention import Attention, VirtualHeadAttention
 from lobotomy.modeling.nn.attention.recurrent import GatedDeltaNet
 from lobotomy.modeling.nn.feed_forward import (
     ActivationFunction,
-    BottleneckGatedFeedForward,
     FeedForward,
     UngatedFeedForward,
 )
@@ -111,7 +110,6 @@ def _get_rambley_v2_hf_config(
         ff = block.feed_forward
         if type(att) not in (Attention, VirtualHeadAttention) or type(ff) not in (
             FeedForward,
-            BottleneckGatedFeedForward,
             UngatedFeedForward,
         ):
             raise NotImplementedError(
@@ -151,8 +149,6 @@ def _get_rambley_v2_hf_config(
         ff_projections = [ff.w1, ff.w2]
         if isinstance(ff, FeedForward):
             ff_projections.append(ff.w3)
-        if type(ff) is BottleneckGatedFeedForward:
-            ff_projections += [ff.wb1, ff.wb2]
         if any(
             proj.bias is not None
             for proj in (att.w_q, att.w_k, att.w_v, att.w_out, *ff_projections)
@@ -182,9 +178,6 @@ def _get_rambley_v2_hf_config(
             "gated": ff.gated,
             "activation": activation,
             "swiglu_limit": ff.swiglu_limit,
-            "bottleneck_rank": (
-                ff.bottleneck_rank if type(ff) is BottleneckGatedFeedForward else None
-            ),
             "use_attention_sink": att.sink_bias is not None,
             "clip_qkv": att.clip_qkv,
             "gate": str(att.gate.granularity) if att.gate is not None else None,

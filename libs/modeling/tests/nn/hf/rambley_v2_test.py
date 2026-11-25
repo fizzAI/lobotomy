@@ -496,53 +496,6 @@ def test_hyper_connection_inference_with_mixed_residual_dtype(dtype, preset, res
     torch.testing.assert_close(last, full[:, -1:], rtol=3e-2, atol=3e-3)
 
 
-def test_bottleneck_mlp_matches_core_module():
-    """The HF bottleneck gate reproduces BottleneckGatedFeedForward exactly."""
-    from lobotomy.modeling.nn.feed_forward import BottleneckGatedFeedForward
-    from lobotomy.modeling.nn.hf.modeling_rambley_v2 import RambleyV2MLP
-
-    d_model, hidden, rank = 32, 64, 8
-    torch.manual_seed(0)
-    core = BottleneckGatedFeedForward(
-        d_model=d_model, hidden_size=hidden, bottleneck_rank=rank, bias=False
-    )
-    cfg = {"hidden_size": hidden, "swiglu_limit": None, "bottleneck_rank": rank}
-
-    class _Config:
-        hidden_size = d_model
-
-    mlp = RambleyV2MLP(_Config(), cfg)
-    with torch.no_grad():
-        mlp.gate_proj.weight.copy_(core.w1.weight)
-        mlp.up_proj.weight.copy_(core.w3.weight)
-        mlp.down_proj.weight.copy_(core.w2.weight)
-        mlp.bottleneck_in_proj.weight.copy_(core.wb1.weight)
-        mlp.bottleneck_out_proj.weight.copy_(core.wb2.weight)
-
-    x = torch.randn(2, 5, d_model)
-    torch.testing.assert_close(mlp(x), core(x))
-
-
-def test_bottleneck_gate_end_to_end_and_remote_loading(tmp_path):
-    """Bottleneck blocks run, serialize, and reload through the auto classes."""
-    config = _config()
-    for cfg in config.block_configs:
-        cfg["bottleneck_rank"] = 4
-    model = RambleyV2ForCausalLM(config).eval()
-    ids = torch.tensor([[2, 3, 4, 5]])
-    with torch.no_grad():
-        expected = model(ids, use_cache=False).logits
-    model.save_pretrained(tmp_path / "lm")
-    restored, info = AutoModelForCausalLM.from_pretrained(
-        tmp_path / "lm", trust_remote_code=True, output_loading_info=True
-    )
-    assert not info["missing_keys"]
-    assert not info["unexpected_keys"]
-    with torch.no_grad():
-        actual = restored(ids, use_cache=False).logits
-    torch.testing.assert_close(actual, expected)
-
-
 @pytest.mark.parametrize(
     ("activation", "core_activation"),
     [("relu2", "relu2"), ("silu", "silu")],
@@ -563,7 +516,6 @@ def test_ungated_mlp_matches_core_module(activation, core_activation):
     cfg = {
         "hidden_size": hidden,
         "swiglu_limit": None,
-        "bottleneck_rank": None,
         "gated": False,
         "activation": activation,
     }
@@ -609,7 +561,6 @@ def test_ungated_mlp_end_to_end_and_remote_loading(tmp_path):
     [
         ({"gated": False, "swiglu_limit": 1.0}, "swiglu_limit requires a gated"),
         ({"activation": "relu2", "swiglu_limit": 1.0}, "swiglu_limit requires the silu"),
-        ({"gated": False, "bottleneck_rank": 4}, "bottleneck_rank requires a gated"),
         ({"activation": "gelu"}, "Unsupported MLP activation"),
         ({"gated": "no"}, "MLP gated must be a boolean"),
         ({"swiglu_limit": -1.0}, "swiglu_limit must be finite and positive"),

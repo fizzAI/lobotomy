@@ -236,7 +236,7 @@ variants have two projections instead of three. `llama_like` derives the default
 `hidden_size` from the three-projection convention, so an ungated model at that width has
 two thirds of the feed-forward parameters of the SwiGLU model. For a parameter-matched
 comparison, set `model.block.feed_forward.hidden_size` to 1.5x the width you would use for
-SwiGLU. `swiglu_limit` and `bottleneck_rank` apply only to gated variants and are rejected.
+SwiGLU. `swiglu_limit` applies only to gated variants and is rejected otherwise.
 Hugging Face export represents ungated blocks with `gate_proj` as the only input projection
 and no `up_proj`, and records `gated` and `activation` for every block in the config.
 
@@ -1068,7 +1068,7 @@ reduction before the LM head. SimpleHC's grouped gate inputs and fused kernels
 are not part of the identity HC preset.
 
 Hyperconnections are mutually exclusive with attention residuals.
-They support standard and bottleneck-gated pre-norm FFNs, patch training,
+They support standard and ungated pre-norm FFNs, patch training,
 FP8 backbone projections, activation checkpointing, compilation, and data
 parallelism. Gate projections stay in model precision under FP8. Loop models,
 MTP, Engram, embedding norms, tensor/pipeline/context/expert parallelism, and

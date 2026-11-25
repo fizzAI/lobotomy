@@ -143,8 +143,6 @@ def test_gated_residual_bf16_export_validation(tmp_path: Path):
         hyper_connection=HyperConnectionConfig.preset("gated_residual"),
         attn_backend=AttentionBackendName.torch,
     )
-    config.block.feed_forward.name = "bottleneck_gated"
-    config.block.feed_forward.bottleneck_rank = 16
     model = config.build(init_device="cpu")
     model.init_weights()
     tokenizer = TokenizerConfig(vocab_size=512, eos_token_id=1, pad_token_id=0)

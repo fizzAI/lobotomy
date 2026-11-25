@@ -98,7 +98,6 @@ class RambleyV2Config(PretrainedConfig):
             "qk_norm": True,
             "use_head_qk_norm": False,
             "swiglu_limit": None,
-            "bottleneck_rank": None,
             "gated": True,
             "activation": "silu",
             "use_attention_sink": False,
@@ -139,8 +138,6 @@ class RambleyV2Config(PretrainedConfig):
                     raise ValueError("swiglu_limit requires the silu activation")
                 if not isinstance(limit, (int, float)) or not 0 < limit < float("inf"):
                     raise ValueError("swiglu_limit must be finite and positive")
-            if not gated and cfg.get("bottleneck_rank") is not None:
-                raise ValueError("bottleneck_rank requires a gated MLP")
             expansion = cfg.get("virtual_expansion")
             rank = cfg.get("postmix_rank")
             if expansion is not None:

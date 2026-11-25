@@ -1674,7 +1674,6 @@ def test_rambley_command_preserves_effective_configuration():
     expected["train_module"]["patch"] = None
     expected["model"]["hyper_connection"] = None
     expected["model"]["loop"] = None
-    expected["model"]["block"]["feed_forward"]["bottleneck_rank"] = None
     expected["model"]["block"]["sequence_mixer"]["dynamic_conv"] = None
     expected["model"]["block"]["sequence_mixer"]["postmix_rank"] = None
     expected["model"]["block"]["sequence_mixer"]["virtual_expansion"] = None
@@ -2089,8 +2088,7 @@ def test_attention_residual_matrix_optimizer_update(optimizer, block_name, block
 
 
 @pytest.mark.parametrize("precision", ["fp32", "bf16-mixed", "bf16-native"])
-@pytest.mark.parametrize("ffn", ["default", "bottleneck_gated"])
-def test_gated_residual_cli_training(precision, ffn, monkeypatch):
+def test_gated_residual_cli_training(precision, monkeypatch):
     monkeypatch.setenv("WORLD_SIZE", "1")
     config = build_config(
         options(
@@ -2099,12 +2097,6 @@ def test_gated_residual_cli_training(precision, ffn, monkeypatch):
             "--model.hyper_connection.preset=gated_residual",
             "--model.hyper_connection.streams=3",
             "--model.hyper_connection.read.rank=5",
-            f"--model.block.feed_forward.name={ffn}",
-            *(
-                ["--model.block.feed_forward.bottleneck_rank=4"]
-                if ffn == "bottleneck_gated"
-                else []
-            ),
             "--model.block.sequence_mixer.backend=torch",
             "--model.block.sequence_mixer.head_dim=8",
             "--model.block.sequence_mixer.n_heads=2",
