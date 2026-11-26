@@ -65,7 +65,7 @@ class DataMix(DataMixBase):
     rambley_16k_decay_v1 = "rambley_16k/decay_v1"
     rambley_16k_synth_decay_v1 = "rambley_16k/synth_decay_v1"
 
-    rambley_16k_instruct_v1 = "rambley_16k/instruct-v1"
+    rambley_16k_instruct_v1 = "rambley_16k/instruct_v1"
 
     dclm_edu_1b = "rambley_16k/ablation_dclm-edu_1B"
     openwebtext2 = "rambley_16k/openwebtext2"
