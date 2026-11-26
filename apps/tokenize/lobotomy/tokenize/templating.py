@@ -17,6 +17,16 @@ class TemplatingConfig(Config):
     format: Literal["text", "chat"] = "text"
     messages_field: str = "messages"
     parse_reasoning_tags: bool = False
+    """Read reasoning from a leading `` thinking...`` block in assistant content."""
+
+    reasoning_field: str | None = None
+    """
+    Read reasoning from a separate message field instead of from content tags.
+
+    The field is wrapped in ``<|think|>`` and ``<|think_end|>`` and placed before the
+    message content. Null or empty values mean the message has no reasoning. Only
+    assistant messages may carry it. Mutually exclusive with ``parse_reasoning_tags``.
+    """
 
 
 class MissingTemplateTokenError(ValueError):
@@ -52,11 +62,16 @@ class ChatTemplate:
     )
 
     def __init__(self, adapter: "TokenizerAdapter", config: TemplatingConfig):
+        if config.parse_reasoning_tags and config.reasoning_field is not None:
+            raise ValueError(
+                "Set either tokenize.templating.parse_reasoning_tags or "
+                "tokenize.templating.reasoning_field, not both"
+            )
         self.adapter = adapter
         self.config = config
         tokens = [self.role_tokens[role] for role in ("system", "user", "assistant")]
         tokens.append("<|im_end|>")
-        if config.parse_reasoning_tags:
+        if config.parse_reasoning_tags or config.reasoning_field is not None:
             tokens.extend(["<|think|>", "<|think_end|>"])
         tokens.extend(token for token in self.tool_tokens if adapter.token_to_id(token) is not None)
         self.token_ids: dict[str, int] = {}
@@ -215,6 +230,12 @@ class ChatTemplate:
                 raise ValueError(f"Message {index} function_calls require the assistant role")
             if functions is not None and role != "system":
                 raise ValueError(f"Message {index} functions require the system role")
+            reasoning_field = self.config.reasoning_field
+            field_reasoning = message.get(reasoning_field) if reasoning_field is not None else None
+            if field_reasoning is not None and not isinstance(field_reasoning, str):
+                raise TypeError(f"Message {index} {reasoning_field} must be a string or null")
+            if field_reasoning and role != "assistant":
+                raise ValueError(f"Message {index} {reasoning_field} requires the assistant role")
             if content is None and (calls or functions is not None):
                 content = ""
             if not isinstance(content, str):
@@ -233,6 +254,10 @@ class ChatTemplate:
                     content,
                 )
             parts.append(self._token(self.role_tokens[role]))
+            if role == "assistant" and field_reasoning:
+                parts.extend(
+                    [self.token_ids["<|think|>"], field_reasoning, self.token_ids["<|think_end|>"]]
+                )
             if role == "assistant" and self.config.parse_reasoning_tags and (content or not calls):
                 prefix_length = len(content) - len(content.lstrip())
                 prefix, body = content[:prefix_length], content[prefix_length:]

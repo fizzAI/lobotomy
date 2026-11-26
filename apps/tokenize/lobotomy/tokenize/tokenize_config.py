@@ -60,6 +60,13 @@ def parse_config(args: CliArgs) -> TokenizeConfig:
         raise ValueError("tokenize.text_fields must contain at least one field name")
     if not config.templating.messages_field:
         raise ValueError("tokenize.templating.messages_field must not be empty")
-    if config.templating.parse_reasoning_tags and config.templating.format != "chat":
-        raise ValueError("parse_reasoning_tags requires tokenize.templating.format=chat")
+    if config.templating.reasoning_field == "":
+        raise ValueError("tokenize.templating.reasoning_field must not be empty")
+    if config.templating.format != "chat" and (
+        config.templating.parse_reasoning_tags or config.templating.reasoning_field is not None
+    ):
+        raise ValueError(
+            "tokenize.templating.parse_reasoning_tags and tokenize.templating.reasoning_field "
+            "require tokenize.templating.format=chat"
+        )
     return config

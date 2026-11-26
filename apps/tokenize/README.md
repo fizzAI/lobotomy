@@ -32,6 +32,14 @@ ends of the reasoning, and immediately after the closing tag. Internal line brea
 spaces, indentation, and trailing answer whitespace are preserved. Missing, repeated, or
 unclosed tags cause the conversation to be skipped with a contextual warning. User and system text is never parsed for
 reasoning tags. A call-only assistant message with null content needs no reasoning block.
+
+Datasets that keep reasoning in a separate message field use
+`--tokenize.templating.reasoning_field=NAME` instead of tag parsing. When set, each
+assistant message's text in that field is wrapped in `<|think|>` and `<|think_end|>` and
+placed before the message content, byte for byte: the field's own text is not rewritten,
+and content is not searched for tags. A null or empty field means the message has no
+reasoning; a value on any other role makes the conversation invalid. The two reasoning
+options are alternatives, so setting both is a configuration error.
 Control tokens are resolved from the tokenizer, validated, and
 inserted directly as IDs; ordinary spans use the selected tokenizer backend.
 

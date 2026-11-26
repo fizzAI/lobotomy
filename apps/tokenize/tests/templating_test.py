@@ -69,6 +69,87 @@ def test_invalid_reasoning(adapter, content):
         template.prepare({"messages": [{"role": "assistant", "content": content}]})
 
 
+def test_reasoning_field_serialization(adapter):
+    template = ChatTemplate(adapter, TemplatingConfig(format="chat", reasoning_field="thinking"))
+    parts = template.prepare(
+        {
+            "messages": [
+                {"role": "user", "content": "Why?"},
+                {"role": "assistant", "content": "Answer.", "thinking": "Reason.\n"},
+                {"role": "user", "content": "Again?"},
+                {"role": "assistant", "content": "Yes.", "thinking": None},
+            ]
+        }
+    )
+    assert adapter.decode(next(template.encode_batch([parts], 10000))) == (
+        "<|im_human|>Why?<|im_end|>"
+        "<|im_model|><|think|>Reason.\n<|think_end|>Answer.<|im_end|>"
+        "<|im_human|>Again?<|im_end|>"
+        "<|im_model|>Yes.<|im_end|>"
+    )
+
+
+def test_reasoning_field_with_tool_call(adapter):
+    template = ChatTemplate(adapter, TemplatingConfig(format="chat", reasoning_field="thinking"))
+    parts = template.prepare(
+        {
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "thinking": "Need weather.",
+                    "function_calls": 'weather.forecast(city="Paris")',
+                }
+            ]
+        }
+    )
+    output = adapter.decode(next(template.encode_batch([parts], 100000)))
+    assert output.startswith("<|im_model|><|think|>Need weather.<|think_end|><|tool_call|>")
+
+
+@pytest.mark.parametrize(
+    ("message", "error"),
+    [
+        ({"role": "user", "content": "Hi", "thinking": "Leak."}, ValueError),
+        ({"role": "assistant", "content": "Hi", "thinking": ["Leak."]}, TypeError),
+    ],
+)
+def test_invalid_reasoning_field(adapter, message, error):
+    template = ChatTemplate(adapter, TemplatingConfig(format="chat", reasoning_field="thinking"))
+    with pytest.raises(error):
+        template.prepare({"messages": [message]})
+
+
+def test_reasoning_field_config(adapter):
+    with pytest.raises(ValueError, match="not both"):
+        ChatTemplate(
+            adapter,
+            TemplatingConfig(format="chat", parse_reasoning_tags=True, reasoning_field="thinking"),
+        )
+    with pytest.raises(ValueError, match="format=chat"):
+        parse_config(
+            stream.get_parser().parse_args(
+                [
+                    "--tokenize.dataset=test",
+                    "--tokenize.dest=test",
+                    "--tokenize.templating.reasoning_field=reasoning_content",
+                ]
+            )
+        )
+    cfg = parse_config(
+        stream.get_parser().parse_args(
+            [
+                "--tokenize.dataset=test",
+                "--tokenize.dest=test",
+                "--tokenize.templating.format=chat",
+                "--tokenize.templating.reasoning_field=reasoning_content",
+            ]
+        )
+    )
+    assert cfg.templating.reasoning_field == "reasoning_content"
+    assert TokenizeConfig.from_dict(cfg.as_config_dict()) == cfg
+
+
 def test_nested_cli():
     cfg = parse_config(
         stream.get_parser().parse_args(
