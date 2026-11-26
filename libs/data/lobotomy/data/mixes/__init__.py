@@ -19,7 +19,7 @@ _RAMBLEY_TOKENIZER_MIXES = frozenset(
         "rambley_16k/pretrain_v2",
         "rambley_16k/decay_v1",
         "rambley_16k/synth_decay_v1",
-        "rambley_16k/instruct-v1",
+        "rambley_16k/instruct_v1",
         "rambley_16k/ablation_dclm-edu_1B",
         "rambley_16k/openwebtext2",
         "wildai-ppl-eval",
