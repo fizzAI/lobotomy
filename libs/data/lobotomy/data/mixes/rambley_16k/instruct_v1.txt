@@ -64,5 +64,5 @@ squad-v2-conversational,hf://buckets/glossia/pretokenized-datasets/instruct,trai
 
 numinamath-cot,hf://buckets/glossia/pretokenized-datasets/instruct,train/preprocessed/numinamath-cot/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00000.npy
 numinamath-cot,hf://buckets/glossia/pretokenized-datasets/instruct,train/preprocessed/numinamath-cot/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00001.npy
-numinamath-cot,hf://buckets/glossia/pretokenized-datasets/instruct/train,train/preprocessed/numinamath-cot/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00002.npy
-numinamath-cot,hf://buckets/glossia/pretokenized-datasets/instruct/train,train/preprocessed/numinamath-cot/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00003.npy
+numinamath-cot,hf://buckets/glossia/pretokenized-datasets/instruct,train/preprocessed/numinamath-cot/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00002.npy
+numinamath-cot,hf://buckets/glossia/pretokenized-datasets/instruct,train/preprocessed/numinamath-cot/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00003.npy
