@@ -16,22 +16,25 @@ Example usage::
     export HF_TOKEN=hf_...   # needs write access to the destination bucket
 
     uv run lobotomy-fizz-tokenize \\
-        --tokenize.dataset=mlfoundations/dclm-baseline-1.0-parquet --tokenize.split=train '--tokenize.text_fields=[text]' \\
+        --tokenize.dataset=mlfoundations/dclm-baseline-1.0-parquet \\
+        --tokenize.split=train '--tokenize.text_fields=[text]' \\
         --tokenize.tokenizer=allenai/dolma2-tokenizer \\
         --tokenize.dest=hf://buckets/allura-forge/tokenized_pretraining_datasets/train \\
         --tokenize.label=dclm-baseline-1.0 --tokenize.version=v0.3 \\
         --tokenize.num_workers=24 --tokenize.min_doc_tokens=128 --tokenize.shard_tokens=50000000
 
-``--tokenize.dest`` may also be a local directory or any other scheme :mod:`lobotomy.io` supports. Shards
-are named ``part-<rank>-<index>.npy`` under ``preprocessed/<label>/<version>/<tokenizer-dir>/``,
-which is the layout the ``DataMix`` manifests use.
+``--tokenize.dest`` may also be a local directory or any other scheme :mod:`lobotomy.io`
+supports. Shards are named ``part-<rank>-<index>.npy`` under
+``preprocessed/<label>/<version>/<tokenizer-dir>/``, which is the layout the ``DataMix``
+manifests use.
 
 Resuming: every marker records how many source rows its shard accounts for plus the run
 fingerprint, so a rerun of the same command checks the fingerprint still matches, skips the rows
 already consumed, and continues numbering shards where the last run stopped. This relies on the
-streamed order being reproducible, which is why ``--tokenize.seed`` and ``--tokenize.shuffle_buffer`` are part of
-the fingerprint. For HF buckets, workers stage shards locally and one parent uploader batches
-their files, retries rate limits with visible progress, and publishes each marker after its data.
+streamed order being reproducible, which is why ``--tokenize.seed`` and
+``--tokenize.shuffle_buffer`` are part of the fingerprint. For HF buckets, workers stage shards
+locally and one parent uploader batches their files, retries rate limits with visible progress,
+and publishes each marker after its data.
 
 For Rambley, select ``--tokenize.tokenizer_backend=tiktoken`` together with
 ``--tokenize.tokenizer=glossia/Rambley-Tokenizer-v1-16k``. Local exports must contain
@@ -60,7 +63,7 @@ import sys
 import tempfile
 import threading
 from array import array
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -135,8 +138,9 @@ class TokenizerAdapter:
                 if doc_size > max_bytes:
                     raise ValueError(
                         f"document requires {doc_size:,} bytes of text storage, exceeding "
-                        f"--tokenize.encode_batch_bytes={max_bytes:,}; increase that limit deliberately "
-                        "to process this document (no document has been silently skipped)"
+                        f"--tokenize.encode_batch_bytes={max_bytes:,}; "
+                        "increase that limit deliberately to process this document "
+                        "(no document has been silently skipped)"
                     )
                 if size + doc_size > max_bytes:
                     break
@@ -171,8 +175,8 @@ class TokenizerAdapter:
         :returns: The ID of the most EOS-like special token, or ``None`` if there are none.
         """
         candidates: list[tuple[int, int]] = []
-        for text, token_id in self._special_token_items():
-            text = text.lower()
+        for raw_text, token_id in self._special_token_items():
+            text = raw_text.lower()
             score = 0
             for pattern, points in (
                 ("endoftext", 3),
@@ -297,11 +301,13 @@ def build_tokenizer_config(
     pad_token_id: int | None,
 ) -> TokenizerConfig:
     """
-    Resolve the :class:`~lobotomy.modeling.tokenizer.TokenizerConfig` used for the write and the read.
+    Resolve the :class:`~lobotomy.modeling.tokenizer.TokenizerConfig` used for the write and the
+    read.
 
-    The EOS ID comes from, in order: an explicit ``--tokenize.eos_token_id``, the ``eos_token`` string or
-    ``eos_token_id`` in the tokenizer's ``tokenizer_config.json``/``config.json``, or a guess from
-    the tokenizer's own special tokens.
+    The EOS ID comes from, in order: an explicit ``--tokenize.eos_token_id``, the
+    ``eos_token`` string or ``eos_token_id`` in the tokenizer's
+    ``tokenizer_config.json``/``config.json``, or a guess from the tokenizer's own special
+    tokens.
 
     :param adapter: The loaded tokenizer.
     :param identifier: The tokenizer identifier to record in the config.
@@ -365,8 +371,8 @@ def build_tokenizer_config(
         resolved_eos = adapter.guess_eos_token_id()
         if resolved_eos is not None:
             log.warning(
-                "guessed EOS token ID %d for '%s' from its special tokens; pass --tokenize.eos_token_id if "
-                "that is not the document separator you want",
+                "guessed EOS token ID %d for '%s' from its special tokens; pass "
+                "--tokenize.eos_token_id if that is not the document separator you want",
                 resolved_eos,
                 identifier,
             )
@@ -509,7 +515,7 @@ def shard_dataset(ds, index: int, num_shards: int, mode: str):
     if num_shards <= 1:
         return ds
     if mode == "row":
-        return ds.filter(lambda example, idx: idx % num_shards == index, with_indices=True)
+        return ds.filter(lambda _, idx: idx % num_shards == index, with_indices=True)
     try:
         return ds.shard(num_shards=num_shards, index=index)
     except TypeError:
@@ -639,7 +645,7 @@ def _publish(local: Path, dest: str) -> None:
     os.close(fd)
     try:
         shutil.copyfile(local, tmp)
-        os.replace(tmp, dest_path)
+        Path(tmp).replace(dest_path)
     finally:
         Path(tmp).unlink(missing_ok=True)
 
@@ -705,7 +711,7 @@ def flush_shard(
         td_path.mkdir(parents=True, exist_ok=True)
 
         npy_tmp = td_path / f"{stem}.npy"
-        with open(npy_tmp, "wb") as f:
+        with npy_tmp.open("wb") as f:
             f.writelines(chunk.tobytes() for chunk in chunks)
 
         meta_tmp = td_path / f"{stem}.csv.gz"
@@ -758,9 +764,16 @@ def _put_upload_message(upload_queue: Any, upload_failed: Any, message: dict) ->
             return False
         try:
             upload_queue.put(message, timeout=1)
-            return True
         except queue.Full:
             continue
+        else:
+            return True
+
+
+def _require_shard_message(message: dict) -> None:
+    """Reject anything a worker sends that is neither a shard nor a terminal message."""
+    if message["kind"] != "shard":
+        raise RuntimeError(f"unknown uploader message: {message['kind']!r}")
 
 
 class HfBucketBatchUploader:
@@ -822,8 +835,7 @@ class HfBucketBatchUploader:
                 if message["kind"] == "done":
                     finished_workers += 1
                     continue
-                if message["kind"] != "shard":
-                    raise RuntimeError(f"unknown uploader message: {message['kind']!r}")
+                _require_shard_message(message)
                 pending.append(message)
                 if len(pending) >= self.batch_shards:
                     self._upload_batch(pending)
@@ -869,7 +881,7 @@ def _list_shard_dir(dest: str, prefix: str) -> list[str]:
         if is_url(base):
             from lobotomy.io import list_directory
 
-            return [os.path.basename(str(entry)) for entry in list_directory(base, recurse=False)]
+            return [Path(str(entry)).name for entry in list_directory(base, recurse=False)]
         root = Path(base)
         return [path.name for path in root.iterdir() if path.is_file()] if root.is_dir() else []
     except FileNotFoundError:
@@ -967,7 +979,8 @@ def load_resume_state(
         )
         raise RuntimeError(
             f"'{highest_marker}' was written with different settings, so continuing would mix "
-            f"incompatible data ({detail}). Write to a different --tokenize.version=or --tokenize.prefix."
+            f"incompatible data ({detail}). Write to a different --tokenize.version=or "
+            "--tokenize.prefix."
         )
     rows_consumed = int(marker.get("rows_consumed", 0))
     log.info(
@@ -1214,7 +1227,8 @@ def run_worker(
             counters["skipped_invalid"] += 1
             if counters["skipped_invalid"] <= 10 or counters["skipped_invalid"] % 1000 == 0:
                 log.warning(
-                    "[rank %d] skipping invalid conversation at source row %d (%d invalid so far): %s",
+                    "[rank %d] skipping invalid conversation at source row %d "
+                    "(%d invalid so far): %s",
                     rank,
                     rows_consumed,
                     counters["skipped_invalid"],
@@ -1280,7 +1294,7 @@ def finalize_opts(opts: TokenizeConfig) -> TokenizeConfig:
     """
     if opts.label is None:
         opts.label = (
-            re.sub(r"[^A-Za-z0-9._-]+", "-", os.path.basename(opts.dataset.rstrip("/"))).strip("-")
+            re.sub(r"[^A-Za-z0-9._-]+", "-", Path(opts.dataset.rstrip("/")).name).strip("-")
             or "dataset"
         )
 
@@ -1362,8 +1376,11 @@ def _container_diagnostics(root: Path = Path("/sys/fs/cgroup")) -> dict[str, str
         except OSError:
             continue
     try:
-        usage = shutil.disk_usage("/dev/shm")
-        result["/dev/shm bytes"] = f"total={usage.total} used={usage.used} free={usage.free}"
+        # Read-only check of shared-memory capacity; nothing is written to this path.
+        usage = shutil.disk_usage("/dev/shm")  # noqa: S108
+        result["/dev/shm bytes"] = (  # noqa: S108
+            f"total={usage.total} used={usage.used} free={usage.free}"
+        )
     except OSError:
         pass
     return result
@@ -1377,11 +1394,13 @@ def _worker_failure_message(error: BaseException, before: dict[str, str]) -> str
         "",
         "Container diagnostics (memory values are bytes):",
     ]
-    for name in sorted(before.keys() | after.keys()):
-        lines.append(
+    lines.extend(
+        (
             f"  {name}: before={before.get(name, 'unavailable')} | "
             f"after={after.get(name, 'unavailable')}"
         )
+        for name in sorted(before.keys() | after.keys())
+    )
     if not before and not after:
         lines.append("  Resource counters are unavailable in this container.")
     lines.extend(
@@ -1389,10 +1408,16 @@ def _worker_failure_message(error: BaseException, before: dict[str, str]) -> str
             "",
             "An increase in memory.events oom_kill records an OOM kill in the visible cgroup;",
             "it does not identify the killed process. An unchanged counter does not rule out",
-            "other causes or OOM events outside the visible cgroup. Look above for native crash stacks.",
+            (
+                "other causes or OOM events outside the visible cgroup. Look above for "
+                "native crash stacks."
+            ),
             "SIGTERM may also be pool cleanup after another worker died, not the original failure.",
             "",
-            "To isolate resource pressure, try --tokenize.num_workers=1 --tokenize.shuffle_buffer 0 with a NEW",
+            (
+                "To isolate resource pressure, try --tokenize.num_workers=1 "
+                "--tokenize.shuffle_buffer 0 with a NEW"
+            ),
             "--tokenize.prefix. Worker count and shuffle settings are part of the resume identity;",
             "do not change them when resuming existing shards. Rerun unchanged options to resume.",
         ]
@@ -1412,12 +1437,11 @@ def _worker_pool(num_workers: int) -> Iterator[cf.ProcessPoolExecutor]:
         if hasattr(pool, "kill_workers"):
             pool.kill_workers()
         else:
-            processes = list((pool._processes or {}).values())
+            processes = list((pool._processes or {}).values())  # noqa: SLF001
             for process in processes:
-                try:
+                # The executor may already have reaped a failed worker.
+                with suppress(ProcessLookupError):
                     process.kill()
-                except ProcessLookupError:
-                    pass  # The executor may already have reaped a failed worker.
             pool.shutdown(wait=True, cancel_futures=True)
         raise
     else:
@@ -1479,8 +1503,8 @@ def main() -> None:
         return
     configure_logging()
 
-    # The tokenizer is loaded only inside the workers: the parent must not hold a Rust ``tokenizers``
-    # object while the pool forks its children (see below).
+    # The tokenizer is loaded only inside the workers: the parent must not hold a Rust
+    # ``tokenizers`` object while the pool forks its children (see below).
     opts.shard_mode = choose_shard_mode(opts, opts.num_workers)
     log.info(
         "tokenizer=%s -> %s/%s: %d worker(s) (%s sharding), %d tokens per shard",
@@ -1515,7 +1539,7 @@ def main() -> None:
             )
             uploader.start()
             try:
-                totals, all_stats = run_workers(
+                _, all_stats = run_workers(
                     opts,
                     shard_names=shard_names,
                     upload_queue=upload_queue,

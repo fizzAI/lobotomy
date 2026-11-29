@@ -54,7 +54,7 @@ def test_bucket_uploader_publishes_data_before_markers(tmp_path, monkeypatch):
     upload = Mock(side_effect=OSError("failed data batch"))
     monkeypatch.setattr(tokenize._hf_bucket, "upload_files", upload)
     messages = [{"files": [(str(data), "shard.npy", False), (str(marker), "shard.json", True)]}]
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="failed data batch"):
         uploader._upload_batch(messages)
     upload.assert_called_once_with(uploader.dest, [(data, "shard.npy")])
     assert data.exists()
@@ -73,15 +73,20 @@ def test_worker_pool_failure_stops_running_workers(failure):
     import os
     import time
 
+    captured: dict = {}
+
+    def occupy_and_fail(pool):
+        pool.submit(os.getpid).result(timeout=10)
+        captured["blocked"] = pool.submit(time.sleep, 30)
+        captured["processes"] = list(pool._processes.values())
+        raise failure("stop")
+
     started = time.monotonic()
     with pytest.raises(failure), tokenize._worker_pool(1) as pool:
-        pool.submit(os.getpid).result(timeout=10)
-        blocked = pool.submit(time.sleep, 30)
-        processes = list(pool._processes.values())
-        raise failure("stop")
+        occupy_and_fail(pool)
     assert time.monotonic() - started < 15
-    assert all(not process.is_alive() for process in processes)
-    assert blocked.done()
+    assert all(not process.is_alive() for process in captured["processes"])
+    assert captured["blocked"].done()
 
 
 def test_worker_pool_sigterm_stops_other_workers():
@@ -90,14 +95,17 @@ def test_worker_pool_sigterm_stops_other_workers():
     import signal
     import time
 
-    with (
-        pytest.raises(tokenize.cf.process.BrokenProcessPool),
-        tokenize._worker_pool(2) as pool,
-    ):
+    def terminate_worker(pool):
         pid = pool.submit(os.getpid).result(timeout=10)
         blocked = pool.submit(time.sleep, 30)
         os.kill(pid, signal.SIGTERM)
         blocked.result(timeout=10)
+
+    with (
+        pytest.raises(tokenize.cf.process.BrokenProcessPool),
+        tokenize._worker_pool(2) as pool,
+    ):
+        terminate_worker(pool)
 
 
 @pytest.mark.parametrize(
@@ -177,7 +185,7 @@ def test_tokenizer_microbatches_preserve_ids_and_bound_input():
     assert adapter._tok.encode_batch.call_count > 1
     for call in adapter._tok.encode_batch.call_args_list:
         assert sum(sys.getsizeof(text) for text in call.args[0]) <= budget
-    with pytest.raises(ValueError, match="--tokenize.encode_batch_bytes"):
+    with pytest.raises(ValueError, match=r"--tokenize\.encode_batch_bytes"):
         list(adapter.encode_batch(["x" * 1000], budget))
     assert list(adapter.encode_batch([], budget)) == []
 
@@ -310,7 +318,7 @@ def test_dotted_tokenizer_config_and_serialization():
     cfg = tokenize.finalize_opts(tokenize.parse_config(args))
     assert cfg.text_fields == ["title", "text"]
     assert not cfg.store_sample
-    assert pickle.loads(pickle.dumps(cfg)) == cfg
+    assert pickle.loads(pickle.dumps(cfg)) == cfg  # noqa: S301
     assert TokenizeConfig.from_dict(cfg.as_config_dict()) == cfg
 
 

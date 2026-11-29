@@ -288,7 +288,10 @@ def tool_conversation():
         "messages": [
             {
                 "role": "system",
-                "content": "Function signatures are within <functions></functions> XML tags. Output calls within <function_calls></function_calls> XML tags.",
+                "content": (
+                    "Function signatures are within <functions></functions> XML tags. "
+                    "Output calls within <function_calls></function_calls> XML tags."
+                ),
                 "functions": json.dumps(
                     [
                         {
@@ -319,7 +322,10 @@ def tool_conversation():
             {
                 "role": "assistant",
                 "content": None,
-                "function_calls": 'weather.forecast(city="Paris", days=5)\nweather.forecast(city="Madrid", days=5)',
+                "function_calls": (
+                    'weather.forecast(city="Paris", days=5)\n'
+                    'weather.forecast(city="Madrid", days=5)'
+                ),
             },
             {"role": "environment", "content": '{"temperature": 20}\n{"temperature": 25}'},
             {"role": "assistant", "content": "Madrid is warmer."},
@@ -367,7 +373,10 @@ def test_tool_serialization(adapter):
 def test_nested_call_values_and_scalar_types(adapter):
     from lobotomy.tokenize.templating import parse_function_calls
 
-    call = "api.run(options={'enabled': true, 'items': [None, -2, 1.5, 'café']}, empty={}, flags=[], label='false')"
+    call = (
+        "api.run(options={'enabled': true, 'items': [None, -2, 1.5, 'café']}, "
+        "empty={}, flags=[], label='false')"
+    )
     assert parse_function_calls(call) == [
         (
             "api.run",

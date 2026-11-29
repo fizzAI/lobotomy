@@ -23,7 +23,7 @@ def test_byte_adapter_shard_resume_and_template(tmp_path):
         list("你好".encode()),
         [97, 98, 99],
     ]
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="bytes of text storage"):
         list(adapter.encode_batch(["a" * 200], 100))
     config = build_tokenizer_config(adapter, "utf8-bytes-v1", eos_token_id=None, pad_token_id=None)
     assert resolve_dtype(config, None) == np.uint16
