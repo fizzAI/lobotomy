@@ -15,6 +15,7 @@ class Mamba2(SequenceMixer):
         self.mixer = Mamba2Core(d_model, **kwargs)
 
     def forward(self, x, cu_doc_lens=None, **kwargs):
+        del kwargs
         if cu_doc_lens is None:
             return self.mixer(x)[0]
         flat = x.reshape(1, -1, x.shape[-1])
@@ -32,6 +33,7 @@ class Mamba2(SequenceMixer):
         torch.nn.init.normal_(self.mixer.out_proj.weight, std=kwargs.get("std", 0.02))
 
     def num_flops_per_token(self, seq_len):
+        del seq_len
         return 6 * sum(p.numel() for p in self.parameters())
 
 
@@ -47,6 +49,7 @@ class Mamba2Config(SequenceMixerConfig[Mamba2]):
     dtype: DType = DType.float32
 
     def build(self, d_model, *, layer_idx=0, n_layers=1, init_device="cpu", cache=None):
+        del layer_idx, n_layers, cache  # The mamba2 core has no per-layer or cached form.
         kwargs = self.as_dict(recurse=False)
         kwargs.pop("type", None)
         kwargs.pop("dtype")

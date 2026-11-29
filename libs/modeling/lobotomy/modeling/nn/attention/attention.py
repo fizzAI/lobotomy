@@ -1,4 +1,4 @@
-"""Sequence mixer implementations built by :class:`~lobotomy.modeling.nn.attention.AttentionConfig`."""
+"""Sequence mixers built by :class:`~lobotomy.modeling.nn.attention.AttentionConfig`."""
 
 import logging
 import warnings
@@ -192,7 +192,8 @@ class Attention(SequenceMixer):
                 raise OLMoConfigurationError(f"'window_size' must be positive (got {window_size})")
 
             if backend is None and not use_attention_sink and flash_attn_api.has_flash_attn_2():
-                # note: flash_3, flash_4, and te backends are faster than flash_2 and also support SWA
+                # note: flash_3, flash_4, and te backends are faster than flash_2 and also
+                # support SWA
                 backend = AttentionBackendName.flash_2
 
             # Window size is [i - window_size[0], i + window_size[1]] inclusive
@@ -219,7 +220,7 @@ class Attention(SequenceMixer):
                 else None
             ),
         )
-        log.info(f"Using attention backend '{backend}'")
+        log.info("Using attention backend '%s'", backend)
         self.backend = backend.build(
             head_dim=self.head_dim,
             n_heads=n_heads,
@@ -252,7 +253,7 @@ class Attention(SequenceMixer):
     ) -> torch.Tensor:
         if self.kv_cache_manager is not None:
             self.kv_cache_manager.record_leftpad(cache_leftpad)
-        # shape: (batch_size, seq_len, n_heads, head_dim)
+        # att comes back with shape (batch_size, seq_len, n_heads, head_dim).
         att = self.backend(
             (q, k, v),
             cu_doc_lens=cu_doc_lens,
@@ -331,9 +332,8 @@ class Attention(SequenceMixer):
         """
         B, T, _ = x.shape
 
-        # shape: (batch_size, seq_len, n_heads * head_dim),
-        #        (batch_size, seq_len, n_kv_heads * head_dim),
-        #        (batch_size, seq_len, n_kv_heads * head_dim)
+        # q has shape (batch_size, seq_len, n_heads * head_dim); k and v have
+        # (batch_size, seq_len, n_kv_heads * head_dim).
         q, k, v = self.w_q(x), self.w_k(x), self.w_v(x)
 
         if self.clip_qkv is not None:
@@ -354,12 +354,10 @@ class Attention(SequenceMixer):
             if self.k_norm is not None:
                 k = self.k_norm(k)
 
-        # Infer the head counts from the tensor shape.
-        # shape: (batch_size, seq_len, n_heads (local), head_dim)
+        # Infer the head counts from the tensor shape: q has (batch_size, seq_len, n_heads
+        # (local), head_dim), and k and v have (batch_size, seq_len, n_kv_heads (local), head_dim).
         q = q.view(B, T, -1, self.head_dim)
-        # shape: (batch_size, seq_len, n_kv_heads (local), head_dim)
         k = k.view(B, T, -1, self.head_dim)
-        # shape: (batch_size, seq_len, n_kv_heads (local), head_dim)
         v = v.view(B, T, -1, self.head_dim)
 
         if self.use_head_qk_norm:
@@ -372,7 +370,7 @@ class Attention(SequenceMixer):
             start_pos = self.kv_cache_manager.current_position() if self.kv_cache_manager else None
             q, k = self._apply_rope(q, k, start_pos, pos_sin, pos_cos, freqs_cis, cu_doc_lens)
 
-        # shape: (batch_size, seq_len, n_heads, head_dim)
+        # att has shape (batch_size, seq_len, n_heads, head_dim).
         att = self.sdpa(
             q,
             k,
@@ -396,20 +394,19 @@ class Attention(SequenceMixer):
                 g = g.float()
             gate_values = _gate_values(g, self.gate.activation).to(att.dtype)
             if self.gate.granularity == GateGranularity.headwise:
-                # head-wise gating is broadcast across head_dim
-                # shape: (batch_size, seq_len, n_heads, head_dim)
+                # head-wise gating is broadcast across head_dim, so att keeps its
+                # (batch_size, seq_len, n_heads, head_dim) shape.
                 att = att * gate_values.unsqueeze(-1)
             elif self.gate.granularity == GateGranularity.elementwise:
                 att = att.view(B, T, -1) * gate_values
                 # the following att.view op is redundant (a no-op)
 
-        # shape: (batch_size, seq_len, d_model)
+        # Fold the heads back into the model width, giving (batch_size, seq_len, d_model).
         att = att.view(B, T, -1)
-
-        # shape: (batch_size, seq_len, d_model)
         return self.w_out(att)
 
     def _expand_queries(self, q: torch.Tensor, batch_size: int, seq_len: int) -> torch.Tensor:
+        del batch_size, seq_len
         return q
 
     def _convolve_qkv(self, x, q, k, v, cu_doc_lens, cache_leftpad):
@@ -477,9 +474,9 @@ class Attention(SequenceMixer):
 
         # Compute std for Q/K/V initialization
         if init_method == InitMethod.fan_in:
-            # For fan_in, use 1/√d_in based on actual weight shape (ignores base std parameter)
-            # Each projection may have different output dims (n_heads * head_dim vs n_kv_heads * head_dim)
-            # but they all have the same input dim
+            # For fan_in, use 1/√d_in based on actual weight shape (ignores base std parameter).
+            # Each projection may have different output dims (n_heads * head_dim vs
+            # n_kv_heads * head_dim) but they all have the same input dim.
             for w in (self.w_q, self.w_k, self.w_v):
                 w_std = w.in_features**-0.5
                 init_linear(w, std=w_std, generator=generator)
@@ -505,7 +502,8 @@ class Attention(SequenceMixer):
     def init_kv_cache_manager(self, batch_size: int, max_seq_len: int):
         """
         Initialize the kv cache manager for attention. When the kv cache manager exists,
-        kv caching will be used during the forward pass. This should only be called during inference.
+        kv caching will be used during the forward pass. This should only be called during
+        inference.
 
         :param batch_size: The batch size for the cache.
         :param max_seq_len: The maximum sequence length for the cache.
@@ -538,8 +536,8 @@ class Attention(SequenceMixer):
         # Attention computation (QK^T and Attn*V)
         # 12x multiplier: 2 matmuls * 2 ops each * 3 for forward+backward
         # For sliding window attention, effective sequence length is limited by window size
-        # Note that flash attention technically uses more flops (14x multiplier) due to recomputation,
-        # however, we just compute the idealized flops for SDPA.
+        # Note that flash attention technically uses more flops (14x multiplier) due to
+        # recomputation, however, we just compute the idealized flops for SDPA.
         effective_seq_len = min(self.window_size, seq_len) if self.window_size else seq_len
         attn_flops = 12 * self.n_heads * self.head_dim * effective_seq_len
 
@@ -582,7 +580,7 @@ class VirtualHeadAttention(Attention):
             virtual_expansion=virtual_expansion,
             postmix_rank=postmix_rank,
         )
-        expansion, physical_heads, rank = config._virtual_dimensions()
+        expansion, physical_heads, rank = config.virtual_dimensions()
         super().__init__(**kwargs, _physical_heads=physical_heads)
         self.virtual_expansion = expansion
         self.n_physical_heads = physical_heads
@@ -765,7 +763,7 @@ class FusedAttention(SequenceMixer):
 
         backend.assert_supported()
         backend.assert_supports_packed_qkv()
-        log.info(f"Using attention backend '{backend}'")
+        log.info("Using attention backend '%s'", backend)
         self.backend = backend.build(
             head_dim=self.head_dim, n_heads=self.n_heads, dropout_p=dropout, cache=cache
         )
@@ -804,7 +802,7 @@ class FusedAttention(SequenceMixer):
 
         B, T, _ = x.shape
 
-        # shape: (batch_size, seq_len, 3, n_heads, head_dim)
+        # qkv has shape (batch_size, seq_len, 3, n_heads, head_dim).
         qkv = self.w_qkv(x).view(B, T, 3, self.n_heads, self.head_dim)
 
         if self.clip_qkv is not None:
@@ -819,10 +817,9 @@ class FusedAttention(SequenceMixer):
             max_doc_len=max_doc_len,
         )
 
-        # shape: (batch_size, seq_len, d_model)
-        att = att.view(B, T, -1)  # type: ignore
+        att = att.view(B, T, -1)  # type: ignore[attr-defined]
 
-        # shape: (batch_size, seq_len, d_model)
+        # att now has shape (batch_size, seq_len, d_model).
         return self.w_out(att)
 
     def init_weights(

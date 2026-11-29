@@ -27,7 +27,8 @@ from lobotomy.modeling.testing.flex import flex_math_backend  # noqa: F401
 @pytest.mark.parametrize(("heads", "kv_heads"), [(4, 1), (4, 2), (4, 4), (6, 2), (28, 7)])
 @pytest.mark.parametrize("window_size", [(-1, -1), (0, 0), (3, 0)])
 @pytest.mark.parametrize("sinks", [False, True])
-def test_flex_attention_math_gradients(flex_math_backend, heads, kv_heads, window_size, sinks):
+def test_flex_attention_math_gradients(request, heads, kv_heads, window_size, sinks):
+    request.getfixturevalue("flex_math_backend")
     torch.manual_seed(0)
     inputs = [
         torch.randn(2, 9, n_heads, 8, requires_grad=True) for n_heads in (heads, kv_heads, kv_heads)
@@ -59,7 +60,8 @@ def test_flex_attention_math_gradients(flex_math_backend, heads, kv_heads, windo
         torch.testing.assert_close(actual_grad, expected_grad, rtol=2e-5, atol=2e-6)
 
 
-def test_flex_sink_extremes(flex_math_backend):
+def test_flex_sink_extremes(request):
+    request.getfixturevalue("flex_math_backend")
     flex = FlexAttentionBackend(head_dim=8, n_heads=3)
     inputs = [torch.randn(1, 5, 3, 8, requires_grad=True) for _ in range(3)]
     sink = torch.tensor([-10_000.0, 0.0, 10_000.0], requires_grad=True)
@@ -147,7 +149,8 @@ def test_flex_unsupported_execution(kwargs):
 @pytest.mark.parametrize(("heads", "kv_heads"), [(4, 1), (6, 2), (28, 7)])
 @pytest.mark.parametrize("window_size", [(-1, -1), (0, 0), (2, 0)])
 @pytest.mark.parametrize("sinks", [False, True])
-def test_flex_packed_document_gradients(flex_math_backend, heads, kv_heads, window_size, sinks):
+def test_flex_packed_document_gradients(request, heads, kv_heads, window_size, sinks):
+    request.getfixturevalue("flex_math_backend")
     """Packed attention matches separately processed documents in outputs and gradients."""
     torch.manual_seed(0)
     inputs = [
@@ -188,7 +191,8 @@ def test_flex_packed_document_gradients(flex_math_backend, heads, kv_heads, wind
         torch.testing.assert_close(actual_grad, expected_grad, rtol=2e-5, atol=2e-6)
 
 
-def test_flex_packed_masks_follow_changing_boundaries(flex_math_backend):
+def test_flex_packed_masks_follow_changing_boundaries(request):
+    request.getfixturevalue("flex_math_backend")
     """Changing a boundary tensor must not reuse a mask from a previous batch."""
     backend = FlexAttentionBackend(head_dim=8, n_heads=2)
     inputs = tuple(torch.randn(1, 8, 2, 8) for _ in range(3))
@@ -210,7 +214,8 @@ def test_flex_packed_masks_follow_changing_boundaries(flex_math_backend):
 
 
 @pytest.mark.parametrize("mtp", [False, True])
-def test_flex_packed_model_loss_matches_separate_documents(flex_math_backend, mtp):
+def test_flex_packed_model_loss_matches_separate_documents(request, mtp):
+    request.getfixturevalue("flex_math_backend")
     """Attention and next-token/MTP loss match independent documents, excluding padding."""
     from lobotomy.data.utils import get_labels
 
@@ -271,7 +276,8 @@ def test_flex_packed_model_loss_matches_separate_documents(flex_math_backend, mt
 
 
 @pytest.mark.parametrize("depth_attention", [False, True])
-def test_flex_model_mtp_training(flex_math_backend, depth_attention):
+def test_flex_model_mtp_training(request, depth_attention):
+    request.getfixturevalue("flex_math_backend")
     """Exercise HoPE, sliding windows, sinks, and MTP through real model loss/backward."""
     config = TransformerConfig.llama_like(
         d_model=32,
@@ -344,7 +350,7 @@ def test_flex_flash_gpu_guard_and_mask_tiles(monkeypatch):
         FlexFlashAttentionBackend.assert_supported()
         assert backend._mask_block_size(torch.device("cuda")) == (256, 128)
     capability[0] = 12
-    with pytest.raises(RuntimeError, match="SM120 is unsupported.*backend=flex"):
+    with pytest.raises(RuntimeError, match=r"SM120 is unsupported.*backend=flex"):
         FlexFlashAttentionBackend.assert_supported()
 
 

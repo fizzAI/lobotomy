@@ -330,14 +330,14 @@ def headwise_dynamic_convolution(
     static_w: torch.Tensor | None = None,
     residual: bool = False,
 ) -> torch.Tensor:
-    """Headwise dynamic causal short convolution, with optional fused (per-channel) static short convolution.
+    """Headwise dynamic causal short convolution, with optional fused static short convolution.
 
     Args:
         x:          [B, T, D] input activations.
         weight:     [B, T, H, W] per-token (dynamic) convolution weights. D must be divisible by H.
         Each head spans D // H consecutive channels.
-        static_w:   [W, D] optional per-channel static bias added to the dynamic weight at every (b, t).
-        Equivalenet to a static convolution filter.
+        static_w:   [W, D] optional per-channel static bias added to the dynamic weight at every
+        (b, t). Equivalent to a static convolution filter.
 
     Returns:
         y: [B, T, D] with y[b, t, d] = sum_w weight[b, t, d // head_size, w] * x[b, t-w, d]

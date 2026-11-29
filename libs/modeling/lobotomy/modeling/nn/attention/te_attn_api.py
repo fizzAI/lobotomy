@@ -1,5 +1,5 @@
 try:
-    import transformer_engine.pytorch as te  # type: ignore
+    import transformer_engine.pytorch as te
 except ImportError:
     te = None
 

@@ -61,7 +61,7 @@ def test_attention_backend(
     n_heads: int,
     n_kv_heads: int | None,
     window_size: tuple[int, int],
-    dtype: torch.dtype = torch.bfloat16,
+    dtype: torch.dtype,
 ):
     try:
         backend_name.assert_supported()
@@ -765,7 +765,10 @@ def test_attention_kv_cache_write_position():
 @requires_flash_attn_2
 @pytest.mark.parametrize("use_rope", [True, False], ids=["rope", "no-rope"])
 def test_attention_leftpad_shift_equivalence(use_rope):
-    """The same content, presented with different left-padding, should produce identical outputs on the valid region."""
+    """
+    The same content, presented with different left-padding, should produce identical outputs on
+    the valid region.
+    """
     seed_all(0)
 
     d_model = 128
@@ -1011,15 +1014,17 @@ def test_sliding_window_attention_config_get_window_size_error():
     )
 
     assert config.get_window_size(1, n_layers) == 1024  # This layer uses SWA
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError, match=r"Layer 0 is not configured for sliding window attention\."
+    ):
         config.get_window_size(0, n_layers)  # This layer uses full attention
 
 
 def test_sliding_window_attention_config_invalid_pattern_error():
-    with pytest.raises(OLMoConfigurationError):
-        bad_config = SlidingWindowAttentionConfig(
-            pattern=[0], force_full_attention_on_first_layer=False
-        )
+    bad_config = SlidingWindowAttentionConfig(
+        pattern=[0], force_full_attention_on_first_layer=False
+    )
+    with pytest.raises(OLMoConfigurationError, match="Sliding window size must be positive or -1"):
         bad_config._get_window_size(0, n_layers=12)
 
 

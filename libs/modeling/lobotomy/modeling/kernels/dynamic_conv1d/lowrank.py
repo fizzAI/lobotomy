@@ -322,20 +322,21 @@ def lowrank_dynamic_convolution(
     static_w: torch.Tensor | None = None,
     residual: bool = False,
 ) -> torch.Tensor:
-    """Lowrank dynamic short convolution, with optional fused (per-channel) static short convolution.
+    """Lowrank dynamic short convolution, with an optional fused static short convolution.
 
-    Instead of taking the full dynamic convolution weights as input, this kernel takes in the low-rank
-    inputs z and the second projection U and produces the dynamic convolution weights z @ U on-chip.
+    Instead of taking the full dynamic convolution weights as input, this kernel takes in the
+    low-rank inputs z and the second projection U and produces the dynamic convolution weights
+    z @ U on-chip.
 
     Args:
         x:          [B, T, D] input activations.
         z:          [B, T, R] hidden states after the first projection of low-rank factorization.
         U:          [R, W*D] second projection of low-rank factorization, viewed as (R, W, D).
-        static_w:   [W, D] optional per-channel static bias added to the dynamic weight at every (b, t).
-        Equivalent to a static convolution filter. Since the second projection of the low-rank factorization
-        can be interpreted as R static filters, one can use one of the ranks to perform a static convolution.
-        Through this fusion, a rank-R dynamic convolution + static convolution has roughly the same speed as
-        a rank-(R+1) dynamic convolution.
+        static_w:   [W, D] optional per-channel static bias added to the dynamic weight at every
+        (b, t). Equivalent to a static convolution filter. Since the second projection of the
+        low-rank factorization can be interpreted as R static filters, one can use one of the ranks
+        to perform a static convolution. Through this fusion, a rank-R dynamic convolution + static
+        convolution has roughly the same speed as a rank-(R+1) dynamic convolution.
 
     Returns:
         y: [B, T, D] with y[b, t, d] = sum_w (sum_r z[b, t, r] * U[r, w*D + d]) * x[b, t-w, d]

@@ -35,9 +35,9 @@ class GatedDeltaNet(SequenceMixer):
         GVA is applied if ``n_v_heads`` > ``n_heads``.
     :param head_dim: The dimension of each head. If ``None``, defaults to ``d_model // n_heads``.
     :param expand_v: The expansion ratio for the value dim. Default: 2.0.
-    :param allow_neg_eigval: Allow negative eigenvalues. Default: ``True``. If set to ``True``, the beta
-        will be multiplied by 2. See reference: `Unlocking State-Tracking in Linear RNNs Through Negative
-        Eigenvalues <https://arxiv.org/abs/2411.12537>`_.
+    :param allow_neg_eigval: Allow negative eigenvalues. Default: ``True``. If set to ``True``,
+        the beta will be multiplied by 2. See reference: `Unlocking State-Tracking in Linear RNNs
+        Through Negative Eigenvalues <https://arxiv.org/abs/2411.12537>`_.
     :param conv_size: The kernel size of the short convolution. Default: 4.
     :param conv_bias: Whether to use bias in the short convolution. Default: ``False``.
     :param norm_eps: The epsilon value for the normalization layer. Default: 1e-5.
@@ -117,7 +117,7 @@ class GatedDeltaNet(SequenceMixer):
             init_device=init_device,
         )
         self.w_g = nn.Linear(d_model, self.value_dim, bias=False, dtype=dtype, device=init_device)
-        self.o_norm = FusedRMSNormGated(self.head_v_dim, eps=norm_eps, device=init_device)  # type: ignore
+        self.o_norm = FusedRMSNormGated(self.head_v_dim, eps=norm_eps, device=init_device)
         self.w_out = nn.Linear(self.value_dim, d_model, bias=False, dtype=dtype, device=init_device)
 
     def forward(
@@ -139,9 +139,8 @@ class GatedDeltaNet(SequenceMixer):
         del kwargs  # Ignore any extra kwargs passed from attention interface
         B, T_og, _ = x.shape
 
-        # shape: (batch_size, seq_len, n_heads * head_k_dim),
-        #        (batch_size, seq_len, n_heads * head_k_dim),
-        #        (batch_size, seq_len, n_v_heads * head_v_dim)
+        # q and k have shape (batch_size, seq_len, n_heads * head_k_dim); v has
+        # (batch_size, seq_len, n_v_heads * head_v_dim).
         q, k, v = self.w_q(x), self.w_k(x), self.w_v(x)
 
         beta = self.w_b(x).sigmoid()
@@ -169,7 +168,7 @@ class GatedDeltaNet(SequenceMixer):
 
         g = self.w_g(x).view(B, T, -1, self.head_v_dim)
 
-        # shape: (batch_size, seq_len, d_model)
+        # Fold the heads back into the model width, giving (batch_size, seq_len, d_model).
         return self.w_out(self.o_norm(o, g).view(B, T_og, -1))
 
     @torch.no_grad()

@@ -251,7 +251,7 @@ def postmix(x, a, b):
 @triton.jit
 def update_kernel(
     X,
-    O,
+    OUT,
     W,
     Y,
     D: tl.constexpr,
@@ -262,7 +262,7 @@ def update_kernel(
 ):
     row = tl.program_id(0)
     d = tl.arange(0, B)
-    output = tl.load(O + row * D + d, d < D, 0).to(tl.float32)
+    output = tl.load(OUT + row * D + d, d < D, 0).to(tl.float32)
     for s in range(N):
         x = tl.load(X + row * N * D + s * D + d, d < D, 0).to(tl.float32)
         if ELEMENTWISE:
@@ -271,7 +271,7 @@ def update_kernel(
             weight = tl.load(W + row * N + s).to(tl.float32)
         product = weight * output
         if not PRODUCT_FP32:
-            product = product.to(O.dtype.element_ty).to(tl.float32)
+            product = product.to(OUT.dtype.element_ty).to(tl.float32)
         product = product.to(X.dtype.element_ty).to(tl.float32)
         tl.store(Y + row * N * D + s * D + d, x + product, d < D)
 
@@ -279,7 +279,7 @@ def update_kernel(
 @triton.jit
 def update_backward_kernel(
     DY,
-    O,
+    OUT,
     W,
     DO,
     DW,
@@ -291,12 +291,12 @@ def update_backward_kernel(
 ):
     row = tl.program_id(0)
     d = tl.arange(0, B)
-    output = tl.load(O + row * D + d, d < D, 0).to(tl.float32)
+    output = tl.load(OUT + row * D + d, d < D, 0).to(tl.float32)
     output_grad = tl.full((B,), 0, tl.float32)
     for s in range(N):
         grad = tl.load(DY + row * N * D + s * D + d, d < D, 0).to(tl.float32)
         if not PRODUCT_FP32:
-            grad = grad.to(O.dtype.element_ty).to(tl.float32)
+            grad = grad.to(OUT.dtype.element_ty).to(tl.float32)
         if ELEMENTWISE:
             weight = tl.load(W + row * N * D + s * D + d, d < D, 0).to(tl.float32)
         else:
@@ -304,8 +304,8 @@ def update_backward_kernel(
         grad_out = grad * weight
         grad_weight = grad * output
         if not PRODUCT_FP32:
-            grad_out = grad_out.to(O.dtype.element_ty).to(tl.float32)
-            grad_weight = grad_weight.to(O.dtype.element_ty).to(tl.float32)
+            grad_out = grad_out.to(OUT.dtype.element_ty).to(tl.float32)
+            grad_weight = grad_weight.to(OUT.dtype.element_ty).to(tl.float32)
         output_grad += grad_out
         if ELEMENTWISE:
             tl.store(DW + row * N * D + s * D + d, grad_weight, d < D)
@@ -584,7 +584,7 @@ def _identity_mix_forward(
     G,
     D: tl.constexpr,
     N: tl.constexpr,
-    O: tl.constexpr,
+    OUT: tl.constexpr,
     BD: tl.constexpr,
     BO: tl.constexpr,
     EPS: tl.constexpr,
@@ -605,12 +605,12 @@ def _identity_mix_forward(
         n = (x * inv).to(X.dtype.element_ty).to(tl.float32)
         w = tl.load(
             W + o[:, None] * (N * D) + i * D + d[None, :],
-            (o[:, None] < O) & (d[None, :] < D),
+            (o[:, None] < OUT) & (d[None, :] < D),
             0,
         ).to(tl.float32)
         p += tl.sum(w * n[None, :], 1)
     p = p.to(X.dtype.element_ty).to(tl.float32)
-    tl.store(P + row * O + o, p, o < O)
+    tl.store(P + row * OUT + o, p, o < OUT)
     read_scale = tl.load(RS).to(tl.float32)
     write_scale = tl.load(WS).to(tl.float32)
     mixed = tl.zeros((BD,), tl.float32)
@@ -653,7 +653,7 @@ def _identity_mix_backward(
     PARTIAL,
     D: tl.constexpr,
     N: tl.constexpr,
-    O: tl.constexpr,
+    OUT: tl.constexpr,
     BD: tl.constexpr,
     BO: tl.constexpr,
     BN: tl.constexpr,
@@ -673,8 +673,8 @@ def _identity_mix_backward(
     write_scale_grad = tl.zeros((), tl.float32)
     for i in tl.static_range(N):
         xi = tl.load(X + row * N * D + i * D + d, d < D, 0).to(tl.float32)
-        rp = tl.load(P + row * O + i).to(tl.float32)
-        wp = tl.load(P + row * O + N + i).to(tl.float32)
+        rp = tl.load(P + row * OUT + i).to(tl.float32)
+        wp = tl.load(P + row * OUT + N + i).to(tl.float32)
         read_logits = rp * read_scale
         write_logits = wp * write_scale
         if LOW_PRECISION:
@@ -709,10 +709,10 @@ def _identity_mix_backward(
         tl.store(PARTIAL + row * (2 * N + 2) + N + i, dw)
         read_scale_grad += (dr * rp).to(X.dtype.element_ty).to(tl.float32)
         write_scale_grad += (dw * wp).to(X.dtype.element_ty).to(tl.float32)
-    tl.store(DP + row * O + o, dp, o < O)
+    tl.store(DP + row * OUT + o, dp, o < OUT)
     tl.store(PARTIAL + row * (2 * N + 2) + 2 * N, read_scale_grad)
     tl.store(PARTIAL + row * (2 * N + 2) + 2 * N + 1, write_scale_grad)
-    p = tl.load(P + row * O + o, o < O, 0).to(tl.float32)
+    p = tl.load(P + row * OUT + o, o < OUT, 0).to(tl.float32)
     dnorm_scale = inv * inv * tl.sum(dp * p, 0) / (N * D)
     for i in tl.static_range(N):
         xi = tl.load(X + row * N * D + i * D + d, d < D, 0).to(tl.float32)
@@ -722,7 +722,7 @@ def _identity_mix_backward(
             d < D,
         )
         dnorm = tl.zeros((BD,), tl.float32)
-        for j in tl.static_range(O):
+        for j in tl.static_range(OUT):
             dp_j = tl.sum(tl.where(o == j, dp, 0.0), 0)
             w = tl.load(W + j * (N * D) + i * D + d, d < D, 0).to(tl.float32)
             dnorm += dp_j * w

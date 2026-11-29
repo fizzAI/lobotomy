@@ -169,7 +169,7 @@ def test_flash_attention_sink_version_guard(installed_version, monkeypatch):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     try:
         if installed_version != "4.0.0b26":
-            with pytest.raises(RuntimeError, match="require flash-attn-4>=4.0.0b26"):
+            with pytest.raises(RuntimeError, match=r"require flash-attn-4>=4\.0\.0b26"):
                 FlashAttention4Backend.assert_supports_attention_sink()
         else:
             FlashAttention4Backend.assert_supports_attention_sink()

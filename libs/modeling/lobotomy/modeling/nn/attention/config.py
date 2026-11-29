@@ -66,12 +66,14 @@ class SlidingWindowAttentionConfig(Config):
 
     force_full_attention_on_first_layer: bool = True
     """
-    If `True`, the first transformer layer will always use full attention, regardless of the pattern.
+    If `True`, the first transformer layer will always use full attention, regardless of the
+    pattern.
     """
 
     force_full_attention_on_last_layer: bool = True
     """
-    If `True`, the last transformer layer will always use full attention, regardless of the pattern.
+    If `True`, the last transformer layer will always use full attention, regardless of the
+    pattern.
     """
 
     def _get_window_size(self, layer_idx: int, n_layers: int) -> int:
@@ -168,7 +170,7 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
     """Select automatic Triton dispatch or PyTorch for virtual-head mixing."""
     dynamic_conv: DynamicConvConfig | None = None
 
-    def _virtual_dimensions(self) -> tuple[int, int, int]:
+    def virtual_dimensions(self) -> tuple[int, int, int]:
         kv_heads = self.n_kv_heads if self.n_kv_heads is not None else self.n_heads
         expansion = self.virtual_expansion if self.virtual_expansion is not None else kv_heads
         if self.n_heads <= 0 or kv_heads <= 0 or expansion <= 0:
@@ -187,7 +189,7 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
         """Change in parameter count if VHA is folded into standard GQA projections."""
         if self.name != AttentionType.virtual:
             return 0
-        expansion, physical_heads, rank = self._virtual_dimensions()
+        expansion, physical_heads, rank = self.virtual_dimensions()
         head_dim = self.head_dim or d_model // self.n_heads
         bias = self.bias if self.bias is not None else True
         added_query = (self.n_heads - physical_heads) * head_dim * (d_model + int(bias))
@@ -211,14 +213,14 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
 
         # Block attention Q projection.
         physical_heads = (
-            self._virtual_dimensions()[1] if self.name == AttentionType.virtual else n_heads
+            self.virtual_dimensions()[1] if self.name == AttentionType.virtual else n_heads
         )
         params += d_model * physical_heads * head_dim
         if bias:
             params += physical_heads * head_dim
 
         if self.name == AttentionType.virtual:
-            expansion, _, rank = self._virtual_dimensions()
+            expansion, _, rank = self.virtual_dimensions()
             params += expansion * head_dim * head_dim + 2 * n_heads * rank
 
         if self.dynamic_conv is not None:
@@ -287,7 +289,7 @@ class AttentionConfig(SequenceMixerConfig["SequenceMixer"]):
             kwargs.pop("virtual_expansion", None)
             kwargs.pop("postmix_rank", None)
         else:
-            self._virtual_dimensions()
+            self.virtual_dimensions()
 
         sliding_window_config: SlidingWindowAttentionConfig | None = kwargs.pop(
             "sliding_window", None

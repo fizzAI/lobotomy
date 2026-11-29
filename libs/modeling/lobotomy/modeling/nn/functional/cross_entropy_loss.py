@@ -54,7 +54,7 @@ def cross_entropy_loss(
 _fused_linear_cross_entropy_loss: Callable | None = None
 
 try:
-    from liger_kernel.ops.fused_linear_cross_entropy import (  # type: ignore
+    from liger_kernel.ops.fused_linear_cross_entropy import (  # type: ignore[missing-import]
         LigerFusedLinearCrossEntropyFunction,
     )
 
@@ -65,7 +65,7 @@ except Exception:
     log.exception("Error importing liger-kernel")
 
 
-@torch._dynamo.disable()
+@torch.compiler.disable
 def fused_linear_cross_entropy_loss(
     _input: torch.Tensor,
     weight: torch.Tensor,
@@ -82,9 +82,10 @@ def fused_linear_cross_entropy_loss(
     accum_dtype: torch.dtype | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     """
-    Cross entropy loss fused with the linear layer that computes the logits, which avoids materialization
-    of the large logits tensor. Additionally, this function computes gradients during the forward pass,
-    (valid when CrossEntropyLoss comes last), so _input and labels do not need to be stored for the backwards pass.
+    Cross entropy loss fused with the linear layer that computes the logits, which avoids
+    materialization of the large logits tensor. Additionally, this function computes gradients
+    during the forward pass, (valid when CrossEntropyLoss comes last), so _input and labels do not
+    need to be stored for the backwards pass.
 
     :param _input: The inputs to pass through the linear layer to produce the logits ``(N, D)``.
     :param weight: The weight of the linear layer.
@@ -98,7 +99,8 @@ def fused_linear_cross_entropy_loss(
     :param z_loss_multiplier: The multiplier to apply to the z-loss.
     :param accum_dtype: The dtype of intermediate result buffers for weight and bias gradient
         accumulations. Recommended to set `accum_dtype` to higher precision, e.g. `torch.float32`,
-        if the training is unstable with original dtype. Default to performing accumulations in original dtype.
+        if the training is unstable with original dtype. Default to performing accumulations in
+        original dtype.
 
     :returns: The cross entropy loss and optionally the z-loss.
     """

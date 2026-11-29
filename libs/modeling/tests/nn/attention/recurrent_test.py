@@ -66,5 +66,5 @@ def test_gated_delta_net_num_flops_per_token():
 
     # At long sequence lengths, recurrent layers use fewer FLOPs than quadratic attention.
     gdn_flops = gdn.num_flops_per_token(seq_len)
-    attn_flops = attn.num_flops_per_token(seq_len)  # type: ignore
+    attn_flops = attn.num_flops_per_token(seq_len)
     assert 0 < gdn_flops < attn_flops

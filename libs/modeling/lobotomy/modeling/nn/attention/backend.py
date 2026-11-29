@@ -290,7 +290,7 @@ def get_flex_block_mask(
     """Share static sparse masks across layers with the same length and window."""
     assert create_block_mask is not None
 
-    def mask(b, h, q, k):
+    def mask(_b, _h, q, k):
         causal = q >= k
         if window_size[0] >= 0:
             causal = causal & (q - k <= window_size[0])
@@ -329,7 +329,7 @@ def _get_flex_document_block_mask(
         batch_size, seq_len
     )
 
-    def mask(b, h, q, k):
+    def mask(b, _h, q, k):
         causal = (q >= k) & (q < seq_len) & (k < seq_len)
         if window_size[0] >= 0:
             causal = causal & (q - k <= window_size[0])
@@ -457,7 +457,7 @@ def _flex_cached_attention_forward(
     # Keep KV storage shapes fixed and capture the offset as a tensor, so each
     # new token reuses the decoding graph instead of specializing on its index.
     # https://pytorch.org/blog/flexattention-for-inference/
-    def mask_score(score, b, h, query, key):
+    def mask_score(score, b, _h, query, key):
         position = query + offset
         valid = (key <= position) & (key >= leftpad[b])
         if window_size[0] >= 0:
@@ -544,6 +544,8 @@ class FlexAttentionBackend(AttentionBackend):
         sink_bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Run compiled attention with native Q/K/V and sink gradients."""
+        del local_k_slice
+
         if not isinstance(qkv, tuple):
             raise TypeError("FlexAttentionBackend requires unpacked QKV")
         if any(
@@ -705,7 +707,7 @@ class TorchAttentionBackend(AttentionBackend):
         del local_k_slice
 
         if isinstance(qkv, torch.Tensor):
-            raise RuntimeError(f"'{self.__class__.__name__}' doesn't support packed QKV")
+            raise TypeError(f"'{self.__class__.__name__}' doesn't support packed QKV")
 
         q, k, v = qkv
 
@@ -750,17 +752,14 @@ class TorchAttentionBackend(AttentionBackend):
 
         # NOTE: PyTorch's SDPA doesn't support GQA, so we have to do this.
         n_rep = self.n_heads // self.n_kv_heads
-        # shape: (batch_size, seq_len, n_heads, head_dim)
+        # Here k and v have shape (batch_size, seq_len, n_heads, head_dim).
         k = _repeat_kv(k, n_rep)
         v = _repeat_kv(v, n_rep)
 
-        # PyTorch's SDPA expects the head dimension to come before the sequence dimension.
-        # shape: (batch_size, n_heads, seq_len, head_dim),
-        #        (batch_size, n_kv_heads, seq_len, head_dim),
-        #        (batch_size, n_kv_heads, seq_len, head_dim)
+        # PyTorch's SDPA expects the head dimension to come before the sequence dimension, so q
+        # ends up with shape (batch_size, n_heads, seq_len, head_dim) and k and v with
+        # (batch_size, n_kv_heads, seq_len, head_dim).
         q, k, v = q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
-
-        # shape: (batch_size, n_heads, seq_len, head_dim)
         if sink_bias is None:
             att = F.scaled_dot_product_attention(
                 q,
@@ -793,7 +792,7 @@ class TorchAttentionBackend(AttentionBackend):
                 weights = F.dropout(weights, p=self.dropout_p, training=True)
                 att = (weights @ v.to(compute_dtype)).to(q.dtype)
 
-        # shape: (batch_size, seq_len, n_heads, head_dim)
+        # att goes back to (batch_size, seq_len, n_heads, head_dim).
         att = att.transpose(1, 2)
 
         return att.contiguous()
@@ -872,7 +871,8 @@ class FlashAttention2Backend(AttentionBackend):
     def assert_supported(cls):
         if not has_flash_attn_2():
             raise RuntimeError(
-                f"'{cls.__name__}' is missing the flash-attn package or is not supported on this platform."
+                f"'{cls.__name__}' is missing the flash-attn package or is not supported on "
+                "this platform."
             )
 
     def forward(
@@ -891,6 +891,8 @@ class FlashAttention2Backend(AttentionBackend):
         if sink_bias is not None:
             self.assert_supports_attention_sink()
 
+        del local_k_slice
+
         if isinstance(qkv, torch.Tensor):
             if kv_cache_manager is not None:
                 raise RuntimeError(
@@ -899,7 +901,8 @@ class FlashAttention2Backend(AttentionBackend):
 
             if self.window_size != (-1, -1):
                 raise RuntimeError(
-                    f"'{self.__class__.__name__}' doesn't support packed QKV with sliding window attention"
+                    f"'{self.__class__.__name__}' doesn't support packed QKV with sliding "
+                    "window attention"
                 )
 
             return dispatch_flash_attn_qkvpacked(
@@ -983,7 +986,8 @@ class FlashAttention3Backend(AttentionBackend):
     def assert_supported(cls):
         if not has_flash_attn_3():
             raise RuntimeError(
-                f"'{cls.__name__}' is missing the flash-attn 3 package or is not supported on this platform."
+                f"'{cls.__name__}' is missing the flash-attn 3 package or is not supported on "
+                "this platform."
             )
 
     def forward(
@@ -1002,6 +1006,8 @@ class FlashAttention3Backend(AttentionBackend):
         if sink_bias is not None:
             self.assert_supports_attention_sink()
 
+        del local_k_slice
+
         if isinstance(qkv, torch.Tensor):
             if kv_cache_manager is not None:
                 raise RuntimeError(
@@ -1010,7 +1016,8 @@ class FlashAttention3Backend(AttentionBackend):
 
             if self.window_size != (-1, -1):
                 raise RuntimeError(
-                    f"'{self.__class__.__name__}' doesn't support packed QKV with sliding window attention"
+                    f"'{self.__class__.__name__}' doesn't support packed QKV with sliding "
+                    "window attention"
                 )
 
             return dispatch_flash_attn_3_qkvpacked(
@@ -1091,7 +1098,8 @@ class FlashAttention4Backend(AttentionBackend):
     def assert_supported(cls):
         if not has_flash_attn_4():
             raise RuntimeError(
-                f"'{cls.__name__}' is missing the flash-attn CUTE implementation or is not supported on this platform."
+                f"'{cls.__name__}' is missing the flash-attn CUTE implementation or is not "
+                "supported on this platform."
             )
 
     @classmethod
@@ -1198,7 +1206,8 @@ class TEAttentionBackend(AttentionBackend):
     def assert_supported(cls):
         if not has_te_attn():
             raise RuntimeError(
-                f"'{cls.__name__}' is missing the TransformerEngine package or is not supported on this platform."
+                f"'{cls.__name__}' is missing the TransformerEngine package or is not supported "
+                "on this platform."
             )
 
     @torch.compiler.disable(
@@ -1226,7 +1235,7 @@ class TEAttentionBackend(AttentionBackend):
             raise RuntimeError(f"'{self.__class__.__name__}' doesn't support KV caching")
 
         if isinstance(qkv, torch.Tensor):
-            raise RuntimeError(f"'{self.__class__.__name__}' doesn't support packed QKV")
+            raise TypeError(f"'{self.__class__.__name__}' doesn't support packed QKV")
 
         if any(
             opt is not None

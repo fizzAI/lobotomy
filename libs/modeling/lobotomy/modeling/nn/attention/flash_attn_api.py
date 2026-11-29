@@ -6,24 +6,25 @@ import torch
 from packaging.version import Version
 
 try:
-    import flash_attn as flash_attn_2  # type: ignore
+    import flash_attn as flash_attn_2
 except ImportError:
-    flash_attn_2 = None  # type: ignore
+    flash_attn_2 = None
 
 try:
-    # NOTE: The flash-attn 3 API might be available under the name 'flash_attn_3.flash_attn_interface'
-    # or just 'flash_attn_interface', depending on how it was built.
-    import flash_attn_3.flash_attn_interface as flash_attn_3  # type: ignore
+    # NOTE: The flash-attn 3 API might be available under the name
+    # 'flash_attn_3.flash_attn_interface' or just 'flash_attn_interface', depending on how it was
+    # built.
+    import flash_attn_3.flash_attn_interface as flash_attn_3
 except ImportError:
     try:
-        import flash_attn_interface as flash_attn_3  # type: ignore
+        import flash_attn_interface as flash_attn_3
     except ImportError:
-        flash_attn_3 = None  # type: ignore
+        flash_attn_3 = None
 
 try:
-    import flash_attn.cute as flash_attn_4  # type: ignore
+    import flash_attn.cute as flash_attn_4
 except ImportError:
-    flash_attn_4 = None  # type: ignore
+    flash_attn_4 = None
 
 log = logging.getLogger(__name__)
 
@@ -239,7 +240,7 @@ def dispatch_flash_attn_3_qkvpacked(
     )
 
 
-@torch._dynamo.disable()
+@torch.compiler.disable
 def dispatch_flash_attn_with_kvcache(
     q: torch.Tensor,
     k_cache: torch.Tensor,
@@ -269,7 +270,7 @@ def dispatch_flash_attn_with_kvcache(
     )
 
 
-@torch._dynamo.disable()
+@torch.compiler.disable
 def dispatch_flash_attn_3_with_kvcache(
     q: torch.Tensor,
     k_cache: torch.Tensor,
@@ -299,7 +300,7 @@ def dispatch_flash_attn_3_with_kvcache(
     )
 
 
-@torch._dynamo.disable()
+@torch.compiler.disable
 def dispatch_flash_attn_4(
     q: torch.Tensor,
     k: torch.Tensor,
@@ -325,8 +326,12 @@ def dispatch_flash_attn_4(
         assert_flash_attn_4_supports_attention_sink(q.device)
         sink_kwargs["learnable_sink"] = sink_bias.contiguous()
 
+    # flash-attn 4 spells "no window" as None on both sides, not -1.
+    window: tuple[int | None, int | None]
     if window_size == (-1, -1) or (window_size == (-1, 0) and causal):
-        window_size = (None, None)  # type: ignore
+        window = (None, None)
+    else:
+        window = window_size
 
     # KV cache path: use varlen API with seqused_k to limit the valid cache length.
     if seqused_k is not None:
@@ -342,7 +347,7 @@ def dispatch_flash_attn_4(
             seqused_k=seqused_k,
             softmax_scale=softmax_scale,
             causal=causal,
-            window_size=window_size,
+            window_size=window,
             **sink_kwargs,
         )[0]
 
@@ -366,7 +371,7 @@ def dispatch_flash_attn_4(
             max_seqlen_k=max_seqlen_k,
             softmax_scale=softmax_scale,
             causal=causal,
-            window_size=window_size,
+            window_size=window,
             **sink_kwargs,
         )[0]
     return flash_attn_4.flash_attn_func(
@@ -375,6 +380,6 @@ def dispatch_flash_attn_4(
         v,
         softmax_scale=softmax_scale,
         causal=causal,
-        window_size=window_size,
+        window_size=window,
         **sink_kwargs,
     )[0]
