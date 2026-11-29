@@ -102,7 +102,8 @@ class MixingInstanceSource(MixingSourceBase, InstanceSource):
 
     .. important::
         Sampling is done in a way that minimizes the number of dropped instances while
-        matching the target ratios and respecting the :data:`MixingInstanceSourceSpec.max_repetition_factor`
+        matching the target ratios and respecting the
+        :data:`MixingInstanceSourceSpec.max_repetition_factor`
         values.
 
         If neither ``num_tokens`` nor ``num_instances`` is specified, then the number of instances
@@ -110,7 +111,8 @@ class MixingInstanceSource(MixingSourceBase, InstanceSource):
         all of its immediate children defined in the ``source_specs``.
 
         If ``num_tokens`` or ``num_instances`` is specified, this class will try to match that size
-        but may raise an :class:`~lobotomy.config.exceptions.OLMoConfigurationError` if it's not possible
+        but may raise an :class:`~lobotomy.config.exceptions.OLMoConfigurationError` if it's not
+        possible
         with the given ``max_repetition_factor`` values.
 
     :param source_specs: The sources and how to sample from them.

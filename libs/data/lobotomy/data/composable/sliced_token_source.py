@@ -35,7 +35,8 @@ class SlicedTokenSource(TokenSource):
         self._slice = source_slice
         if self.num_tokens == 0:
             raise OLMoConfigurationError(
-                f"{self.__class__.__name__} created with an empty slice ({source_slice}) from source "
+                f"{self.__class__.__name__} created with an empty slice ({source_slice}) from "
+                "source "
                 f"with {source.num_tokens:,d} tokens."
             )
 

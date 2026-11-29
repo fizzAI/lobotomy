@@ -116,7 +116,7 @@ class SamplingDocumentSource(DocumentSource):
             )
 
         # Sample tokens from the source.
-        log.info(f"Sampling documents from {self.source}...")
+        log.info("Sampling documents from %s...", self.source)
         self._sampled_document_offsets_path = self.work_dir / f"{self.fingerprint}-doc-indices.npy"
         self._sampled_cu_document_lens_path = self.work_dir / f"{self.fingerprint}-doc-lens.npy"
         if (
@@ -134,7 +134,8 @@ class SamplingDocumentSource(DocumentSource):
                 rng = get_rng(self.seed)
                 rng.shuffle(document_offsets, axis=0)
 
-            # Find cumulative token counts, then repeat/truncate OG docs to get the target max number of tokens.
+            # Find cumulative token counts, then repeat/truncate OG docs to get the target max
+            # number of tokens.
             document_lengths = document_offsets[:, 1] - document_offsets[:, 0]
             cu_document_lengths = np.cumsum(document_lengths, dtype=np.uint64)
             total_tokens = int(cu_document_lengths[-1])
@@ -222,7 +223,8 @@ class SamplingDocumentSource(DocumentSource):
         # Load cumulative document lengths for the sampled documents.
         cu_doc_lens = np.memmap(self._sampled_cu_document_lens_path, mode="r", dtype=np.uint64)
 
-        # Get the document indices (with respect to the local sample) that encompasses the token range.
+        # Get the document indices (with respect to the local sample) that encompasses the token
+        # range.
         doc_indices_in_sample = np.logical_and(
             (cu_doc_lens > start_idx)[1:], (cu_doc_lens[:-1] < end_idx)
         ).nonzero()[0]
@@ -237,9 +239,10 @@ class SamplingDocumentSource(DocumentSource):
         document_input_ids: list[np.ndarray] = []
         document_label_masks: list[np.ndarray] = []
         tokens_remaining = end_idx - start_idx
-        for doc_idx, (doc_start, doc_end) in enumerate(og_doc_offsets):
+        for doc_idx, (raw_doc_start, doc_end) in enumerate(og_doc_offsets):
+            doc_start = raw_doc_start
             if doc_idx == 0:
-                doc_start += start_idx - int(cu_doc_lens[starting_doc])
+                doc_start = doc_start + start_idx - int(cu_doc_lens[starting_doc])
 
             token_rng = self.source.get_token_range(
                 int(doc_start), min(int(doc_end), doc_start + tokens_remaining)

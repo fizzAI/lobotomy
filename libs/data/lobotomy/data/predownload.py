@@ -5,7 +5,7 @@ through ``requests``; other schemes (including ``hf://buckets/...``) go through
 :func:`lobotomy.io.download`/:func:`lobotomy.io.copy_file`.
 """
 
-import os
+from pathlib import Path
 
 from lobotomy.data.mixes import DataMix
 
@@ -17,9 +17,10 @@ def _download_file_unlocked(url: str, dst: str) -> None:
 
     Supports HTTP(S) streaming and other schemes through :func:`lobotomy.io.download`.
     """
-    if os.path.exists(dst):
+    destination = Path(dst)
+    if destination.exists():
         return
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    destination.parent.mkdir(parents=True, exist_ok=True)
 
     if not url.startswith(("http://", "https://")):
         from lobotomy.io import copy_file, download
@@ -28,7 +29,7 @@ def _download_file_unlocked(url: str, dst: str) -> None:
             download(url, local_path=f"{dst}.part")
         else:
             copy_file(url, f"{dst}.part", save_overwrite=True, quiet=True)
-        os.replace(f"{dst}.part", dst)
+        Path(f"{dst}.part").replace(destination)
         return
 
     import requests
@@ -36,11 +37,11 @@ def _download_file_unlocked(url: str, dst: str) -> None:
     tmp = f"{dst}.part"
     with requests.get(url, stream=True, timeout=(30, 300)) as response:
         response.raise_for_status()
-        with open(tmp, "wb") as f:
+        with Path(tmp).open("wb") as f:
             for chunk in response.iter_content(chunk_size=8 * 1024 * 1024):
                 if chunk:
                     f.write(chunk)
-    os.replace(tmp, dst)
+    Path(tmp).replace(destination)
 
 
 def _predownload_files(
@@ -57,11 +58,9 @@ def _predownload_files(
         if local in destinations and destinations[local] != remote:
             raise ValueError(f"Different sources map to the same local path: {local}")
         destinations[local] = remote
-    todo = [(remote, local) for local, remote in destinations.items() if not os.path.exists(local)]
+    todo = [(remote, local) for local, remote in destinations.items() if not Path(local).exists()]
     bucket_pairs = [(remote, local) for remote, local in todo if remote.startswith("hf://buckets/")]
     if bucket_pairs:
-        from pathlib import Path
-
         from lobotomy.io._hf_bucket import download_files
 
         download_files(
@@ -125,6 +124,6 @@ def _download_file(url: str, dst: str) -> None:
     """Lock each destination so ranks cannot race on its .part file."""
     from filelock import FileLock
 
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    Path(dst).parent.mkdir(parents=True, exist_ok=True)
     with FileLock(f"{dst}.lock"):
         _download_file_unlocked(url, dst)

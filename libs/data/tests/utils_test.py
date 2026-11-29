@@ -1,4 +1,4 @@
-from collections import namedtuple
+from typing import NamedTuple
 
 import numpy as np
 import pytest
@@ -35,18 +35,17 @@ def test_segment_documents_into_instances(tmp_path):
     dtype = np.uint16
     sample = (2, 42)
 
-    results = []
-    for _ in range(10):
-        results.append(
-            segment_documents_into_instances(
-                path=data_path,
-                target=indices_path,
-                max_sequence_length=max_sequence_length,
-                eos_token_id=eos,
-                dtype=dtype,
-                sample=sample,
-            )
+    results = [
+        segment_documents_into_instances(
+            path=data_path,
+            target=indices_path,
+            max_sequence_length=max_sequence_length,
+            eos_token_id=eos,
+            dtype=dtype,
+            sample=sample,
         )
+        for _ in range(10)
+    ]
 
     assert all(r[1] == 2 for r in results)
 
@@ -336,9 +335,10 @@ def test_pack_documents_into_instances(tmp_path):
     assert total_tokens == len(data)
 
 
-AttentionMaskTestCase = namedtuple(
-    "AttentionMaskTestCase", ["shape", "valid_starts", "expected_seq_lens"]
-)
+class AttentionMaskTestCase(NamedTuple):
+    shape: tuple[int, ...]
+    valid_starts: list[int]
+    expected_seq_lens: list[int]
 
 
 @pytest.mark.parametrize(

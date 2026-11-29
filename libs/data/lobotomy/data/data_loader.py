@@ -1,5 +1,6 @@
 """
-Distributed, deterministic, stateful data loaders used by the :class:`~lobotomy.cli.trainer.Trainer`.
+Distributed, deterministic, stateful data loaders used by the
+:class:`~lobotomy.cli.trainer.Trainer`.
 
 """
 
@@ -61,7 +62,8 @@ class DataLoaderBase(ABC):
     An abstract base class for data loaders used by the :class:`~lobotomy.cli.trainer.Trainer`.
 
     .. warning::
-        When using a :class:`DataLoaderBase` directly (outside of the :class:`~lobotomy.cli.trainer.Trainer`),
+        When using a :class:`DataLoaderBase` directly (outside of the
+        :class:`~lobotomy.cli.trainer.Trainer`),
         you must call :meth:`reshuffle()` *before* starting a new epoch
         (i.e. before calling :meth:`__iter__`) and you must call :meth:`reset()` *after* each
         epoch (i.e. after the iterator returned from :meth:`__iter__` has been exhausted).
@@ -73,7 +75,7 @@ class DataLoaderBase(ABC):
 
             for batch in data_loader:
                 # process batch
-                pass
+                # pass
 
             # Reset internal bookkeeping.
             data_loader.reset()
@@ -129,9 +131,10 @@ class DataLoaderBase(ABC):
             ratio = new_global_batch_size // self.global_batch_size
             if self.batches_processed % ratio != 0:
                 raise RuntimeError(
-                    f"increasing global batch size by a factor of {ratio} can only be done after processing "
-                    f"N x {ratio} batches to avoid duplicating or losing data. Currently {self.batches_processed:d} "
-                    f"batches have been processed, which is not divisible by {ratio}."
+                    f"increasing global batch size by a factor of {ratio} can only be done after "
+                    f"processing N x {ratio} batches to avoid duplicating or losing data. "
+                    f"Currently {self.batches_processed:d} batches have been processed, which is "
+                    f"not divisible by {ratio}."
                 )
 
             self.batches_processed //= ratio
@@ -154,7 +157,8 @@ class DataLoaderBase(ABC):
         """
         if self._epoch is None:
             raise RuntimeError(
-                "The data loader's epoch has not been set yet, did you forget to call 'reshuffle()'?"
+                "The data loader's epoch has not been set yet, did you forget to call "
+                "'reshuffle()'?"
             )
         return self._epoch
 
@@ -162,14 +166,16 @@ class DataLoaderBase(ABC):
     @abstractmethod
     def total_batches(self) -> int | None:
         """
-        The total number of batches that the dataset will produce over the course of the current epoch, if known.
+        The total number of batches that the dataset will produce over the course of the current
+        epoch, if known.
         Otherwise this should return ``None``.
         """
         raise NotImplementedError
 
     def batches_in_epoch(self, epoch: int) -> int | None:
         """
-        By default this is the same as :meth:`total_batches`, though some data loaders might generate
+        By default this is the same as :meth:`total_batches`, though some data loaders might
+        generate
         a different number of batches per epoch.
         """
         del epoch
@@ -177,7 +183,8 @@ class DataLoaderBase(ABC):
 
     def __len__(self) -> int:
         """
-        Returns the total number of batches in the current epoch (same as :data:`total_batches`) if known,
+        Returns the total number of batches in the current epoch (same as :data:`total_batches`)
+        if known,
         otherwise a :class:`TypeError` is raised.
         """
         if self.total_batches is not None:
@@ -335,8 +342,10 @@ class TextDataLoaderBase(DataLoaderBase):
         for batch in super().__iter__():
             if batch["input_ids"].numel() != self.rank_batch_size:
                 raise RuntimeError(
-                    f"Expected batch size of {self.rank_batch_size:,d} tokens on rank {self.dp_rank}, "
-                    f"got input IDs with shape {tuple(batch['input_ids'].shape)} = {batch['input_ids'].numel():,d} tokens"
+                    f"Expected batch size of {self.rank_batch_size:,d} tokens on rank "
+                    f"{self.dp_rank}, got input IDs with shape "
+                    f"{tuple(batch['input_ids'].shape)} = "
+                    f"{batch['input_ids'].numel():,d} tokens"
                 )
             self.tokens_processed += self.global_batch_size
             yield batch
@@ -472,7 +481,8 @@ class NumpyDataLoaderBase(TextDataLoaderBase):
         ignore_fingerprint_mismatch: bool = False,
     ) -> "NumpyDataLoaderBase":
         """
-        Construct the corresponding :class:`NumpyDataLoaderBase` instance for the given :class:`NumpyDatasetBase`.
+        Construct the corresponding :class:`NumpyDataLoaderBase` instance for the given
+        :class:`NumpyDatasetBase`.
 
         :param dataset: The dataset to wrap.
         """
@@ -493,13 +503,13 @@ class NumpyDataLoaderBase(TextDataLoaderBase):
         }
         data_loader: DataLoaderBase
         if isinstance(dataset, NumpyFSLDatasetBase):
-            data_loader = NumpyFSLDataLoader(dataset, **kwargs)  # type: ignore
+            data_loader = NumpyFSLDataLoader(dataset, **kwargs)
             if dataset.max_target_sequence_length is not None:
                 data_loader.chunk_size = (
                     dataset.max_target_sequence_length // dataset.sequence_length
                 )
         elif isinstance(dataset, NumpyVSLDataset):
-            data_loader = NumpyVSLDataLoader(dataset, **kwargs)  # type: ignore
+            data_loader = NumpyVSLDataLoader(dataset, **kwargs)
         else:
             raise NotImplementedError
 
@@ -557,7 +567,7 @@ class NumpyDataLoaderBase(TextDataLoaderBase):
         raise NotImplementedError
 
     @abstractmethod
-    def _get_local_instance_indices(self, indices: np.ndarray) -> Iterable[int]:
+    def local_instance_indices(self, indices: np.ndarray) -> Iterable[int]:
         """
         Filter global instance indices down to the local worker indices.
         """
@@ -572,7 +582,7 @@ class NumpyDataLoaderBase(TextDataLoaderBase):
             return self._global_indices
         if not self._global_indices_file.is_file():
             raise RuntimeError("Missing global indices file, did you forget to call 'reshuffle()'?")
-        return np.memmap(self._global_indices_file, mode="r", dtype=np.uint32)  # type: ignore
+        return np.memmap(self._global_indices_file, mode="r", dtype=np.uint32)
 
     def build_and_save_global_indices(self, in_memory: bool = False):
         self._global_indices = memoize_global_indices(
@@ -606,7 +616,7 @@ class NumpyDataLoaderBase(TextDataLoaderBase):
             device=device,
         )
         out: dict[str, Any] = {"input_ids": input_ids}
-        if isinstance(self.dataset, NumpyFSLDatasetBase) and self.dataset._generate_doc_lengths:
+        if isinstance(self.dataset, NumpyFSLDatasetBase) and self.dataset.generate_doc_lengths:
             splits = torch.randint(
                 2,
                 self.dataset.max_sequence_length - 2,
@@ -623,7 +633,7 @@ class NumpyDataLoaderBase(TextDataLoaderBase):
     def _batch_iterable(self) -> torch.utils.data.IterableDataset:
         return _IterableDatasetWrapper(self)
 
-    def _get_dataset_item(self, idx: int) -> dict[str, Any]:
+    def dataset_item(self, idx: int) -> dict[str, Any]:
         item = self.dataset[idx]
         if isinstance(item, dict):
             return dict(**item, index=idx)
@@ -649,7 +659,8 @@ class NumpyFSLDataLoader(NumpyDataLoaderBase):
         assert isinstance(self.dataset, NumpyFSLDatasetBase)
         if self.rank_batch_size % self.dataset.sequence_length != 0:
             raise OLMoConfigurationError(
-                f"rank batch size (in tokens) {self.rank_batch_size} must be divisible by sequence length {self.dataset.sequence_length}"
+                f"rank batch size (in tokens) {self.rank_batch_size} must be divisible by "
+                f"sequence length {self.dataset.sequence_length}"
             )
 
     @property
@@ -704,7 +715,7 @@ class NumpyFSLDataLoader(NumpyDataLoaderBase):
         return indices
 
     def __getitem__(self, index: int) -> dict[str, Any]:
-        # NOTE: Make sure the logic here matches that in '_get_local_instance_indices()'
+        # NOTE: Make sure the logic here matches that in 'local_instance_indices()'
 
         # NOTE: 'indices' are global instance indices.
         indices = self.get_global_indices()[: self.total_size]
@@ -727,11 +738,11 @@ class NumpyFSLDataLoader(NumpyDataLoaderBase):
             )
         else:
             map_fn = map
-        instances = list(map_fn(lambda idx: self._get_dataset_item(int(idx)), indices[index]))
+        instances = list(map_fn(lambda idx: self.dataset_item(int(idx)), indices[index]))
 
         return self.collator(instances)
 
-    def _get_local_instance_indices(self, indices: np.ndarray) -> Iterable[int]:
+    def local_instance_indices(self, indices: np.ndarray) -> Iterable[int]:
         # NOTE: 'indices' are global instance indices.
         # Make sure the logic here matches that in '__getitem__()'
 
@@ -751,8 +762,9 @@ class NumpyFSLDataLoader(NumpyDataLoaderBase):
         # Slice batches by data loader worker rank to avoid duplicates.
         if (worker_info := self.worker_info) is not None:
             # Note that each data loading worker gathers a whole batch at a time, and the workers
-            # are called round-robin by rank. So to slice these up in a way that preserves order, regardless
-            # of the number of workers, we give worker 0 the first batch, worker 1 the second batch, etc.
+            # are called round-robin by rank. So to slice these up in a way that preserves order,
+            # regardless of the number of workers, we give worker 0 the first batch, worker 1 the
+            # second batch, etc.
             indices = indices[worker_info.id :: worker_info.num_workers]
 
         # Finally slice batches into micro batches for the local DP rank.
@@ -771,15 +783,17 @@ class NumpyFSLDataLoader(NumpyDataLoaderBase):
         # Account for change in batch size / sequence length.
         self.batches_processed = self.tokens_processed // self.global_batch_size
         log.info(
-            f"Data loader will resume from batch {self.batches_processed:,d}/{self.total_batches:,d} "
-            f"based on batch size of {self.global_batch_size:,d} tokens"
+            "Data loader will resume from batch %s/%s based on batch size of %s tokens",
+            f"{self.batches_processed:,d}",
+            f"{self.total_batches:,d}",
+            f"{self.global_batch_size:,d}",
         )
 
         assert isinstance(self.dataset, NumpyFSLDatasetBase)
         if state_dict["dataset_type"] != "fsl":
             raise RuntimeError(
-                "Dataset type mismatch: attempting to restore state from a variable sequence length dataset "
-                "into a fixed sequence length dataset"
+                "Dataset type mismatch: attempting to restore state from a variable sequence "
+                "length dataset into a fixed sequence length dataset"
             )
 
         if state_dict["max_target_sequence_length"] != self.dataset.max_target_sequence_length:
@@ -791,7 +805,8 @@ class NumpyFSLDataLoader(NumpyDataLoaderBase):
 
 class NumpyVSLDataLoader(NumpyDataLoaderBase):
     """
-    A variable sequence length :class:`DataLoaderBase` for use with a :class:`~lobotomy.data.numpy_dataset.NumpyVSLDataset`.
+    A variable sequence length :class:`DataLoaderBase` for use with a
+    :class:`~lobotomy.data.numpy_dataset.NumpyVSLDataset`.
 
     This implements a sequence length-based curriculum as introduced in
     `Dataset Decomposition: Faster LLM Training with Variable Sequence Length Curriculum
@@ -891,14 +906,21 @@ class NumpyVSLDataLoader(NumpyDataLoaderBase):
                 bucket_indices_file = self._bucket_indices_file(seq_len)
                 if bucket_indices_file.is_file():
                     log.info(
-                        f"Using existing bucket indices file for bucket {seq_len}, seed {self.seed}, "
-                        f"and epoch {self.epoch} at:\n'{bucket_indices_file}'"
+                        "Using existing bucket indices file for bucket %d, seed %d, and epoch "
+                        "%d at:\n'%s'",
+                        seq_len,
+                        self.seed,
+                        self.epoch,
+                        bucket_indices_file,
                     )
                     continue
 
                 log.info(
-                    f"Saving bucket indices for bucket {seq_len}, seed {self.seed}, and epoch {self.epoch} "
-                    f"to:\n'{bucket_indices_file}'..."
+                    "Saving bucket indices for bucket %d, seed %d, and epoch %d to:\n'%s'...",
+                    seq_len,
+                    self.seed,
+                    self.epoch,
+                    bucket_indices_file,
                 )
                 bucket_indices = self._get_bucket_indices(seq_len)
                 assert bucket_indices.shape[0] == num_instances
@@ -907,9 +929,9 @@ class NumpyVSLDataLoader(NumpyDataLoaderBase):
                 ) as bucket_indices_mmap:
                     bucket_indices_mmap[:] = bucket_indices
 
-                log.info(f"Bucket indices saved to:\n'{bucket_indices_file}'")
+                log.info("Bucket indices saved to:\n'%s'", bucket_indices_file)
 
-            log.info(f"Using {self.dataset.curriculum} with {len(self.buckets)} buckets:")
+            log.info("Using %s with %d buckets:", self.dataset.curriculum, len(self.buckets))
             self.dataset.curriculum.log_buckets(
                 self.dataset, self.global_batch_size, self.batches_per_bucket
             )
@@ -925,7 +947,7 @@ class NumpyVSLDataLoader(NumpyDataLoaderBase):
         return np.arange(self.total_batches, dtype=np.uint32)
 
     def __getitem__(self, index: int) -> dict[str, Any]:
-        # NOTE: Make sure the logic here matches that in '_get_local_instance_indices()'
+        # NOTE: Make sure the logic here matches that in 'local_instance_indices()'
 
         # NOTE: 'indices' are global *batch* indices.
         indices = self.get_global_indices()
@@ -934,11 +956,11 @@ class NumpyVSLDataLoader(NumpyDataLoaderBase):
         instance_indices = self._batch_index_to_local_instance_indices(indices[index])
 
         # Get instances for the batch.
-        instances = [self._get_dataset_item(int(idx)) for idx in instance_indices]
+        instances = [self.dataset_item(int(idx)) for idx in instance_indices]
 
         return self.collator(instances)
 
-    def _get_local_instance_indices(self, indices: np.ndarray) -> Iterable[int]:
+    def local_instance_indices(self, indices: np.ndarray) -> Iterable[int]:
         # NOTE: 'indices' are *batch* indices at this point.
 
         # Start at the specified batch index.
@@ -948,8 +970,9 @@ class NumpyVSLDataLoader(NumpyDataLoaderBase):
         # Slice the batch indices by data loader worker rank to avoid duplicates.
         if (worker_info := self.worker_info) is not None:
             # Note that each data loading worker gathers a whole batch at a time, and the workers
-            # are called round-robin by rank. So to slice these up in a way that preserves order, regardless
-            # of the number of workers, we give worker 0 the first batch, worker 1 the second batch, etc.
+            # are called round-robin by rank. So to slice these up in a way that preserves order,
+            # regardless of the number of workers, we give worker 0 the first batch, worker 1 the
+            # second batch, etc.
             indices = indices[worker_info.id :: worker_info.num_workers]
 
         for batch_index in indices:
@@ -1004,14 +1027,14 @@ class NumpyVSLDataLoader(NumpyDataLoaderBase):
     def load_state_dict(self, state_dict: dict[str, Any]):
         super().load_state_dict(state_dict)
         log.info(
-            f"Data loader will resume from batch {self.batches_processed}/{self.total_batches}"
+            "Data loader will resume from batch %d/%d", self.batches_processed, self.total_batches
         )
 
         assert isinstance(self.dataset, NumpyVSLDataset)
         if state_dict["dataset_type"] != "vsl":
             raise RuntimeError(
-                "Dataset type mismatch: attempting to restore state from a fixed sequence length dataset "
-                "into a variable sequence length dataset"
+                "Dataset type mismatch: attempting to restore state from a fixed sequence length "
+                "dataset into a variable sequence length dataset"
             )
         if state_dict["vsl_curriculum"] != self.dataset.curriculum.short_str:
             raise RuntimeError(
@@ -1072,12 +1095,12 @@ class _IterableDatasetWrapper(torch.utils.data.IterableDataset[dict[str, Any]]):
 
             thread_generators = []
             for i in range(num_threads):
-                # NOTE: `_get_local_instance_indices` might return an iterator, so we have to
+                # NOTE: `local_instance_indices` might return an iterator, so we have to
                 # create a unique one for each thread otherwise it would be exhausted prematurely
                 # and give the wrong order.
-                indices = self.data_loader._get_local_instance_indices(global_indices)
+                indices = self.data_loader.local_instance_indices(global_indices)
                 generator = (
-                    self.data_loader._get_dataset_item(int(idx))
+                    self.data_loader.dataset_item(int(idx))
                     for idx in islice(indices, i, None, num_threads)
                 )
                 thread_generators.append(
@@ -1088,8 +1111,8 @@ class _IterableDatasetWrapper(torch.utils.data.IterableDataset[dict[str, Any]]):
 
             instance_iterator = roundrobin(*thread_generators)
         else:
-            indices = self.data_loader._get_local_instance_indices(global_indices)
-            instance_iterator = (self.data_loader._get_dataset_item(int(idx)) for idx in indices)
+            indices = self.data_loader.local_instance_indices(global_indices)
+            instance_iterator = (self.data_loader.dataset_item(int(idx)) for idx in indices)
 
         return (
             self.data_loader.collator(batch)
@@ -1140,7 +1163,8 @@ class NumpyDataLoaderConfig(DataLoaderConfig[NumpyDataLoaderBase]):
 
         :param dataset: The dataset.
         :param mesh: An optional ``DeviceMesh`` that defines the data parallel dimensions. Ideally
-            you should create this mesh using :func:`~lobotomy.modeling.distributed.parallel.build_world_mesh()`.
+            you should create this mesh using
+            :func:`~lobotomy.modeling.distributed.parallel.build_world_mesh()`.
             Alternatively you can pass the ``dp_process_group`` instead.
         :param dp_process_group: The data parallel process group.
         """

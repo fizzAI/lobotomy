@@ -1,6 +1,10 @@
 from pathlib import Path
 
-from lobotomy.data.composable import *
+from lobotomy.data.composable import (
+    ConcatAndChunkInstanceSource,
+    InMemoryTokenSource,
+    SamplingInstanceSource,
+)
 
 
 def test_sampling_instance_source(tmp_path: Path):
@@ -50,7 +54,8 @@ def test_sampling_instance_source_with_oversampling(tmp_path: Path):
     assert list(source[12]["input_ids"]) == list(range(64, 64 + 8))
 
 
-def test_sampling_instance_source_with_random_sampling(tmp_path: Path, seed: int = 42):
+def test_sampling_instance_source_with_random_sampling(tmp_path: Path):
+    seed = 42
     sequence_length = 8
     source = SamplingInstanceSource(
         ConcatAndChunkInstanceSource(
@@ -78,7 +83,8 @@ def test_sampling_instance_source_with_random_sampling(tmp_path: Path, seed: int
             assert 64 <= token < 128
 
 
-def test_sampling_instance_source_with_random_oversampling(tmp_path: Path, seed: int = 42):
+def test_sampling_instance_source_with_random_oversampling(tmp_path: Path):
+    seed = 42
     sequence_length = 8
     source = SamplingInstanceSource(
         ConcatAndChunkInstanceSource(

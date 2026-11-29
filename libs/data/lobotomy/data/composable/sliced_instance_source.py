@@ -8,6 +8,11 @@ from .instance_source import Instance, InstanceSource
 from .utils import build_global_indices, resolve_seed
 
 
+def _chunks(bound: int | None, chunk_size: int, default: int) -> int:
+    """Translate a slice bound into chunk units, with ``None`` as the open end."""
+    return default if bound is None else bound // chunk_size
+
+
 class SlicedInstanceSource(InstanceSource):
     """
     An instance source that provides a slice of another instance source.
@@ -38,7 +43,8 @@ class SlicedInstanceSource(InstanceSource):
         )[source_slice]
         if self._sliced_indices.size == 0:
             raise OLMoConfigurationError(
-                f"{self.__class__.__name__} created with an empty slice ({source_slice}) from source "
+                f"{self.__class__.__name__} created with an empty slice ({source_slice}) from "
+                "source "
                 f"with {len(source):,d} instances."
             )
 
@@ -63,17 +69,16 @@ class SlicedInstanceSource(InstanceSource):
     def fingerprint(self) -> str:
         sha256_hash = hashlib.sha256()
         chunk_size = self.max_sequence_length // self.sequence_length
-        sha256_hash.update(
-            (
-                f"class={self.__class__.__name__},"
-                f"{self.seed=},"
-                f"{self.max_sequence_length=},"
-                f"slice_start={self.source_slice.start // chunk_size if self.source_slice.start is not None else 0},"
-                f"slice_stop={self.source_slice.stop // chunk_size if self.source_slice.stop is not None else -1},"
-                f"slice_step={self.source_slice.step // chunk_size if self.source_slice.step is not None else 1},"
-                f"source={self.source.fingerprint},"
-            ).encode()
+        fingerprint_parts = (
+            f"class={self.__class__.__name__},"
+            f"{self.seed=},"
+            f"{self.max_sequence_length=},"
+            f"slice_start={_chunks(self.source_slice.start, chunk_size, 0)},"
+            f"slice_stop={_chunks(self.source_slice.stop, chunk_size, -1)},"
+            f"slice_step={_chunks(self.source_slice.step, chunk_size, 1)},"
+            f"source={self.source.fingerprint},"
         )
+        sha256_hash.update("".join(fingerprint_parts).encode())
         return sha256_hash.hexdigest()
 
     def __len__(self) -> int:

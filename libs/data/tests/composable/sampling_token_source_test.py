@@ -2,7 +2,11 @@ from pathlib import Path
 
 import pytest
 
-from lobotomy.data.composable import *
+from lobotomy.data.composable import (
+    InMemoryTokenSource,
+    MixingTokenSource,
+    SamplingTokenSource,
+)
 
 
 def test_sampling_token_source(tmp_path: Path):

@@ -2,7 +2,6 @@ import functools as ft
 import gzip
 import logging
 import math
-import os
 import random
 from collections import defaultdict, deque
 from collections.abc import Callable, Generator, Iterable, Sequence
@@ -71,8 +70,8 @@ def expand_source_paths(patterns: Sequence[PathOrStr], *, log_matches: bool = Fa
     :raises FileNotFoundError: If a pattern matches nothing or a plain path does not exist.
     """
     expanded: list[str] = []
-    for pattern in patterns:
-        pattern = str(pattern)
+    for raw_pattern in patterns:
+        pattern = str(raw_pattern)
         is_glob = any(char in pattern for char in "*?[")
         if not is_glob:
             if file_exists(pattern):
@@ -125,7 +124,7 @@ def split_batch(batch: dict[str, Any], num_microbatch_instances: int) -> list[di
                 for i in range(math.ceil(batch_size / num_microbatch_instances))
             ]
         else:
-            raise RuntimeError(f"unexpected item in batch: '{key}={value}'")
+            raise TypeError(f"unexpected item in batch: '{key}={value}'")
     return [
         {key: value[i] for key, value in micro_batches.items()}
         for i in range(len(micro_batches["input_ids"]))
@@ -213,7 +212,8 @@ def truncate_batch(batch: dict[str, Any], target_sequence_length: int) -> dict[s
 
 def write_document_indices(data_path: Path, *, dtype, eos_token_id: int) -> Path:
     """
-    Given a local ".npy" data path from the Dolma toolkit, write a metadata file with start/end indices
+    Given a local ".npy" data path from the Dolma toolkit, write a metadata file with start/end
+    indices
     of each document within the array.
     """
     token_ids = np.memmap(data_path, mode="r", dtype=dtype)
@@ -239,7 +239,8 @@ def iter_document_indices(
     max_documents: int | None = None,
 ) -> Generator[tuple[int, int], None, None]:
     """
-    Given a ".npy" data path from the Dolma toolkit, get the list of document start/end indices within
+    Given a ".npy" data path from the Dolma toolkit, get the list of document start/end indices
+    within
     the array.
 
     :param data_path: Path to a ".npy" Dolma toolkit data file.
@@ -256,14 +257,19 @@ def iter_document_indices(
     if max_documents is not None and max_documents < 1:
         raise ValueError("'max_documents' must be positive")
 
-    if use_array_if_local is None:
-        if eos_token_id is not None and dtype is not None and not is_url(data_path):
-            use_array_if_local = True
+    if (
+        use_array_if_local is None
+        and eos_token_id is not None
+        and dtype is not None
+        and not is_url(data_path)
+    ):
+        use_array_if_local = True
 
     if use_array_if_local and not is_url(data_path):
         if eos_token_id is None or dtype is None:
             raise ValueError(
-                "'eos_token_id' and 'dtype' are required to use the local array for finding document indices"
+                "'eos_token_id' and 'dtype' are required to use the local array for finding "
+                "document indices"
             )
         mmap = np.memmap(data_path, mode="r", dtype=dtype)
         # Limited reads scan in chunks so finding a small prefix doesn't scan the whole shard.
@@ -290,18 +296,20 @@ def iter_document_indices(
         if bos_token_id is not None and mmap[-1] == eos_token_id:
             yield start_idx, mmap.shape[0]
     else:
-        metadata_filename = os.path.basename(data_path).replace(".npy", ".csv.gz")
+        data_path_obj = Path(data_path)
+        metadata_filename = data_path_obj.name.replace(".npy", ".csv.gz")
         try:
             metadata_path = resource_path(
-                os.path.dirname(data_path),
+                data_path_obj.parent,
                 metadata_filename,
                 local_cache=local_cache,
             )
         except FileNotFoundError as e:
             raise RuntimeError(
-                f"Source metadata file '{metadata_filename}' is required to calculate document indices for '{data_path}'. "
-                "If the source data file is local (on-disk) and 'eos_token_id' and 'dtype' are provided, then the document "
-                "indices can be inferred from the source file."
+                f"Source metadata file '{metadata_filename}' is required to calculate document "
+                f"indices for '{data_path}'. If the source data file is local (on-disk) and "
+                "'eos_token_id' and 'dtype' are provided, then the document indices can be "
+                "inferred from the source file."
             ) from e
 
         total_tokens: int | None = None
@@ -317,12 +325,14 @@ def iter_document_indices(
                     if start_index >= total_tokens:
                         raise RuntimeError(
                             f"Document start index {start_index:,d} from metadata file "
-                            f"for source '{data_path}' with {total_tokens:,d} tokens is out-of-bounds"
+                            f"for source '{data_path}' with {total_tokens:,d} tokens is "
+                            "out-of-bounds"
                         )
                     if end_index > total_tokens:
                         raise RuntimeError(
                             f"Document end index {end_index:,d} from metadata file "
-                            f"for source '{data_path}' with {total_tokens:,d} tokens is out-of-bounds"
+                            f"for source '{data_path}' with {total_tokens:,d} tokens is "
+                            "out-of-bounds"
                         )
                 yield start_index, end_index
                 num_documents += 1
@@ -516,13 +526,17 @@ def memoize_global_indices(
     if fs_local_rank == 0:
         if path.is_file():
             log.info(
-                f"Using existing global indices file for seed {seed} and epoch {epoch} "
-                f"at:\n'{path}'"
+                "Using existing global indices file for seed %d and epoch %s at:\n'%s'",
+                seed,
+                epoch,
+                path,
             )
         else:
             log.info(
-                f"Saving global data order indices for seed {seed} and epoch {epoch} "
-                f"to:\n'{path}'..."
+                "Saving global data order indices for seed %d and epoch %s to:\n'%s'...",
+                seed,
+                epoch,
+                path,
             )
             global_indices = build()
             assert len(global_indices) < np.iinfo(np.uint32).max
@@ -530,7 +544,7 @@ def memoize_global_indices(
                 path, shape=global_indices.shape, dtype=np.uint32
             ) as global_indices_mmap:
                 global_indices_mmap[:] = global_indices
-            log.info(f"Global data order indices saved to:\n'{path}'")
+            log.info("Global data order indices saved to:\n'%s'", path)
 
     barrier()
     return None
@@ -557,6 +571,7 @@ def memmap_to_write(
         yield mmap
     except BaseException:
         tmp_path.unlink(missing_ok=True)
+        raise
     mmap.flush()
     del mmap
     try:
@@ -626,15 +641,17 @@ def bucket_documents(
 
     total_og_docs = 0
     indices = []
-    for start_idx, end_idx in iter_document_indices(path, eos_token_id=eos_token_id, dtype=dtype):
+    for doc_start, end_idx in iter_document_indices(path, eos_token_id=eos_token_id, dtype=dtype):
         total_og_docs += 1
-        bin_decomp = capped_powers_of_2(end_idx - start_idx, max_sequence_length)
+        bin_decomp = capped_powers_of_2(end_idx - doc_start, max_sequence_length)
+        # Each bucket starts where the previous one ended, so the buckets tile the document.
+        bucket_start = doc_start
         for x in bin_decomp:
             if x < min_sequence_length:
                 break
-            indices.append(start_idx)
-            indices.append(start_idx + x)
-            start_idx += x
+            indices.append(bucket_start)
+            indices.append(bucket_start + x)
+            bucket_start += x
 
     if not indices:
         raise RuntimeError(f"Failed to produce any bucketed documents for source file at '{path}'")
@@ -661,7 +678,8 @@ def segment_documents_into_instances(
     Segment documents into instances of at most ``sequence_length`` tokens.
     Saving the indices of the instances to ``target``.
 
-    Sample a subset of the instances if ``sample`` is provided as a tuple of ``(max_instances, seed)``.
+    Sample a subset of the instances if ``sample`` is provided as a tuple of ``(max_instances,
+    seed)``.
     Stop after the first ``max_instances`` documents when the value is provided.
 
     Returns the number of original documents and the number of resulting instances documents.
@@ -1004,8 +1022,8 @@ class InstancePacker:
                 self.seg_tree.leaf_nodes[best_fit_capacity - 1].update(weight=0)
 
         # Add document to the target bin.
-        bin = self.instance_bins[bin_id]
-        bin.append(document_id)
+        target_bin = self.instance_bins[bin_id]
+        target_bin.append(document_id)
 
         # Maybe update space-to-bins table and segment tree for bin's new capacity.
         bin_space = best_fit_capacity - document_length
@@ -1068,15 +1086,18 @@ def pack_documents_into_instances(
     a best-fit-decreasing algorithm described in https://arxiv.org/pdf/2404.10830.
 
     :param document_length_multiple: Reserve padding to align every document to this multiple.
-    :param paths: Paths/URLs to the source files of token IDs. When multiple sources are given, they'll
+    :param paths: Paths/URLs to the source files of token IDs. When multiple sources are given,
+    they'll
         be treated as if they've been concatenated together into a single source file.
     :param max_sequence_length: The maximum sequence length of each *instance*.
     :param eos_token_id: The EOS token ID, used to find document boundaries.
-    :param bos_token_id: The BOS token ID, used to find document boundaries in conjunction with the EOS
+    :param bos_token_id: The BOS token ID, used to find document boundaries in conjunction with the
+    EOS
         token ID.
     :param dtype: The numpy datatype of the source file.
     :param indices_dtype: The numpy datatype to use for document indices.
-    :param long_doc_strategy: Specifies how to handle document that are longer than ``max_sequence_length``.
+    :param long_doc_strategy: Specifies how to handle document that are longer than
+    ``max_sequence_length``.
         If set to "truncate" then those documents are just truncated to ``max_sequence_length`` and
         the excess tokens are discarded.
         If set to "fragment" then those documents are split into smaller documents so that no tokens
@@ -1106,7 +1127,6 @@ def pack_documents_into_instances(
                 yield start_offset + end_idx
             start_offset += get_file_size(path) // dtype(0).itemsize
 
-    # shape: (num_docs, 2)
     document_indices = np.fromiter(doc_idx_gen(), dtype=indices_dtype).reshape(-1, 2)
 
     # Pack documents into instances.

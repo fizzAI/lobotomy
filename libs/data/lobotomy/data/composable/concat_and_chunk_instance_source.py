@@ -38,7 +38,8 @@ class ConcatAndChunkInstanceSourceConfig(InstanceSourceConfig):
         label: str | None = None,
     ) -> "ConcatAndChunkInstanceSourceConfig":
         """
-        Create a :class:`ConcatAndChunkInstanceSourceConfig` from one or more tokenized ``.npy`` source files.
+        Create a :class:`ConcatAndChunkInstanceSourceConfig` from one or more tokenized ``.npy``
+        source files.
         """
         return cls(
             sources=[
@@ -108,7 +109,8 @@ class ConcatAndChunkInstanceSource(InstanceSource):
     def fingerprint(self) -> str:
         sha256_hash = hashlib.sha256()
         # NOTE: counterintuitively, we don't take 'self.sequence_length' into account when computing
-        # the fingerprint because only 'self.max_sequence_length' will affect data order, and this source
+        # the fingerprint because only 'self.max_sequence_length' will affect data order, and this
+        # source
         # allows for changing the sequence length in the middle of an epoch.
         sha256_hash.update(
             (f"class={self.__class__.__name__},{self.max_sequence_length=},").encode()

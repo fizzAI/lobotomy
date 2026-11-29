@@ -45,7 +45,8 @@ def test_calculate_sample_sizes():
     ).tolist() == [8, 8]
 
 
-def test_build_global_indices(seed: int = 42):
+def test_build_global_indices():
+    seed = 42
     total_tokens = 24
     max_sequence_length = 8
 

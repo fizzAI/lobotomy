@@ -900,9 +900,11 @@ def test_numpy_interleaved_fsl_dataset_rejects_mismatched_metadata(tmp_path: Pat
     ds.work_dir = tmp_path
     ds.prepare()
 
+    def first_item():
+        return ds[0]
+
     with pytest.raises(RuntimeError, match="different metadata"):
-        for index in range(len(ds)):
-            ds[index]
+        first_item()
 
 
 def test_numpy_interleaved_fsl_dataset_accepts_matching_metadata(tmp_path: Path):

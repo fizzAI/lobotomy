@@ -12,35 +12,50 @@ A composable data loading API for fixed sequence length text data.
 
 This API consists of a series of simple, composable, elements, including:
 
-1. :class:`TokenSource` / :class:`DocumentSource`: Token sources provide access to tokenized text data, while
-   document sources are special token sources that also provide information on where the document boundaries are.
+1. :class:`TokenSource` / :class:`DocumentSource`: Token sources provide access to tokenized text
+data, while
+   document sources are special token sources that also provide information on where the document
+   boundaries are.
    Examples include:
 
-   * :class:`InMemoryTokenSource` / :class:`InMemoryDocumentSource`: A simple token/document source that holds all tokens in memory.
-   * :class:`ConcatenatedTokenSource` / :class:`ConcatenatedDocumentSource`: A token/document source that combines multiple sources into one.
+   * :class:`InMemoryTokenSource` / :class:`InMemoryDocumentSource`: A simple token/document
+   source that holds all tokens in memory.
+   * :class:`ConcatenatedTokenSource` / :class:`ConcatenatedDocumentSource`: A token/document
+   source that combines multiple sources into one.
    * :class:`SlicedTokenSource`: A token source that provides a slice into another token source.
-   * :class:`NumpyDocumentSource`: A document that reads tokens from one or more numpy source files, like those created
+   * :class:`NumpyDocumentSource`: A document that reads tokens from one or more numpy source
+   files, like those created
      from the dolma toolkit.
-   * :class:`SamplingTokenSource` / :class:`SamplingDocumentSource`: A token/document source that samples tokens/documents
+   * :class:`SamplingTokenSource` / :class:`SamplingDocumentSource`: A token/document source that
+   samples tokens/documents
      from one or more other token/document sources.
-   * :class:`MixingTokenSource` / :class:`MixingDocumentSource`: A token/document source that mixes other token/document sources together.
+   * :class:`MixingTokenSource` / :class:`MixingDocumentSource`: A token/document source that
+   mixes other token/document sources together.
 
-2. :class:`InstanceSource`: Instance sources convert token sources (or in some case other instance sources)
+2. :class:`InstanceSource`: Instance sources convert token sources (or in some case other instance
+sources)
    into fixed-length instances.
    Examples include:
 
-   * :class:`ConcatAndChunkInstanceSource`: The simplest instance source that chunks up token sources
-     without regard for document boundaries, just like the :class:`~lobotomy.data.numpy_dataset.NumpyFSLDataset`.
-   * :class:`PackingInstanceSource`: An instance source that packs documents from one or more document
+   * :class:`ConcatAndChunkInstanceSource`: The simplest instance source that chunks up token
+   sources
+     without regard for document boundaries, just like the
+     :class:`~lobotomy.data.numpy_dataset.NumpyFSLDataset`.
+   * :class:`PackingInstanceSource`: An instance source that packs documents from one or more
+   document
      sources into instances using an optimized packing algorithm, just like the
      :class:`~lobotomy.data.numpy_dataset.NumpyPackedFSLDataset`.
-   * :class:`ConcatenatedInstanceSource`: An instance source combines instances from other instance sources.
-   * :class:`SlicedInstanceSource`: An instance source that provides a slice into another instance source.
-   * :class:`SamplingInstanceSource`: An instance source that samples instances from other instance sources.
+   * :class:`ConcatenatedInstanceSource`: An instance source combines instances from other
+   instance sources.
+   * :class:`SlicedInstanceSource`: An instance source that provides a slice into another instance
+   source.
+   * :class:`SamplingInstanceSource`: An instance source that samples instances from other
+   instance sources.
    * :class:`MixingInstanceSource`: An instance source that mixes other instance sources together.
    * :class:`RandomInstanceSource`: An instance source for generating random instances.
 
-3. :class:`ComposableDataLoader`: A data loader for the :class:`~lobotomy.cli.trainer.Trainer` that takes
+3. :class:`ComposableDataLoader`: A data loader for the :class:`~lobotomy.cli.trainer.Trainer`
+that takes
    one or more instance sources.
 
 .. tip::
@@ -119,8 +134,10 @@ Create a mix of token sources::
 Working with numpy source files
 -------------------------------
 
-You can use the same numpy tokenized source files that the dataset classes in :mod:`lobotomy.data.numpy_dataset`
-consume by starting with the :class:`NumpyDocumentSource` or its corresponding config class, :class:`NumpyDocumentSourceConfig`.
+You can use the same numpy tokenized source files that the dataset classes in
+:mod:`lobotomy.data.numpy_dataset`
+consume by starting with the :class:`NumpyDocumentSource` or its corresponding config class,
+:class:`NumpyDocumentSourceConfig`.
 
 For example::
 
@@ -176,7 +193,8 @@ using :meth:`NumpyDocumentSourceConfig.from_source_groups`::
        tokenizer=tokenizer,
    )
 
-And then mix them together at the instance level in a hierarchical fashion with a :class:`MixingInstanceSource`
+And then mix them together at the instance level in a hierarchical fashion with a
+:class:`MixingInstanceSource`
 to get a source with 30B tokens::
 
    def make_instance_source(label: str) -> InstanceSourceConfig:
@@ -257,7 +275,8 @@ to get a source with 30B tokens::
                └─ NumpyDocumentSource x 415: 18.3B tokens [dolminos2math]
 
 .. tip::
-    The ratios (e.g. :class:`MixingInstanceSourceSpec.ratio`) for each source within a mix don't necessary need to sum to 1.0, but you'll see
+    The ratios (e.g. :class:`MixingInstanceSourceSpec.ratio`) for each source within a mix don't
+    necessary need to sum to 1.0, but you'll see
     a warning if they don't and they'll be normalized before being applied::
 
         UserWarning: Target mixing ratios don't sum to 1. They will be normalized as follows:
@@ -270,7 +289,8 @@ Up-sampling or targeted repetition
 Suppose we wanted to simulate training 3 epochs on the mixture above, i.e. training on 3 repetitions
 of the data.
 In general you can do exact up-sampling by wrapping a source in
-a :class:`SamplingInstanceSource` (or :class:`SamplingTokenSource`, :class:`SamplingDocumentSource`),
+a :class:`SamplingInstanceSource` (or :class:`SamplingTokenSource`,
+:class:`SamplingDocumentSource`),
 or by calling the ``.sample()`` / ``.resize()`` methods::
 
    upsampled_mix = mix.resize(3.0)
@@ -305,7 +325,8 @@ Suppose we want the first half of training to focus on 25% code + 75% math, and 
 to focus on 75% code + 25% math.
 
 We'll start by randomly splitting each of our sources, and since we'll want to set RNG seeds in
-multiple places, we'll use the helper function :func:`set_composable_seed` to set the global starting seed
+multiple places, we'll use the helper function :func:`set_composable_seed` to set the global
+starting seed
 so that we don't have to set a different seed explicitly everywhere one is required::
 
    set_composable_seed(42)
@@ -427,7 +448,8 @@ And then we can create two separate mixes with the splits::
                └─ ConcatAndChunkInstanceSource(b768b9a): 18.3B tokens [dolminos2math]
                   └─ NumpyDocumentSource x 415: 18.3B tokens [dolminos2math]
 
-When we build our :class:`ComposableDataLoader` we'll pass it both of those mixes, in order, and specify
+When we build our :class:`ComposableDataLoader` we'll pass it both of those mixes, in order, and
+specify
 the :class:`ShuffleStrategy` as :data:`~ShuffleStrategy.intra_source`
 so that each mix is shuffled independently during its phase of training::
 
@@ -437,7 +459,8 @@ so that each mix is shuffled independently during its phase of training::
        shuffle_strategy=ShuffleStrategy.intra_source,
    ).build(mix1, mix2, work_dir="/tmp/dataloader-common")
 
-Alternatively you could set ``sources_per_epoch=1`` to tell the data loader to use only the first source
+Alternatively you could set ``sources_per_epoch=1`` to tell the data loader to use only the first
+source
 for the first epoch, the second source for the second epoch, and so on::
 
    data_loader = ComposableDataLoader.Config(

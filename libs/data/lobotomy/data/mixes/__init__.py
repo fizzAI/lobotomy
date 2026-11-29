@@ -2,7 +2,6 @@ from abc import abstractmethod
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import List, Tuple
 
 from lobotomy.config import StrEnum
 from lobotomy.modeling.tokenizer import TokenizerName
@@ -37,7 +36,8 @@ class DataMixBase(StrEnum):
         """
         Construct the data mix.
 
-        :param base_dir: Where the mix is stored, e.g. "s3://ai2-llm" or "/weka/oe-training-default/ai2-llm".
+        :param base_dir: Where the mix is stored, e.g. "s3://ai2-llm" or
+            "/weka/oe-training-default/ai2-llm".
         :param tokenizer: The tokenizer identifier.
 
         :returns: A list of paths/URLs to the tokenized numpy data files in the mix and list
@@ -97,8 +97,8 @@ class DataMix(DataMixBase):
         paths = []
         labels = []
         with _get_data_mix_path(self) as mix_path, mix_path.open() as f:
-            for line_num, line in enumerate(f):
-                line = line.strip()
+            for line_num, raw_line in enumerate(f):
+                line = raw_line.strip()
                 if not line or line.startswith("#"):
                     continue
                 parts = line.split(",")

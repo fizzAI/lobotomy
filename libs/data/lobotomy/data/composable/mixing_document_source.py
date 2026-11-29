@@ -107,15 +107,18 @@ class MixingDocumentSource(MixingSourceBase, DocumentSource):
 
     .. important::
         Sampling is done in a way that minimizes the number of dropped and repeated tokens while
-        matching the target ratios and respecting the :data:`MixingDocumentSourceSpec.max_repetition_factor`
+        matching the target ratios and respecting the
+        :data:`MixingDocumentSourceSpec.max_repetition_factor`
         values.
 
-        If ``num_tokens`` is not specified, then the number of tokens this source produces will always
+        If ``num_tokens`` is not specified, then the number of tokens this source produces will
+        always
         be less than or equal to the sum of tokens across all of its immediate children defined in
         the ``source_specs``.
 
         If ``num_tokens`` is specified, this class will try to match that size
-        but may raise an :class:`~lobotomy.config.exceptions.OLMoConfigurationError` if it's not possible
+        but may raise an :class:`~lobotomy.config.exceptions.OLMoConfigurationError` if it's not
+        possible
         with the given ``max_repetition_factor`` values.
 
     :param source_specs: The sources and how to sample from them.

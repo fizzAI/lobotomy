@@ -111,7 +111,8 @@ class ComposableDataLoaderConfig(DataLoaderConfig["ComposableDataLoader"]):
         :param collator: An optional data collator. If not provided, a default will be created.
         :param work_dir: A working directory for caching.
         :param mesh: An optional ``DeviceMesh`` that defines the data parallel dimensions. Ideally
-            you should create this mesh using :func:`~lobotomy.modeling.distributed.parallel.build_world_mesh()`.
+            you should create this mesh using
+            :func:`~lobotomy.modeling.distributed.parallel.build_world_mesh()`.
             Alternatively you can pass the ``dp_process_group`` instead.
         :param dp_process_group: The data parallel process group.
         """
@@ -177,12 +178,14 @@ class ComposableDataLoader(TextDataLoaderBase):
       of the working directory.
     :param seed: The random seed to use when shuffling data.
     :param shuffle: Whether to shuffle data at the start of each epoch.
-    :param shuffle_strategy: How to shuffle the data. Defaults to :data:`ShuffleStrategy.inter_source`.
+    :param shuffle_strategy: How to shuffle the data. Defaults to
+    :data:`ShuffleStrategy.inter_source`.
     :param sources_per_epoch: The number of sources to use per epoch. If -1, all sources are used.
     :param num_threads: The number of threads to use for loading data within each worker process.
     :param num_workers: The number of worker processes to use for loading data.
     :param prefetch_factor: The number of batches to prefetch from each worker process.
-    :param target_device_type: The type of device that batches will be sent to, typically either "cpu" or "cuda".
+    :param target_device_type: The type of device that batches will be sent to, typically either
+    "cpu" or "cuda".
     :param generate_doc_lengths: Whether to generate document lengths for each instance needed for
       intra-document masking.
     :param instance_filter_config: Optional configuration for filtering instances based on
@@ -267,11 +270,14 @@ class ComposableDataLoader(TextDataLoaderBase):
                     "All sources must have the same 'max_sequence_length'."
                 )
             if source.sequence_length != source.max_sequence_length:
-                # NOTE: To guarantee the same data order with `self.max_sequence_length` fixed but `self.sequence_length`
-                # changing, we need `len(source) // (source.max_sequence_length // source.sequence_length)` to remain constant.
-                # For example, if `sequence_length` is half of `max_sequence_length`, then `len(source)`
-                # should double. This check wouldn't catch all possible violations, but should catch some.
-                if len(source) % (source.max_sequence_length // source.sequence_length) != 0:
+                # NOTE: To guarantee the same data order with `self.max_sequence_length` fixed but
+                # `self.sequence_length` changing, we need `len(source) //
+                # (source.max_sequence_length // source.sequence_length)` to remain constant. For
+                # example, if `sequence_length` is half of `max_sequence_length`, then `len(source)`
+                # should double. This check wouldn't catch all possible violations, but should catch
+                # some.
+                chunk = source.max_sequence_length // source.sequence_length
+                if len(source) % chunk != 0:
                     raise OLMoConfigurationError(
                         "Each source must have a number of instances that is a multiple of "
                         "'max_sequence_length // sequence_length' when 'sequence_length' != "
@@ -377,12 +383,14 @@ class ComposableDataLoader(TextDataLoaderBase):
                     )
             else:
                 raise RuntimeError(
-                    "Restoring data loader state from different dataset source is not supported (fingerprints don't match)!"
+                    "Restoring data loader state from different dataset source is not supported "
+                    "(fingerprints don't match)!"
                 )
 
         if state_dict["max_sequence_length"] != self.max_sequence_length:
             raise RuntimeError(
-                "Restoring data loading state with a different 'max_sequence_length' is not supported!"
+                "Restoring data loading state with a different 'max_sequence_length' is not "
+                "supported!"
             )
 
         if state_dict["shuffle_strategy"] != self.shuffle_strategy:
@@ -409,8 +417,10 @@ class ComposableDataLoader(TextDataLoaderBase):
         self._epoch = state_dict["epoch"] or self._epoch
 
         log.info(
-            f"Data loader will resume from batch {self.batches_processed:,d}/{self.total_batches:,d} "
-            f"based on batch size of {self.global_batch_size:,d} tokens"
+            "Data loader will resume from batch %s/%s based on batch size of %s tokens",
+            f"{self.batches_processed:,d}",
+            f"{self.total_batches:,d}",
+            f"{self.global_batch_size:,d}",
         )
 
     def reshuffle(self, epoch: int | None = None, **kwargs):
@@ -495,7 +505,7 @@ class ComposableDataLoader(TextDataLoaderBase):
             return self._global_indices
         if not self.global_indices_file.is_file():
             raise RuntimeError("Missing global indices file, did you forget to call 'reshuffle()'?")
-        return np.memmap(self.global_indices_file, mode="r", dtype=np.uint32)  # type: ignore
+        return np.memmap(self.global_indices_file, mode="r", dtype=np.uint32)
 
     def get_local_indices(self) -> np.ndarray:
         indices = self.get_global_indices()
@@ -516,8 +526,10 @@ class ComposableDataLoader(TextDataLoaderBase):
         # Slice batches by data loader worker rank to avoid duplicates.
         if (worker_info := self.worker_info) is not None:
             # Note that each data loading worker gathers a whole batch at a time, and the workers
-            # are called round-robin by rank. So to slice these up in a way that preserves order, regardless
-            # of the number of workers, we give worker 0 the first batch, worker 1 the second batch, etc.
+            # are called round-robin by rank. So to slice these up in a way that preserves order,
+            # regardless
+            # of the number of workers, we give worker 0 the first batch, worker 1 the second batch,
+            # etc.
             indices = indices[worker_info.id :: worker_info.num_workers]
 
         # Finally slice batches into micro batches for the local DP rank.

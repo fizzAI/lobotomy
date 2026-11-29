@@ -31,7 +31,8 @@ if TYPE_CHECKING:
 
 class TokenRange(TypedDict):
     """
-    A token range is just a dictionary that should include ``input_ids`` of the range and optionally a
+    A token range is just a dictionary that should include ``input_ids`` of the range and optionally
+    a
     corresponding ``label_mask``.
     """
 
@@ -46,7 +47,8 @@ class TokenSource(SourceABC):
     An abstract base class for a source of tokens, usually consumed by an :class:`InstanceSource`.
     It essentially represents an array of tokens.
 
-    At a minimum, a :class:`TokenSource` must implement the methods/properties (1) :meth:`num_tokens`,
+    At a minimum, a :class:`TokenSource` must implement the methods/properties (1)
+    :meth:`num_tokens`,
     (2) :meth:`get_token_range`, (3) :meth:`fingerprint`, and (4) :meth:`children`.
     """
 
@@ -59,9 +61,11 @@ class TokenSource(SourceABC):
     @abstractmethod
     def get_token_range(self, start_idx: int, end_idx: int) -> TokenRange:
         """
-        Get a range of contiguous tokens starting from ``start_idx`` (0-based, inclusive) to ``end_idx`` (exclusive).
+        Get a range of contiguous tokens starting from ``start_idx`` (0-based, inclusive) to
+        ``end_idx`` (exclusive).
 
-        Since a :class:`TokenSource` isn't necessarily aware of document boundaries (see :class:`DocumentSource`),
+        Since a :class:`TokenSource` isn't necessarily aware of document boundaries (see
+        :class:`DocumentSource`),
         the token range could start in the middle of a document and span multiple documents.
         It's up to the consumers of a token source (e.g. an :class:`InstanceSource`) to get ranges
         that make sense for their use case.
@@ -106,7 +110,8 @@ class TokenSource(SourceABC):
 
     def __add__(self, other: "TokenSource") -> "ConcatenatedTokenSource":
         """
-        Add two token sources together into a :class:`ConcatenatedTokenSource` or :class:`ConcatenatedDocumentSource`
+        Add two token sources together into a :class:`ConcatenatedTokenSource` or
+        :class:`ConcatenatedDocumentSource`
         depending on the type of ``self`` and ``other``.
         """
         if isinstance(self, DocumentSource) and isinstance(other, DocumentSource):
@@ -153,7 +158,8 @@ class TokenSource(SourceABC):
             :meth:`sample()`
 
         :param factor: The factor to resize the source by. For example, ``0.5`` will create a source
-          with half the number of tokens, and ``2.0`` will create a source with twice the number of tokens.
+          with half the number of tokens, and ``2.0`` will create a source with twice the number of
+          tokens.
         :param seed: A seed to use to randomize the sampling.
         """
         assert factor > 0
@@ -271,7 +277,8 @@ class DocumentSource(TokenSource):
             - :meth:`sample_by_docs()`
 
         :param factor: The factor to resize the source by. For example, ``0.5`` will create a source
-          with half the number of tokens, and ``2.0`` will create a source with twice the number of tokens.
+          with half the number of tokens, and ``2.0`` will create a source with twice the number of
+          tokens.
         :param seed: A seed to use to randomize the sampling.
         """
         assert factor > 0
@@ -279,7 +286,8 @@ class DocumentSource(TokenSource):
 
     @abstractmethod
     def get_document_offsets(self) -> Iterable[tuple[int, int]]:
-        """Get the start (inclusive) and end (exclusive) token indices of each document, in order."""
+        """Get the start (inclusive) and end (exclusive) token indices of each document, in
+        order."""
         raise NotImplementedError
 
 
@@ -400,7 +408,8 @@ class TokenSourceConfig(Config):
         Re-size this source by a given factor by sampling a contiguous chunk of tokens from it.
 
         :param factor: The factor to resize the source by. For example, ``0.5`` will create a source
-          with half the number of tokens, and ``2.0`` will create a source with twice the number of tokens.
+          with half the number of tokens, and ``2.0`` will create a source with twice the number of
+          tokens.
         :param seed: A seed to use to randomize the sampling.
         """
         from .sampling_token_source import SamplingTokenSourceConfig
@@ -593,7 +602,8 @@ class DocumentSourceConfig(TokenSourceConfig):
             - :meth:`sample_by_docs()`
 
         :param factor: The factor to resize the source by. For example, ``0.5`` will create a source
-          with half the number of tokens, and ``2.0`` will create a source with twice the number of tokens.
+          with half the number of tokens, and ``2.0`` will create a source with twice the number of
+          tokens.
         :param seed: A seed to use to randomize the sampling.
         """
         from .sampling_document_source import SamplingDocumentSourceConfig
@@ -654,7 +664,8 @@ class ConcatenatedDocumentSource(ConcatenatedTokenSource, DocumentSource):
                 last_doc_end = doc_end
 
             # To avoid unexpected results, we ALWAYS treat the end of a source file as the end of
-            # a document, even if it doesn't end with an EOS token ID. This *should* always be the case
+            # a document, even if it doesn't end with an EOS token ID. This *should* always be the
+            # case
             # anyway, but just to be careful.
             if last_doc_end != source_size:
                 yield last_doc_end + start_offset, source_size + start_offset

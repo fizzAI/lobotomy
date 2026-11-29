@@ -38,7 +38,7 @@ def test_collate_with_batch_dict(pad_direction):
         {"input_ids": torch.tensor([0, 1, 2, 3]), "attention_mask": torch.tensor([1, 1, 1, 1])},
         {"input_ids": torch.tensor([4, 5, 6]), "attention_mask": torch.tensor([1, 1, 1])},
     ]
-    batch = collator(inputs)  # type: ignore
+    batch = collator(inputs)  # type: ignore[bad-argument-type]
     assert batch["input_ids"].shape == (2, 4)
     assert batch["attention_mask"] is not None
     assert batch["attention_mask"].shape == (2, 4)
@@ -72,7 +72,7 @@ def test_collate_with_attention_bias(pad_direction):
             "attention_bias": ~torch.triu(torch.ones(3, 3, dtype=torch.bool)),
         },
     ]
-    batch = collator(inputs)  # type: ignore
+    batch = collator(inputs)  # type: ignore[bad-argument-type]
     assert batch["attention_bias"] is not None
     assert batch["attention_bias"].shape == (2, 1, 4, 4)
     if pad_direction == "right":
@@ -121,7 +121,7 @@ def test_collate_with_label_mask(pad_direction):
             "label_mask": torch.tensor([True, True, False]),
         },
     ]
-    batch = collator(inputs)  # type: ignore
+    batch = collator(inputs)  # type: ignore[bad-argument-type]
     assert batch["label_mask"] is not None
     assert batch["label_mask"].shape == (2, 4)
     if pad_direction == "right":
@@ -187,7 +187,7 @@ def test_collate_with_document_lengths():
     inputs = [
         {"input_ids": x, "doc_lens": get_document_lengths(x, eos_token_id)} for x in input_ids
     ]
-    batch = collator(inputs)  # type: ignore
+    batch = collator(inputs)  # type: ignore[bad-argument-type]
     assert "doc_lens" in batch
     assert "max_doc_lens" in batch
     assert batch["doc_lens"].tolist() == [

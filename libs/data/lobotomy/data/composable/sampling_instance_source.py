@@ -38,7 +38,8 @@ class SamplingInstanceSourceConfig(InstanceSourceConfig):
             != 1
         ):
             raise OLMoConfigurationError(
-                "Either 'max_tokens', 'max_instances', or 'factor' must be set, but not more than one."
+                "Either 'max_tokens', 'max_instances', or 'factor' must be set, but not more than "
+                "one."
             )
 
     def build(self, work_dir: PathOrStr) -> "SamplingInstanceSource":

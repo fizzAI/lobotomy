@@ -35,15 +35,20 @@ class Instance(TypedDict):
 
 class InstanceSource(SourceABC):
     """
-    An abstract base class for a source of instances, usually consumed by a :class:`ComposableDataLoader`.
+    An abstract base class for a source of instances, usually consumed by a
+    :class:`ComposableDataLoader`.
     It essentially represents an array of instances, where each instance is a sequence of
     ``sequence_length`` tokens.
 
     :param sequence_length: The length of each sequence (instance) to produce.
-    :param max_sequence_length: For sources that support this. If you intend to increase the sequence
-      length in the middle of an epoch, you should set this to the maximum sequence length that you'll
-      train on to guarantee that you can restart the run with the same data order after changing sequence length.
-      Care needs to be taken when implementing this in a subclass to ensure that the exact same tokens
+    :param max_sequence_length: For sources that support this. If you intend to increase the
+    sequence
+      length in the middle of an epoch, you should set this to the maximum sequence length that
+      you'll
+      train on to guarantee that you can restart the run with the same data order after changing
+      sequence length.
+      Care needs to be taken when implementing this in a subclass to ensure that the exact same
+      tokens
       will be produced when `sequence_length` is changed but `max_sequence_length` is fixed.
     """
 
@@ -232,7 +237,8 @@ class InstanceSourceConfig(Config):
         raise NotImplementedError
 
     def __add__(self, other: "InstanceSourceConfig") -> "ConcatenatedInstanceSourceConfig":
-        """Add two instance source configs together into a :class:`ConcatenatedInstanceSourceConfig`."""
+        """Add two instance source configs together into a
+        :class:`ConcatenatedInstanceSourceConfig`."""
         if isinstance(other, InstanceSourceConfig):
             return ConcatenatedInstanceSourceConfig(sources=[self, other])
         raise TypeError(f"Cannot add {type(self)} with {type(other)}.")

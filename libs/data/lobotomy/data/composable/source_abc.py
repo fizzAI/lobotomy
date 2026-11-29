@@ -46,7 +46,8 @@ class SourceABC(metaclass=ABCMeta):
     @property
     def work_dir(self) -> Path:
         """
-        The class-specific local working directory that can be used by the source for caching files during
+        The class-specific local working directory that can be used by the source for caching files
+        during
         preprocessing.
         """
         return self.common_work_dir / self.__class__.__name__

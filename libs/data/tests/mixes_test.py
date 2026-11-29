@@ -87,7 +87,7 @@ def test_comments_and_blank_lines_are_ignored(monkeypatch):
 def test_wrong_column_count_names_the_line(monkeypatch):
     with manifest("label,root,path,extra\n") as path:
         use_manifest(monkeypatch, path)
-        with pytest.raises(ValueError, match="line 1 .* has 4 columns"):
+        with pytest.raises(ValueError, match=r"line 1 .* has 4 columns"):
             DataMix.wildai_ppl_eval.build("s3://base", TokenizerName.rambley_v1_16k)
 
 

@@ -149,7 +149,7 @@ def test_fsl_data_loader_multiple_epochs(
         num_tokens += batch["input_ids"].numel()
         assert data_loader.batches_processed == num_batches
         assert data_loader.tokens_processed == num_tokens
-        # Stop after first batch to checkpoint.
+        # Stop after the first batch to checkpoint.
         break
 
     # Create a new data loader and restart from the same spot.
@@ -232,9 +232,9 @@ def test_fsl_data_loader_with_seq_len_warmup(tmp_path: Path, shuffle: bool):
 @pytest.mark.parametrize(
     "num_workers", [pytest.param(0, id="no-workers"), pytest.param(1, id="with-workers")]
 )
-def test_numpy_data_loader_while_changing_batch_size(
-    tmp_path: Path, num_workers: int, num_tokens: int = 1024, sequence_length: int = 8
-):
+def test_numpy_data_loader_while_changing_batch_size(tmp_path: Path, num_workers: int):
+    num_tokens = 1024
+    sequence_length = 8
     mmap1 = np.memmap(tmp_path / "tokens.npy", dtype=np.uint16, mode="w+", shape=(num_tokens,))
     mmap1[:] = list(range(num_tokens))
     mmap1.flush()
@@ -268,7 +268,8 @@ def test_numpy_data_loader_while_changing_batch_size(
         assert batch["input_ids"].numel() == batch_size
     assert data_loader.batches_processed == 4
 
-    # Double batch size. This is allowed because we've processed 4 batches so far, which is divisible by 2.
+    # Double batch size. This is allowed because we've processed 4 batches so far, which is
+    # divisible by 2.
     batch_size *= 2
     data_loader.global_batch_size = batch_size
 
@@ -292,7 +293,8 @@ def test_numpy_data_loader_while_changing_batch_size(
 
 
 def test_fingerprint_override(tmp_path: Path):
-    # Test that ignore_fingerprint_mismatch allows loading state from a dataset with different fingerprint.
+    # Test that ignore_fingerprint_mismatch allows loading state from a dataset with different
+    # fingerprint.
     sequence_length = 4
     batch_size = 8
 

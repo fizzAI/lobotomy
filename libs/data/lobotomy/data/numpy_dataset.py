@@ -4,7 +4,6 @@ import concurrent.futures
 import hashlib
 import logging
 import math
-import os
 import random
 import tempfile
 from abc import ABC, abstractmethod
@@ -212,7 +211,7 @@ class NumpyDatasetBase(ABC):
             field_value = getattr(self, field_name)
             sha256_hash.update(f"{field_name}={field_value},".encode())
         for path, size in zip(self.paths, self.file_sizes, strict=False):
-            sha256_hash.update(f"path={os.path.basename(path)},size={size},".encode())
+            sha256_hash.update(f"path={Path(path).name},size={size},".encode())
         return sha256_hash.hexdigest()
 
     @property
@@ -271,7 +270,8 @@ class NumpyDatasetBase(ABC):
         Call a function on each path in the dataset, returning a list of the results, in order.
 
         :param func: The function to map to the paths and their indices.
-        :param max_workers: The number of workers threads/processes. Set to 0 to execute synchronously
+        :param max_workers: The number of workers threads/processes. Set to 0 to execute
+            synchronously
             in the main thread/process.
         :param method: Whether to use multi-threading or multi-processing.
 
@@ -298,6 +298,7 @@ class NumpyDatasetBase(ABC):
 
         return [future.result() for future in futures]
 
+    @abstractmethod
     def prepare(self):
         """
         Perform any necessary preparation.
@@ -393,6 +394,11 @@ class NumpyFSLDatasetBase(NumpyDatasetBase, Dataset[dict[str, Any]]):
                 self._label_mask_path_to_source_path[label_mask_path] = source_path
 
     @property
+    def generate_doc_lengths(self) -> bool:
+        """Whether the collator synthesizes document lengths for packed instances."""
+        return self._generate_doc_lengths
+
+    @property
     def sequence_length(self) -> int:
         return self._sequence_length
 
@@ -409,13 +415,13 @@ class NumpyFSLDatasetBase(NumpyDatasetBase, Dataset[dict[str, Any]]):
     ) -> Path:
         sha256_hash = hashlib.sha256()
         for source_path in source_paths:
-            # NOTE: the pre-processed data file names are based on the corresponding source (token IDs) file name,
+            # NOTE: the pre-processed data file names are based on the corresponding source
+            # (token IDs) file name,
             # so to get the right instance indices file name for a label mask file, we need to map
             # the label mask file name to its corresponding source file name.
-            if source_path in self._label_mask_path_to_source_path:
-                source_path = self._label_mask_path_to_source_path[source_path]
-            sha256_hash.update(str(source_path).encode())
-            sha256_hash.update(str(self._get_file_size(source_path)).encode())
+            original_path = self._label_mask_path_to_source_path.get(source_path, source_path)
+            sha256_hash.update(str(original_path).encode())
+            sha256_hash.update(str(self._get_file_size(original_path)).encode())
         for extra_id in extra_ids or []:
             sha256_hash.update(extra_id.encode())
         path_hash = sha256_hash.hexdigest()
@@ -447,7 +453,8 @@ class NumpyFSLDataset(NumpyFSLDatasetBase):
     :param pad_token_id: The ID of the padding token.
     :param eos_token_id: The ID of the EOS token.
     :param dtype: The numpy datatype of the arrays.
-    :param metadata: Metadata to add to each item. This should be a dictionary or a list of dictionaries
+    :param metadata: Metadata to add to each item. This should be a dictionary or a list of
+        dictionaries
         with the same number of items as there are paths.
     :param include_instance_metadata: If ``True`` (the default), each instance returned from
         :meth:`__getitem__()` will include the metadata from its source.
@@ -495,7 +502,8 @@ class NumpyFSLDataset(NumpyFSLDatasetBase):
             or max_target_sequence_length % sequence_length != 0
         ):
             raise OLMoConfigurationError(
-                f"'max_target_sequence_length'({max_target_sequence_length}) should be a multiple of 'sequence_length'({sequence_length})"
+                f"'max_target_sequence_length'({max_target_sequence_length}) should be a multiple "
+                f"of 'sequence_length'({sequence_length})"
             )
 
         self._max_target_sequence_length = max_target_sequence_length
@@ -623,11 +631,12 @@ class NumpyFSLDataset(NumpyFSLDatasetBase):
                         _paths=self._label_mask_paths,
                     )
                 ):
-                    size = size // mask_item_size
-                    if array_sizes[i] != size:
+                    mask_size = size // mask_item_size
+                    if array_sizes[i] != mask_size:
                         raise RuntimeError(
-                            f"mismatch between size of source file ('{self._array_paths[i]}', {array_sizes[i]:,d}) and "
-                            f"size of corresponding label mask file ('{self._label_mask_paths[i]}', {size:,d})"
+                            f"mismatch between size of source file ('{self._array_paths[i]}', "
+                            f"{array_sizes[i]:,d}) and size of corresponding label mask file "
+                            f"('{self._label_mask_paths[i]}', {mask_size:,d})"
                         )
 
         return self._array_file_sizes, self._array_offsets
@@ -664,7 +673,8 @@ class NumpyFSLDataset(NumpyFSLDatasetBase):
 class NumpyPaddedFSLDataset(NumpyFSLDataset):
     """
     An FSL dataset that creates a single instance from each document.
-    The resulting instances will all have exactly ``sequence_length`` tokens, using padding if needed.
+    The resulting instances will all have exactly ``sequence_length`` tokens, using padding if
+    needed.
 
     :param max_instances: Optional limit on the number of documents in the dataset. When set, the
         first documents from the configured paths are kept.
@@ -734,11 +744,12 @@ class NumpyPaddedFSLDataset(NumpyFSLDataset):
             )
             array_instance_offsets = []
             start_offset = 0
-            for num_instances in num_instances_per_path:
+            for path_instances in num_instances_per_path:
+                count = path_instances
                 if self.max_instances is not None:
-                    num_instances = min(num_instances, self.max_instances - start_offset)
-                array_instance_offsets.append((start_offset, start_offset + num_instances))
-                start_offset += num_instances
+                    count = min(count, self.max_instances - start_offset)
+                array_instance_offsets.append((start_offset, start_offset + count))
+                start_offset += count
             self._array_instance_offsets = tuple(array_instance_offsets)
         return self._array_instance_offsets
 
@@ -786,7 +797,7 @@ class NumpyPaddedFSLDataset(NumpyFSLDataset):
         for path in self.paths:
             indices_path = self._get_instance_indices_path(path)
             if indices_path.is_file():
-                log.info(f"Reusing instance indices for '{path}' at:\n'{indices_path}'")
+                log.info("Reusing instance indices for '%s' at:\n'%s'", path, indices_path)
             elif path not in paths_needed:
                 paths_needed.append(path)
 
@@ -795,7 +806,7 @@ class NumpyPaddedFSLDataset(NumpyFSLDataset):
                 futures = []
                 for path in paths_needed:
                     indices_path = self._get_instance_indices_path(path)
-                    log.info(f"Gathering instance indices for '{path}'...")
+                    log.info("Gathering instance indices for '%s'...", path)
                     future = executor.submit(
                         run_worker_func,
                         segment_documents_into_instances,
@@ -815,30 +826,37 @@ class NumpyPaddedFSLDataset(NumpyFSLDataset):
                 for path, future in zip(paths_needed, futures, strict=False):
                     _, total_instances = future.result()
                     log.info(
-                        f"Created {total_instances:,d} instances of sequence length up to "
-                        f"{self.sequence_length} from '{path}'"
+                        "Created %s instances of sequence length up to %s from '%s'",
+                        f"{total_instances:,d}",
+                        self.sequence_length,
+                        path,
                     )
 
 
 class NumpyPackedFSLDataset(NumpyFSLDatasetBase):
     """
-    An FSL dataset that packs documents into instances using the Optimized Best-Fit Decreasing (OBFD)
+    An FSL dataset that packs documents into instances using the Optimized Best-Fit Decreasing
+    (OBFD) algorithm.
     algorithm described in `Fewer Truncations Improve Language Modeling <https://arxiv.org/pdf/2404.10830>`_.
-    The resulting instances will all have exactly ``sequence_length`` tokens, using padding if needed.
+    The resulting instances will all have exactly ``sequence_length`` tokens, using padding if
+    needed.
 
     Target masks exclude padding and transitions between packed documents. When document lengths
     are requested, they come from the packing indices, with padding represented as a separate
     document, so attention boundaries remain correct for fragments without EOS.
 
     .. note::
-        By default OBFD is applied to each source file separately since source files from the Dolma toolkit
+        By default OBFD is applied to each source file separately since source files from the
+        Dolma toolkit
         are usually large enough for OBFD to achieve very good compactness (minimal padding tokens)
         and so that we can parallelize the packing. However, you can pack instances from multiple
-        consecutive source files together by setting ``source_group_size`` to a value greater than 1.
+        consecutive source files together by setting ``source_group_size`` to a value greater
+        than 1.
 
     .. tip::
         Although this shares much of its option plumbing with :class:`NumpyFSLDataset`, it bypasses
-        that subclass and derives from :class:`NumpyFSLDatasetBase` so it can provide its own packing
+        that subclass and derives from :class:`NumpyFSLDatasetBase` so it can provide its own
+        packing
         caches, offsets, and item materialisation logic. Subclassing :class:`NumpyFSLDataset` would
         require overriding nearly every behavior defined there.
     """
@@ -1035,13 +1053,13 @@ class NumpyPackedFSLDataset(NumpyFSLDatasetBase):
             document_start, document_end = document_indices
 
             # Pick out the right source file from the source group by comparing the starting
-            # index (in tokens) of the document to the starting index of each source within the group.
+            # index (in tokens) of the document to the starting index of each source within the
+            # group.
             source_path: PathOrStr | None = None
             label_mask_path: PathOrStr | None = None
             source_start = 0
-            for i, (source_path, source_size) in enumerate(
-                zip(source_paths, source_sizes, strict=False)
-            ):
+            for i, (path, source_size) in enumerate(zip(source_paths, source_sizes, strict=False)):
+                source_path = path
                 if source_start <= document_start < (source_start + source_size):
                     document_start -= source_start
                     document_end -= source_start
@@ -1177,9 +1195,7 @@ class NumpyPackedFSLDataset(NumpyFSLDatasetBase):
             instance_start_offset += len(instance)
             documents_by_instance_list.extend(instance)
 
-        # shape: (num_instances * 2,)
         instance_offsets = np.array(instance_offsets_list, dtype=self.indices_dtype)
-        # shape: (num_documents,)
         docs_by_instance = np.array(documents_by_instance_list, dtype=self.indices_dtype)
 
         write_array_to_disk(document_indices, document_indices_path)
@@ -1200,7 +1216,7 @@ class NumpyPackedFSLDataset(NumpyFSLDatasetBase):
                 and instance_offsets_path.is_file()
                 and docs_by_instance_path.is_file()
             ):
-                log.info(f"Reusing cached packing results for {source_paths}")
+                log.info("Reusing cached packing results for %s", source_paths)
             elif source_paths not in sources_needed:
                 sources_needed.append(source_paths)
 
@@ -1208,7 +1224,7 @@ class NumpyPackedFSLDataset(NumpyFSLDatasetBase):
             with concurrent.futures.ProcessPoolExecutor() as executor:
                 futures = []
                 for source_paths in sources_needed:
-                    log.info(f"Packing documents from {source_paths} into instances...")
+                    log.info("Packing documents from %s into instances...", source_paths)
                     future = executor.submit(
                         run_worker_func,
                         self._pack_documents_from_source_into_instances,
@@ -1224,15 +1240,20 @@ class NumpyPackedFSLDataset(NumpyFSLDatasetBase):
                     total_padding = self.sequence_length * total_instances - total_tokens
                     avg_padding = total_padding / total_instances
                     log.info(
-                        f"Packed {total_tokens:,} tokens from {source_paths} into {total_instances:,d} instances "
-                        f"of sequence length {self.sequence_length:,d} using an average of "
-                        f"{avg_padding:.1f} padding tokens per instance."
+                        "Packed %s tokens from %s into %s instances of sequence length %s using "
+                        "an average of %.1f padding tokens per instance.",
+                        f"{total_tokens:,d}",
+                        source_paths,
+                        f"{total_instances:,d}",
+                        f"{self.sequence_length:,d}",
+                        avg_padding,
                     )
 
 
 class NumpyInterleavedFSLDataset(NumpyPaddedFSLDataset):
     """
-    A version of :class:`NumpyPaddedFSLDataset` that creates a single instance by chunking documents and
+    A version of :class:`NumpyPaddedFSLDataset` that creates a single instance by chunking
+    documents and
     interleaving these chunks. The resulting instances may be padded out to ``sequence_length``.
     """
 
@@ -1333,11 +1354,12 @@ class NumpyInterleavedFSLDataset(NumpyPaddedFSLDataset):
             self._interleaving_exempt_paths is None or interleaving_exempt_indices_path.is_file()
         ):
             log.info(
-                f"Reusing all document interleaving indices at:\n'{interleavable_indices_path}'"
+                "Reusing all document interleaving indices at:\n'%s'", interleavable_indices_path
             )
         else:
             log.info(
-                f"Generating all document interleaving indices to:\n'{interleavable_indices_path}..."
+                "Generating all document interleaving indices to:\n'%s'...",
+                interleavable_indices_path,
             )
 
             if self._interleaving_exempt_paths:
@@ -1425,7 +1447,8 @@ class NumpyInterleavedFSLDataset(NumpyPaddedFSLDataset):
         for doc_index in interleaving_indices:
             doc = super().__getitem__(doc_index)
 
-            # Shrink the documents down, so that interleaving them does not exceed the sequence length.
+            # Shrink the documents down, so that interleaving them does not exceed the sequence
+            # length.
             doc["input_ids"] = doc["input_ids"][: self.sequence_length // self._docs_per_instance]
             doc["label_mask"] = doc["label_mask"][: self.sequence_length // self._docs_per_instance]
 
@@ -1434,7 +1457,8 @@ class NumpyInterleavedFSLDataset(NumpyPaddedFSLDataset):
         for doc in docs:
             if doc.keys() != docs[0].keys():
                 raise RuntimeError(
-                    f"Trying to interleave documents when dataset docs have different keys: {docs[0].keys()}, {doc.keys()}."
+                    f"Trying to interleave documents when dataset docs have different keys: "
+                    f"{docs[0].keys()}, {doc.keys()}."
                 )
 
         item: dict[str, Any] = {}
@@ -1485,7 +1509,8 @@ class NumpyInterleavedFSLDataset(NumpyPaddedFSLDataset):
                 doc_metadata = doc["metadata"]
                 if metadata != doc_metadata:
                     raise RuntimeError(
-                        f"Trying to interleave documents when dataset docs have different metadata: {metadata}, {doc_metadata}."
+                        f"Trying to interleave documents when dataset docs have different "
+                        f"metadata: {metadata}, {doc_metadata}."
                     )
             item["metadata"] = metadata
 
@@ -1543,12 +1568,15 @@ class VSLCurriculum:
             num_natural_batches = natural_batches_per_bucket[i][1]
             if num_batches != num_natural_batches:
                 log.info(
-                    f"- bucket {i}:   sequence length {seq_len:>6d} => {num_batches:>6d} batches "
-                    f"used ({num_natural_batches:d} total)"
+                    "- bucket %d:   sequence length %6d => %6d batches used (%d total)",
+                    i,
+                    seq_len,
+                    num_batches,
+                    num_natural_batches,
                 )
             else:
                 log.info(
-                    f"- bucket {i}:   sequence length {seq_len:>6d} => {num_batches:>6d} batches"
+                    "- bucket %d:   sequence length %6d => %6d batches", i, seq_len, num_batches
                 )
 
     @property
@@ -1600,7 +1628,8 @@ class VSLNaturalCurriculum(VSLCurriculum):
 @dataclass
 class VSLGrowthCurriculum(VSLCurriculum):
     """
-    A base class for growth curriculums, like :class:`VSLGrowP2Curriculum` and :class:`VSLGrowLinearCurriculum`.
+    A base class for growth curriculums, like :class:`VSLGrowP2Curriculum` and
+    :class:`VSLGrowLinearCurriculum`.
     """
 
     num_cycles: int = 8
@@ -1656,13 +1685,15 @@ class VSLGrowthCurriculum(VSLCurriculum):
         rng = get_rng(seed)
         num_buckets = len(batches_per_bucket)
 
-        log.info(f"Constructing {self.__class__.__name__} curriculum with {num_buckets} buckets")
+        log.info("Constructing %s curriculum with %d buckets", self.__class__.__name__, num_buckets)
 
         cycles: list[np.ndarray] = []
         for cycle in range(self.num_cycles):
-            # Now we need to chunk the batch indices *within* each bucket in this cycle into the batch
+            # Now we need to chunk the batch indices *within* each bucket in this cycle into the
+            # batch
             # indices for each sub-cycle.
-            # At the same time we'll translate those *within* bucket indices into global batch indices
+            # At the same time we'll translate those *within* bucket indices into global batch
+            # indices
             # by adding the right offset for each bucket.
             all_bucket_subcycle_batches: list[list[np.ndarray]] = []
             for bucket in range(num_buckets):
@@ -1684,13 +1715,14 @@ class VSLGrowthCurriculum(VSLCurriculum):
                 )
                 all_bucket_subcycle_batches.append(bucket_subcycle_batches)
 
-            # Now we'll build each full syb-cycle by concatenating all of the bucket sub-cycle batches
+            # Now we'll build each full syb-cycle by concatenating all of the bucket sub-cycle
+            # batches
             # together and shuffling.
             all_subsycles: list[np.ndarray] = []
             for subcycle in range(num_buckets):
-                subsycle_batches: list[np.ndarray] = []
-                for bucket in range(num_buckets):
-                    subsycle_batches.append(all_bucket_subcycle_batches[bucket][subcycle])
+                subsycle_batches = [
+                    all_bucket_subcycle_batches[b][subcycle] for b in range(num_buckets)
+                ]
                 res = np.concatenate(subsycle_batches)
                 rng.shuffle(res)
                 all_subsycles.append(res)
@@ -1812,7 +1844,8 @@ class NumpyVSLDataset(NumpyDatasetBase, Dataset[dict[str, Any]]):
     :param curriculum: The variable sequence length curriculum. Determines the sampling
         probability of batches from each bucket throughout training.
     :param dtype: The numpy datatype of the arrays.
-    :param metadata: Metadata to add to each item. This should be a dictionary or a list of dictionaries
+    :param metadata: Metadata to add to each item. This should be a dictionary or a list of
+        dictionaries
         with the same number of items as there are paths.
     :param include_instance_metadata: If ``True`` (the default), each instance returned from
         :meth:`__getitem__()` will include the metadata from its source.
@@ -1995,7 +2028,7 @@ class NumpyVSLDataset(NumpyDatasetBase, Dataset[dict[str, Any]]):
         for path in self.paths:
             indices_path = self._get_document_indices_path(path)
             if indices_path.is_file():
-                log.info(f"Reusing document indices for '{path}' at:\n'{indices_path}'")
+                log.info("Reusing document indices for '%s' at:\n'%s'", path, indices_path)
             elif path not in paths_needed:
                 paths_needed.append(path)
 
@@ -2004,7 +2037,7 @@ class NumpyVSLDataset(NumpyDatasetBase, Dataset[dict[str, Any]]):
                 futures = []
                 for path in paths_needed:
                     indices_path = self._get_document_indices_path(path)
-                    log.info(f"Gathering document indices for '{path}'...")
+                    log.info("Gathering document indices for '%s'...", path)
                     future = executor.submit(
                         run_worker_func,
                         bucket_documents,
@@ -2023,16 +2056,19 @@ class NumpyVSLDataset(NumpyDatasetBase, Dataset[dict[str, Any]]):
                 for path, future in zip(paths_needed, futures, strict=False):
                     total_og_docs, total_bucketed_docs = future.result()
                     log.info(
-                        f"Created {total_bucketed_docs:,d} bucketed documents by sequence length from "
-                        f"{total_og_docs:,d} original documents in '{path}'"
+                        "Created %s bucketed documents by sequence length from %s original "
+                        "documents in '%s'",
+                        f"{total_bucketed_docs:,d}",
+                        f"{total_og_docs:,d}",
+                        path,
                     )
 
     def _write_instance_lengths(self):
         instance_lengths_path = self._get_instance_lengths_path()
         if instance_lengths_path.is_file():
-            log.info(f"Reusing all instance lengths at:\n'{instance_lengths_path}'")
+            log.info("Reusing all instance lengths at:\n'%s'", instance_lengths_path)
         else:
-            log.info(f"Gathering all instance lengths to:\n'{instance_lengths_path}...")
+            log.info("Gathering all instance lengths to:\n'%s...'", instance_lengths_path)
             with memmap_to_write(
                 instance_lengths_path, dtype=self.lengths_dtype, shape=(len(self),)
             ) as instance_lengths:
@@ -2049,10 +2085,14 @@ class NumpyVSLDataset(NumpyDatasetBase, Dataset[dict[str, Any]]):
             bucket_path = self._get_instance_bucket_path(seq_len)
             if bucket_path.is_file():
                 log.info(
-                    f"Reusing instance indices for seq len {seq_len} bucket at:\n'{bucket_path}'"
+                    log.info(
+                        "Reusing instance indices for seq len %s bucket at:\n'%s'",
+                        seq_len,
+                        bucket_path,
+                    )
                 )
             else:
-                log.info(f"Gathering instance indices for seq len {seq_len} bucket...")
+                log.info("Gathering instance indices for seq len %s bucket...", seq_len)
                 bucket_path.parent.mkdir(exist_ok=True, parents=True)
                 instance_indices = (instance_lengths == seq_len).nonzero()[0]
                 with memmap_to_write(
@@ -2062,7 +2102,11 @@ class NumpyVSLDataset(NumpyDatasetBase, Dataset[dict[str, Any]]):
                 ) as bucket:
                     bucket[:] = instance_indices
                 log.info(
-                    f"Instance indices for seq len {seq_len} bucket written to:\n'{bucket_path}'"
+                    log.info(
+                        "Instance indices for seq len %s bucket written to:\n'%s'",
+                        seq_len,
+                        bucket_path,
+                    )
                 )
 
     def get_instance_lengths(self) -> np.ndarray:
@@ -2084,10 +2128,9 @@ class NumpyVSLDataset(NumpyDatasetBase, Dataset[dict[str, Any]]):
         Get the buckets of instance indices that all have the same length.
         The buckets will be sorted from smallest sequence length to longest.
         """
-        buckets = []
-        for seq_len in self.all_sequence_lengths:
-            buckets.append((seq_len, self.get_instance_bucket(seq_len)))
-        return buckets
+        return [
+            (seq_len, self.get_instance_bucket(seq_len)) for seq_len in self.all_sequence_lengths
+        ]
 
     @property
     def instances_per_bucket(self) -> tuple[tuple[int, int], ...]:
@@ -2095,12 +2138,11 @@ class NumpyVSLDataset(NumpyDatasetBase, Dataset[dict[str, Any]]):
         The number of instances in each bucket.
         """
         if self._instances_per_bucket is None:
-            instances_per_bucket = []
             item_size = self.indices_dtype(0).itemsize
-            for seq_len in self.all_sequence_lengths:
-                instances_per_bucket.append(
-                    (seq_len, get_file_size(self._get_instance_bucket_path(seq_len)) // item_size)
-                )
+            instances_per_bucket = [
+                (seq_len, get_file_size(self._get_instance_bucket_path(seq_len)) // item_size)
+                for seq_len in self.all_sequence_lengths
+            ]
             self._instances_per_bucket = tuple(instances_per_bucket)
         return self._instances_per_bucket
 
@@ -2286,7 +2328,7 @@ class NumpyDatasetConfig(Config, ABC):
             NumpyDatasetDType.uint64,
         ):
             if (self.tokenizer.vocab_size - 1) <= np.iinfo(dtype.as_np_dtype()).max:
-                log.info(f"Assuming dtype '{dtype}' based on vocab size")
+                log.info("Assuming dtype '%s' based on vocab size", dtype)
                 return dtype.as_np_dtype()
 
         raise ValueError("vocab size too big!")
@@ -2345,7 +2387,8 @@ class NumpyDatasetConfig(Config, ABC):
 
         if self.source_permutation_seed is not None:
             order = list(range(len(paths)))
-            rng = random.Random(self.source_permutation_seed)
+            # Seeded source order, not secrets: a seed has to reproduce the same permutation.
+            rng = random.Random(self.source_permutation_seed)  # noqa: S311
             rng.shuffle(order)
             paths = [paths[i] for i in order]
             if metadata is not None:
@@ -2423,7 +2466,8 @@ class NumpyDatasetConfig(Config, ABC):
 class NumpyFSLDatasetConfig(NumpyDatasetConfig):
     sequence_length: int
     """
-    The length of a single instance. Generally this should correspond to your model's maximum input length.
+    The length of a single instance. Generally this should correspond to your model's maximum
+    input length.
     """
     max_target_sequence_length: int | None = None
     """
@@ -2478,7 +2522,8 @@ class NumpyFSLDatasetConfig(NumpyDatasetConfig):
 class NumpyPaddedFSLDatasetConfig(NumpyDatasetConfig):
     sequence_length: int
     """
-    The length of a single instance. Generally this should correspond to your model's maximum input length.
+    The length of a single instance. Generally this should correspond to your model's maximum
+    input length.
     """
     label_mask_paths: list[str] | None = None
     """
@@ -2524,7 +2569,8 @@ class NumpyPackedFSLDatasetConfig(NumpyDatasetConfig):
 
     sequence_length: int
     """
-    The length of a single instance. Generally this should correspond to your model's maximum input length.
+    The length of a single instance. Generally this should correspond to your model's maximum
+    input length.
     """
     generate_doc_lengths: bool = False
     """
@@ -2586,7 +2632,8 @@ class NumpyPackedFSLDatasetConfig(NumpyDatasetConfig):
 class NumpyInterleavedFSLDatasetConfig(NumpyDatasetConfig):
     sequence_length: int
     """
-    The length of a single instance. Generally this should correspond to your model's maximum input length.
+    The length of a single instance. Generally this should correspond to your model's maximum
+    input length.
     """
     docs_per_instance: int
     """
@@ -2650,7 +2697,8 @@ class NumpyInterleavedFSLDatasetConfig(NumpyDatasetConfig):
 class NumpyVSLDatasetConfig(NumpyDatasetConfig):
     max_sequence_length: int
     """
-    The maximum sequence length. Generally this should correspond to your model's maximum input length.
+    The maximum sequence length. Generally this should correspond to your model's maximum input
+    length.
     """
     min_sequence_length: int
     """

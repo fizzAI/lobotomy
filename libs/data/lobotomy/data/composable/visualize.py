@@ -23,9 +23,7 @@ def visualize_source(source, icons: bool = True):
         fingerprint: str | None = None,
     ) -> str:
         del is_leaf
-        indents = []
-        for is_last_child in indent_spec[:-1]:
-            indents.append("   " if is_last_child else skip_connector)
+        indents = ["   " if is_last_child else skip_connector for is_last_child in indent_spec[:-1]]
         if indent_spec:
             indents.append(last_child_connector if indent_spec[-1] else child_connector)
         indent = "".join(indents)
@@ -35,7 +33,8 @@ def visualize_source(source, icons: bool = True):
         token_str = format_token_count(tokens)
         fingerprint_str = f"({fingerprint[:7]})" if fingerprint else ""
         return (
-            f"{indent}[b cyan]{icon_str}{source_cls.__name__}[/][cyan]{fingerprint_str}[/]{count_str}: "
+            f"{indent}[b cyan]{icon_str}{source_cls.__name__}[/]"
+            f"[cyan]{fingerprint_str}[/]{count_str}: "
             f"[green]{token_str}[/] tokens[magenta]{label_str}[/]"
         )
 

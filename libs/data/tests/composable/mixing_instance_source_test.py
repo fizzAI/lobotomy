@@ -3,7 +3,11 @@ from pathlib import Path
 import pytest
 
 from lobotomy.config.exceptions import OLMoConfigurationError
-from lobotomy.data.composable import *
+from lobotomy.data.composable import (
+    ConcatAndChunkInstanceSource,
+    InMemoryTokenSource,
+    MixingInstanceSource,
+)
 
 
 def test_mixing_instance_source(tmp_path: Path):

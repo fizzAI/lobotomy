@@ -45,6 +45,7 @@ class PatchDataLoader(TextDataLoaderBase):
 
     @global_batch_size.setter
     def global_batch_size(self, value: int):
+        del value
         raise ValueError("Batch-size scheduling is not supported with patch training")
 
     def __iter__(self):
@@ -81,7 +82,7 @@ class PatchDataLoader(TextDataLoaderBase):
             self._source_template,
             batches_processed=self.source.batches_processed,
             tokens_processed=self.source.tokens_processed,
-            epoch=self.source._epoch,
+            epoch=self.source.epoch,
             seed=self.source.seed,
         )
 
@@ -103,7 +104,7 @@ class PatchDataLoader(TextDataLoaderBase):
             if state_dict[key] != getattr(self, key):
                 raise ValueError(f"Checkpoint {key} differs from the configured patch schedule")
         self.source.load_state_dict(state_dict["source"])
-        self._epoch = self.source._epoch
+        self._epoch = self.source.epoch
         self.steps = state_dict["steps"]
         self.window = state_dict["window"]
         self.batches_processed = state_dict["batches_processed"]

@@ -1,7 +1,11 @@
 from pathlib import Path
 
 from lobotomy.data import TokenizerConfig
-from lobotomy.data.composable import *
+from lobotomy.data.composable import (
+    ConcatenatedDocumentSource,
+    InMemoryDocumentSource,
+    InMemoryTokenSource,
+)
 
 
 def test_in_memory_token_source(tmp_path: Path):

@@ -1,10 +1,8 @@
-from typing import Union
-
 import numpy as np
 
 from lobotomy.config import StrEnum
 
-NumpyUIntTypes = Union[type[np.uint8], type[np.uint16], type[np.uint32], type[np.uint64]]
+NumpyUIntTypes = type[np.uint8] | type[np.uint16] | type[np.uint32] | type[np.uint64]
 
 
 class LongDocStrategy(StrEnum):

@@ -31,7 +31,8 @@ log = logging.getLogger(__name__)
 
 @dataclass(kw_only=True)
 class NumpyDocumentSourceConfigBase(DocumentSourceConfig):
-    """Base config class for :class:`NumpyDocumentSourceConfig` and :class:`NumpyDocumentSourceMixConfig`."""
+    """Base config class for :class:`NumpyDocumentSourceConfig` and
+    :class:`NumpyDocumentSourceMixConfig`."""
 
     tokenizer: TokenizerConfig
     """The config of the tokenizer that was used to tokenize the source files."""
@@ -80,14 +81,16 @@ class NumpyDocumentSourceConfigBase(DocumentSourceConfig):
 
 @dataclass(kw_only=True)
 class NumpyDocumentSourceConfig(NumpyDocumentSourceConfigBase):
-    """Config class for building one or more :class:`NumpyDocumentSource` directly from source paths."""
+    """Config class for building one or more :class:`NumpyDocumentSource` directly from source
+    paths."""
 
     source_paths: list[str]
     """The paths/URLs to the numpy token ID arrays."""
     label_mask_paths: list[str] | None = None
     """The paths/URLs to numpy bool files indicating which tokens should be masked."""
     expand_glob: bool | None = None
-    """If true, treat source/label paths as glob patterns and expand them when building the sources."""
+    """If true, treat source/label paths as glob patterns and expand them when building the
+    sources."""
 
     @classmethod
     def from_source_groups(
@@ -104,7 +107,8 @@ class NumpyDocumentSourceConfig(NumpyDocumentSourceConfigBase):
         This will use a thread pool to expand all globs concurrently, which can be substantially
         faster especially when some of the globs point to cloud storage URLs.
 
-        :param source_path_groups: Groups of source paths to use. Each group will be put into its own config
+        :param source_path_groups: Groups of source paths to use. Each group will be put into its
+        own config
             with the corresponding label.
         :param tokenizer: The tokenizer config to use.
         :param label_mask_path_groups: Optional groups of label mask paths to use. Each group should
@@ -113,8 +117,8 @@ class NumpyDocumentSourceConfig(NumpyDocumentSourceConfigBase):
         if label_mask_path_groups is not None:
             assert len(source_path_groups) == len(label_mask_path_groups)
             assert set(source_path_groups.keys()) == set(label_mask_path_groups.keys())
-            for k in source_path_groups:
-                assert len(source_path_groups[k]) == len(label_mask_path_groups[k])
+            for key, group in source_path_groups.items():
+                assert len(group) == len(label_mask_path_groups[key])
 
         if expand_glob is None:
             expand_glob = any("*" in str(p) for group in source_path_groups.values() for p in group)
@@ -199,13 +203,15 @@ class NumpyDocumentSourceConfig(NumpyDocumentSourceConfigBase):
 
         if self.source_permutation_seed is not None:
             source_order = list(range(len(self.source_paths)))
-            rng = random.Random(self.source_permutation_seed)
+            # Seeded source order, not secrets: a seed has to reproduce the same order.
+            rng = random.Random(self.source_permutation_seed)  # noqa: S311
             rng.shuffle(source_order)
             source_paths = [source_paths[i] for i in source_order]
             mask_paths = None if mask_paths is None else [mask_paths[i] for i in source_order]
 
         # NOTE: we always create a single main source first, then split it up if needed.
-        # This way is more efficient because we can query for the size of all source files concurrently.
+        # This way is more efficient because we can query for the size of all source files
+        # concurrently.
         main_source = NumpyDocumentSource(
             source_paths=source_paths,
             label_mask_paths=mask_paths,
@@ -248,7 +254,7 @@ class NumpyDocumentSourceConfig(NumpyDocumentSourceConfigBase):
                         f"- '{matches[-1]}'",
                     ]
                 )
-            log.info(f"Expanded '{pattern}' into {len(matches):,d} paths:\n{summary}")
+            log.info("Expanded '%s' into %s paths:\n%s", pattern, f"{len(matches):,d}", summary)
             expanded.extend(matches)
             pattern_to_expanded[pattern] = matches
 
@@ -264,7 +270,8 @@ class NumpyDocumentSourceConfig(NumpyDocumentSourceConfigBase):
 
 @dataclass(kw_only=True)
 class NumpyDocumentSourceMixConfig(NumpyDocumentSourceConfigBase):
-    """Config class for building one or more :class:`NumpyDocumentSource` from a predefined source mix."""
+    """Config class for building one or more :class:`NumpyDocumentSource` from a predefined source
+    mix."""
 
     mix: str | DataMixBase
     """The name of a data mix (e.g. ``"dolma17"``)."""
@@ -300,15 +307,18 @@ class NumpyDocumentSource(DocumentSource):
     .. important::
         There's some overhead when instantiating this class because it needs to query the sizes of
         all the source files. If you want to create multiple sources from the same set of files,
-        consider first creating a single source and then splitting it up using :meth:`split_by_source()`,
+        consider first creating a single source and then splitting it up using
+        :meth:`split_by_source()`,
         which will be much more efficient than creating multiple sources directly since the sizes
-        of the source files will only need to be queried once and will be done so concurrently with a
+        of the source files will only need to be queried once and will be done so concurrently with
+        a
         thread pool.
 
     :param source_paths: The paths/URLs to the numpy token ID arrays.
     :param dtype: The numpy datatype of the token ID arrays in the source paths.
     :param tokenizer: The config of the tokenizer that was used to tokenize the source files.
-    :param label_mask_paths: The paths/URLs to numpy bool files indicating which tokens should be masked.
+    :param label_mask_paths: The paths/URLs to numpy bool files indicating which tokens should be
+    masked.
     :param max_document_length: The maximum document length to use when iterating over documents.
         If not ``None``, documents longer than this will either be fragmented or truncated depending
         on the `long_doc_strategy``.
@@ -398,8 +408,10 @@ class NumpyDocumentSource(DocumentSource):
             ):
                 if label_mask_size != source_size:
                     raise OLMoConfigurationError(
-                        "Each file in 'label_mask_paths' should have the same number of items as the corresponding file in 'source_paths', "
-                        f"but found {label_mask_size:,d} in '{label_path}' vs {source_size:,d} in '{source_path}'.",
+                        "Each file in 'label_mask_paths' should have the same number of items as "
+                        "the corresponding file in 'source_paths', "
+                        f"but found {label_mask_size:,d} in '{label_path}' vs "
+                        f"{source_size:,d} in '{source_path}'.",
                     )
 
     @property
@@ -461,7 +473,8 @@ class NumpyDocumentSource(DocumentSource):
             sha256_hash.update(f"{self.max_document_length=},{self.long_doc_strategy=},".encode())
 
         # NOTE: it's too expensive to hash the contents of the source files, so we take a shortcut
-        # by hashing their paths and sizes instead. This should be sufficient to detect changes 99.99% of the time.
+        # by hashing their paths and sizes instead. This should be sufficient to detect changes
+        # 99.99% of the time.
         for path, size in zip(self.source_paths, self.source_sizes, strict=False):
             sha256_hash.update(f"{path=},{size=},".encode())
         if self.label_mask_paths is not None:
@@ -591,7 +604,8 @@ class NumpyDocumentSource(DocumentSource):
                 last_doc_end = doc_end
 
             # To avoid unexpected results, we ALWAYS treat the end of a source file as the end of
-            # a document, even if it doesn't end with an EOS token ID. This *should* always be the case
+            # a document, even if it doesn't end with an EOS token ID. This *should* always be the
+            # case
             # anyway, but just to be careful.
             if last_doc_end != source_size:
                 yield last_doc_end + start_offset, source_size + start_offset

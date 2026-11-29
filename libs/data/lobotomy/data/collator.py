@@ -39,7 +39,8 @@ def _pad(
 @dataclass
 class DataCollator:
     """
-    The default data collator used by :class:`~lobotomy.data.data_loader.TextDataLoaderBase` subclasses.
+    The default data collator used by :class:`~lobotomy.data.data_loader.TextDataLoaderBase`
+    subclasses.
 
     :param pad_token_id: The token ID to use for padding.
     :param pad_direction: The direction to pad instances.

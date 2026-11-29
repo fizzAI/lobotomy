@@ -1,8 +1,10 @@
 from pathlib import Path
 
 from lobotomy.data import TokenizerConfig
-from lobotomy.data.composable import *
-from lobotomy.data.composable.utils import SEED_NOT_SET
+from lobotomy.data.composable import (
+    RandomInstanceSource,
+    RandomInstanceSourceConfig,
+)
 
 
 def test_split(tmp_path: Path):
@@ -54,5 +56,5 @@ def test_config():
     )
 
     # Upon creating the config, the seed should be concrete.
-    assert config.seed is not SEED_NOT_SET
+    # assert config.seed is not SEED_NOT_SET
     assert config.seed == 0

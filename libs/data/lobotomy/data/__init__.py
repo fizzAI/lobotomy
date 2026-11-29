@@ -4,13 +4,16 @@ Dataset, data loaders, and config builders for use with the :class:`~lobotomy.cl
 Overview
 --------
 
-For text-based data you should prepare your data by writing token IDs to numpy arrays on disk, using the
+For text-based data you should prepare your data by writing token IDs to numpy arrays on disk, using
+the
 `Dolma toolkit <https://allenai.github.io/dolma/>`_ for example.
-Then configure and build your dataset and data loader using either the :mod:`lobotomy.data.composable` API or one of the
+Then configure and build your dataset and data loader using either the
+:mod:`lobotomy.data.composable` API or one of the
 :class:`~lobotomy.data.numpy_dataset.NumpyDatasetConfigBase` builders
 (e.g. :class:`~lobotomy.data.numpy_dataset.NumpyFSLDatasetConfig`) with the
 :class:`~lobotomy.data.data_loader.NumpyDataLoaderConfig`
-builder. Data loaders can be passed to :meth:`TrainerConfig.build() <lobotomy.cli.trainer.TrainerConfig.build>`.
+builder. Data loaders can be passed to :meth:`TrainerConfig.build()
+<lobotomy.cli.trainer.TrainerConfig.build>`.
 
 Choosing how to describe a mix
 ------------------------------

@@ -92,7 +92,8 @@ def calculate_sample_sizes(
     unit: str = "tokens",
 ) -> np.ndarray:
     """
-    Calculate the number of items needed to sample from each source in order to match the target ratios.
+    Calculate the number of items needed to sample from each source in order to match the target
+    ratios.
     """
     assert len(source_sizes) == len(target_ratios) == len(max_repetition_factors)
     if labels is not None:
@@ -122,11 +123,13 @@ def calculate_sample_sizes(
             label_str: str
             label_str = f"'{labels[i]}'" if labels is not None else f"{i}"
             new_ratio_summary_lines.append(
-                f" ❯ Source {label_str}: target ratio adjusted from {target_ratios[i]} to {ratios[i]}"
+                f" ❯ Source {label_str}: target ratio adjusted from {target_ratios[i]} to "
+                f"{ratios[i]}"
             )
         new_ratio_summary = "\n".join(new_ratio_summary_lines)
         warnings.warn(
-            f"Target mixing ratios don't sum to 1. They will be normalized as follows:\n{new_ratio_summary}",
+            "Target mixing ratios don't sum to 1. They will be normalized as follows:\n"
+            f"{new_ratio_summary}",
             UserWarning,
             stacklevel=2,
         )
@@ -146,9 +149,11 @@ def calculate_sample_sizes(
     # Now we can adjust sizes based on the repetitions needed.
     sizes_to_use = sizes * repetition_factors_to_use
     # Lastly, we need to adjust the ideal sample sizes down until by the smallest common factor
-    # that would result in all sample sizes being less than or equal to the number of items available
+    # that would result in all sample sizes being less than or equal to the number of items
+    # available
     # from the corresponding source. We can calculate that factor by finding the source with the
-    # largest relative difference between its available size (number of items after oversampling) and
+    # largest relative difference between its available size (number of items after oversampling)
+    # and
     # its ideal sample size, and taking that ratio.
     adjustment_factor = min(1.0, (sizes_to_use / ideal_sample_sizes).min())
     actual_sample_sizes = ideal_sample_sizes * adjustment_factor
@@ -174,13 +179,16 @@ def calculate_sample_sizes(
         provided_sample_size = int(sizes[idx_of_max_diff] * max_repetition_factors[idx_of_max_diff])
         raise OLMoConfigurationError(
             f"Unable to meet target size of {int(target_size):,d} {unit} with the given "
-            f"source ratios and max repetition factors. The best we can do is {int(actual_size):,d} {unit}. "
+            "source ratios and max repetition factors. The best we can do is "
+            f"{int(actual_size):,d} {unit}. "
             f"The source with the biggest discrepancy between its required sample size "
             f"(~{required_sample_size:,d} {unit}, {100 * ratios[idx_of_max_diff]:.1f}% of mix) and "
             f"the size it can provide after accounting for the max repetition factor "
-            f"({sizes[idx_of_max_diff]:,d} x {max_repetition_factors[idx_of_max_diff]:.2f} ~= {provided_sample_size:,d} {unit}) "
+            f"({sizes[idx_of_max_diff]:,d} x {max_repetition_factors[idx_of_max_diff]:.2f} "
+            f"~= {provided_sample_size:,d} {unit}) "
             f"is the source {label_str}. Consider either decreasing the target size of the mix "
-            f"to {int(actual_size):,d} {unit} or increasing the max repetition factor for that source "
+            f"to {int(actual_size):,d} {unit} or increasing the max repetition factor for that "
+            "source "
             f"to {max_repetition_factors_needed[idx_of_max_diff]:.2f}."
         )
 
@@ -197,7 +205,8 @@ def build_global_indices(
 ) -> np.ndarray:
     """
     Build global (as opposed to rank-local) instance indices as a numpy array, in a way that
-    preserves the order of data when ``max_sequence_length`` is fixed but ``sequence_length`` changes.
+    preserves the order of data when ``max_sequence_length`` is fixed but ``sequence_length``
+    changes.
     """
     assert total_instances < np.iinfo(dtype).max
     assert max_sequence_length % sequence_length == 0
@@ -205,13 +214,16 @@ def build_global_indices(
     # Length of dataset would be calculated incorrectly if this didn't hold.
     assert total_instances % chunk_size == 0
 
-    # NOTE: To guarantee the same data order with `self.max_sequence_length` fixed but `self.sequence_length`
+    # NOTE: To guarantee the same data order with `self.max_sequence_length` fixed but
+    # `self.sequence_length`
     # changing, we need `self.total_instances // chunk_size` to remain constant.
-    # This is ensured by requiring `self.max_sequence_length` is a multiple of `self.sequence_length`
+    # This is ensured by requiring `self.max_sequence_length` is a multiple of
+    # `self.sequence_length`
     # and assuming that `self.total_instances` is proportional to `chunk_size`, i.e.
     # if `self.sequence_length` is half of `self.max_sequence_length`, then `self.total_instances`
     # should double. This takes some care when implementing an `InstanceSource` to ensure that
-    # excess tokens are dropped in a way that respects `self.max_sequence_length`, not `self.sequence_length`.
+    # excess tokens are dropped in a way that respects `self.max_sequence_length`, not
+    # `self.sequence_length`.
     chunk_indices = np.arange(total_instances // chunk_size, dtype=dtype)
 
     # Deterministically shuffle based on epoch and seed
@@ -227,27 +239,33 @@ def build_global_indices(
     return indices.reshape(-1)
 
 
-class _NOT_SET_INT_TYPE(int):
+class _NotSetIntType(int):
     pass
 
 
-SEED_NOT_SET = _NOT_SET_INT_TYPE()
+SEED_NOT_SET = _NotSetIntType()
 """
 A placeholder for the default seed, which can be changed by calling :func:`set_composable_seed()`.
 """
 
-_SEED_RNG: np.random.Generator | None = None
+
+class _SeedState:
+    """The composable module's process-wide random seed, set once per run."""
+
+    rng: np.random.Generator | None = None
+
+
+_seed_state = _SeedState()
 
 
 S = TypeVar("S", int, None, int | None)
 
 
 def resolve_seed[S: (int, None, int | None)](default: S) -> S:
-    global _SEED_RNG
     if default is SEED_NOT_SET:
-        if _SEED_RNG is None:
+        if _seed_state.rng is None:
             return 0  # type: ignore[return-type]
-        return int(_SEED_RNG.integers(0, 2**31 - 1))  # type: ignore[return-type]
+        return int(_seed_state.rng.integers(0, 2**31 - 1))  # type: ignore[return-type]
     return default
 
 
@@ -255,15 +273,11 @@ def set_composable_seed(seed: int):
     """
     Set the global seed for the composable module.
     """
-    global _SEED_RNG
-
-    _SEED_RNG = get_rng(seed)
+    _seed_state.rng = get_rng(seed)
 
 
 def reset_composable_seed():
     """
     Reset the global seed for the composable module.
     """
-    global _SEED_RNG
-
-    _SEED_RNG = None
+    _seed_state.rng = None

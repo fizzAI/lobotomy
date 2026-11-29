@@ -80,7 +80,7 @@ class MixingSourceBase:
             )
         ]
         lines.append(self._summary_total())
-        log.info(f"Created {self.mixture_noun} mixture consisting of:\n" + "\n".join(lines))
+        log.info("Created %s mixture consisting of:\n%s", self.mixture_noun, "\n".join(lines))
 
     def _validate_sources(self, sources) -> None:
         """Check that the sources may be mixed, before sampling is set up."""

@@ -59,7 +59,8 @@ class PackingInstanceSourceConfig(InstanceSourceConfig):
         long_doc_strategy: LongDocStrategy = LongDocStrategy.truncate,
     ) -> "PackingInstanceSourceConfig":
         """
-        Create a :class:`PackingInstanceSourceConfig` from one or more tokenized ``.npy`` source files.
+        Create a :class:`PackingInstanceSourceConfig` from one or more tokenized ``.npy`` source
+        files.
         """
         return cls(
             sources=[
@@ -97,12 +98,15 @@ class PackingInstanceSourceConfig(InstanceSourceConfig):
 class PackingInstanceSource(InstanceSource):
     """
     Like the :class:`~lobotomy.data.numpy_dataset.NumpyPackedFSLDataset`, this instance source
-    packs documents from each :class:`DocumentSource` into instances using the Optimized Best-Fit Decreasing (OBFD)
+    packs documents from each :class:`DocumentSource` into instances using the Optimized Best-Fit
+    Decreasing (OBFD)
     algorithm described in `Fewer Truncations Improve Language Modeling <https://arxiv.org/pdf/2404.10830>`_.
-    The resulting instances will all have exactly ``sequence_length`` tokens, using padding if needed.
+    The resulting instances will all have exactly ``sequence_length`` tokens, using padding if
+    needed.
 
     .. note::
-        By default OBFD is applied to each source separately since source files from the Dolma toolkit
+        By default OBFD is applied to each source separately since source files from the Dolma
+        toolkit
         are usually large enough for OBFD to achieve very good compactness (minimal padding tokens)
         and so that we can parallelize the packing. However, you can pack instances from multiple
         consecutive sources together by setting ``source_group_size`` to a value greater than 1.
@@ -139,7 +143,8 @@ class PackingInstanceSource(InstanceSource):
         )
         if self.sequence_length != self.max_sequence_length:
             raise OLMoConfigurationError(
-                f"'{self.__class__.__name__}' requires 'sequence_length' to be equal to 'max_sequence_length'."
+                f"'{self.__class__.__name__}' requires 'sequence_length' to be equal to "
+                "'max_sequence_length'."
             )
         self._sources = sources
         self._tokenizer = tokenizer
@@ -262,7 +267,8 @@ class PackingInstanceSource(InstanceSource):
             document_start, document_end = document_indices
 
             # Pick out the right source from the source group by comparing the starting
-            # index (in tokens) of the document to the starting index of each source within the group.
+            # index (in tokens) of the document to the starting index of each source within the
+            # group.
             source: DocumentSource
             source_start = 0
             for source in sources:
@@ -353,9 +359,7 @@ class PackingInstanceSource(InstanceSource):
             instance_start_offset += len(instance)
             documents_by_instance_list.extend(instance)
 
-        # shape: (num_instances * 2,)
         instance_offsets = np.array(instance_offsets_list, dtype=np.uint64)
-        # shape: (num_documents,)
         docs_by_instance = np.array(documents_by_instance_list, dtype=np.uint64)
 
         write_array_to_disk(document_indices.reshape(-1), document_indices_path)
@@ -376,7 +380,7 @@ class PackingInstanceSource(InstanceSource):
                 and instance_offsets_path.is_file()
                 and docs_by_instance_path.is_file()
             ):
-                log.info(f"Reusing cached packing results for {sources}")
+                log.info("Reusing cached packing results for %s", sources)
             elif sources not in sources_needed:
                 sources_needed.append(sources)
 
@@ -384,7 +388,7 @@ class PackingInstanceSource(InstanceSource):
             with concurrent.futures.ProcessPoolExecutor() as executor:
                 futures = []
                 for sources in sources_needed:
-                    log.info(f"Packing documents from {sources} into instances...")
+                    log.info("Packing documents from %s into instances...", sources)
                     future = executor.submit(
                         run_worker_func,
                         self._pack_documents_into_instances,
@@ -400,7 +404,11 @@ class PackingInstanceSource(InstanceSource):
                     total_padding = self.sequence_length * total_instances - total_tokens
                     avg_padding = total_padding / total_instances
                     log.info(
-                        f"Packed {total_tokens:,} tokens from {sources} into {total_instances:,d} instances "
-                        f"of sequence length {self.sequence_length:,d} using an average of "
-                        f"{avg_padding:.1f} padding tokens per instance."
+                        "Packed %s tokens from %s into %s instances of sequence length %s using "
+                        "an average of %.1f padding tokens per instance.",
+                        f"{total_tokens:,d}",
+                        sources,
+                        f"{total_instances:,d}",
+                        f"{self.sequence_length:,d}",
+                        avg_padding,
                     )
