@@ -64,19 +64,19 @@ def _prepare_prejac_checkpoint_state(
     # a zero-gradient step. Prejac requires group LRs to match peak_lr, so prepare that state here.
     # Prejac's scheduler state is private, and these markers keep the values the dummy step
     # overwrites so that _restore_prejac_peak_lr can put them back.
-    optim._olmo_checkpoint_peak_lr = optim.peak_lr  # noqa: SLF001
+    optim._olmo_checkpoint_peak_lr = optim.peak_lr  # noqa: SLF001  # type: ignore[missing-attribute]
     optim.peak_lr = 0.0
 
     # When anneal_steps=-1, _compute_beta_tilde needs _total_steps to be set.
     # Save and set a placeholder so the dummy step doesn't fail.
     if getattr(optim, "anneal_steps", 0) == -1 and getattr(optim, "_total_steps", None) is None:
-        optim._olmo_checkpoint_total_steps = optim._total_steps  # noqa: SLF001
-        optim._total_steps = 1  # noqa: SLF001
+        optim._olmo_checkpoint_total_steps = optim._total_steps  # noqa: SLF001  # type: ignore[missing-attribute]
+        optim._total_steps = 1  # noqa: SLF001  # type: ignore[missing-attribute]
 
     for group in optim.param_groups:
         for param in group["params"]:
             if param.requires_grad:
-                optim._init_state(param, group)  # noqa: SLF001
+                optim._init_state(param, group)  # noqa: SLF001  # type: ignore[missing-attribute]
 
 
 def _restore_prejac_peak_lr(
@@ -85,11 +85,11 @@ def _restore_prejac_peak_lr(
     """Restore the peak LR after distributed checkpoint state initialization."""
     del args, kwargs
     if hasattr(optim, "_olmo_checkpoint_peak_lr"):
-        optim.peak_lr = optim._olmo_checkpoint_peak_lr  # noqa: SLF001
-        del optim._olmo_checkpoint_peak_lr  # noqa: SLF001
+        optim.peak_lr = optim._olmo_checkpoint_peak_lr  # noqa: SLF001  # type: ignore[missing-attribute]
+        del optim._olmo_checkpoint_peak_lr  # noqa: SLF001  # type: ignore[missing-attribute]
     if hasattr(optim, "_olmo_checkpoint_total_steps"):
-        optim._total_steps = optim._olmo_checkpoint_total_steps  # noqa: SLF001
-        del optim._olmo_checkpoint_total_steps  # noqa: SLF001
+        optim._total_steps = optim._olmo_checkpoint_total_steps  # noqa: SLF001  # type: ignore[missing-attribute]
+        del optim._olmo_checkpoint_total_steps  # noqa: SLF001  # type: ignore[missing-attribute]
 
 
 def _register_prejac_hooks(optim: torch.optim.Optimizer) -> None:

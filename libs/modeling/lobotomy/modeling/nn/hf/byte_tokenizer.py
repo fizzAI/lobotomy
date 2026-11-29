@@ -23,8 +23,15 @@ _AUTO_MAP = ["byte_tokenizer_hf.HFByteTokenizer", None]
 class HFByteTokenizer(PreTrainedTokenizer):
     """Wrap :class:`ByteTokenizer` in the ``PreTrainedTokenizer`` interface."""
 
-    vocab_files_names: ClassVar[dict[str, str]] = {"vocab_file": "byte_vocab.json"}
-    model_input_names: ClassVar[list[str]] = ["input_ids", "attention_mask"]
+    # transformers declares both of these as instance attributes, but they are class-level
+    # configuration here, which is what ClassVar records.
+    vocab_files_names: ClassVar[dict[str, str]] = {  # type: ignore[bad-override]
+        "vocab_file": "byte_vocab.json"
+    }
+    model_input_names: ClassVar[list[str]] = [  # type: ignore[bad-override]
+        "input_ids",
+        "attention_mask",
+    ]
 
     def __init__(self, vocab_file=None, special_tokens=None, **kwargs):
         if vocab_file is not None:
