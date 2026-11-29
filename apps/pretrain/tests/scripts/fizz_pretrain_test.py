@@ -508,7 +508,7 @@ def test_mtp_fizz_ddp_training(tmp_path, monkeypatch):
     from lobotomy.pretrain.models import MODEL_SHAPES
 
     monkeypatch.setenv("WORLD_SIZE", "1")
-    monkeypatch.setattr(parallel, "_WORLD_MESH", None)
+    monkeypatch.setattr(parallel._world_mesh, "mesh", None)
     monkeypatch.setitem(
         MODEL_SHAPES,
         "mtp_small",

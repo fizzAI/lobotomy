@@ -14,8 +14,8 @@ Features
 Overview
 --------
 
-Use :func:`save_model_and_optim_state()` to write a checkpoint with your model and optimizer's state,
-then use :func:`load_model_and_optim_state()` to load the checkpoint in-place.
+Use :func:`save_model_and_optim_state()` to write a checkpoint with your model and optimizer's
+state, then use :func:`load_model_and_optim_state()` to load the checkpoint in-place.
 
 You can unshard a checkpoint saved this way with :func:`unshard_checkpoint()`.
 
@@ -28,7 +28,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any
 
 import torch
 import torch.distributed as dist
@@ -87,7 +87,7 @@ log = logging.getLogger(__name__)
 
 @torch.no_grad()
 def save_state_dict(
-    dir: PathOrStr,
+    directory: PathOrStr,
     state_dict: dict[str, Any],
     *,
     process_group: dist.ProcessGroup | None = None,
@@ -106,25 +106,27 @@ def save_state_dict(
         Please use :func:`save_model_and_optim_state` to save model/optimizer state dicts instead
         unless you know what you're doing.
 
-    :param dir: Path/URL to save to.
+    :param directory: Path/URL to save to.
     :param state_dict: The state dict to save.
     :param process_group: The process group to use for distributed collectives.
     :param save_overwrite: Overwrite existing files.
     :param thread_count: Set this to override the number of threads used while writing data.
     :param process_count: Set this to use a process pool instead of a thread pool when possible
         (currently not compatible with ``throttle_uploads``).
-    :param throttle_uploads: If this is set to ``True`` and ``dir`` is a URL then only one
+    :param throttle_uploads: If this is set to ``True`` and ``directory`` is a URL then only one
         rank from each node will upload data at a time.
     """
     if not _skip_prepare:
-        dir = _prepare_env_for_save(dir, process_group=process_group, save_overwrite=save_overwrite)
+        directory = _prepare_env_for_save(
+            directory, process_group=process_group, save_overwrite=save_overwrite
+        )
     planner = DefaultSavePlanner(
         dedup_save_to_lowest_rank=True, enable_plan_caching=enable_plan_caching
     )
     dist_cp.state_dict_saver.save(
         state_dict,
         storage_writer=RemoteFileSystemWriter(
-            dir,
+            directory,
             thread_count=thread_count,
             process_count=process_count,
             process_group=process_group,
@@ -137,7 +139,7 @@ def save_state_dict(
 
 @torch.no_grad()
 def async_save_state_dict(
-    dir: PathOrStr,
+    directory: PathOrStr,
     state_dict: dict[str, Any],
     *,
     process_group: dist.ProcessGroup | None = None,
@@ -154,14 +156,16 @@ def async_save_state_dict(
     This code first de-stages the state dict on the CPU, then writes it in a separate thread.
     """
     if not _skip_prepare:
-        dir = _prepare_env_for_save(dir, process_group=process_group, save_overwrite=save_overwrite)
+        directory = _prepare_env_for_save(
+            directory, process_group=process_group, save_overwrite=save_overwrite
+        )
     planner = DefaultSavePlanner(
         dedup_save_to_lowest_rank=True, enable_plan_caching=enable_plan_caching
     )
     return dist_cp.state_dict_saver.async_save(
         state_dict,
         storage_writer=RemoteFileSystemWriter(
-            dir,
+            directory,
             thread_count=thread_count,
             process_count=process_count,
             process_group=process_group,
@@ -174,7 +178,7 @@ def async_save_state_dict(
 
 @torch.no_grad()
 def load_state_dict(
-    dir: PathOrStr,
+    directory: PathOrStr,
     state_dict: dict[str, Any],
     *,
     process_group: dist.ProcessGroup | None = None,
@@ -185,18 +189,18 @@ def load_state_dict(
     """
     Load an arbitrary state dict in-place from a checkpoint saved with :func:`save_state_dict()`.
 
-    :param dir: Path/URL to the checkpoint saved via :func:`save_state_dict()`.
+    :param directory: Path/URL to the checkpoint saved via :func:`save_state_dict()`.
     :param state_dict: The state dict to load the state into.
     :param process_group: The process group to use for distributed collectives.
     :param thread_count: Set the number of threads used for certain operations.
     """
-    dir = normalize_path(dir)
+    directory = normalize_path(directory)
     reader = RemoteFileSystemReader(
-        dir, thread_count=thread_count, pre_download=pre_download, work_dir=work_dir
+        directory, thread_count=thread_count, pre_download=pre_download, work_dir=work_dir
     )
     dist_cp.state_dict_loader.load(
         state_dict,
-        checkpoint_id=dir,
+        checkpoint_id=directory,
         storage_reader=reader,
         process_group=process_group,
     )
@@ -204,7 +208,7 @@ def load_state_dict(
 
 @torch.no_grad()
 def save_model_and_optim_state(
-    dir: PathOrStr,
+    directory: PathOrStr,
     model: nn.Module,
     optim: torch.optim.Optimizer | None = None,
     *,
@@ -232,23 +236,27 @@ def save_model_and_optim_state(
         :meth:`~torch.distributed.fsdp.FullyShardedDataParallel.state_dict_type()` or other methods.
         This function handles that internally.
 
-    :param dir: Path/URL to save to.
+    :param directory: Path/URL to save to.
     :param model: The model to save state from.
     :param optim: The optimizer to save state from.
     :param process_group: The process group to use for distributed collectives.
     :param save_overwrite: Overwrite existing files.
     :param flatten_optimizer_state: Flatten the optimizer state before saving. This should match
         the setting used when loading the state dict and is needed in a distributed setting when
-        the params in some param groups may differ between ranks, such as when ranks shard the model differently.
+        the params in some param groups may differ between ranks, such as when ranks shard the
+        model differently.
     :param thread_count: Set this to override the number of threads used while writing data.
     :param process_count: Set this to use a process pool instead of a thread pool when possible
         (currently not compatible with ``throttle_uploads``).
-    :param throttle_uploads: If this is set to ``True`` and ``dir`` is a URL then only one
+    :param throttle_uploads: If this is set to ``True`` and ``directory`` is a URL then only one
         rank from each node will upload data at a time.
 
-    :raises FileExistsError: If the checkpoint dir exists and is non-empty unless ``save_overwrite=True``.
+    :raises FileExistsError: If the checkpoint directory exists and is non-empty unless
+        ``save_overwrite=True``.
     """
-    dir = _prepare_env_for_save(dir, process_group=process_group, save_overwrite=save_overwrite)
+    directory = _prepare_env_for_save(
+        directory, process_group=process_group, save_overwrite=save_overwrite
+    )
     state_dict = _prepare_state_dict(
         model,
         optim=optim,
@@ -261,7 +269,7 @@ def save_model_and_optim_state(
     dist_cp.state_dict_saver.save(
         state_dict,
         storage_writer=RemoteFileSystemWriter(
-            dir,
+            directory,
             thread_count=thread_count,
             process_count=process_count,
             process_group=process_group,
@@ -274,7 +282,7 @@ def save_model_and_optim_state(
 
 @torch.no_grad()
 def async_save_model_and_optim_state(
-    dir: PathOrStr,
+    directory: PathOrStr,
     model: nn.Module,
     optim: torch.optim.Optimizer | None = None,
     *,
@@ -291,7 +299,9 @@ def async_save_model_and_optim_state(
 
     This code first de-stages the state dict on the CPU, then writes it in a separate thread.
     """
-    dir = _prepare_env_for_save(dir, process_group=process_group, save_overwrite=save_overwrite)
+    directory = _prepare_env_for_save(
+        directory, process_group=process_group, save_overwrite=save_overwrite
+    )
     state_dict = _prepare_state_dict(
         model,
         optim=optim,
@@ -304,7 +314,7 @@ def async_save_model_and_optim_state(
     return dist_cp.state_dict_saver.async_save(
         state_dict,
         storage_writer=RemoteFileSystemWriter(
-            dir,
+            directory,
             thread_count=thread_count,
             process_count=process_count,
             process_group=process_group,
@@ -317,7 +327,7 @@ def async_save_model_and_optim_state(
 
 @torch.no_grad()
 def load_model_and_optim_state(
-    dir: PathOrStr,
+    directory: PathOrStr,
     model: nn.Module,
     optim: torch.optim.Optimizer | None = None,
     *,
@@ -330,9 +340,10 @@ def load_model_and_optim_state(
     thread_count: int | None = None,
 ):
     """
-    Load model and optimizer state in-place from a checkpoint saved via :func:`save_model_and_optim_state()`.
-    This method is agnostic to the distributed topology in that it can load checkpoints saved with a different
-    distributed topology (e.g. FSDP/FSDP2, DDP).
+    Load model and optimizer state in-place from a checkpoint saved via
+    :func:`save_model_and_optim_state()`. This method is agnostic to the distributed topology in
+    that it can load checkpoints saved with a different distributed topology (e.g. FSDP/FSDP2,
+    DDP).
 
     .. seealso::
         - :func:`save_model_and_optim_state()`
@@ -354,29 +365,31 @@ def load_model_and_optim_state(
         you're loading into, it won't be added.
 
         This can cause unexpected behavior if you're not careful. In this case the best thing to do
-        is to ensure all keys are in present param groups when you initialize the optimizer, before saving
-        or loading a checkpoint.
+        is to ensure all keys are in present param groups when you initialize the optimizer, before
+        saving or loading a checkpoint.
 
-    :param dir: Path/URL to the checkpoint saved via :func:`save_model_and_optim_state()`.
+    :param directory: Path/URL to the checkpoint saved via :func:`save_model_and_optim_state()`.
     :param model: The model to load the state into.
     :param optim: The optimizer to load the state into.
     :param process_group: The process group to use for distributed collectives.
-    :param key_mapping: Can be used to load a checkpoint where certain parameter have different names.
-        This dictionary should map current keys to keys in the checkpoint to be loaded.
-    :param pre_download: Download and cache relevant remote checkpoint files before trying to read from them.
+    :param key_mapping: Can be used to load a checkpoint where certain parameter have different
+        names. This dictionary should map current keys to keys in the checkpoint to be loaded.
+    :param pre_download: Download and cache relevant remote checkpoint files before trying to read
+        from them.
     :param work_dir: A working directory for caching files/directories.
     :param strict: Load keys strictly.
     :param flatten_optimizer_state: Flatten the optimizer state when loading. This should match
         the setting used when saving the state dict and is needed in a distributed setting when
-        the params in some param groups may differ between ranks, such as when ranks shard the model differently.
+        the params in some param groups may differ between ranks, such as when ranks shard the
+        model differently.
     :param thread_count: Set the number of threads used for certain operations.
     """
-    dir = normalize_path(dir)
+    directory = normalize_path(directory)
     state_dict = _prepare_state_dict(
         model, optim, process_group=process_group, flatten_optimizer_state=flatten_optimizer_state
     )
     reader = RemoteFileSystemReader(
-        dir, thread_count=thread_count, pre_download=pre_download, work_dir=work_dir
+        directory, thread_count=thread_count, pre_download=pre_download, work_dir=work_dir
     )
     metadata = reader.read_metadata()
 
@@ -385,7 +398,7 @@ def load_model_and_optim_state(
 
     dist_cp.state_dict_loader.load(
         state_dict,
-        checkpoint_id=dir,
+        checkpoint_id=directory,
         storage_reader=reader,
         process_group=process_group,
     )
@@ -430,8 +443,8 @@ class UnshardStrategyType(StrEnum):
 
     chunks = "chunks"
     """
-    Like :data:`one_file_per_tensor` but multiple tensors and objects may be grouped into the same file
-    up to the limit defined by :data:`UnshardStrategy.chunk_size_bytes`.
+    Like :data:`one_file_per_tensor` but multiple tensors and objects may be grouped into the
+    same file up to the limit defined by :data:`UnshardStrategy.chunk_size_bytes`.
     """
 
 
@@ -448,7 +461,8 @@ class UnshardStrategy:
 
     chunk_size_bytes: int | None = None
     """
-    The approximate max chunk size (per file size), in bytes, for the :data:`UnshardStrategyType.chunks` strategy.
+    The approximate max chunk size (per file size), in bytes, for the
+    :data:`UnshardStrategyType.chunks` strategy.
     """
 
     def __post_init__(self):
@@ -480,7 +494,7 @@ class UnshardStrategy:
 
 
 def unshard_checkpoint(
-    dir: PathOrStr,
+    directory: PathOrStr,
     target_dir: PathOrStr,
     *,
     optim: bool | None = None,
@@ -502,21 +516,24 @@ def unshard_checkpoint(
         Therefore ``optim=True`` and ``use_safetensors=True`` is incompatible.
 
     .. warning::
-        This should only be called in a non-distributed context. Otherwise a :class:`RuntimeError` is raised.
+        This should only be called in a non-distributed context. Otherwise a
+        :class:`RuntimeError` is raised.
 
     .. seealso::
         :func:`load_keys()` if you only need to load and unshard certain keys in the checkpoint.
 
-    :param dir: The path/URL to the original checkpoint created via :func:`save_model_and_optim_state()`.
+    :param directory: The path/URL to the original checkpoint created via
+        :func:`save_model_and_optim_state()`.
     :param target_dir: The directory to save the unsharded model/optimizer checkpoint files to.
         This must be a local directory. URLs are not supported.
     :param optim: Whether to unshard the optimizer state. This defaults to ``True`` as long as
         ``use_safetensors=False``.
     :param save_overwrite: Overwrite any existing files in ``target_dir``.
-    :param use_safetensors: Save the unsharded files with :func:`safetensors.torch.save_file()` instead
-        of :func:`torch.save()`.
+    :param use_safetensors: Save the unsharded files with :func:`safetensors.torch.save_file()`
+        instead of :func:`torch.save()`.
     :param unshard_strategy: The strategy to use. Defaults to :meth:`UnshardStrategy.one_file`.
-    :param pre_download: Download and cache relevant remote checkpoint files before trying to read from them.
+    :param pre_download: Download and cache relevant remote checkpoint files before trying to read
+        from them.
     :param work_dir: A working directory for caching files/directories.
     :param quiet: Do not show progress messages.
 
@@ -543,7 +560,7 @@ def unshard_checkpoint(
     if is_distributed():
         raise RuntimeError("'unshard_checkpoint' cannot be called in a distributed context")
 
-    dir = normalize_path(dir)
+    directory = normalize_path(directory)
 
     if is_url(target_dir):
         raise ValueError("'target_dir' must be a local directory")
@@ -551,7 +568,7 @@ def unshard_checkpoint(
     target_dir.mkdir(exist_ok=True, parents=True)
 
     ext = "pt" if not use_safetensors else "safetensors"
-    metadata = get_checkpoint_metadata(dir)
+    metadata = get_checkpoint_metadata(directory)
 
     def save(state_dict: dict[str, Any], path: Path):
         if path.is_file() and not save_overwrite:
@@ -577,10 +594,11 @@ def unshard_checkpoint(
             return path, [(path, [prefix])]
         if unshard_strategy.name == UnshardStrategyType.one_file_per_tensor:
             path = target_dir / prefix
-            chunks = []
-            for key in metadata.state_dict_metadata:
-                if key.startswith(f"{prefix}."):
-                    chunks.append((path / f"{key.replace('.', '-')}.{ext}", [key]))
+            chunks = [
+                (path / f"{key.replace('.', '-')}.{ext}", [key])
+                for key in metadata.state_dict_metadata
+                if key.startswith(f"{prefix}.")
+            ]
             return path, chunks
         if unshard_strategy.name == UnshardStrategyType.chunks:
             assert unshard_strategy.chunk_size_bytes is not None
@@ -609,7 +627,7 @@ def unshard_checkpoint(
 
     def unshard_chunk(prefix: str, path: Path, keys: list[str]):
         state_dict: dict[str, Any] = _load_unsharded_keys(
-            dir, keys, pre_download=pre_download, work_dir=work_dir
+            directory, keys, pre_download=pre_download, work_dir=work_dir
         )
         if not state_dict:
             raise RuntimeError(f"missing keys '{keys}' in checkpoint")
@@ -636,7 +654,7 @@ def unshard_checkpoint(
 
 
 def load_keys(
-    dir: PathOrStr,
+    directory: PathOrStr,
     keys: Iterable[str],
     *,
     pre_download: bool = False,
@@ -646,12 +664,15 @@ def load_keys(
     Load specific keys from a checkpoint.
 
     .. warning::
-        This should only be called in a non-distributed context. Otherwise a :class:`RuntimeError` is raised.
+        This should only be called in a non-distributed context. Otherwise a
+        :class:`RuntimeError` is raised.
 
-    :param dir: The path/URL to the original checkpoint created via :func:`save_model_and_optim_state()`,
-        :func:`save_state_dict`, or one of the other functions in this module.
+    :param directory: The path/URL to the original checkpoint created via
+        :func:`save_model_and_optim_state()`, :func:`save_state_dict`, or one of the other
+        functions in this module.
     :param keys: The keys to load.
-    :param pre_download: Download and cache relevant remote checkpoint files before trying to read from them.
+    :param pre_download: Download and cache relevant remote checkpoint files before trying to read
+        from them.
     :param work_dir: A working directory for caching files/directories.
 
     :returns: The (unsharded) objects from the checkpoint corresponding to the given keys, in the
@@ -660,17 +681,17 @@ def load_keys(
     if is_distributed():
         raise RuntimeError("'load_keys' cannot be called in a distributed context")
 
-    dir = normalize_path(dir)
+    directory = normalize_path(directory)
     # validate checkpoint.
-    get_checkpoint_metadata(dir)
+    get_checkpoint_metadata(directory)
 
     keys = list(keys)
-    state_dict = _load_unsharded_keys(dir, keys, pre_download=pre_download, work_dir=work_dir)
+    state_dict = _load_unsharded_keys(directory, keys, pre_download=pre_download, work_dir=work_dir)
     for key in keys:
         yield _get_key(state_dict, key, pop=True)
 
 
-def resolve_checkpoint_dir(dir: PathOrStr) -> str:
+def resolve_checkpoint_dir(directory: PathOrStr) -> str:
     """
     Resolve a user-supplied checkpoint path to the directory holding ``.metadata``.
 
@@ -678,42 +699,43 @@ def resolve_checkpoint_dir(dir: PathOrStr) -> str:
     If neither contains checkpoint metadata the normalized input is returned unchanged, so
     the eventual load fails with the error for the path the user actually provided.
 
-    :param dir: The path/URL to a checkpoint step directory or its ``model_and_optim`` subdirectory.
+    :param directory: The path/URL to a checkpoint step directory or its ``model_and_optim``
+        subdirectory.
     """
-    dir = normalize_path(dir).rstrip("/")
-    if file_exists(join_path(dir, ".metadata")):
-        return dir
-    model_and_optim_dir = str(join_path(dir, "model_and_optim"))
+    directory = normalize_path(directory).rstrip("/")
+    if file_exists(join_path(directory, ".metadata")):
+        return directory
+    model_and_optim_dir = str(join_path(directory, "model_and_optim"))
     if file_exists(join_path(model_and_optim_dir, ".metadata")):
-        log.info(f"Detected checkpoint in subdirectory, using: {model_and_optim_dir}")
+        log.info("Detected checkpoint in subdirectory, using: %s", model_and_optim_dir)
         return model_and_optim_dir
-    return dir
+    return directory
 
 
-def get_checkpoint_metadata(dir: PathOrStr) -> Metadata:
+def get_checkpoint_metadata(directory: PathOrStr) -> Metadata:
     """
     Load the metadata from a checkpoint.
 
-    :param dir: The path/URL to the checkpoint.
+    :param directory: The path/URL to the checkpoint.
     """
-    dir = normalize_path(dir)
-    storage_reader = RemoteFileSystemReader(dir)
+    directory = normalize_path(directory)
+    storage_reader = RemoteFileSystemReader(directory)
     return storage_reader.read_metadata()
 
 
 def _prepare_env_for_save(
-    dir: PathOrStr,
+    directory: PathOrStr,
     process_group: dist.ProcessGroup | None = None,
     save_overwrite: bool = False,
 ) -> str:
-    dir = normalize_path(dir)
+    directory = normalize_path(directory)
 
     # Prepare checkpoint folder.
     if save_overwrite:
         if get_fs_local_rank(process_group) == 0:
-            clear_directory(dir)
-    elif not dir_is_empty(dir):
-        raise FileExistsError(dir)
+            clear_directory(directory)
+    elif not dir_is_empty(directory):
+        raise FileExistsError(directory)
 
     # NOTE: We need a barrier here in both cases.
     # 1. If 'self.save_overwrite' then we clear the directory, and anytime we clear a directory in
@@ -725,14 +747,14 @@ def _prepare_env_for_save(
     # to write to the directory.
     barrier(process_group)
 
-    if not is_url(dir):
+    if not is_url(directory):
         if get_fs_local_rank(process_group) == 0:
-            Path(dir).mkdir(exist_ok=True, parents=True)
-        # Ensure the dir exists for all ranks before continuing. This might take a second if we're
-        # saving to an NFS drive or something like that.
-        wait_for(Path(dir).exists, description=f"Waiting on '{dir}' to be created...")
+            Path(directory).mkdir(exist_ok=True, parents=True)
+        # Ensure the directory exists for all ranks before continuing. This might take a second if
+        # we're saving to an NFS drive or something like that.
+        wait_for(Path(directory).exists, description=f"Waiting on '{directory}' to be created...")
 
-    return dir
+    return directory
 
 
 def _prepare_state_dict(
@@ -764,18 +786,17 @@ def swap_param_keys(
     reverse: bool = False,
     quiet: bool = False,
 ):
-    for current_key, original_key in key_mapping.items():
-        if metadata is not None and f"model.{original_key}" not in metadata.state_dict_metadata:
+    for key, mapped_key in key_mapping.items():
+        if metadata is not None and f"model.{mapped_key}" not in metadata.state_dict_metadata:
             continue
 
-        if reverse:
-            current_key, original_key = original_key, current_key
+        current_key, original_key = (mapped_key, key) if reverse else (key, mapped_key)
 
         if current_key not in state_dict["model"]:
             continue
 
         if not quiet:
-            log.info(f"Mapping current param '{current_key}' to '{original_key}' in checkpoint")
+            log.info("Mapping current param '%s' to '%s' in checkpoint", current_key, original_key)
 
         state_dict["model"][original_key] = state_dict["model"].pop(current_key)
 
@@ -792,19 +813,19 @@ def swap_param_keys(
                     group["params"][idx] = original_key
                     break
         else:  # flattened optim state dict
-            for key in list(state_dict["optim"].keys()):
-                if key.startswith(f"state.{current_key}."):
-                    new_key = key.replace(f"state.{current_key}.", f"state.{original_key}.", 1)
-                    state_dict["optim"][new_key] = state_dict["optim"].pop(key)
-                elif key.startswith(f"param_groups.{current_key}."):
-                    new_key = key.replace(
+            for flat_key in list(state_dict["optim"].keys()):
+                if flat_key.startswith(f"state.{current_key}."):
+                    new_key = flat_key.replace(f"state.{current_key}.", f"state.{original_key}.", 1)
+                    state_dict["optim"][new_key] = state_dict["optim"].pop(flat_key)
+                elif flat_key.startswith(f"param_groups.{current_key}."):
+                    new_key = flat_key.replace(
                         f"param_groups.{current_key}.", f"param_groups.{original_key}.", 1
                     )
-                    state_dict["optim"][new_key] = state_dict["optim"].pop(key)
+                    state_dict["optim"][new_key] = state_dict["optim"].pop(flat_key)
 
 
 def _load_unsharded_keys(
-    dir: PathOrStr,
+    directory: PathOrStr,
     keys: list[str],
     *,
     pre_download: bool = False,
@@ -816,7 +837,9 @@ def _load_unsharded_keys(
     state_dict: dict[str, Any] = {}
     _load_state_dict(
         state_dict,
-        storage_reader=RemoteFileSystemReader(dir, pre_download=pre_download, work_dir=work_dir),
+        storage_reader=RemoteFileSystemReader(
+            directory, pre_download=pre_download, work_dir=work_dir
+        ),
         planner=_EmptyStateDictLoadPlanner(keys=keys),
         no_dist=True,
     )

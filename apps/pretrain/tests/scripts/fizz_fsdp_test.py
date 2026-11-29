@@ -115,7 +115,7 @@ def _run_fsdp_training(checkpoint_dir, precision, compiled=False):
     step(module)
     expected = [p.full_tensor().detach().clone() for p in module.model.parameters()]
     # Production builds one train module per process; this test builds a fresh one to resume.
-    with patch("lobotomy.modeling.distributed.parallel._WORLD_MESH", None):
+    with patch("lobotomy.modeling.distributed.parallel._world_mesh.mesh", None):
         restored = build_module()
     reader = dist_cp.FileSystemReader(checkpoint_dir)
     state = restored.state_dict_to_load(reader.read_metadata())

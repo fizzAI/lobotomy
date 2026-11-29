@@ -18,10 +18,12 @@ from lobotomy.modeling.testing import BACKENDS, requires_multi_gpu, run_distribu
 from lobotomy.runtime.device import get_default_device
 
 
-def run_save_and_load_torch_fsdp_model(dir, model_factory, model_data_factory, use_orig_params):
-    from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
+def run_save_and_load_torch_fsdp_model(
+    directory: str, model_factory, model_data_factory, use_orig_params
+):
+    from torch.distributed.fsdp import FullyShardedDataParallel
 
-    fsdp_model = FSDP(model_factory().cuda(), use_orig_params=use_orig_params)
+    fsdp_model = FullyShardedDataParallel(model_factory().cuda(), use_orig_params=use_orig_params)
     optim = torch.optim.AdamW(fsdp_model.parameters())
 
     # Take a train step to initialize optimizer state.
@@ -29,18 +31,18 @@ def run_save_and_load_torch_fsdp_model(dir, model_factory, model_data_factory, u
     optim.step()
 
     # Save checkpoint.
-    save_model_and_optim_state(dir, fsdp_model, optim)
+    save_model_and_optim_state(directory, fsdp_model, optim)
     dist.barrier()
 
     # Now create a new fsdp model and load that state.
-    fsdp_model2 = FSDP(model_factory().cuda(), use_orig_params=use_orig_params)
+    fsdp_model2 = FullyShardedDataParallel(model_factory().cuda(), use_orig_params=use_orig_params)
     optim2 = torch.optim.AdamW(fsdp_model2.parameters())
-    load_model_and_optim_state(dir, fsdp_model2, optim2)
+    load_model_and_optim_state(directory, fsdp_model2, optim2)
 
     # Check model parameters.
     with (
-        FSDP.summon_full_params(fsdp_model, recurse=True),
-        FSDP.summon_full_params(fsdp_model2, recurse=True),
+        FullyShardedDataParallel.summon_full_params(fsdp_model, recurse=True),
+        FullyShardedDataParallel.summon_full_params(fsdp_model2, recurse=True),
     ):
         torch.testing.assert_close(fsdp_model.state_dict(), fsdp_model2.state_dict())
 
@@ -52,7 +54,7 @@ def run_save_and_load_torch_fsdp_model(dir, model_factory, model_data_factory, u
         torch.testing.assert_close(
             optim.state[p1],
             optim2.state[p2],
-            msg=lambda m: f"State for '{p1_name}' does not match. {m}",
+            msg=f"State for '{p1_name}' does not match.",
         )
 
 
@@ -97,7 +99,7 @@ class FeedForward(nn.Module):
         return self.w2(F.silu(self.w1(x)) * self.w3(x))
 
 
-def run_save_sharded_checkpoint(dir):
+def run_save_sharded_checkpoint(directory: str):
     from torch.distributed.fsdp import fully_shard
 
     feed_forward = FeedForward().to(get_default_device())
@@ -111,7 +113,7 @@ def run_save_sharded_checkpoint(dir):
     optim.step()
     optim.zero_grad(set_to_none=True)
 
-    save_model_and_optim_state(dir, feed_forward, optim)
+    save_model_and_optim_state(directory, feed_forward, optim)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -219,7 +221,7 @@ def test_unshard_checkpoint(backend, tmp_path):
     assert tensors[1].shape == (16,)
 
 
-def run_load_checkpoint_with_missing_keys(dir):
+def run_load_checkpoint_with_missing_keys(directory: str):
     class FF1(nn.Module):
         def __init__(self, dim: int = 16):
             super().__init__()
@@ -246,14 +248,14 @@ def run_load_checkpoint_with_missing_keys(dir):
     ff1 = FF1()
     ff2 = FF2()
 
-    save_model_and_optim_state(dir, ff1)
+    save_model_and_optim_state(directory, ff1)
 
     # NOTE: this raises a `RuntimeError`, but for some reason catching a `RuntimeError` doesn't
     # work here so we catch `BaseException` instead.
     with pytest.raises(
-        BaseException, match="Missing key in checkpoint state_dict: model.w4.weight."
+        BaseException, match=r"Missing key in checkpoint state_dict: model\.w4\.weight\."
     ):
-        load_model_and_optim_state(dir, ff2)
+        load_model_and_optim_state(directory, ff2)
 
 
 @pytest.mark.cpu_intensive
@@ -266,7 +268,7 @@ def test_load_checkpoint_with_missing_keys(tmp_path):
     )
 
 
-def run_load_checkpoint_with_extra_keys(dir):
+def run_load_checkpoint_with_extra_keys(directory: str):
     class FF1(nn.Module):
         def __init__(self, dim: int = 16):
             super().__init__()
@@ -291,14 +293,15 @@ def run_load_checkpoint_with_extra_keys(dir):
     ff1 = FF1()
     ff2 = FF2()
 
-    save_model_and_optim_state(dir, ff1)
+    save_model_and_optim_state(directory, ff1)
 
     # NOTE: this raises a `RuntimeError`, but for some reason catching a `RuntimeError` doesn't
     # work here so we catch `BaseException` instead.
     with pytest.raises(
-        BaseException, match='Unexpected key(s) in state_dict: "w2.weight", "w2.bias".'
+        BaseException,
+        match=r'Unexpected key\(s\) in state_dict: "w2\.weight", "w2\.bias"\.',
     ):
-        load_model_and_optim_state(dir, ff2)
+        load_model_and_optim_state(directory, ff2)
 
 
 @pytest.mark.xfail(reason="current limitation with torch.distributed.checkpoint module")
@@ -312,7 +315,7 @@ def test_load_checkpoint_with_extra_keys(tmp_path):
     )
 
 
-def run_load_checkpoint_with_different_keys(dir, flatten_optim_state: bool):
+def run_load_checkpoint_with_different_keys(directory: str, flatten_optim_state: bool):
     class FF1(nn.Module):
         def __init__(self, dim: int = 16):
             super().__init__()
@@ -340,9 +343,9 @@ def run_load_checkpoint_with_different_keys(dir, flatten_optim_state: bool):
     ff2 = FF2()
     optim2 = torch.optim.AdamW(ff2.parameters())
 
-    save_model_and_optim_state(dir, ff1, optim1, flatten_optimizer_state=flatten_optim_state)
+    save_model_and_optim_state(directory, ff1, optim1, flatten_optimizer_state=flatten_optim_state)
     load_model_and_optim_state(
-        dir,
+        directory,
         ff2,
         optim2,
         key_mapping={"fc_out.weight": "w2.weight"},

@@ -7,7 +7,7 @@ import os
 import pickle
 import tempfile
 import traceback
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import (
     Executor,
     ProcessPoolExecutor,
@@ -18,7 +18,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import cast
+from typing import IO, cast
 
 import torch
 import torch.distributed as dist
@@ -108,7 +108,7 @@ def _split_by_size_and_type(bins: int, items: list[WriteItem]) -> list[list[Writ
         buckets[i % bins].append(wi)
 
     for wi in tensor_w:
-        # TODO replace with headq
+        # TODO: replace with heapq
         idx = min(enumerate(bucket_sizes), key=operator.itemgetter(1))[0]
         buckets[idx].append(wi)
         bucket_sizes[idx] += _item_size(wi)
@@ -116,16 +116,43 @@ def _split_by_size_and_type(bins: int, items: list[WriteItem]) -> list[list[Writ
     return buckets
 
 
+def _write_staged_file(destination: str, suffix: str, write: Callable[[IO[bytes]], None]) -> None:
+    """
+    Write a file through ``write`` and then move or upload it to ``destination``.
+
+    The staging file is flushed and synced to disk before it is moved into place, and it is
+    removed whether or not the write succeeds.
+    """
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w+b",
+            suffix=suffix,
+            dir=None if is_url(destination) else Path(destination).parent,
+            delete=False,
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
+            write(tmp_file)
+            tmp_file.flush()
+            if hasattr(os, "fdatasync"):  # only available on linux
+                os.fdatasync(tmp_file)  # type: ignore[attr-defined]
+
+        # Copy to final destination.
+        if is_url(destination):
+            upload(tmp_path, destination, save_overwrite=True)
+        else:
+            tmp_path.replace(destination)
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
 def _write_items(
     path: str, storage_key: str, items: list[WriteItem], planner: SavePlanner
 ) -> list[WriteResult]:
     results: list[WriteResult] = []
 
-    tmp_file = tempfile.NamedTemporaryFile(
-        mode="w+b", suffix=".distcp", dir=None if is_url(path) else Path(path).parent, delete=False
-    )
-    tmp_path = Path(tmp_file.name)
-    try:
+    def write(tmp_file: IO[bytes]) -> None:
         for write_item in items:
             offset = tmp_file.tell()
             data = planner.resolve_data(write_item)
@@ -156,21 +183,7 @@ def _write_items(
                 )
             )
 
-        # Ensure all data is written to disk.
-        tmp_file.flush()
-        if hasattr(os, "fdatasync"):  # only available on linux
-            os.fdatasync(tmp_file)  # type: ignore
-        tmp_file.close()
-
-        # Copy to final destination.
-        if is_url(path):
-            upload(tmp_path, path, save_overwrite=True)
-        else:
-            tmp_path.replace(path)
-    finally:
-        tmp_file.close()
-        tmp_path.unlink(missing_ok=True)
-
+    _write_staged_file(path, ".distcp", write)
     return results
 
 
@@ -179,14 +192,14 @@ def _write_buckets(
 ) -> list[WriteResult]:
     results: list[WriteResult] = []
     for bucket, path in zip(buckets, paths, strict=False):
-        key = os.path.basename(path)
+        key = Path(path).name
         try:
             results.extend(_write_items(path, key, bucket, planner))
-        except BaseException:
-            # NOTE: we might get an error here that can't be pickled, which causes a different failure
-            # later when PyTorch tries to reduce that error across ranks. So here we just make
-            # sure we're raising a simple error type that can be pickled.
-            raise OLMoCheckpointError(f"Original error:\n{traceback.format_exc()}")
+        except BaseException:  # noqa: BLE001 - re-raised as an error type that can be pickled
+            # NOTE: we might get an error here that can't be pickled, which causes a different
+            # failure later when PyTorch tries to reduce that error across ranks. So here we just
+            # make sure we're raising a simple error type that can be pickled.
+            raise OLMoCheckpointError(f"Original error:\n{traceback.format_exc()}") from None
     return results
 
 
@@ -311,30 +324,9 @@ class RemoteFileSystemWriter(dist_cp.StorageWriter):
         metadata.storage_data = storage_md
         metadata.storage_meta = self.storage_meta()
 
-        tmp_file = tempfile.NamedTemporaryFile(
-            mode="w+b",
-            suffix=".tmp",
-            dir=None if is_url(self.metadata_path) else Path(self.metadata_path).parent,
-            delete=False,
+        _write_staged_file(
+            self.metadata_path, ".tmp", lambda tmp_file: pickle.dump(metadata, tmp_file)
         )
-        tmp_path = Path(tmp_file.name)
-        try:
-            pickle.dump(metadata, tmp_file)
-
-            # Ensure all data is written to disk.
-            tmp_file.flush()
-            if hasattr(os, "fdatasync"):  # only available on linux
-                os.fdatasync(tmp_file)  # type: ignore
-            tmp_file.close()
-
-            # Copy to final destination.
-            if is_url(self.metadata_path):
-                upload(tmp_path, self.metadata_path, save_overwrite=True)
-            else:
-                tmp_path.replace(self.metadata_path)
-        finally:
-            tmp_file.close()
-            tmp_path.unlink(missing_ok=True)
 
     def storage_meta(self) -> StorageMeta | None:
         return StorageMeta(checkpoint_id=self.checkpoint_id, save_id=self.save_id)
@@ -358,8 +350,9 @@ class RemoteFileSystemWriter(dist_cp.StorageWriter):
 
 class RemoteFileSystemReader(dist_cp.StorageReader):
     """
-    A :class:`~torch.distributed.checkpoint.StorageReader` based on :class:`~torch.distributed.checkpoint.FileSystemReader`
-    that can read data directly from cloud storage as well as a local directory.
+    A :class:`~torch.distributed.checkpoint.StorageReader` based on
+    :class:`~torch.distributed.checkpoint.FileSystemReader` that can read data directly from
+    cloud storage as well as a local directory.
 
     Downloads in ``work_dir`` are isolated by checkpoint path so multiple checkpoints
     can share a working directory without reusing each other's metadata or shards.
@@ -402,12 +395,12 @@ class RemoteFileSystemReader(dist_cp.StorageReader):
         try:
             sinfo = self.storage_data[read_item.storage_index]
             content = self._get_bytes(sinfo.relative_path, sinfo.offset, sinfo.length)
-            return read_item, content
-        except BaseException:
-            # NOTE: we might get an error here that can't be pickled, which causes a different failure
-            # later when PyTorch tries to reduce that error across ranks. So here we just make
-            # sure we're raising a simple error type that can be pickled.
-            raise OLMoCheckpointError(f"Original error:\n{traceback.format_exc()}")
+        except BaseException:  # noqa: BLE001 - re-raised as an error type that can be pickled
+            # NOTE: we might get an error here that can't be pickled, which causes a different
+            # failure later when PyTorch tries to reduce that error across ranks. So here we just
+            # make sure we're raising a simple error type that can be pickled.
+            raise OLMoCheckpointError(f"Original error:\n{traceback.format_exc()}") from None
+        return read_item, content
 
     def reset(self, checkpoint_id: PathOrStr | None = None) -> None:
         self.storage_data = {}
@@ -430,14 +423,15 @@ class RemoteFileSystemReader(dist_cp.StorageReader):
 
         # Modified from `FileSystemReader.read_data()`
         for read_item, content in contents:
-            bytes = io.BytesIO(content)
-            bytes.seek(0)
+            stream = io.BytesIO(content)
+            stream.seek(0)
             if read_item.type == LoadItemType.BYTE_IO:
-                planner.load_bytes(read_item, bytes)
+                planner.load_bytes(read_item, stream)
             else:
-                # NOTE: 'weights_only=False' needed to load torchao's float8 linear layer checkpoints
+                # NOTE: 'weights_only=False' needed to load torchao's float8 linear layer
+                # checkpoints
                 tensor = cast(
-                    "torch.Tensor", torch.load(bytes, map_location="cpu", weights_only=False)
+                    "torch.Tensor", torch.load(stream, map_location="cpu", weights_only=False)
                 )
                 tensor = _narrow_tensor_by_index(
                     tensor, read_item.storage_offsets, read_item.lengths
@@ -445,17 +439,18 @@ class RemoteFileSystemReader(dist_cp.StorageReader):
                 target_tensor = planner.resolve_tensor(read_item).detach()
 
                 assert target_tensor.size() == tensor.size(), (
-                    f"req {read_item.storage_index} mismatch sizes {target_tensor.size()} vs {tensor.size()}"
+                    f"req {read_item.storage_index} mismatch sizes {target_tensor.size()} vs "
+                    f"{tensor.size()}"
                 )
                 target_tensor.copy_(tensor)
                 planner.commit_tensor(read_item, target_tensor)
                 del tensor
             del read_item
-            del bytes
+            del stream
             del content
-            # It might be tempting to do a GS here, but that tanks performance during checkpoint loading,
-            # and most of the time it's not necessary. If you run out of CPU memory while loading checkpoints,
-            # and you're desperate, try throwing a gc.collect() in here.
+            # It might be tempting to do a GS here, but that tanks performance during checkpoint
+            # loading, and most of the time it's not necessary. If you run out of CPU memory while
+            # loading checkpoints, and you're desperate, try throwing a gc.collect() in here.
 
         fut: Future = Future()
         fut.set_result(None)

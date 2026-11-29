@@ -49,15 +49,22 @@ class MeshDimName(StrEnum):
     """
 
 
-_WORLD_MESH: DeviceMesh | None = None
+class _WorldMeshState:
+    """
+    The process-wide world mesh, built once by :func:`build_world_mesh()`.
+    """
+
+    mesh: DeviceMesh | None = None
+
+
+_world_mesh = _WorldMeshState()
 
 
 def get_world_mesh() -> DeviceMesh | None:
     """
     Get the global world mesh built with :meth:`build_world_mesh()`.
     """
-    global _WORLD_MESH
-    return _WORLD_MESH
+    return _world_mesh.mesh
 
 
 def build_world_mesh(
@@ -72,8 +79,8 @@ def build_world_mesh(
         Pass the mesh created by this function to any of the ``get_*_mesh()`` functions in
         this module to get the right sub-mesh.
 
-        - :func:`get_dp_model_mesh()` gives you the 1 or 2D sub-mesh suitable for data parallel *model*
-          wrappers like FSDP(2) or DDP.
+        - :func:`get_dp_model_mesh()` gives you the 1 or 2D sub-mesh suitable for data parallel
+          *model* wrappers like FSDP(2) or DDP.
         - :func:`get_dp_mesh()` gives you the 1D sub-mesh suitable for configuring *data loaders*.
 
     :param dp: Data parallel config. Omit for a plain 1D data parallel mesh.
@@ -81,9 +88,7 @@ def build_world_mesh(
 
     :returns: The world mesh.
     """
-    global _WORLD_MESH
-
-    if _WORLD_MESH is not None:
+    if _world_mesh.mesh is not None:
         raise RuntimeError("world mesh already exists! You can only call 'build_world_mesh' once!")
 
     device_type = device_type or get_default_device().type
@@ -99,12 +104,12 @@ def build_world_mesh(
             mesh_dim_names=(MeshDimName.dp_replicate, MeshDimName.dp_shard),
         )
 
-    log.info(f"Built {get_device_mesh_info(mesh)}")
+    log.info("Built %s", get_device_mesh_info(mesh))
 
     # Ensure data parallel process group is created here.
     get_dp_process_group(mesh)
 
-    _WORLD_MESH = mesh
+    _world_mesh.mesh = mesh
 
     return mesh
 
@@ -174,7 +179,8 @@ def get_dp_process_group(device_mesh: DeviceMesh) -> ProcessGroup:
     """
     dp_mesh = get_dp_mesh(device_mesh)
     if len(dp_mesh.shape) > 1:
-        return dp_mesh._flatten(mesh_dim_name=MeshDimName.dp).get_group()
+        # DeviceMesh has no public flatten, and this is the only way to get 1D from the 2D mesh.
+        return dp_mesh._flatten(mesh_dim_name=MeshDimName.dp).get_group()  # noqa: SLF001
     return dp_mesh.get_group()
 
 

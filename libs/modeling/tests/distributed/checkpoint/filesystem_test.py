@@ -68,7 +68,10 @@ def test_remote_checkpoint_cache_does_not_mix_sources(
 
 
 def run_save_and_load_with_dtensors(
-    dir, thread_count: int | None = 2, process_count: int | None = None, throttle: bool = False
+    directory: str,
+    thread_count: int | None = 2,
+    process_count: int | None = None,
+    throttle: bool = False,
 ):
     mesh = init_device_mesh(get_default_device().type, (dist.get_world_size(),))
 
@@ -85,9 +88,9 @@ def run_save_and_load_with_dtensors(
     # Save the sharded tensors.
     distcp.state_dict_saver.save(
         {"x": x, "y": y},
-        checkpoint_id=dir,
+        checkpoint_id=directory,
         storage_writer=RemoteFileSystemWriter(
-            dir,
+            directory,
             thread_count=thread_count,
             process_count=process_count,
             throttle_uploads=throttle,
@@ -99,8 +102,8 @@ def run_save_and_load_with_dtensors(
     y_loaded = distribute_tensor(torch.zeros_like(y_full), mesh, [Shard(dim=1)])
     distcp.state_dict_loader.load(
         {"x": x_loaded, "y": y_loaded},
-        checkpoint_id=dir,
-        storage_reader=RemoteFileSystemReader(dir, thread_count=thread_count),
+        checkpoint_id=directory,
+        storage_reader=RemoteFileSystemReader(directory, thread_count=thread_count),
     )
 
     # Make sure the loaded tensors match the original tensors.
@@ -191,7 +194,7 @@ def test_load_legacy_olmo_core_metadata(tmp_path, monkeypatch, protocol, pre_dow
     distcp.save(expected, storage_writer=RemoteFileSystemWriter(tmp_path, thread_count=1))
     metadata_path = tmp_path / ".metadata"
     with metadata_path.open("rb") as f:
-        metadata = pickle.load(f)
+        metadata = pickle.load(f)  # noqa: S301 - reads the metadata this test just wrote
     original_storage = metadata.storage_data
     legacy_module = "olmo_core.distributed.checkpoint.filesystem"
     with monkeypatch.context() as patch:
@@ -214,7 +217,7 @@ def test_load_legacy_olmo_core_metadata(tmp_path, monkeypatch, protocol, pre_dow
         payload = pickle.dumps(metadata, protocol=protocol)
     metadata_path.write_bytes(payload)
     with pytest.raises(ModuleNotFoundError, match="olmo_core"):
-        pickle.loads(payload)
+        pickle.loads(payload)  # noqa: S301 - reads back the payload this test just wrote
     migrated = get_checkpoint_metadata(tmp_path)
     assert migrated.storage_data == original_storage
     reader = RemoteFileSystemReader(

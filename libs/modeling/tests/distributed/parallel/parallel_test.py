@@ -75,8 +75,9 @@ def test_build_world_mesh_cpu(dp_type: DataParallelType, dp: int, world_size: in
 @pytest.mark.parametrize(("dp", "world_size"), PARALLEL_MESH_TESTCONFIGS)
 def test_build_world_mesh_gpu(dp_type: DataParallelType, dp: int, world_size: int):
     if torch.cuda.device_count() < world_size:
+        available = torch.cuda.device_count()
         pytest.skip(
-            f"Not enough GPUs available for this test (req: {world_size}, avail: {torch.cuda.device_count()})"
+            f"Not enough GPUs available for this test (req: {world_size}, avail: {available})"
         )
 
     run_distributed_test(
