@@ -119,6 +119,35 @@ def parse_pair(row: Mapping[str, Any]) -> PreferencePair:
     return PreferencePair(prompt=prompt, chosen=chosen, rejected=rejected)
 
 
+def split_names(dataset: str, *, config: str | None = None) -> tuple[str, ...]:
+    """The splits a dataset publishes, sorted."""
+    from datasets import load_dataset_builder
+
+    if config is None:
+        info = load_dataset_builder(dataset).info
+    else:
+        info = load_dataset_builder(dataset, name=config).info
+    return tuple(sorted(str(name) for name in (info.splits or {})))
+
+
+def resolve_split(split: str | None, available: Sequence[str]) -> str | None:
+    """The split to train on: the named one, or ``train`` when the dataset has one.
+
+    Training every split is right when a dataset's splits are all training data, and
+    wrong when one of them is held out. Defaulting to ``train`` keeps a held-out split
+    out of the run without anyone having to know the dataset's layout; a dataset with no
+    ``train`` split still trains on everything it has.
+
+    :raises ValueError: If the named split is not one the dataset publishes.
+    """
+    if split is not None:
+        if split not in available:
+            names = ", ".join(available) if available else "none"
+            raise ValueError(f"unknown split {split!r}; choices: {names}")
+        return split
+    return "train" if "train" in available else None
+
+
 def stream_splits(
     dataset: str,
     *,

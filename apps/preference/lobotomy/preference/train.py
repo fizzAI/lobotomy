@@ -49,7 +49,7 @@ from lobotomy.config.command_line import (
 from lobotomy.io import join_path
 from lobotomy.modeling.nn.lm_head import LMOutputWithLoss
 from lobotomy.modeling.nn.transformer import Transformer
-from lobotomy.preference.data import stream_splits
+from lobotomy.preference.data import resolve_split, split_names, stream_splits
 from lobotomy.preference.formatting import PaddedBranch, PairCollator, PreferenceBatch
 from lobotomy.preference.objectives import (
     METRIC_NAMES,
@@ -144,6 +144,8 @@ class TrainingSetup:
     objective: Objective
     device: torch.device
     total_steps: int | None
+    split: str | None
+    """Training split, or None to read every split the dataset publishes."""
     horizon: int | None
     """Steps ``--lr-schedule`` decays over, or None for a constant rate."""
     collate: PairCollator
@@ -157,17 +159,13 @@ def evaluate(setup: TrainingSetup, model: Transformer) -> dict[str, float]:
     if rows == 0:
         return {}
     correct, margin = 0, 0.0
-    model.eval()
-    try:
-        with torch.no_grad():
-            for held_out in setup.evaluation:
-                batch = held_out.to(setup.device)
-                chosen = response_logprobs(model, batch.chosen)
-                rejected = response_logprobs(model, batch.rejected)
-                correct += int((chosen > rejected).sum())
-                margin += float((chosen - rejected).sum())
-    finally:
-        model.train()
+    with torch.no_grad():
+        for held_out in setup.evaluation:
+            batch = held_out.to(setup.device)
+            chosen = response_logprobs(model, batch.chosen)
+            rejected = response_logprobs(model, batch.rejected)
+            correct += int((chosen > rejected).sum())
+            margin += float((chosen - rejected).sum())
     return {
         "eval/preference accuracy": correct / rows,
         "eval/logprob margin": margin / rows,
@@ -186,7 +184,7 @@ def training_groups(setup: TrainingSetup) -> Iterator[tuple[int, list[Preference
         sources = stream_splits(
             args.dataset,
             config=args.dataset_config,
-            split=args.split,
+            split=setup.split,
             seed=args.seed + epoch,
             shuffle_buffer=args.shuffle_buffer,
         )
@@ -208,7 +206,12 @@ def train(setup: TrainingSetup) -> None:
     device = setup.device
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
-    model.train()
+    # Score in eval mode for the whole run. Every objective here is a function of log
+    # probabilities, and a checkpoint can carry dropout: in train mode the policy's
+    # forward pass would be stochastic while the reference's is not, so the objective
+    # would partly measure the dropout mask, and the reward it reads would be a
+    # different number from the reward it optimizes.
+    model.eval()
     completed = 0
     metrics = MetricsLogger(
         args,
@@ -518,6 +521,31 @@ def parse_arguments(argv: list[str] | None = None):
     return args, values
 
 
+def plan_training_split(args: argparse.Namespace) -> str | None:
+    """The split this run trains on, kept strictly apart from the evaluation split.
+
+    Training every split is only safe when a dataset's splits are all training data, so
+    the default is the ``train`` split. Scoring the same rows the policy trains on would
+    report memorization as progress, so that configuration is refused rather than left
+    to produce a good-looking curve.
+
+    :raises SystemExit: If the split is unknown, or is also the evaluation split.
+    """
+    available = split_names(args.dataset, config=args.dataset_config)
+    try:
+        split = resolve_split(args.split, available)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    training = (split,) if split is not None else available
+    if args.eval_split is not None and args.eval_split in training:
+        raise SystemExit(
+            f"the evaluation split {args.eval_split!r} is also being trained on; pass "
+            "--split or --eval-split to separate them"
+        )
+    log.info("Training on %s", split if split is not None else "every published split")
+    return split
+
+
 def schedule_horizon(args: argparse.Namespace, total_steps: int | None) -> int | None:
     """Steps a cosine schedule decays over, or None for a constant learning rate.
 
@@ -547,11 +575,12 @@ def main() -> None:
     prepare_cli_environment()
     torch.manual_seed(args.seed)
     device = torch.device(args.device) if args.device else get_default_device()
-    # The run's length is decided by the data, not the model, so resolve it first: a
-    # schedule with nowhere to decay should fail before a checkpoint is read.
+    # The run's data and length are decided before the model is read, so that a
+    # misconfigured run fails fast rather than after loading a checkpoint.
+    split = plan_training_split(args)
     per_pass = estimated_steps(
         args.dataset,
-        args.split,
+        split,
         args.batch_size,
         None,
         args.gradient_accumulation_steps,
@@ -594,6 +623,7 @@ def main() -> None:
             objective=objective,
             device=device,
             total_steps=total_steps,
+            split=split,
             horizon=horizon,
             collate=collate,
             evaluation=load_evaluation(args, collate),

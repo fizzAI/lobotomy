@@ -94,8 +94,8 @@ def test_simpo_ignores_completion_length_because_it_averages():
     short_loss, short_metrics = built.loss(short)
     long_loss, long_metrics = built.loss(long)
     assert float(short_loss) == pytest.approx(float(long_loss))
-    assert float(short_metrics["normalized margin"]) == pytest.approx(1.0)
-    assert float(long_metrics["normalized margin"]) == pytest.approx(1.0)
+    assert float(short_metrics["per-token margin"]) == pytest.approx(1.0)
+    assert float(long_metrics["per-token margin"]) == pytest.approx(1.0)
     # The reported summed margin still shows the length difference.
     assert float(short_metrics["margin"]) == pytest.approx(1.0)
     assert float(long_metrics["margin"]) == pytest.approx(4.0)

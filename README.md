@@ -541,8 +541,10 @@ uv run --package preference lobotomy-train-preference CHECKPOINT_DIR OUTPUT_DIR 
 Rows are read from a streaming Hugging Face dataset and tokenized when their batch is
 built, so no tokenized copy of the corpus is written. A local dataset directory works
 wherever a dataset name does. `--dataset-config` selects a configuration and `--split`
-restricts the run to one split; by default training reads every split once and chooses
-among them uniformly, so uneven splits are consumed at the same rate.
+restricts the run to one split; by default training reads the dataset's `train` split,
+or every split when there is no `train` split, choosing among them uniformly so uneven
+splits are consumed at the same rate. A run that would train on the split it also
+evaluates is refused, since that reports memorization as progress.
 
 Each row is either an explicit prompt beside two completions, or an implicit prompt,
 where the prompt is the opening turns the two completions share:
@@ -563,6 +565,12 @@ An implicit prompt requires message lists, because a string carries no boundary 
 the prompt and the completion. Rows that cannot be read as a pair are dropped and
 counted rather than ending the run.
 
+Likelihoods are measured with the model in evaluation mode, including when the
+checkpoint was trained with dropout. Every objective here is a function of log
+probabilities, and a stochastic forward pass would make the objective partly a function
+of the dropout mask, with the policy scored stochastically against a deterministic
+reference.
+
 The response span comes from the checkpoint tokenizer's own chat template: the prompt is
 rendered with a generation prompt, the conversation is rendered whole, and only the
 tokens beyond what the two renders share are supervised. That includes the completion's
@@ -570,12 +578,20 @@ terminator, and it never counts a prompt token as a response token. Conversation
 than `--max-length` lose prompt tokens from the left first, keeping one prompt token of
 context, and then the tail of the completion.
 
+Reported margins come in two forms. `train/logprob margin` sums log probabilities, so it
+scales with completion length and a fifteen-pair batch is dominated by its longest pair;
+`train/per-token margin` divides each completion by its own length first, and is the one
+to read as a trend.
+
 `--objective` selects `dpo` (default), `ipo`, `simpo`, `orpo`, or `apo_zero`. DPO, IPO,
 and APO-zero compare the policy against a frozen reference model; SimPO and ORPO do not.
 DPO and IPO act on the difference between the two completions' implicit rewards, while
 APO-zero weights each completion on its own, by how close its own reward is to zero: it
 corrects whichever completion the policy has not yet moved away from the reference, and
-stops correcting one it has moved far. SimPO and ORPO average over completion tokens, so
+stops correcting one it has moved far. Because its weight shrinks as a reward moves away
+from zero, a run whose rewards have drifted far from zero and whose loss sits at zero has
+stopped rather than converged, and restarting with a lower learning rate is the fix.
+SimPO and ORPO average over completion tokens, so
 a longer completion does not earn a larger margin on its own. APO-zero's per-completion
 weight is at most a quarter of DPO's, so it moves a policy more gently at the same
 `--beta`. `--beta` sets the preference strength, `--simpo-margin` SimPO's target margin,

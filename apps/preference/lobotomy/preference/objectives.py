@@ -53,7 +53,7 @@ METRIC_NAMES = {
     "accuracy": "train/preference accuracy",
     "margin": "train/logprob margin",
     "reference margin": "train/reference margin",
-    "normalized margin": "train/normalized margin",
+    "per-token margin": "train/per-token margin",
     "sft loss": "train/SFT loss",
     "odds loss": "train/odds ratio loss",
     "chosen reward": "train/chosen reward",
@@ -104,10 +104,23 @@ class Objective:
 
 
 def preference_metrics(logprobs: Logprobs) -> dict[str, torch.Tensor]:
-    """How often and by how much the policy prefers the chosen completion."""
+    """How often and by how much the policy prefers the chosen completion.
+
+    ``margin`` sums log probabilities, so it grows with completion length and a
+    microbatch's mean is dominated by its longest pair. ``per-token margin`` divides
+    each completion by its own length first, which is the version that reads as a trend.
+    """
+    chosen = logprobs.chosen.float()
+    rejected = logprobs.rejected.float()
     return {
-        "accuracy": (logprobs.chosen > logprobs.rejected).float().mean().detach(),
-        "margin": (logprobs.chosen - logprobs.rejected).mean().detach(),
+        "accuracy": (chosen > rejected).float().mean().detach(),
+        "margin": (chosen - rejected).mean().detach(),
+        "per-token margin": (
+            mean_logprob(chosen, logprobs.chosen_lengths)
+            - mean_logprob(rejected, logprobs.rejected_lengths)
+        )
+        .mean()
+        .detach(),
     }
 
 
@@ -208,10 +221,7 @@ def simpo_objective(settings: ObjectiveSettings) -> ObjectiveLoss:
             logprobs.rejected, logprobs.rejected_lengths
         )
         loss = -F.logsigmoid(settings.beta * margin - settings.margin).mean()
-        return loss, {
-            **preference_metrics(logprobs),
-            "normalized margin": margin.mean().detach(),
-        }
+        return loss, preference_metrics(logprobs)
 
     return objective
 

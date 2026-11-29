@@ -91,6 +91,46 @@ def test_cosine_is_rejected_without_a_horizon_to_decay_over():
         schedule_horizon(args, 20)
 
 
+def test_training_defaults_to_the_train_split(monkeypatch):
+    import datasets
+
+    from lobotomy.preference.train import parse_arguments, plan_training_split
+
+    info = SimpleNamespace(splits={"train": object(), "test": object()})
+    monkeypatch.setattr(
+        datasets, "load_dataset_builder", lambda *args, **kwargs: SimpleNamespace(info=info)
+    )
+    args, _ = parse_arguments(["checkpoint", "output", "--dataset", "dataset"])
+    assert plan_training_split(args) == "train"
+
+    args.eval_split = "test"
+    assert plan_training_split(args) == "train"
+
+    args.split = "test"
+    with pytest.raises(SystemExit, match="also being trained on"):
+        plan_training_split(args)
+
+
+def test_a_dataset_without_a_train_split_trains_on_what_it_has(monkeypatch):
+    import datasets
+
+    from lobotomy.preference.train import parse_arguments, plan_training_split
+
+    info = SimpleNamespace(splits={"default": object()})
+    monkeypatch.setattr(
+        datasets, "load_dataset_builder", lambda *args, **kwargs: SimpleNamespace(info=info)
+    )
+    args, _ = parse_arguments(["checkpoint", "output", "--dataset", "dataset"])
+    assert plan_training_split(args) is None
+    args.eval_split = "default"
+    with pytest.raises(SystemExit, match="also being trained on"):
+        plan_training_split(args)
+    args.split = "missing"
+    args.eval_split = None
+    with pytest.raises(SystemExit, match="unknown split"):
+        plan_training_split(args)
+
+
 def margin(model, batch):
     """Mean log-probability gap between the chosen and rejected completions."""
     with torch.no_grad():
