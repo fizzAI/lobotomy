@@ -92,7 +92,7 @@ class WandBCallback(Callback):
     @property
     def wandb(self):
         if self._wandb is None:
-            import wandb  # type: ignore
+            import wandb
 
             self._wandb = wandb
         return self._wandb
@@ -123,10 +123,10 @@ class WandBCallback(Callback):
             if WANDB_API_KEY_ENV_VAR not in os.environ:
                 raise OLMoEnvironmentError(f"missing env var '{WANDB_API_KEY_ENV_VAR}'")
 
-            self.wandb
+            wandb = self.wandb
             wandb_dir = self.trainer.work_dir / "wandb"
             wandb_dir.mkdir(parents=True, exist_ok=True)
-            self.wandb.init(
+            wandb.init(
                 dir=wandb_dir,
                 project=self.project,
                 entity=self.entity,
@@ -136,7 +136,7 @@ class WandBCallback(Callback):
                 notes=self.notes,
                 config=self.config,
             )
-            self._run_path = self.run.path  # type: ignore
+            self._run_path = self.run.path
 
     def log_metrics(self, step: int, metrics: dict[str, float]):
         if self.enabled and get_rank() == 0:
@@ -176,13 +176,13 @@ class WandBCallback(Callback):
     def check_if_canceled(self):
         if self.enabled and self.cancel_tags:
             from requests.exceptions import RequestException
-            from wandb.errors import CommError  # type: ignore
+            from wandb.errors import CommError
 
             try:
                 # NOTE: need to re-initialize the API client every time, otherwise
                 # I guess it return cached run data.
                 api = self.wandb.Api(api_key=os.environ[WANDB_API_KEY_ENV_VAR], timeout=5)
-                run = api.run(self.run_path)  # type: ignore
+                run = api.run(self.run_path)  # type: ignore[bad-argument-type]
                 for tag in run.tags or []:
                     if tag.lower() in self.cancel_tags:
                         self.trainer.cancel_run("canceled from W&B tag")

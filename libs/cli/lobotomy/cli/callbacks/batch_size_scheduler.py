@@ -21,7 +21,8 @@ log = logging.getLogger(__name__)
 class BatchSizeSchedulerCallback(Callback):
     """
     A callback for setting a batch size scheduler over the course of a training run.
-    Also adjusts the base learning rate with Adam optimizers for transformer train modules by a factor of
+    Also adjusts the base learning rate with Adam optimizers for transformer train modules by a
+    factor of
     ``sqrt(new_batch_size / current_batch_size)``.
     """
 
@@ -60,18 +61,21 @@ class BatchSizeSchedulerCallback(Callback):
         ):
             if next_event_start.value <= event_start.value:
                 raise OLMoConfigurationError(
-                    "subsequent events in the batch size schedule must be configured to occur after previous events"
+                    "subsequent events in the batch size schedule must be configured to occur "
+                    "after previous events"
                 )
 
             if next_batch_size > batch_size:
                 if next_batch_size % batch_size != 0:
                     raise OLMoConfigurationError(
-                        "invalid batch size schedule, batch size can only be increased by an integer factor"
+                        "invalid batch size schedule, batch size can only be increased by an "
+                        "integer factor"
                     )
             elif next_batch_size < batch_size:
                 if batch_size % next_batch_size != 0:
                     raise OLMoConfigurationError(
-                        "invalid batch size schedule, batch size can only be decreased by an integer factor"
+                        "invalid batch size schedule, batch size can only be decreased by an "
+                        "integer factor"
                     )
             else:
                 raise OLMoConfigurationError(
@@ -97,7 +101,8 @@ class BatchSizeSchedulerCallback(Callback):
         # (the end point of the schedule) won't be changed by this callback, since that would
         # lead to unexpected/discontinuous behavior in the schedule.
         # For example, if the scheduler doesn't have its own `self.t_max` set and its unit are in
-        # steps, then it takes `t_max` to be `trainer.max_steps`, which will change when this callback
+        # steps, then it takes `t_max` to be `trainer.max_steps`, which will change when this
+        # callback
         # updates the batch size (unless the trainer's max duration is set in steps).
         if (
             scheduler is not None
@@ -140,8 +145,8 @@ class BatchSizeSchedulerCallback(Callback):
             ):
                 if target_batch_size > self.current_batch_size:
                     assert target_batch_size % self.current_batch_size == 0
-                    # When increasing the batch size, need to wait until 'batches_processed' is divisible
-                    # by the factor that batch size is being increased by.
+                    # When increasing the batch size, need to wait until 'batches_processed' is
+                    # divisible by the factor that batch size is being increased by.
                     ratio = target_batch_size // self.current_batch_size
                     if self.trainer.data_loader.batches_processed % ratio == 0:
                         self._update_batch_size_and_lr(target_batch_size)
@@ -152,7 +157,7 @@ class BatchSizeSchedulerCallback(Callback):
                 break
 
     def _update_batch_size_and_lr(self, batch_size: int):
-        log.info(f"Changing global batch size to {batch_size:,d}...")
+        log.info("Changing global batch size to %s...", f"{batch_size:,d}")
         ratio = batch_size / self.current_batch_size
         lr_adjustment_factor = math.sqrt(ratio)
         self.trainer.data_loader.global_batch_size = batch_size
@@ -165,7 +170,8 @@ class BatchSizeSchedulerCallback(Callback):
 
         if not optimizers:
             raise NotImplementedError(
-                f"Unable to adjust learning rate for {self.trainer.train_module.__class__.__name__} train module class"
+                "Unable to adjust learning rate for %s train module class",
+                self.trainer.train_module.__class__.__name__,
             )
 
         for optim in optimizers:
@@ -175,7 +181,9 @@ class BatchSizeSchedulerCallback(Callback):
                 )
 
         log.info(
-            f"Adjusting base learning rate by a factor of {lr_adjustment_factor:.4f} = sqrt({ratio})"
+            "Adjusting base learning rate by a factor of %.4f = sqrt(%s)",
+            lr_adjustment_factor,
+            ratio,
         )
         for optim_idx, optim in enumerate(optimizers):
             for group_idx, group in enumerate(optim.param_groups):
@@ -195,7 +203,10 @@ class BatchSizeSchedulerCallback(Callback):
                     group[lr_field] = group[initial_lr_field]
 
                 log.info(
-                    f"Set base LR for optimizer {optim_idx + 1}, group {group_idx + 1} to {float(group[initial_lr_field]):.8f}"
+                    "Set base LR for optimizer %d, group %d to %.8f",
+                    optim_idx + 1,
+                    group_idx + 1,
+                    float(group[initial_lr_field]),
                 )
 
         for callback in self.trainer.callbacks.values():

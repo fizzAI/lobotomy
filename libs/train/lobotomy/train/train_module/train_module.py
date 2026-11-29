@@ -244,7 +244,8 @@ class TrainModule(Stateful, metaclass=ABCMeta):
         """
         return self.trainer.record_ce_loss(value, reduce_type=reduce_type)
 
-    def _attach_trainer(self, trainer: "TrainerProtocol"):
+    def attach_trainer(self, trainer: "TrainerProtocol"):
+        """Attach the trainer this module reports metrics to."""
         self._trainer = trainer
         self.on_attach()
 

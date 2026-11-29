@@ -16,9 +16,9 @@ pytestmark = [pytest.mark.cpu_intensive, pytest.mark.memory_intensive]
 
 
 def run_checkpointer(base_dir, work_dir, model_factory):
-    dir = f"{normalize_path(base_dir)}/{Checkpointer.checkpoint_dirname(10)}"
+    directory = f"{normalize_path(base_dir)}/{Checkpointer.checkpoint_dirname(10)}"
 
-    if not is_url(dir):
+    if not is_url(directory):
         os.environ["OLMO_SHARED_FS"] = "1"
 
     checkpointer = Checkpointer(work_dir=work_dir)
@@ -27,18 +27,18 @@ def run_checkpointer(base_dir, work_dir, model_factory):
     train_module = BasicTrainModule(model, optim, 128)
 
     # Save checkpoint.
-    checkpointer.save(dir, train_module, {"rank": get_rank()})
+    checkpointer.save(directory, train_module, {"rank": get_rank()})
     barrier()
 
-    assert file_exists(f"{dir}/train/rank0.pt")
-    assert file_exists(f"{dir}/train/rank1.pt")
-    assert not dir_is_empty(f"{dir}/model_and_optim")
-    assert checkpointer.dir_is_checkpoint(dir)
-    assert list(checkpointer.find_checkpoints(base_dir)) == [(10, dir)]
-    assert checkpointer.latest_checkpoint(base_dir) == dir
+    assert file_exists(f"{directory}/train/rank0.pt")
+    assert file_exists(f"{directory}/train/rank1.pt")
+    assert not dir_is_empty(f"{directory}/model_and_optim")
+    assert checkpointer.dir_is_checkpoint(directory)
+    assert list(checkpointer.find_checkpoints(base_dir)) == [(10, directory)]
+    assert checkpointer.latest_checkpoint(base_dir) == directory
 
     # Load checkpoint.
-    train_state = checkpointer.load(dir, train_module)
+    train_state = checkpointer.load(directory, train_module)
     assert train_state is not None
     assert train_state["rank"] == get_rank()
 
@@ -81,10 +81,10 @@ def test_checkpointer_with_remote_gcs_dir(gcs_checkpoint_dir, tmp_path, tiny_mod
     )
 
 
-def run_async_checkpointer(dir, work_dir, model_factory):
-    dir = normalize_path(dir)
+def run_async_checkpointer(directory, work_dir, model_factory):
+    directory = normalize_path(directory)
 
-    if not is_url(dir):
+    if not is_url(directory):
         os.environ["OLMO_SHARED_FS"] = "1"
 
     checkpointer = Checkpointer(work_dir=work_dir, process_group=dist.new_group())
@@ -93,18 +93,18 @@ def run_async_checkpointer(dir, work_dir, model_factory):
     train_module = BasicTrainModule(model, optim, 128)
 
     # Save checkpoint.
-    future = checkpointer.save_async(dir, train_module, {"rank": get_rank()})
+    future = checkpointer.save_async(directory, train_module, {"rank": get_rank()})
     future.result()
     time.sleep(0.1)  # allow done callback to run.
     barrier()
 
-    assert file_exists(f"{dir}/train/rank0.pt")
-    assert file_exists(f"{dir}/train/rank1.pt")
-    assert not dir_is_empty(f"{dir}/model_and_optim")
-    assert checkpointer.dir_is_checkpoint(dir)
+    assert file_exists(f"{directory}/train/rank0.pt")
+    assert file_exists(f"{directory}/train/rank1.pt")
+    assert not dir_is_empty(f"{directory}/model_and_optim")
+    assert checkpointer.dir_is_checkpoint(directory)
 
     # Load checkpoint.
-    train_state = checkpointer.load(dir, train_module)
+    train_state = checkpointer.load(directory, train_module)
     assert train_state is not None
     assert train_state["rank"] == get_rank()
 

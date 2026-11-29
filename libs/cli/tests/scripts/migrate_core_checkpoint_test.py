@@ -94,7 +94,8 @@ def test_missing_storage_and_collision(tmp_path):
     source = _checkpoint(tmp_path)
     path = source / "model_and_optim" / ".metadata"
     with path.open("rb") as stream:
-        metadata = pickle.load(stream)
+        # This test wrote the metadata above, with torch's own checkpoint pickling.
+        metadata = pickle.load(stream)  # noqa: S301
     entry = next(iter(metadata.storage_data.values()))
     storage_file = path.parent / entry.relative_path
     contents = storage_file.read_bytes()

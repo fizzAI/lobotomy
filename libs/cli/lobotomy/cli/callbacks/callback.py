@@ -28,7 +28,6 @@ class Callback(Stateful):
     """
 
     # NOTE: omegaconf can't use this annotation
-    #  _trainer: Optional["Trainer"] = None
     _trainer = None
 
     @property
@@ -60,13 +59,13 @@ class Callback(Stateful):
         """Register this callback as blocking ephemeral checkpoint saves.
         Ephemeral saves are blocked as long as at least one callback is registered."""
         name = self.trainer.get_callback_name(self)
-        self.trainer._blocking_ephemeral_checkpoints.add(name)
+        self.trainer.blocking_ephemeral_checkpoints.add(name)
 
     def unblock_ephemeral_checkpoints(self):
         """Unregister this callback from blocking ephemeral checkpoint saves."""
         name = self.trainer.get_callback_name(self)
-        if name in self.trainer._blocking_ephemeral_checkpoints:
-            self.trainer._blocking_ephemeral_checkpoints.remove(name)
+        if name in self.trainer.blocking_ephemeral_checkpoints:
+            self.trainer.blocking_ephemeral_checkpoints.remove(name)
 
     def post_attach(self):
         """

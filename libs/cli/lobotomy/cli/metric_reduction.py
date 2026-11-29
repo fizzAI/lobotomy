@@ -254,14 +254,14 @@ def reduce_metrics(
         step_sum_metric_items = all_sum_metrics[i].tolist()
         step_max_metric_names = max_metric_names[i]
         step_max_metric_items = all_max_metrics[i].tolist()
-        for name, item in zip(step_sum_metric_names, step_sum_metric_items, strict=False):
-            item = item * divide_factor
+        for name, value in zip(step_sum_metric_names, step_sum_metric_items, strict=False):
+            reduced = value * divide_factor
             reduce_type = step_metrics_reduce_type[name]
             if reduce_type == ReduceType.mean:
-                item = item / all_steps_metric_world_sizes.get(step, {}).get(name, world_size)
+                reduced = reduced / all_steps_metric_world_sizes.get(step, {}).get(name, world_size)
             elif reduce_type == ReduceType.l2_norm:
-                item = math.sqrt(item)
-            out[step][name] = item
+                reduced = math.sqrt(reduced)
+            out[step][name] = reduced
         for name, item in zip(step_max_metric_names, step_max_metric_items, strict=False):
             out[step][name] = item
 

@@ -196,9 +196,10 @@ def _read_metadata(path: Path) -> Metadata:
     if path.stat().st_size > _MAX_METADATA_BYTES:
         raise ValueError(f"Metadata exceeds {_MAX_METADATA_BYTES} bytes: {path}")
     with path.open("rb") as stream:
-        metadata = pickle.load(stream)
+        # The metadata was written by torch.distributed.checkpoint, which pickles it.
+        metadata = pickle.load(stream)  # noqa: S301
     if not isinstance(metadata, Metadata) or not isinstance(metadata.storage_data, dict):
-        raise ValueError(f"Unsupported distributed checkpoint metadata: {path}")
+        raise TypeError(f"Unsupported distributed checkpoint metadata: {path}")
     return metadata
 
 
@@ -222,6 +223,19 @@ def _validate_storage(directory: Path, metadata: Metadata) -> None:
             raise ValueError(f"Invalid storage range for {index.fqn}")
 
 
+def _reject_byte_record_tensors(obj, fqn: str) -> None:
+    """Reject tensors inside a byte record, which would defeat the record size bound."""
+    if isinstance(obj, torch.Tensor):
+        raise TypeError(f"Unsupported tensor inside byte record: {fqn}")
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            _reject_byte_record_tensors(k, fqn)
+            _reject_byte_record_tensors(v, fqn)
+    elif isinstance(obj, (list, tuple)):
+        for item in obj:
+            _reject_byte_record_tensors(item, fqn)
+
+
 def _migrate_metadata(directory: Path, metadata: Metadata) -> dict[str, str]:
     names = {name: _rename(name) for name in metadata.state_dict_metadata}
     if len(set(names.values())) != len(names):
@@ -230,6 +244,7 @@ def _migrate_metadata(directory: Path, metadata: Metadata) -> dict[str, str]:
     # Byte records contain optimizer parameter names. Append rewritten records, leaving
     # tensor byte ranges intact even when records share the same storage file.
     for index, entry in metadata.storage_data.items():
+        stored_entry = entry
         if isinstance(metadata.state_dict_metadata[index.fqn], BytesStorageMetadata):
             if entry.length > _MAX_RECORD_BYTES:
                 raise ValueError(
@@ -241,19 +256,7 @@ def _migrate_metadata(directory: Path, metadata: Metadata) -> dict[str, str]:
                 payload = stream.read(entry.length)
             value = _load_byte_record(payload)
 
-            # Byte records should not contain tensors; those would defeat the memory bound.
-            def check(obj):
-                if isinstance(obj, torch.Tensor):
-                    raise ValueError(f"Unsupported tensor inside byte record: {index.fqn}")
-                if isinstance(obj, dict):
-                    for k, v in obj.items():
-                        check(k)
-                        check(v)
-                elif isinstance(obj, (list, tuple)):
-                    for item in obj:
-                        check(item)
-
-            check(value)
+            _reject_byte_record_tensors(value, index.fqn)
             migrated = _rename_object(value)
             if migrated != value:
                 buffer = io.BytesIO()
@@ -263,8 +266,8 @@ def _migrate_metadata(directory: Path, metadata: Metadata) -> dict[str, str]:
                 with path.open("ab") as writer:
                     offset = writer.tell()
                     writer.write(buffer.getbuffer())
-                entry = replace(entry, offset=offset, length=buffer.tell())
-        storage[replace(index, fqn=names[index.fqn])] = entry
+                stored_entry = replace(entry, offset=offset, length=buffer.tell())
+        storage[replace(index, fqn=names[index.fqn])] = stored_entry
     metadata.storage_data = storage
     metadata.state_dict_metadata = {names[k]: v for k, v in metadata.state_dict_metadata.items()}
     # Planner paths contain both dotted FQNs and individual path components.
@@ -335,10 +338,12 @@ def migrate_checkpoint(
         return report
     destination.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{destination.name}-", dir=destination.parent))
+    # The handler below only removes the staging directory, so the raises inside the block are
+    # not exception translation and carry a TRY301 waiver each.
     try:
         for path in sorted(source.rglob("*")):
             if path.is_symlink():
-                raise ValueError(f"Checkpoint symlinks are unsupported: {path}")
+                raise ValueError(f"Checkpoint symlinks are unsupported: {path}")  # noqa: TRY301
             relative = path.relative_to(source)
             target = staging / relative
             if path.is_dir():
@@ -355,7 +360,7 @@ def migrate_checkpoint(
                 while block := reader.read(buffer_size):
                     copied.update(block)
             if digest.digest() != copied.digest():
-                raise ValueError(f"Copy checksum mismatch: {relative}")
+                raise ValueError(f"Copy checksum mismatch: {relative}")  # noqa: TRY301
             report["files"][str(relative)] = digest.hexdigest()
         for path in metadata_paths:
             target = staging / path.relative_to(source)
@@ -364,7 +369,7 @@ def migrate_checkpoint(
         (staging / "migration.json").write_text(json.dumps(report, indent=2) + "\n")
         # Do not replace an output that appeared during conversion.
         if destination.exists():
-            raise FileExistsError(destination)
+            raise FileExistsError(destination)  # noqa: TRY301
         staging.rename(destination)
     except BaseException:
         shutil.rmtree(staging)

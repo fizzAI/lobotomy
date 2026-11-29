@@ -23,7 +23,8 @@ class SequenceLengthSchedulerCallback(Callback):
     (:data:`NumpyFSLDataset.sequence_length <lobotomy.data.NumpyFSLDataset.sequence_length`).
 
     When :data:`truncate` is ``False`` the scheduler works by splitting each instance in a batch
-    into more shorter instances while maintaining the same number of tokens in each batch and micro-batch.
+    into more shorter instances while maintaining the same number of tokens in each batch and
+    micro-batch.
     In this case the sequence length set during the warm-up will always be a multiple of
     :data:`min_sequence_length` by a power of 2, and therefore
     the train sequence length must be a multiple of :data:`min_sequence_length` by a power of 2.
@@ -33,7 +34,8 @@ class SequenceLengthSchedulerCallback(Callback):
     during the warm-up is always a multiple of :data:`keep_multiple_of`.
 
     .. important::
-        This callback is only compatible with a :class:`~lobotomy.data.data_loader.NumpyFSLDataLoader`
+        This callback is only compatible with a
+        :class:`~lobotomy.data.data_loader.NumpyFSLDataLoader`
         training :data:`~lobotomy.cli.Trainer.data_loader`.
 
     .. note::
@@ -105,11 +107,7 @@ class SequenceLengthSchedulerCallback(Callback):
                 self.keep_multiple_of,
             )
 
-            for key, value in truncate_batch(
-                batch,
-                new_seq_len,
-            ).items():
-                batch[key] = value
+            batch.update(truncate_batch(batch, new_seq_len))
         else:
             new_seq_len = _get_split_sequence_length(
                 self.min_sequence_length,
@@ -118,11 +116,7 @@ class SequenceLengthSchedulerCallback(Callback):
                 self.warmup_steps,
             )
 
-            for key, value in melt_batch(
-                batch,
-                new_seq_len,
-            ).items():
-                batch[key] = value
+            batch.update(melt_batch(batch, new_seq_len))
 
             # Increase micro-batch size proportionally to maintain the same number of tokens
             # in each micro-batch.
@@ -133,7 +127,7 @@ class SequenceLengthSchedulerCallback(Callback):
             self.trainer.train_module.rank_microbatch_size = new_rank_microbatch_size
 
         if new_seq_len != self._last_seq_len:
-            log.info(f"Changing sequence length to {new_seq_len} per warm-up schedule")
+            log.info("Changing sequence length to %d per warm-up schedule", new_seq_len)
             self._last_seq_len = new_seq_len
             # Empty CUDA cache since shapes have now changed.
             gc_cuda()

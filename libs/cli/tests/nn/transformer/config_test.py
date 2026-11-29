@@ -40,7 +40,7 @@ def test_legacy_olmo_core_config_warns_and_keeps_its_class_paths():
 
 
 def test_explicitly_migrated_legacy_config_loads():
-    with pytest.warns(DeprecationWarning):
+    with pytest.warns(DeprecationWarning, match="olmo_core"):
         migrated = migrate_config({"model": legacy_model_config()})
 
     config = TransformerConfig.from_dict(migrate_class_paths(migrated["model"]))

@@ -36,8 +36,10 @@ def main():
     else:
         try:
             response = requests.get(
-                "http://metadata.google.internal/computeMetadata/v1/instance/attributes/physical_host",
+                "http://metadata.google.internal/computeMetadata/v1/instance/attributes"
+                "/physical_host",
                 headers={"Metadata-Flavor": "Google"},
+                timeout=10,
             )
             assert response.status_code == 200
             host_id = response.text.strip()
@@ -49,7 +51,8 @@ def main():
             e = e.reason
             if not isinstance(e, NameResolutionError):
                 raise
-            # Seems we called this outside of GCP, so we do nothing and just print our original rank.
+            # Seems we called this outside of GCP, so we do nothing and just print our original
+            # rank.
             sys.exit(0)
 
     # Find the index of our host id

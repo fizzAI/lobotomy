@@ -95,7 +95,9 @@ class ProfilerCallback(Callback):
                 raise ValueError(f"Unknown rank shortcut '{self.ranks}'")
             except RuntimeError as e:
                 log.warning(
-                    f"Failed to determine parallel mesh for '{self.ranks}': {e}, falling back to rank 0 only"
+                    "Failed to determine parallel mesh for '%s': %s, falling back to rank 0 only",
+                    self.ranks,
+                    e,
                 )
                 return current_rank == 0
         else:
@@ -154,9 +156,9 @@ class ProfilerCallback(Callback):
     def _on_trace_ready(self, prof):
         assert self._profiler is not None
         output = self._profiler.key_averages().table(sort_by="self_cuda_time_total", row_limit=32)
-        log.info(f"Profile by total GPU time at step {self._profiler.step_num}:\n{output}")
+        log.info("Profile by total GPU time at step %d:\n%s", self._profiler.step_num, output)
         output = self._profiler.key_averages().table(sort_by="self_cpu_time_total", row_limit=32)
-        log.info(f"Profile by total CPU time at step {self._profiler.step_num}:\n{output}")
+        log.info("Profile by total CPU time at step %d:\n%s", self._profiler.step_num, output)
 
         log.info("Saving chrome trace from profiler...")
         output_dir = self.trainer.work_dir / "profiler"
@@ -164,4 +166,4 @@ class ProfilerCallback(Callback):
         trace_path = output_dir / f"rank-{get_rank()}-step-{prof.step_num}.chrome_trace.json.gz"
         prof.export_chrome_trace(str(trace_path))
         final_path = self.trainer.persist_working_file(trace_path)
-        log.info(f"Chrome trace saved to '{final_path}'")
+        log.info("Chrome trace saved to '%s'", final_path)

@@ -1,4 +1,3 @@
-import os
 import tempfile
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -167,7 +166,7 @@ class TrainerConfig(Config):
             if not is_url(self.save_folder):
                 work_dir = self.save_folder
             else:
-                work_dir = os.path.join(tempfile.gettempdir(), os.path.basename(self.save_folder))
+                work_dir = str(Path(tempfile.gettempdir()) / Path(self.save_folder).name)
         elif is_url(work_dir):
             raise OLMoConfigurationError(
                 f"Trainer 'work_dir' must be a local path, not a URL ('{work_dir}')"

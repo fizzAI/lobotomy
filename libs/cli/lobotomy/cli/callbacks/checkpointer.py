@@ -27,12 +27,14 @@ log = logging.getLogger(__name__)
 
 class CheckpointRemovalStrategy(StrEnum):
     """
-    An enumeration of the different strategies for removing old checkpoints found in the save folder.
+    An enumeration of the different strategies for removing old checkpoints found in the save
+    folder.
     """
 
     ephemeral_only = "ephemeral_only"
     """
-    Only remove checkpoints that were saved at the :data:`CheckpointerCallback.ephemeral_save_interval`.
+    Only remove checkpoints that were saved at the
+    :data:`CheckpointerCallback.ephemeral_save_interval`.
     """
 
     all_non_permanent = "all_non_permanent"
@@ -92,7 +94,8 @@ class CheckpointerCallback(Callback):
 
     ephemeral_cooldown: int | None = None
     """
-    The number of steps to wait after saving a checkpoint before saving another ephemeral one is allowed.
+    The number of steps to wait after saving a checkpoint before saving another ephemeral one is
+    allowed.
     """
 
     fixed_steps: list[int] | None = None
@@ -115,7 +118,6 @@ class CheckpointerCallback(Callback):
     # Bookkeeping
 
     # NOTE: can't use type annotation here, omegaconf doesn't like it
-    #  _future: Optional[Future] = None
     _future = None
     _latest_checkpoint_step: int = -1
     _latest_checkpoint_path: str = ""
@@ -152,16 +154,15 @@ class CheckpointerCallback(Callback):
         return self._future is not None
 
     def _await_last_checkpoint(self, blocking: bool = True) -> Future | None:
-        if (fut := self._future) is not None:
-            # Wait for last async checkpoint to finish.
-            if blocking or fut.done():
-                fut.result()
-                if get_rank() == 0:
-                    # Just to be safe, make sure the checkpointer has finalized the checkpoint.
-                    wait_for(
-                        lambda: self.checkpointer.dir_is_checkpoint(self._latest_checkpoint_path),
-                        "waiting to finalize checkpoint",
-                    )
+        # Wait for the last async checkpoint to finish when it is done or when we must block.
+        if (fut := self._future) is not None and (blocking or fut.done()):
+            fut.result()
+            if get_rank() == 0:
+                # Just to be safe, make sure the checkpointer has finalized the checkpoint.
+                wait_for(
+                    lambda: self.checkpointer.dir_is_checkpoint(self._latest_checkpoint_path),
+                    "waiting to finalize checkpoint",
+                )
                 self._future = None
                 return fut
         return None
@@ -178,7 +179,7 @@ class CheckpointerCallback(Callback):
         return str(path)
 
     def _remove_checkpoint(self, path: str):
-        log.info(f"Removing old checkpoint at '{path}'...")
+        log.info("Removing old checkpoint at '%s'...", path)
 
         # Remove metadata file first to invalidate the checkpoint.
         if get_rank() == 0:
@@ -274,8 +275,9 @@ class CheckpointerCallback(Callback):
             ]
             for path in self._ephemeral_checkpoints:
                 log.info(
-                    f"Found existing ephemeral checkpoint at '{path}' which will "
-                    "be removed when the next checkpoint is saved"
+                    "Found existing ephemeral checkpoint at '%s' which will be removed when the "
+                    "next checkpoint is saved",
+                    path,
                 )
 
     def post_train_batch(self):

@@ -68,7 +68,8 @@ class LMEvaluator(Evaluator):
         prepared: bool = False,
     ) -> "LMEvaluator":
         """
-        Initialize an :class:`LMEvaluator` from a :class:`~lobotomy.data.numpy_dataset.NumpyPaddedFSLDataset`.
+        Initialize an :class:`LMEvaluator` from a
+        :class:`~lobotomy.data.numpy_dataset.NumpyPaddedFSLDataset`.
 
         :param prepared: Skip dataset preparation when a worker-scoped resource cache has
             already prepared this exact dataset.
@@ -110,10 +111,14 @@ class LMEvaluator(Evaluator):
         )
 
     def update_metrics(
-        self, batch: dict[str, Any], ce_loss: torch.Tensor | None, logits: torch.Tensor | None
+        self,
+        batch: dict[str, Any],
+        ce_loss: torch.Tensor | None,
+        logits: torch.Tensor | None,
     ) -> None:
         # ``logits`` may be ``None`` for a train module that only produces per-token
         # losses. Only ``ce_loss`` (already local per-token values) is needed here.
+        del logits
         if ce_loss is None:
             return
 
@@ -130,8 +135,10 @@ class LMEvaluator(Evaluator):
                 metric.update(tokens_loss[targets != -100])
                 continue
             if "label_mask" in batch:
-                tokens_loss = tokens_loss.masked_select(batch["label_mask"][idx])
-            metric.update(tokens_loss)
+                selected_loss = tokens_loss.masked_select(batch["label_mask"][idx])
+            else:
+                selected_loss = tokens_loss
+            metric.update(selected_loss)
 
     def compute_metrics(self) -> dict[str, torch.Tensor]:
         out: dict[str, torch.Tensor] = {}

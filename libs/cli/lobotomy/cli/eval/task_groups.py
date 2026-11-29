@@ -1,4 +1,5 @@
-# For training runs where we don't expect the model to acquire MC (e.g., 1B-5xC, short 7B training runs)
+# For training runs where we don't expect the model to acquire MC (e.g., 1B-5xC, short 7B
+# training runs)
 FULL_TASKS_SMALL_COMPUTE = [
     # OLMES Core 9(-ish) RC
     "arc_challenge_test_rc_5shot",

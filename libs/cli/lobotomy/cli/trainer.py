@@ -139,8 +139,8 @@ class Trainer:
     """
     The checkpointer. This is a wrapper around the functionality in
     :mod:`lobotomy.modeling.distributed.checkpoint`, which means you can use
-    :func:`~lobotomy.modeling.distributed.checkpoint.unshard_checkpoint` to unshard the model and optimizer
-    state from a train checkpoint after the fact.
+    :func:`~lobotomy.modeling.distributed.checkpoint.unshard_checkpoint` to unshard the model and
+    optimizer state from a train checkpoint after the fact.
     """
 
     callbacks: dict[str, Callback]
@@ -167,10 +167,11 @@ class Trainer:
 
     load_path: PathOrStr | None = None
     """
-    An alternative location to load a checkpoint from if no checkpoint is found in the current :data:`save_folder`.
+    An alternative location to load a checkpoint from if no checkpoint is found in the current
+    :data:`save_folder`.
 
-    This can be set to a checkpoint path or the path to a folder of checkpoints such as the :data:`save_folder`
-    from a different run.
+    This can be set to a checkpoint path or the path to a folder of checkpoints such as the
+    :data:`save_folder` from a different run.
     """
 
     load_strategy: LoadStrategy = LoadStrategy.if_available
@@ -298,7 +299,7 @@ class Trainer:
         default_factory=lambda: defaultdict(OrderedDict)
     )
     _bookkeeping_pg: dist.ProcessGroup | None = None
-    _blocking_ephemeral_checkpoints: set[str] = field(repr=False, default_factory=set)
+    blocking_ephemeral_checkpoints: set[str] = field(repr=False, default_factory=set)
     """Callbacks that are blocking ephemeral checkpoints."""
     _checkpoint_loaded: bool = False
     _metrics_consistent: bool | None = None
@@ -319,7 +320,8 @@ class Trainer:
         # Validate working directory.
         if is_url(self.work_dir):
             raise OLMoConfigurationError(
-                f"Trainer working directory must be a local path, got a URL instead ('{self.work_dir}')."
+                "Trainer working directory must be a local path, got a URL instead "
+                f"('{self.work_dir}')."
             )
         self.work_dir = Path(normalize_path(self.work_dir))
 
@@ -371,7 +373,8 @@ class Trainer:
         if self.data_loader.dp_world_size != get_world_size(self.dp_process_group):
             raise OLMoConfigurationError(
                 "data loader's DP world size appears to be configured incorrectly, "
-                f"got {self.data_loader.dp_world_size}, expected {get_world_size(self.dp_process_group)}."
+                f"got {self.data_loader.dp_world_size}, "
+                f"expected {get_world_size(self.dp_process_group)}."
             )
         if self.data_loader.dp_rank != get_rank(self.dp_process_group):
             raise OLMoConfigurationError(
@@ -387,7 +390,7 @@ class Trainer:
         for callback in self.callbacks.values():
             callback.post_attach()
 
-        self.train_module._attach_trainer(self)
+        self.train_module.attach_trainer(self)
 
     def _validate_patch_training_callback(self):
         """Require a transition callback when the train module schedules a patch-to-token phase.
@@ -410,7 +413,7 @@ class Trainer:
 
     @property
     def block_ephemeral_checkpoints(self) -> bool:
-        return len(self._blocking_ephemeral_checkpoints) > 0
+        return len(self.blocking_ephemeral_checkpoints) > 0
 
     @property
     def global_batch_size(self) -> int:
@@ -569,7 +572,8 @@ class Trainer:
     @property
     def multi_thread_pool(self) -> ThreadPoolExecutor:
         """
-        A multi-threaded executor for bookkeeping tasks that don't involve distributed communication.
+        A multi-threaded executor for bookkeeping tasks that don't involve distributed
+        communication.
         """
         if self._multi_thread_pool is None:
             self._multi_thread_pool = ThreadPoolExecutor(
@@ -659,7 +663,7 @@ class Trainer:
         self._cancel_reason = reason
         if no_sync:
             self._canceled = True
-            log.warning(f"Run canceled from all ranks. Reason: {reason}")
+            log.warning("Run canceled from all ranks. Reason: %s", reason)
             barrier()
 
     def check_if_canceled(self):
@@ -700,7 +704,8 @@ class Trainer:
                     self.maybe_load_checkpoint(self.load_path)
                 else:
                     log.warning(
-                        f"Ignoring load path ('{self.load_path}') since checkpoint was found in save folder"
+                        "Ignoring load path ('%s') since checkpoint was found in save folder",
+                        self.load_path,
                     )
 
             if not self.checkpoint_loaded:
@@ -710,19 +715,20 @@ class Trainer:
                         f"load path ('{self.load_path}')"
                     )
                 log.warning(
-                    f"No checkpoint found in save folder ('{self.save_folder}') or "
-                    f"load path ('{self.load_path}'); starting a new training run "
-                    "with the current model weights"
+                    "No checkpoint found in save folder ('%s') or load path ('%s'); starting a "
+                    "new training run with the current model weights",
+                    self.save_folder,
+                    self.load_path,
                 )
 
         barrier()
 
         log.info("Callback order:")
         for i, callback_name in enumerate(self.callbacks.keys()):
-            log.info(f"  - Callback {i + 1}: {callback_name}")
+            log.info("  - Callback %d: %s", i + 1, callback_name)
 
         if self.max_steps is not None:
-            log.info(f"Training for {self.max_steps:,d} steps")
+            log.info("Training for %s steps", f"{self.max_steps:,d}")
 
         # Install SIGTERM + SIGINT handlers.
         og_sigterm_handler = signal.signal(signal.SIGTERM, self._handle_os_signal)
@@ -750,7 +756,7 @@ class Trainer:
                 self._fit_epoch()
         except BaseException as exc:
             self._error = exc
-            log.exception(f"Training failed due to:\n{type(exc).__name__}: {exc}")
+            log.exception("Training failed due to: %s", type(exc).__name__)
             for callback in self._iter_callbacks():
                 callback.on_error(exc)
             # Shutdown ungracefully, i.e. without waiting on bookkeeping ops to finish and without
@@ -840,7 +846,7 @@ class Trainer:
             if (cb := self.callbacks.get(cb_name)) is not None:
                 cb.load_state_dict(cb_state)
 
-        log.info(f"Will resume training from step {self.global_step}, epoch {self.epoch}")
+        log.info("Will resume training from step %d, epoch %s", self.global_step, self.epoch)
 
         if state_dict["world_size"] == get_world_size():  # global world size here on purpose
             rng_state = EnvRngStates.from_dict(state_dict["rng"])
@@ -856,7 +862,7 @@ class Trainer:
 
     def load_checkpoint(
         self,
-        dir: PathOrStr,
+        directory: PathOrStr,
         *,
         load_trainer_state: bool | None = None,
         load_optim_state: bool | None = None,
@@ -867,15 +873,16 @@ class Trainer:
         .. note::
             :meth:`fit()` may call this method automatically depending on the :data:`load_strategy`.
 
-        :param dir: The path/URL to a checkpoint or a folder of checkpoints.
-        :param load_trainer_state: Load trainer state (data loader state, RNG states, and other bookkeeping).
+        :param directory: The path/URL to a checkpoint or a folder of checkpoints.
+        :param load_trainer_state: Load trainer state (data loader state, RNG states, and other
+            bookkeeping).
         :param load_optim_state: Load optimizer state in the train module.
         """
         load_trainer_state = (
             self.load_trainer_state if load_trainer_state is None else load_trainer_state
         )
         load_optim_state = self.load_optim_state if load_optim_state is None else load_optim_state
-        if dir == self.save_folder:
+        if directory == self.save_folder:
             if load_trainer_state is False:
                 log.warning(
                     "Loading from save_folder with 'load_trainer_state=False' is not recommended, "
@@ -887,29 +894,29 @@ class Trainer:
                     "since the save_folder is meant for continuing existing runs."
                 )
 
-        dir = normalize_path(dir)
+        directory = normalize_path(directory)
 
         # NOTE: to avoid making a ton of client requests (S3 or otherwise) we only make those
         # requests from rank 0 then scatter the result to the other ranks.
-        dir_to_scatter: PathOrStr | None = dir
+        dir_to_scatter: PathOrStr | None = directory
         error: Exception | None = None
-        if get_rank() == 0 and not self.checkpointer.dir_is_checkpoint(dir):
+        if get_rank() == 0 and not self.checkpointer.dir_is_checkpoint(directory):
             # Try to find the latest checkpoint in the directory.
             try:
-                dir_to_scatter = self.checkpointer.latest_checkpoint(dir)
+                dir_to_scatter = self.checkpointer.latest_checkpoint(directory)
             except FileNotFoundError as e:  # defer raising until after the scatter
                 dir_to_scatter, error = None, e
         dir_to_scatter = broadcast_object(dir_to_scatter)
         if dir_to_scatter is None:
             if error is None:
-                raise FileNotFoundError(f"No checkpoints found in '{dir}'")
+                raise FileNotFoundError(f"No checkpoints found in '{directory}'")
             raise error
-        dir = dir_to_scatter
+        directory = dir_to_scatter
 
-        log.info(f"Loading checkpoint from '{dir}'...")
+        log.info("Loading checkpoint from '%s'...", directory)
         load_start = time.perf_counter()
         trainer_state = self.checkpointer.load(
-            dir,
+            directory,
             self.train_module,
             load_trainer_state=load_trainer_state,
             load_optim_state=load_optim_state,
@@ -924,35 +931,36 @@ class Trainer:
         )
 
         for callback in self._iter_callbacks():
-            callback.post_checkpoint_loaded(dir)
+            callback.post_checkpoint_loaded(directory)
 
         self._checkpoint_loaded = True
         log.info("Checkpoint successfully loaded")
 
     def maybe_load_checkpoint(
         self,
-        dir: PathOrStr | None = None,
+        directory: PathOrStr | None = None,
         *,
         load_trainer_state: bool | None = None,
         load_optim_state: bool | None = None,
     ) -> bool:
         """
-        Like :meth:`load_checkpoint()` but is a no-op if there is no checkpoint in the ``dir`` provided.
+        Like :meth:`load_checkpoint()` but is a no-op if there is no checkpoint in the
+        ``directory`` provided.
 
         .. note::
             :meth:`fit()` may call this method automatically depending on the :data:`load_strategy`.
 
         :returns: If a checkpoint was loaded.
         """
-        if dir is None:
-            dir = self.save_folder
+        if directory is None:
+            directory = self.save_folder
         should_load: bool = True
         if get_rank() == 0:
-            should_load = self.checkpointer.contains_checkpoint(dir)
+            should_load = self.checkpointer.contains_checkpoint(directory)
         should_load = broadcast_object(should_load)
         if should_load:
             self.load_checkpoint(
-                dir,
+                directory,
                 load_trainer_state=load_trainer_state,
                 load_optim_state=load_optim_state,
             )
@@ -973,7 +981,7 @@ class Trainer:
         dirname = self.checkpointer.checkpoint_dirname(self.global_step)
         path = join_path(self.save_folder, dirname)
 
-        log.info(f"Saving checkpoint for step {self.global_step} to '{path}'...")
+        log.info("Saving checkpoint for step %d to '%s'...", self.global_step, path)
         save_start = time.perf_counter()
         # Some state (e.g. in a callback) might be tied to metrics, or depend on another bookkeeping
         # operation to be finished first.
@@ -1011,7 +1019,7 @@ class Trainer:
         dirname = self.checkpointer.checkpoint_dirname(step)
         path = join_path(self.save_folder, dirname)
 
-        log.info(f"Saving checkpoint for step {step} to '{path}' asynchronously...")
+        log.info("Saving checkpoint for step %d to '%s' asynchronously...", step, path)
         save_start = time.perf_counter()
         # Some state (e.g. in a callback) might be tied to metrics, or depend on another bookkeeping
         # operation to be finished first.
@@ -1034,7 +1042,7 @@ class Trainer:
             )
             for callback in self._iter_callbacks():
                 callback.post_checkpoint_saved(path)
-            log.info(f"Checkpoint for step {step} saved successfully")
+            log.info("Checkpoint for step %d saved successfully", step)
 
         fut.add_done_callback(callback)
 
@@ -1086,8 +1094,10 @@ class Trainer:
             step_metrics[name] = torch.min(step_metrics[name], value.to(step_metrics[name].device))
         elif merge_strategy == MetricMergeStrategy.warn:
             log.warning(
-                f"Attempting to log duplicate metric '{name}' for step {(self.global_step)}. "
-                "The latest value will be ignored."
+                "Attempting to log duplicate metric '%s' for step %d. The latest value will be "
+                "ignored.",
+                name,
+                self.global_step,
             )
         elif merge_strategy == MetricMergeStrategy.oldest:
             pass
@@ -1129,18 +1139,20 @@ class Trainer:
         return self._metrics[self.global_step].get(name)
 
     def write_file(
-        self, name: str, contents: str | bytes, dir: PathOrStr | None = None
+        self, name: str, contents: str | bytes, directory: PathOrStr | None = None
     ) -> PathOrStr:
         """
-        Write a file to the :data:`save_folder` or ``dir``, if provided.
+        Write a file to the :data:`save_folder` or ``directory``, if provided.
 
-        :param fname: The name of the file to write, relative to the :data:`save_folder` or ``dir``.
+        :param name: The name of the file to write, relative to the :data:`save_folder` or
+            ``directory``.
         :param contents: The contents of the file to write.
-        :param dir: The path/URL to a directory to write the file to. Defaults to :data:`save_folder`.
+        :param directory: The path/URL to a directory to write the file to. Defaults to
+            :data:`save_folder`.
 
         :returns: The path/URL of the file.
         """
-        return self.checkpointer.write_file(dir or self.save_folder, name, contents)
+        return self.checkpointer.write_file(directory or self.save_folder, name, contents)
 
     def persist_working_file(self, name: PathOrStr) -> PathOrStr:
         """
@@ -1151,7 +1163,8 @@ class Trainer:
         :returns: The full path/URL to the saved file.
 
         :raises FileNotFoundError: If the file can't be found.
-        :raises FileExistsError: If the file already exists in the save folder and :data:`save_overwrite`
+        :raises FileExistsError: If the file already exists in the save folder and
+            :data:`save_overwrite`
             is ``False``.
         """
         if Path(name).is_relative_to(self.work_dir):
@@ -1166,14 +1179,16 @@ class Trainer:
 
     def persist_working_subdir(self, name: PathOrStr) -> PathOrStr:
         """
-        Persist a directory in the :data:`work_dir` by saving/uploading it to the :data:`save_folder`.
+        Persist a directory in the :data:`work_dir` by saving/uploading it to the
+        :data:`save_folder`.
 
         :param name: The name/path of the directory relative to the :data:`work_dir`.
 
         :returns: The full path/URL to the saved directory.
 
         :raises FileNotFoundError: If the directory can't be found.
-        :raises FileExistsError: If any files in the directory already exist in the save folder and :data:`save_overwrite`
+        :raises FileExistsError: If any files in the directory already exist in the save folder and
+            :data:`save_overwrite`
             is ``False``.
         """
         if Path(name).is_relative_to(self.work_dir):
@@ -1265,12 +1280,15 @@ class Trainer:
         :param args: Positional arguments to pass to the operation.
         :param kwargs: Keyword arguments to pass to the operation.
         :param cb: A callback to call with the result of the operation when it finishes.
-        :param op_name: A name for the operation, used for logging, debugging, and potentially canceling
+        :param op_name: A name for the operation, used for logging, debugging, and potentially
+            canceling
             old invocations of the same operation when ``allow_multiple`` is ``False``.
-        :param allow_multiple: If ``False``, only one bookkeeping operation with the given name is allowed
-            to run, so if there are other ops with the same name that are queued, those will be canceled,
-            and if there's another one that's already running, the current invocation will be ignored.
-        :param soft_timeout: A soft timeout, in seconds, to wait for the operation to finish. If the op
+        :param allow_multiple: If ``False``, only one bookkeeping operation with the given name is
+            allowed to run, so if there are other ops with the same name that are queued, those will
+            be canceled, and if there's another one that's already running, the current invocation
+            will be ignored.
+        :param soft_timeout: A soft timeout, in seconds, to wait for the operation to finish. If
+            the op
             takes longer than this a warning will be issued.
         :param distributed: This should only be set to ``False`` if the op doesn't use distributed
             communication, in which case it will be allowed to run concurrently with other ops.
@@ -1297,8 +1315,10 @@ class Trainer:
             finally:
                 if (runtime := int(time.perf_counter() - start_time)) > soft_timeout:
                     log.warning(
-                        f"Bookeeping op '{op_name}' took longer than {soft_timeout} "
-                        f"seconds ({runtime:,d} seconds)!"
+                        "Bookeeping op '%s' took longer than %s seconds (%s seconds)!",
+                        op_name,
+                        soft_timeout,
+                        f"{runtime:,d}",
                     )
 
         if not distributed or (
@@ -1313,10 +1333,12 @@ class Trainer:
                         self._bookkeeping_queue[op_name].pop(op_id)
                     else:
                         log.warning(
-                            f"Attempted to submit bookkeeping op '{op_name}' while a previous invocation was already in progress. "
-                            "Since 'allow_multiple' is set to 'False' for this op, the current invocation will be canceled.\n"
-                            "If you see this message frequently, the op in question may be taking longer than expected or is "
-                            "being submitted too often."
+                            "Attempted to submit bookkeeping op '%s' while a previous invocation "
+                            "was already in progress. Since 'allow_multiple' is set to 'False' for "
+                            "this op, the current invocation will be canceled.\nIf you see this "
+                            "message frequently, the op in question may be taking longer than "
+                            "expected or is being submitted too often.",
+                            op_name,
                         )
                         return
 
@@ -1332,7 +1354,7 @@ class Trainer:
                 try:
                     fut.result()  # re-raise any exception from the op or cb
                 except BaseException as e:
-                    log.exception(e)
+                    log.exception("Bookkeeping op '%s' failed", op_name)
                     self._error = e
                 finally:
                     # Remove the completed op from the queue.
@@ -1351,7 +1373,9 @@ class Trainer:
         for op_name, futures_dict in self._bookkeeping_queue.items():
             if futures_dict:
                 log.info(
-                    f"Waiting for bookkeeping ops to finish: '{op_name}' ({len(futures_dict)} ops)..."
+                    "Waiting for bookkeeping ops to finish: '%s' (%d ops)...",
+                    op_name,
+                    len(futures_dict),
                 )
                 futures.extend(futures_dict.values())
         concurrent.futures.wait(futures, timeout=timeout)
@@ -1380,7 +1404,7 @@ class Trainer:
                 self._canceled = True
                 self._canceling_rank = canceling_rank
                 self._cancel_reason = cancel_reason
-                log.warning(f"Run canceled from rank {canceling_rank}. Reason: {cancel_reason}")
+                log.warning("Run canceled from rank %d. Reason: %s", canceling_rank, cancel_reason)
 
     def _log_metrics(self):
         if not self._metrics:
@@ -1405,7 +1429,10 @@ class Trainer:
                     "ranks hold different parameter sets."
                 )
                 if not self.async_bookkeeping:
-                    msg += " This may result in slower training speeds since you don't have async bookkeeping enabled."
+                    msg += (
+                        " This may result in slower training speeds since you don't have async "
+                        "bookkeeping enabled."
+                    )
                 log.warning(msg)
 
         self.run_bookkeeping_op(
@@ -1459,7 +1486,7 @@ class Trainer:
     def _fit_epoch(self):
         self.data_loader.reshuffle(self.epoch)
 
-        log.info(f"Starting epoch {self.epoch}...")
+        log.info("Starting epoch %d...", self.epoch)
 
         for callback in self._iter_callbacks():
             callback.pre_epoch()
@@ -1488,7 +1515,9 @@ class Trainer:
                 callback.pre_step(batch)
 
             if should_skip:
-                log.warning(f"Skipping training on step {self.global_step:,d} intentionally...")
+                log.warning(
+                    "Skipping training on step %s intentionally...", f"{self.global_step:,d}"
+                )
             else:
                 self.train_module.train_batch(batch)
 

@@ -2,7 +2,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from functools import cache
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import torch
 import torch.distributed as dist
@@ -99,7 +99,8 @@ class EvaluatorCallback(Callback):
     def post_attach(self):
         if not isinstance(self.trainer.train_module, TransformerTrainModule):
             raise OLMoConfigurationError(
-                f"'{self.__class__.__name__}' only supports the '{TransformerTrainModule.__name__}' train module"
+                f"'{self.__class__.__name__}' only supports the "
+                f"'{TransformerTrainModule.__name__}' train module"
             )
 
     def pre_train(self):
@@ -144,10 +145,7 @@ class EvaluatorCallback(Callback):
             )
             return
 
-        # Put model in eval train mode.
         # TODO: make sure grads will be zeroed at this point
-        #  self.trainer.optim.zero_grad(set_to_none=True)
-        #  self.trainer.model.eval()
         dp_world_size = get_world_size(self.trainer.dp_process_group)
 
         train_module = self.trainer.train_module
@@ -168,16 +166,16 @@ class EvaluatorCallback(Callback):
                     if num_loops is None
                     else f"{evaluator.display_name} ({num_loops} loops)"
                 )
-                log.info(f"Running {label} evals...")
+                log.info("Running %s evals...", label)
                 start_time = time.monotonic()
                 evaluator.reset_metrics()
                 eval_step = 0
                 eval_tokens = 0
-                for batch in evaluator:
+                for eval_batch in evaluator:
                     eval_step += 1
-                    eval_tokens += batch["input_ids"].numel() * dp_world_size
+                    eval_tokens += eval_batch["input_ids"].numel() * dp_world_size
 
-                    batch = move_to_device(batch, get_default_device())
+                    batch = move_to_device(eval_batch, get_default_device())
                     with torch.no_grad():
                         # Run forward pass, get logits and un-reduced CE loss.
                         labels = batch.pop("labels", None)
@@ -206,10 +204,9 @@ class EvaluatorCallback(Callback):
                 with cuda_sync_debug_mode(0):
                     metrics = evaluator.compute_metrics()
                     for name, value in metrics.items():
-                        if num_loops is not None:
-                            name = f"{name} ({num_loops} loops)"
-                        metrics_str.append(f"    {name}={format_float(value.item())}")
-                        self.trainer.record_metric(f"{prefix}/{evaluator.name}/{name}", value)
+                        label_name = name if num_loops is None else f"{name} ({num_loops} loops)"
+                        metrics_str.append(f"    {label_name}={format_float(value.item())}")
+                        self.trainer.record_metric(f"{prefix}/{evaluator.name}/{label_name}", value)
 
                 pass_labels.append(label)
                 pass_times.append(time.monotonic() - start_time)
@@ -217,8 +214,10 @@ class EvaluatorCallback(Callback):
 
                 gc_cuda()
                 log.info(
-                    f"Finished {label} evals in {time.monotonic() - start_time:.1f} seconds. Metrics:\n"
-                    + "\n".join(metrics_str)
+                    "Finished %s evals in %.1f seconds. Metrics:\n%s",
+                    label,
+                    time.monotonic() - start_time,
+                    "\n".join(metrics_str),
                 )
 
         # Sort by evaluation time in ascending order
@@ -235,7 +234,7 @@ class EvaluatorCallback(Callback):
         eval_speeds.append(
             f"    Total evaluation time: {total_time:.1f} seconds ({total_bs} batches)"
         )
-        log.info("Evaluation speed:\n" + "\n".join(eval_speeds))
+        log.info("Evaluation speed:\n%s", "\n".join(eval_speeds))
 
         self.trainer.record_metric(
             "throughput/in-loop eval time (s)", total_time, merge_strategy=MetricMergeStrategy.sum
@@ -247,14 +246,15 @@ class EvaluatorCallback(Callback):
         if self.cancel_after_first_eval:
             self.trainer.cancel_run(
                 "canceled from evaluator callback since 'cancel_after_first_eval' is set",
-                no_sync=True,  # 'no_sync' because we're calling this from all ranks at the same time.
+                # 'no_sync' because we're calling this from all ranks at the same time.
+                no_sync=True,
             )
 
     def _log_progress(self, evaluator: Evaluator, eval_step: int):
         if evaluator.total_batches is not None:
-            log.info(f"[eval={evaluator.name},step={eval_step}/{evaluator.total_batches}]")
+            log.info("[eval=%s,step=%d/%d]", evaluator.name, eval_step, evaluator.total_batches)
         else:
-            log.info(f"[eval={evaluator.name},step={eval_step}]")
+            log.info("[eval=%s,step=%d]", evaluator.name, eval_step)
 
 
 @dataclass
@@ -280,7 +280,7 @@ class LMEvaluatorCallbackConfig(CallbackConfig):
             dataset_max_sequence_length = self.eval_dataset.max_sequence_length
         else:
             assert hasattr(self.eval_dataset, "sequence_length")
-            dataset_max_sequence_length = self.eval_dataset.sequence_length  # type: ignore
+            dataset_max_sequence_length = self.eval_dataset.sequence_length
 
         batch_spec = trainer.train_module.eval_batch_spec
         if (
@@ -288,8 +288,9 @@ class LMEvaluatorCallbackConfig(CallbackConfig):
             and dataset_max_sequence_length > batch_spec.max_sequence_length
         ):
             raise OLMoConfigurationError(
-                f"The maximum sequence length for the LM eval dataset ({dataset_max_sequence_length:,d} tokens) "
-                f"is too long for the train module's maximum eval sequence length ({batch_spec.max_sequence_length:,d} tokens)"
+                "The maximum sequence length for the LM eval dataset "
+                f"({dataset_max_sequence_length:,d} tokens) is too long for the train module's "
+                f"maximum eval sequence length ({batch_spec.max_sequence_length:,d} tokens)"
             )
 
         global_eval_batch_size: int
@@ -352,7 +353,7 @@ def _all_tasks() -> set[str]:
 
 
 class DownstreamEvaluator(Evaluator):
-    metric_type_to_label = {
+    metric_type_to_label: ClassVar[dict[str, str]] = {
         "f1_v1": "F1 score",
         "acc_v1": "accuracy",
         "len_norm_v1": "length-normalized accuracy",
@@ -395,7 +396,7 @@ class DownstreamEvaluator(Evaluator):
         self.dp_process_group = dp_process_group
         self.metric: ICLMetric | RollingBPBMetric | None = None
         if lazy:
-            log.info(f"Initializing lazy DownstreamEvaluator for task '{self.label}'")
+            log.info("Initializing lazy DownstreamEvaluator for task '%s'", self.label)
 
         super().__init__(
             name=name,
@@ -411,7 +412,7 @@ class DownstreamEvaluator(Evaluator):
     def _build_data_loader(self) -> DataLoader:
         from lobotomy.eval import ICLMetric, ICLMultiChoiceTaskDataset, build_task
 
-        log.info(f"Building downstream eval task dataset for '{self.label}'...")
+        log.info("Building downstream eval task dataset for '%s'...", self.label)
 
         def build_dataset():
             if self.batch_spec.fixed_sequence_length:
@@ -464,7 +465,7 @@ class DownstreamEvaluator(Evaluator):
         sampler: DistributedSampler | None = None
         if is_distributed():
             sampler = DistributedSampler(
-                task_dataset,  # type: ignore
+                task_dataset,  # type: ignore[bad-argument-type]
                 drop_last=False,
                 shuffle=False,
                 num_replicas=get_world_size(self.dp_process_group),
@@ -476,8 +477,10 @@ class DownstreamEvaluator(Evaluator):
             and task_dataset.max_sequence_length > self.batch_spec.max_sequence_length
         ):
             raise OLMoConfigurationError(
-                f"The maximum sequence length for downstream eval task '{self.label}' ({task_dataset.max_sequence_length:,d} tokens) "
-                f"is too long for the train module's maximum eval sequence length ({self.batch_spec.max_sequence_length:,d} tokens)"
+                f"The maximum sequence length for downstream eval task '{self.label}' "
+                f"({task_dataset.max_sequence_length:,d} tokens) is too long for the train "
+                "module's maximum eval sequence length "
+                f"({self.batch_spec.max_sequence_length:,d} tokens)"
             )
 
         rank_batch_size_instances: int
@@ -488,8 +491,9 @@ class DownstreamEvaluator(Evaluator):
                 assert self.batch_spec.max_sequence_length is not None
                 if self.batch_spec.rank_batch_size % self.batch_spec.max_sequence_length != 0:
                     raise OLMoConfigurationError(
-                        f"The eval batch size ({self.batch_spec.rank_batch_size} tokens) must be divisible "
-                        f"by the maximum eval sequence length ({self.batch_spec.max_sequence_length:,d} tokens)"
+                        f"The eval batch size ({self.batch_spec.rank_batch_size} tokens) must be "
+                        "divisible by the maximum eval sequence length "
+                        f"({self.batch_spec.max_sequence_length:,d} tokens)"
                     )
                 rank_batch_size_instances = (
                     self.batch_spec.rank_batch_size // self.batch_spec.max_sequence_length
@@ -502,12 +506,15 @@ class DownstreamEvaluator(Evaluator):
             raise NotImplementedError(self.batch_spec.batch_size_unit)
 
         log.info(
-            f"Using per-rank batch size of {rank_batch_size_instances} instances "
-            f"for downstream eval task '{self.label}' with max sequence length {task_dataset.max_sequence_length:,d} tokens"
+            "Using per-rank batch size of %d instances for downstream eval task '%s' with max "
+            "sequence length %s tokens",
+            rank_batch_size_instances,
+            self.label,
+            f"{task_dataset.max_sequence_length:,d}",
         )
 
         return DataLoader(
-            task_dataset,  # type: ignore
+            task_dataset,  # type: ignore[bad-argument-type]
             batch_size=rank_batch_size_instances,
             collate_fn=task_dataset.collate_fn,
             drop_last=False,
@@ -585,20 +592,19 @@ class DownstreamEvaluatorCallbackConfig(CallbackConfig):
             )
         )
 
-        evaluators: list[Evaluator] = []
-        for task in sorted(self.tasks):
-            evaluators.append(
-                DownstreamEvaluator(
-                    name="downstream",
-                    task=task,
-                    batch_spec=trainer.train_module.eval_batch_spec,
-                    tokenizer=tokenizer,
-                    device=trainer.device,
-                    dp_process_group=trainer.dp_process_group,
-                    lazy=self.lazy,
-                    resource_cache=self.resource_cache,
-                )
+        evaluators: list[Evaluator] = [
+            DownstreamEvaluator(
+                name="downstream",
+                task=task,
+                batch_spec=trainer.train_module.eval_batch_spec,
+                tokenizer=tokenizer,
+                device=trainer.device,
+                dp_process_group=trainer.dp_process_group,
+                lazy=self.lazy,
+                resource_cache=self.resource_cache,
             )
+            for task in sorted(self.tasks)
+        ]
 
         return EvaluatorCallback(
             evaluators=evaluators,

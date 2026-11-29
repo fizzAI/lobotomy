@@ -39,7 +39,8 @@ def get_lr_from_checkpoint(
         # unflattened optimizer state
         if param is not None:
             log.warning(
-                "'param' will be ignored since the optimizer state in the checkpoint to load is in unflattened format"
+                "'param' will be ignored since the optimizer state in the checkpoint to load "
+                "is in unflattened format"
             )
         if param_group is None:
             param_group = 0
@@ -47,7 +48,8 @@ def get_lr_from_checkpoint(
     else:
         if param_group is not None:
             raise RuntimeError(
-                "'param_group' is required since the optimizer state in the checkpoint to load is in flattened format"
+                "'param_group' is required since the optimizer state in the checkpoint to load "
+                "is in flattened format"
             )
         if param is None:
             param = "embeddings.weight"
@@ -56,4 +58,4 @@ def get_lr_from_checkpoint(
     state_dict = {key: None}
     load_state_dict(path, state_dict)
     assert state_dict[key] is not None
-    return float(state_dict[key])  # type: ignore
+    return float(state_dict[key])  # type: ignore[bad-argument-type]

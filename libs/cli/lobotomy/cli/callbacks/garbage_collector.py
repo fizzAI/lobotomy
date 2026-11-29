@@ -30,7 +30,7 @@ class GarbageCollectorCallback(Callback):
             return
         self._start_state = gc.isenabled()
         gc.disable()
-        log.info(f"Automatic GC disabled for training, will run GC every {self.gc_interval} steps")
+        log.info("Automatic GC disabled for training, will run GC every %d steps", self.gc_interval)
 
     def post_step(self):
         if not self.enabled:

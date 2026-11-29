@@ -26,7 +26,8 @@ class ConsoleLoggerCallback(Callback):
 
     metrics_log_interval: int | None = None
     """
-    How often, in steps, to log metrics to the console. If not set, defaults to :data:`log_interval`.
+    How often, in steps, to log metrics to the console. If not set, defaults to
+    :data:`log_interval`.
     """
 
     metrics: list[str] = field(
@@ -64,23 +65,22 @@ class ConsoleLoggerCallback(Callback):
             return
 
         prefix = self._get_progress_marker(step, include_eta=True)
-        log.info(
-            f"{prefix}\n"
-            + "\n".join(
-                [
-                    f"    {name}={format_float(value)}"
-                    for name, value in metrics.items()
-                    if any(fnmatch(name, pat) for pat in self.metrics)
-                ]
-            )
-        )
+        lines = [
+            f"    {name}={format_float(value)}"
+            for name, value in metrics.items()
+            if any(fnmatch(name, pat) for pat in self.metrics)
+        ]
+        log.info("%s\n%s", prefix, "\n".join(lines))
 
     def _get_progress_marker(self, step: int, include_eta: bool = False) -> str:
         if include_eta and (eta := self.trainer.training_progress.time_remaining) is not None:
             eta_str = format_timedelta(eta).replace(", ", "")
             if self.trainer.hard_stop:
                 eta_str = f"{eta_str}(hard stop)"
-            return f"[step={step}/{self.trainer.max_steps or '???'},epoch={self.trainer.epoch},eta={eta_str}]"
+            return (
+                f"[step={step}/{self.trainer.max_steps or '???'},"
+                f"epoch={self.trainer.epoch},eta={eta_str}]"
+            )
         return f"[step={step}/{self.trainer.max_steps or '???'},epoch={self.trainer.epoch}]"
 
     def _should_log_metrics(self, step: int) -> bool:

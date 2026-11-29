@@ -50,6 +50,23 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+def _write_temp_file(contents: str | bytes, mode: str, directory: PathOrStr | None) -> Path:
+    """Write ``contents`` to a new temporary file next to ``directory`` and return its path."""
+    with tempfile.NamedTemporaryFile(mode=mode, delete=False, dir=directory) as tmp_file:
+        tmp_path = Path(tmp_file.name)
+        try:
+            tmp_file.write(contents)
+
+            # Ensure all data is written to disk.
+            tmp_file.flush()
+            if hasattr(os, "fdatasync"):  # only available on linux
+                os.fdatasync(tmp_file)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
+    return tmp_path
+
+
 @dataclass
 class CheckpointerConfig(Config):
     """
@@ -61,7 +78,6 @@ class CheckpointerConfig(Config):
     pre_download: bool = False
     save_thread_count: int | None = None
     load_thread_count: int | None = None
-    #  save_process_count: Optional[int] = None
     throttle_uploads: bool = False
 
     def build(self, process_group: dist.ProcessGroup | None = None, **kwargs) -> "Checkpointer":
@@ -94,7 +110,6 @@ class Checkpointer:
     process_group: dist.ProcessGroup | None = None
     save_thread_count: int | None = None
     load_thread_count: int | None = None
-    #  save_process_count: Optional[int] = None  # TODO: leads to some MP issues, needs more investigating.
     throttle_uploads: bool = False
 
     def __post_init__(self):
@@ -104,7 +119,7 @@ class Checkpointer:
 
     def save(
         self,
-        dir: PathOrStr,
+        directory: PathOrStr,
         train_module: TrainModule,
         train_state: dict[str, Any],
         ephemeral: bool = False,
@@ -114,19 +129,20 @@ class Checkpointer:
         """
         if torch.cuda.is_available():
             torch.cuda.synchronize()
-        dir = normalize_path(dir)
-        with self._temporary_wd(dir) as wd:
+        directory = normalize_path(directory)
+        with self._temporary_wd(directory) as wd:
             # Save trainer state.
-            self._save_train_state(dir, wd, train_state)
+            self._save_train_state(directory, wd, train_state)
 
             # Save model and optim state.
-            train_module_dir = f"{dir}/model_and_optim" if is_url(dir) else wd / "model_and_optim"
+            train_module_dir = (
+                f"{directory}/model_and_optim" if is_url(directory) else wd / "model_and_optim"
+            )
             save_state_dict(
                 train_module_dir,
                 train_module.state_dict_to_save(),
                 process_group=self.process_group,
                 thread_count=self.save_thread_count,
-                #  process_count=self.save_process_count,
                 throttle_uploads=self.throttle_uploads,
                 enable_plan_caching=True,
                 # NOTE: we've already checked and cleared the directory at this point so we can skip
@@ -134,11 +150,11 @@ class Checkpointer:
                 _skip_prepare=True,
             )
 
-        self._save_metadata(dir, CheckpointMetadata(ephemeral=ephemeral))
+        self._save_metadata(directory, CheckpointMetadata(ephemeral=ephemeral))
 
     def save_async(
         self,
-        dir: PathOrStr,
+        directory: PathOrStr,
         train_module: TrainModule,
         train_state: dict[str, Any],
         ephemeral: bool = False,
@@ -153,20 +169,19 @@ class Checkpointer:
 
         if torch.cuda.is_available():
             torch.cuda.synchronize()
-        dir = normalize_path(dir)
+        directory = normalize_path(directory)
 
-        with self._temporary_wd(dir) as wd:
+        with self._temporary_wd(directory) as wd:
             # Save trainer state.
-            self._save_train_state(dir, wd, train_state)
+            self._save_train_state(directory, wd, train_state)
 
         # Save model and optim state.
-        train_module_dir = f"{dir}/model_and_optim"
+        train_module_dir = f"{directory}/model_and_optim"
         future = async_save_state_dict(
             train_module_dir,
             train_module.state_dict_to_save(),
             process_group=self.process_group,
             thread_count=self.save_thread_count,
-            #  process_count=self.save_process_count,
             throttle_uploads=self.throttle_uploads,
             enable_plan_caching=True,
             # NOTE: we've already checked and cleared the directory at this point so we can skip
@@ -176,7 +191,7 @@ class Checkpointer:
 
         def done_callback(fut: Future):
             del fut
-            self._save_metadata(dir, CheckpointMetadata(ephemeral=ephemeral))
+            self._save_metadata(directory, CheckpointMetadata(ephemeral=ephemeral))
 
         # Upload metadata when everything else is done.
         future.add_done_callback(done_callback)
@@ -185,7 +200,7 @@ class Checkpointer:
 
     def load(
         self,
-        dir: PathOrStr,
+        directory: PathOrStr,
         train_module: TrainModule,
         *,
         load_trainer_state: bool | None = None,
@@ -195,14 +210,15 @@ class Checkpointer:
         Load model, optim, and other training state from a local or remote checkpoint directory
         created via :meth:`save()` or :meth:`save_async()`.
         """
-        dir = normalize_path(dir)
+        directory = normalize_path(directory)
 
         # Maybe load trainer state.
         trainer_state: dict[str, Any] | None = None
         if load_trainer_state is not False:
             # Try loading the given rank's state first, then fall back to rank 0 train state if it
-            # doesn't exist, which can happen when we're restoring a checkpoint with a different world size.
-            for path in (f"{dir}/train/rank{get_rank()}.pt", f"{dir}/train/rank0.pt"):
+            # doesn't exist, which can happen when we're restoring a checkpoint with a different
+            # world size.
+            for path in (f"{directory}/train/rank{get_rank()}.pt", f"{directory}/train/rank0.pt"):
                 try:
                     trainer_state = torch.load(download(path), weights_only=False)
                     break
@@ -210,20 +226,22 @@ class Checkpointer:
                     pass
 
             if load_trainer_state is True and trainer_state is None:
-                raise FileNotFoundError(f"Missing trainer state in checkpoint dir '{dir}'")
+                raise FileNotFoundError(
+                    f"Missing trainer state in checkpoint directory '{directory}'"
+                )
 
         # Load train module state.
-        train_module_dir = f"{dir}/model_and_optim"
+        train_module_dir = f"{directory}/model_and_optim"
         metadata: Metadata | None = None
         if get_rank(self.process_group) == 0:
             try:
                 metadata = get_checkpoint_metadata(train_module_dir)
             except FileNotFoundError:
-                # Try base directory, which could be the case if user is trying to load model weights
-                # (possibly with optimizer state), and not an actual train checkpoint.
+                # Try base directory, which could be the case if user is trying to load model
+                # weights (possibly with optimizer state), and not an actual train checkpoint.
                 if trainer_state is None:
-                    metadata = get_checkpoint_metadata(dir)
-                    train_module_dir = dir
+                    metadata = get_checkpoint_metadata(directory)
+                    train_module_dir = directory
                 else:
                     raise
 
@@ -236,7 +254,7 @@ class Checkpointer:
             train_module_dir,
             state_dict,
             process_group=self.process_group,
-            pre_download=is_url(dir) and self.pre_download,
+            pre_download=is_url(directory) and self.pre_download,
             work_dir=self.work_dir,
             thread_count=self.load_thread_count,
         )
@@ -244,42 +262,31 @@ class Checkpointer:
 
         return trainer_state
 
-    def write_file(self, dir: PathOrStr, fname: str, contents: str | bytes) -> PathOrStr:
+    def write_file(self, directory: PathOrStr, fname: str, contents: str | bytes) -> PathOrStr:
         """
         Write something to a file in a local or remote directory.
 
-        :param dir: The path/URL of the directory to write the file to.
-        :param fname: The name of the file to write, relative to ``dir``.
+        :param directory: The path/URL of the directory to write the file to.
+        :param fname: The name of the file to write, relative to ``directory``.
         :param contents: The contents of the file to write.
 
         :returns: The path/URL of the file.
         """
-        dir = normalize_path(dir)
+        directory = normalize_path(directory)
         fname = normalize_path(fname)
 
-        if not is_url(dir):
-            Path(dir).mkdir(exist_ok=True, parents=True)
+        if not is_url(directory):
+            Path(directory).mkdir(exist_ok=True, parents=True)
 
         mode = "wb" if isinstance(contents, bytes) else "wt"
-        tmp_file = tempfile.NamedTemporaryFile(
-            mode=mode, delete=False, dir=None if is_url(dir) else dir
-        )
-        tmp_path = Path(tmp_file.name)
+        tmp_path = _write_temp_file(contents, mode, None if is_url(directory) else directory)
         try:
-            tmp_file.write(contents)
-
-            # Ensure all data is written to disk.
-            tmp_file.flush()
-            if hasattr(os, "fdatasync"):  # only available on linux
-                os.fdatasync(tmp_file)  # type: ignore
-            tmp_file.close()
-
             target: PathOrStr
-            if is_url(dir):
-                target = f"{dir}/{fname}"
+            if is_url(directory):
+                target = f"{directory}/{fname}"
                 upload(tmp_path, target, save_overwrite=self.save_overwrite)
             else:
-                target = Path(dir) / fname
+                target = Path(directory) / fname
                 if target.is_file() and not self.save_overwrite:
                     raise FileExistsError(target)
                 target.parent.mkdir(exist_ok=True, parents=True)
@@ -287,7 +294,6 @@ class Checkpointer:
 
             return target
         finally:
-            tmp_file.close()
             tmp_path.unlink(missing_ok=True)
 
     @classmethod
@@ -295,34 +301,35 @@ class Checkpointer:
         return cls.CHECKPOINT_DIR.format(step=step)
 
     @classmethod
-    def dir_is_checkpoint(cls, dir: PathOrStr) -> bool:
+    def dir_is_checkpoint(cls, directory: PathOrStr) -> bool:
         """
         Check if a directory is a checkpoint directory.
         """
-        dir = normalize_path(dir)
-        if file_exists(f"{dir}/.metadata"):  # just model (and maybe optim state), no trainer state
+        directory = normalize_path(directory)
+        # just model (and maybe optim state), no trainer state
+        if file_exists(f"{directory}/.metadata"):
             return True
         paths_to_check = [
-            f"{dir}/train/rank0.pt",
-            f"{dir}/model_and_optim/.metadata",
-            f"{dir}/{cls.METADATA_FNAME}",
+            f"{directory}/train/rank0.pt",
+            f"{directory}/model_and_optim/.metadata",
+            f"{directory}/{cls.METADATA_FNAME}",
         ]
         return all(file_exists(path) for path in paths_to_check)
 
     @classmethod
     def find_checkpoints(
-        cls, dir: PathOrStr, ephemeral: bool | None = None
+        cls, directory: PathOrStr, ephemeral: bool | None = None
     ) -> Generator[tuple[int, str], None, None]:
         """
         Find checkpoints within a directory.
         """
-        dir = normalize_path(dir)
-        for path in list_directory(dir):
-            name = os.path.basename(path)
+        directory = normalize_path(directory)
+        for path in list_directory(directory):
+            name = Path(path).name
             if (m := re.match("^" + cls.CHECKPOINT_DIR.format(step=r"(\d+)$"), name)) is not None:
                 step = int(m.group(1))
 
-                # Make sure the directory is a valid checkpoint dir.
+                # Make sure the directory is a valid checkpoint directory.
                 if not cls.dir_is_checkpoint(path):
                     continue
 
@@ -341,42 +348,42 @@ class Checkpointer:
                 yield step, path
 
     @classmethod
-    def contains_checkpoint(cls, dir: PathOrStr) -> bool:
+    def contains_checkpoint(cls, directory: PathOrStr) -> bool:
         """
         Check if a directory is a checkpoint directory or contains a child checkpoint directory.
         """
-        if cls.dir_is_checkpoint(dir):
+        if cls.dir_is_checkpoint(directory):
             return True
 
         try:
-            next(cls.find_checkpoints(dir))
-            return True
+            next(cls.find_checkpoints(directory))
         except (StopIteration, FileNotFoundError):
             return False
+        return True
 
     @classmethod
-    def latest_checkpoint(cls, dir: PathOrStr) -> str:
+    def latest_checkpoint(cls, directory: PathOrStr) -> str:
         """
         Find the latest checkpoint in a directory of checkpoints.
 
         :raises FileNotFoundError: If no checkpoints are found.
         """
-        dir = normalize_path(dir)
+        directory = normalize_path(directory)
         latest_step: int | None = None
         latest_checkpoint: str | None = None
-        for step, path in cls.find_checkpoints(dir):
+        for step, path in cls.find_checkpoints(directory):
             if latest_step is None or step > latest_step:
                 latest_step = step
                 latest_checkpoint = path
 
         if latest_checkpoint is None:
-            raise FileNotFoundError(f"No checkpoints found in '{dir}'")
+            raise FileNotFoundError(f"No checkpoints found in '{directory}'")
         return latest_checkpoint
 
-    def _save_train_state(self, dir: PathOrStr, wd: Path, train_state: dict[str, Any]):
+    def _save_train_state(self, directory: PathOrStr, wd: Path, train_state: dict[str, Any]):
         train_dir = wd / "train"
-        # NOTE: if 'dir' is a URL, the 'wd' will be a different temp dir for each rank.
-        if is_url(dir) or get_fs_local_rank() == 0:
+        # NOTE: if 'directory' is a URL, the 'wd' will be a different temp directory for each rank.
+        if is_url(directory) or get_fs_local_rank() == 0:
             train_dir.mkdir(exist_ok=True, parents=True)
         wait_for(
             train_dir.exists,
@@ -385,50 +392,52 @@ class Checkpointer:
         )
         torch.save(train_state, train_dir / f"rank{get_rank()}.pt")
 
-    def _save_metadata(self, dir: PathOrStr, metadata: CheckpointMetadata):
+    def _save_metadata(self, directory: PathOrStr, metadata: CheckpointMetadata):
         if get_rank() == 0:
-            self.write_file(dir, self.METADATA_FNAME, json.dumps(metadata.as_dict(json_safe=True)))
+            self.write_file(
+                directory, self.METADATA_FNAME, json.dumps(metadata.as_dict(json_safe=True))
+            )
 
-    def _prepare_dir(self, dir: PathOrStr, ensure_exists: bool = True) -> str:
-        dir = normalize_path(dir)
+    def _prepare_dir(self, directory: PathOrStr, ensure_exists: bool = True) -> str:
+        directory = normalize_path(directory)
 
         # Make sure checkpoint directory is empty.
         if self.save_overwrite:
             if get_fs_local_rank() == 0:
-                clear_directory(dir)
-        elif not dir_is_empty(dir):
-            raise FileExistsError(dir)
+                clear_directory(directory)
+        elif not dir_is_empty(directory):
+            raise FileExistsError(directory)
 
         # NOTE: We need a barrier here in both cases.
-        # 1. If 'self.save_overwrite' then we clear the directory, and anytime we clear a directory in
-        # preparation to use it we should have a barrier right after, otherwise one rank might get
-        # ahead and write something to the directory prematurely, which then gets removed by the call
-        # to `clear_directory()`.
-        # 2. And otherwise we are checking if the directory is empty and raising an error if it's not,
-        # so we need to make sure all ranks are synchronized on that check before they can proceed
-        # to write to the directory.
+        # 1. If 'self.save_overwrite' then we clear the directory, and anytime we clear a
+        # directory in preparation to use it we should have a barrier right after, otherwise one
+        # rank might get ahead and write something to the directory prematurely, which then gets
+        # removed by the call to `clear_directory()`.
+        # 2. And otherwise we are checking if the directory is empty and raising an error if it's
+        # not, so we need to make sure all ranks are synchronized on that check before they can
+        # proceed to write to the directory.
         barrier()
 
-        if ensure_exists and not is_url(dir):
+        if ensure_exists and not is_url(directory):
             if get_fs_local_rank() == 0:
-                Path(dir).mkdir(exist_ok=True, parents=True)
-            # Ensure the dir exists for all ranks before continuing. This might take a second if we're
-            # saving to an NFS drive or something like that.
+                Path(directory).mkdir(exist_ok=True, parents=True)
+            # Ensure the directory exists for all ranks before continuing. This might take a
+            # second if we're saving to an NFS drive or something like that.
             wait_for(
-                Path(dir).exists,
-                description=f"waiting on '{dir}' to be created...",
+                Path(directory).exists,
+                description=f"waiting on '{directory}' to be created...",
                 timeout=self.FS_TIMEOUT,
             )
 
-        return dir
+        return directory
 
-    def _get_tmp_dir(self, dir: PathOrStr) -> Path:
+    def _get_tmp_dir(self, directory: PathOrStr) -> Path:
         # Prepare temporary directory.
         tmp_dir: Path
-        if is_url(dir):
+        if is_url(directory):
             tmp_dir = Path(tempfile.mkdtemp(dir=str(self.work_dir)))
         else:
-            tmp_dir = Path(dir).with_name(Path(dir).name + "-tmp")
+            tmp_dir = Path(directory).with_name(Path(directory).name + "-tmp")
             if get_fs_local_rank() == 0:
                 clear_directory(tmp_dir)
                 tmp_dir.mkdir(exist_ok=True, parents=True)
@@ -449,36 +458,36 @@ class Checkpointer:
 
         return tmp_dir
 
-    def _teardown_tmp_dir(self, dir: PathOrStr, tmp_dir: Path):
-        if not is_url(dir):
-            # NOTE: When dir is not a URL, tmp dir is shared among ranks so we need a barrier before
-            # we tear it down to avoid overwriting the work of other ranks.
+    def _teardown_tmp_dir(self, directory: PathOrStr, tmp_dir: Path):
+        if not is_url(directory):
+            # NOTE: When directory is not a URL, tmp directory is shared among ranks so we need a
+            # barrier before we tear it down to avoid overwriting the work of other ranks.
             barrier()
 
             # Replace the temporary directory with the actual checkpoint directory.
             if get_fs_local_rank() == 0:
                 # Replace temp directory with target checkpoint directory.
                 try:
-                    tmp_dir.replace(str(dir))
+                    tmp_dir.replace(str(directory))
                 except FileNotFoundError:
-                    # Caught when another (file-system) local rank 0 has already replaced the tmp directory.
-                    # This can happen when nodes are saving to a common NFS drive but otherwise have distinct
-                    # file-systems.
-                    if not Path(dir).exists():
+                    # Caught when another (file-system) local rank 0 has already replaced the tmp
+                    # directory. This can happen when nodes are saving to a common NFS drive but
+                    # otherwise have distinct file-systems.
+                    if not Path(directory).exists():
                         raise
 
             # In the cases where we're using a shared NFS drive between ranks to save checkpoints,
-            # replacing the temp directory with the final directory from rank 0 might not be immediately
-            # realized in the file systems of the other ranks.
+            # replacing the temp directory with the final directory from rank 0 might not be
+            # immediately realized in the file systems of the other ranks.
             # So we wait here across all ranks until that final checkpoint directory is visible.
             wait_for(
-                lambda: Path(dir).exists(),
-                f"waiting for checkpoint directory '{dir}' from rank {get_rank()}",
+                lambda: Path(directory).exists(),
+                f"waiting for checkpoint directory '{directory}' from rank {get_rank()}",
                 timeout=self.FS_TIMEOUT,
             )
         else:
-            # NOTE: When dir is a URL, each rank will have its own tmp dir so synchronizing with a
-            # barrier isn't necessary.
+            # NOTE: When directory is a URL, each rank will have its own tmp directory so
+            # synchronizing with a barrier isn't necessary.
 
             # Upload files to final location.
             for path in tmp_dir.glob("**/*"):
@@ -486,21 +495,21 @@ class Checkpointer:
                     continue
                 upload(
                     path,
-                    f"{dir}/{path.relative_to(tmp_dir)}",
+                    f"{directory}/{path.relative_to(tmp_dir)}",
                     save_overwrite=self.save_overwrite,
                 )
 
-            # Then remove the temp dir.
+            # Then remove the temp directory.
             clear_directory(tmp_dir)
 
     @contextmanager
-    def _temporary_wd(self, dir: PathOrStr) -> Generator[Path, None, None]:
+    def _temporary_wd(self, directory: PathOrStr) -> Generator[Path, None, None]:
         # No need to mkdir here since we'll directly replace the temporary directory with
         # this directory below.
-        dir = self._prepare_dir(dir, ensure_exists=False)
+        directory = self._prepare_dir(directory, ensure_exists=False)
 
-        tmp_dir = self._get_tmp_dir(dir)
+        tmp_dir = self._get_tmp_dir(directory)
 
         yield tmp_dir
 
-        self._teardown_tmp_dir(dir, tmp_dir)
+        self._teardown_tmp_dir(directory, tmp_dir)

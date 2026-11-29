@@ -123,7 +123,7 @@ class CometCallback(Callback):
 
     @property
     def exp(self) -> "Experiment":
-        return self._exp  # type: ignore
+        return self._exp
 
     @exp.setter
     def exp(self, exp: "Experiment"):
@@ -155,7 +155,7 @@ class CometCallback(Callback):
                 raise OLMoEnvironmentError(f"missing env var '{COMET_API_KEY_ENV_VAR}'")
 
             if self.auto_resume and self._exp_key is not None:
-                log.info(f"Resuming Comet logging from existing experiment '{self._exp_key}'")
+                log.info("Resuming Comet logging from existing experiment '%s'", self._exp_key)
                 self.exp = cast(
                     "Experiment",
                     comet.start(
@@ -246,8 +246,8 @@ class CometCallback(Callback):
                 exp = api.get_experiment_by_key(self.exp.get_key())
                 assert exp is not None
                 tags = exp.get_tags()
-            except Exception as exc:
-                log.exception(exc)
+            except Exception:
+                log.exception("Comet experiment failed")
                 return
 
             for tag in tags or []:

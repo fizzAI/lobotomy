@@ -84,7 +84,7 @@ class Evaluator(metaclass=ABCMeta):
         Get the total number of batches in an eval loop if it's known ahead of time.
         """
         try:
-            return len(self.batches)  # type: ignore
+            return len(self.batches)  # type: ignore[bad-argument-type]
         except TypeError:
             return None
 

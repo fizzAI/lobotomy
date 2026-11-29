@@ -66,7 +66,8 @@ class MeanMetric(Metric):
     def update(self, value: float | torch.Tensor, weight: float | torch.Tensor = 1.0) -> None:
         """
         :param value: The latest value to update the metric with. Could be a tensor of values.
-        :param weight: The corresponding weight(s) for the value. Should be the same shape as ``value``.
+        :param weight: The corresponding weight(s) for the value. Should be the same shape as
+            ``value``.
         """
         value = self.as_tensor(value)
         weight = torch.broadcast_to(self.as_tensor(weight), value.shape)

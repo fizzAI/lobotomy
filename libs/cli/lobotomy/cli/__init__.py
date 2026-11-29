@@ -34,7 +34,8 @@ For example::
         # Clean up.
         teardown_training_environment()
 
-See the Fizz pretraining guide (``apps/pretrain/lobotomy/pretrain/README.md``) for a complete, run-able demonstration.
+See the Fizz pretraining guide (``apps/pretrain/lobotomy/pretrain/README.md``) for a complete,
+    run-able demonstration.
 
 API Reference
 -------------
@@ -43,7 +44,6 @@ API Reference
 import contextlib
 import logging
 from datetime import timedelta
-from typing import Optional
 
 import torch
 import torch.distributed as dist
@@ -102,7 +102,8 @@ def prepare_training_environment(
     .. tip::
         Internally this calls:
 
-        - :func:`~lobotomy.runtime.distributed.init_distributed()`, which also calls :func:`torch.cuda.set_device()`
+        - :func:`~lobotomy.runtime.distributed.init_distributed()`, which also calls
+          :func:`torch.cuda.set_device()`
           for backends that support CUDA, otherwise :func:`torch.set_default_device()`.
         - :func:`~lobotomy.runtime.environment.prepare_cli_environment()`
 
@@ -113,7 +114,8 @@ def prepare_training_environment(
         of the ``if __name__ == "__main__": ...`` block.
 
     :param seed: The seed to initialize RNG states with.
-    :param backend: The distributed backend to use, if any. Set to ``None`` for non-distributed training.
+    :param backend: The distributed backend to use, if any. Set to ``None`` for non-distributed
+        training.
         When using NCCL, ideally you should also include a CPU-only backend (the default) like GLOO,
         which allows the trainer to run async checkpointing and bookkeeping collectives on the CPU
         backend without blocking training operations.
@@ -148,7 +150,7 @@ def prepare_training_environment(
         seed_all(seed)
 
     if is_distributed():
-        log.info(f"Using distributed backend {dist.get_backend()}")
+        log.info("Using distributed backend %s", dist.get_backend())
 
 
 def teardown_training_environment():
