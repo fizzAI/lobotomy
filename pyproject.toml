@@ -58,6 +58,12 @@ members = ["apps/*", "libs/*"]
 # same standard as a change in another.
 line-length = 100
 target-version = "py312"
+extend-exclude = [
+    # Sapling keeps its own bookkeeping here, including copies of files taken before an
+    # edit. Those copies are not part of the build and cannot be fixed, so they are not
+    # linted; pyrefly.toml excludes the same directory.
+    ".sl/**",
+]
 
 [tool.ruff.lint]
 # Every rule family is on. The exceptions below are conventions this workspace does not
