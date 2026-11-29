@@ -17,7 +17,9 @@ def seed_all(seed: int):
     if seed < 0 or seed > 2**32 - 1:
         raise ValueError(f"Seed {seed} is invalid. It must be on [0; 2^32 - 1]")
     random.seed(seed)
-    np.random.seed(seed)
+    # This module manages numpy's *global* RNG on purpose: third-party code in the
+    # process draws from it, and a private Generator could not seed or checkpoint it.
+    np.random.seed(seed)  # noqa: NPY002
     torch.manual_seed(seed)
     # torch.manual_seed may call manual_seed_all but calling it again here
     # to make sure it gets called at least once
@@ -45,7 +47,7 @@ class EnvRngStates(Config):
             all_restored = False
 
         if self.numpy.version == _get_numpy_version():
-            np.random.set_state(self.numpy.state)
+            np.random.set_state(self.numpy.state)  # noqa: NPY002
         else:
             all_restored = False
 
@@ -69,7 +71,7 @@ class EnvRngStates(Config):
     @classmethod
     def current_state(cls) -> "EnvRngStates":
         python_rng = LibRngState(version=_get_python_version(), state=random.getstate())
-        numpy_rng = LibRngState(version=_get_numpy_version(), state=np.random.get_state())
+        numpy_rng = LibRngState(version=_get_numpy_version(), state=np.random.get_state())  # noqa: NPY002
         torch_rng = LibRngState(version=_get_torch_version(), state=torch.random.get_rng_state())
         cuda_rng: LibRngState | None = None
         if (cuda_version := _get_cuda_version()) is not None:

@@ -126,12 +126,14 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 # Test fixtures take arguments they do not always use, reach into private state to check
-# it, and use fixed dummy secrets and local temporary paths.
+# it, use fixed dummy secrets and local temporary paths, and draw from numpy's legacy
+# global RNG, because that global state is what ``seed_all`` and ``EnvRngStates`` fix.
 "**/tests/**" = [
     "ARG001",
     "ARG002",
     "ARG004",
     "ARG005",
+    "NPY002",
     "S105",
     "S106",
     "S108",

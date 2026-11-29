@@ -36,11 +36,8 @@ def test_cuda_sync_debug_mode_restores_previous_mode():
 def test_cuda_sync_debug_mode_restores_mode_on_exception():
     before = None if not torch.cuda.is_available() else torch.cuda.get_sync_debug_mode()
 
-    try:
-        with cuda_sync_debug_mode(0):
-            raise RuntimeError("boom")
-    except RuntimeError:
-        pass
+    with pytest.raises(RuntimeError), cuda_sync_debug_mode(0):
+        raise RuntimeError("boom")
 
     if before is not None:
         assert torch.cuda.get_sync_debug_mode() == before

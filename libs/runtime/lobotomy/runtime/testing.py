@@ -113,7 +113,7 @@ def run_distributed_test(
     if primary_port is None:
         primary_port = find_free_port(host=primary_addr)
 
-    log.info(f"Running distributed test on port {primary_port}...")
+    log.info("Running distributed test on port %s...", primary_port)
 
     mp.start_processes(
         _init_process,

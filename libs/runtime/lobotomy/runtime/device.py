@@ -67,13 +67,12 @@ def cuda_sync_debug_mode(debug_mode: int | str):
 _CUDA_STREAMS: dict[str, torch.cuda.Stream] = {}
 
 
-def get_or_init_stream(id: str, priority: int = 0) -> torch.cuda.Stream:
+def get_or_init_stream(stream_id: str, priority: int = 0) -> torch.cuda.Stream:
     # NOTE: pri_idx = std::clamp(-priority, 0, max_stream_priorities - 1)
     # pytorch/c10/cuda/CUDAStream.cpp
     # it turns out priority>=0 is the same as default priority=0
-    global _CUDA_STREAMS
-    if id in _CUDA_STREAMS:
-        return _CUDA_STREAMS[id]
+    if stream_id in _CUDA_STREAMS:
+        return _CUDA_STREAMS[stream_id]
     stream = cast("torch.cuda.Stream", torch.cuda.Stream(priority=priority))
-    _CUDA_STREAMS[id] = stream
+    _CUDA_STREAMS[stream_id] = stream
     return stream

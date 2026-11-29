@@ -55,13 +55,15 @@ def mark_dynamic(x: torch.Tensor, dim: int | Sequence[int], strict: bool = True)
     Mark a tensor as having dynamic sizes for ``torch.compile()``.
     """
     if strict:
-        torch._dynamo.mark_dynamic(x, dim)
+        # torch documents these entry points under ``torch._dynamo`` and exposes no
+        # alias on ``torch.compiler``.
+        torch._dynamo.mark_dynamic(x, dim)  # noqa: SLF001
     else:
-        torch._dynamo.maybe_mark_dynamic(x, dim)
+        torch._dynamo.maybe_mark_dynamic(x, dim)  # noqa: SLF001
 
 
 def get_element_size(dtype: torch.dtype) -> int:
     """
     Get the size in bytes of element of the given PyTorch dtype.
     """
-    return torch._utils._element_size(dtype)  # type: ignore
+    return torch.empty(0, dtype=dtype).element_size()

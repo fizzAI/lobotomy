@@ -5,12 +5,12 @@ Distributed helpers, most of which work in a non-distributed context as well for
 import logging
 import math
 import os
-import random
 import socket
 from collections.abc import Callable
 from datetime import timedelta
 from typing import TYPE_CHECKING, TypeVar, cast
 
+import numpy as np
 import torch
 import torch.distributed as dist
 from torch.distributed.tensor import DTensor, distribute_tensor
@@ -71,7 +71,7 @@ def find_free_port(host: str = "127.0.0.1") -> int:
     than returning a port that is known to collide.
     """
     candidates = list(PORT_RANGE)
-    random.Random().shuffle(candidates)
+    np.random.default_rng().shuffle(candidates)
     for port in candidates:
         if port in _handed_out_ports or _port_in_use(host, port):
             continue
@@ -101,7 +101,8 @@ def _bootstrap_single_process_distributed_env() -> None:
     if missing_rank_env:
         log_or_print(
             log,
-            "Distributed launch env vars not found; bootstrapping a single-process distributed setup.",
+            "Distributed launch env vars not found; bootstrapping a "
+            "single-process distributed setup.",
         )
 
     set_env_var(TORCH_RANK_ENV_VAR, "0")
@@ -174,7 +175,8 @@ def init_distributed(
 
 def validate_env_vars():
     """
-    Validate distributed environment variables. This is called internally by :func:`init_distributed()`.
+    Validate distributed environment variables. This is called internally by
+    :func:`init_distributed()`.
     """
     if not is_distributed():
         return
@@ -187,13 +189,15 @@ def validate_env_vars():
         and os.environ.get(OLMO_LOCAL_RANK_ENV_VAR) is None
     ):
         raise OLMoEnvironmentError(
-            f"Missing env var '{OLMO_FS_LOCAL_RANK_ENV_VAR}'/'{OLMO_LOCAL_RANK_ENV_VAR}' for non-shared filesystem. "
-            f"If this is a shared filesystem you can set '{OLMO_SHARED_FS_ENV_VAR}=1' instead."
+            f"Missing env var '{OLMO_FS_LOCAL_RANK_ENV_VAR}'/'{OLMO_LOCAL_RANK_ENV_VAR}' "
+            f"for non-shared filesystem. If this is a shared filesystem you can set "
+            f"'{OLMO_SHARED_FS_ENV_VAR}=1' instead."
         )
 
     if OLMO_NUM_NODES_ENV_VAR not in os.environ and OLMO_LOCAL_WORLD_SIZE_ENV_VAR not in os.environ:
         raise OLMoEnvironmentError(
-            f"Missing either '{OLMO_NUM_NODES_ENV_VAR}' or '{OLMO_LOCAL_WORLD_SIZE_ENV_VAR}' env vars"
+            f"Missing either '{OLMO_NUM_NODES_ENV_VAR}' or "
+            f"'{OLMO_LOCAL_WORLD_SIZE_ENV_VAR}' env vars"
         )
 
 
@@ -334,9 +338,9 @@ def synchronize_value[V: (bool, int, float, torch.Tensor)](
             move_to_device(value, device)
             if is_tensor
             else move_to_device(torch.tensor(value), device)
-        )  # type: ignore
+        )
         dist.broadcast(value_tensor, src, group=group)
-        return value_tensor if is_tensor else value_tensor.item()  # type: ignore
+        return value_tensor if is_tensor else value_tensor.item()  # type: ignore[bad-return]
     return value
 
 
@@ -361,9 +365,9 @@ def all_reduce_value[V: (bool, int, float, torch.Tensor)](
             move_to_device(value, device)
             if is_tensor
             else move_to_device(torch.tensor(value), device)
-        )  # type: ignore
+        )
         dist.all_reduce(value_tensor, op=op, group=group)
-        return value_tensor if is_tensor else value_tensor.item()  # type: ignore
+        return value_tensor if is_tensor else value_tensor.item()  # type: ignore[bad-return]
     return value
 
 
@@ -460,7 +464,7 @@ def get_local_tensor(x: torch.Tensor) -> torch.Tensor:
         # yet (i.e. communication is not finished). In this case we need to call `.wait()`
         # to wait the local tensor to be ready.
         if hasattr(x, "wait"):
-            return x.wait()  # type: ignore
+            return x.wait()
         return x
     return x
 

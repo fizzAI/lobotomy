@@ -18,10 +18,10 @@ def get_default_thread_count() -> int:
     if env_val is not None:
         try:
             return int(env_val)
-        except ValueError:
+        except ValueError as err:
             raise OLMoEnvironmentError(
                 f"Invalid value for {OLMO_NUM_THREADS_ENV_VAR} environment variable ('{env_val}')"
-            )
+            ) from err
     else:
         return min(16, (os.cpu_count() or 1) + 4)
 
@@ -47,7 +47,7 @@ def threaded_generator(g, maxsize: int = 16, thread_name: str | None = None):
         try:
             for value in g:
                 q.put(value)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 the consumer re-raises it below
             q.put(e)
         finally:
             q.put(sentinel)

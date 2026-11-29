@@ -22,12 +22,14 @@ LOG_FILTER_TYPE_ENV_VAR = "LOG_FILTER_TYPE"
 RICH_LOGGING_ENV_VAR = "OLMO_RICH_LOGGING"
 
 _log_extra_fields: dict[str, Any] = {}
-_LOGGING_CONFIGURED: bool = False
+#: The once-only guard for :func:`setup_logging` lives in a dict so check-and-set
+#: stays a mutation of module state instead of a rebinding through ``global``.
+_logging_state: dict[str, bool] = {"configured": False}
 log = logging.getLogger(__name__)
 
 
 def log_or_print(logger: logging.Logger, msg: str, level: int = logging.INFO):
-    if _LOGGING_CONFIGURED or (
+    if _logging_state["configured"] or (
         len(logging.getLogger().handlers) > 0 and logger.getEffectiveLevel() <= level
     ):
         logger.log(level, msg)
@@ -67,7 +69,6 @@ def log_extra_field(field_name: str, field_value: Any) -> None:
     :param field_name: The name of the field to attach.
     :param field_value: The value of the field to attach.
     """
-    global _log_extra_fields
     if field_value is None:
         _log_extra_fields.pop(field_name, None)
     else:
@@ -86,9 +87,7 @@ def setup_logging(
     :param log_filter_type: Which ranks emit INFO and below messages.
     :param force: Force configuring logging even if it was already configured.
     """
-    global _LOGGING_CONFIGURED
-
-    if _LOGGING_CONFIGURED and not force:
+    if _logging_state["configured"] and not force:
         return
 
     from .distributed import get_local_rank, get_rank
@@ -127,38 +126,34 @@ def setup_logging(
     else:
         handler = _RichHandler()
 
-    def rank0_filter(record: logging.LogRecord) -> int:
+    def rank0_filter(record: logging.LogRecord) -> bool:
         if record.levelno > logging.INFO:
-            return 1
-        if getattr(record, "global_rank", 0) == 0:
-            return 1
-        return 0
+            return True
+        return getattr(record, "global_rank", 0) == 0
 
-    def local_rank0_filter(record: logging.LogRecord) -> int:
+    def local_rank0_filter(record: logging.LogRecord) -> bool:
         if record.levelno > logging.INFO:
-            return 1
-        if getattr(record, "local_rank", 0) == 0:
-            return 1
-        return 0
+            return True
+        return getattr(record, "local_rank", 0) == 0
 
     if log_filter_type == LogFilterType.rank0_only:
-        filter = rank0_filter
+        record_filter = rank0_filter
     elif log_filter_type == LogFilterType.local_rank0_only:
-        filter = local_rank0_filter  # type: ignore
+        record_filter = local_rank0_filter
     elif log_filter_type == LogFilterType.all_ranks:
-        filter = None
+        record_filter = None
     else:
         raise ValueError(log_filter_type)
 
-    if filter is not None:
-        handler.addFilter(filter)  # type: ignore
+    if record_filter is not None:
+        handler.addFilter(record_filter)
     logging.basicConfig(handlers=[handler], level=logging.INFO, force=True)
 
     logging.captureWarnings(True)
     logging.getLogger("urllib3").setLevel(logging.ERROR)
     logging.getLogger("google").setLevel(logging.WARNING)
 
-    _LOGGING_CONFIGURED = True
+    _logging_state["configured"] = True
 
 
 def excepthook(exctype, value, traceback):
@@ -223,10 +218,10 @@ class _RichHandler(logging.Handler):
                     msg,
                 ]
                 if record.exc_info is not None:
-                    tb = Traceback.from_exception(*record.exc_info)  # type: ignore
+                    tb = Traceback.from_exception(*record.exc_info)  # type: ignore[bad-argument-type]
                     renderables.append(tb)
                 self.console.print(*renderables)
-        except Exception:
+        except Exception:  # noqa: BLE001
             self.handleError(record)
 
     def render_message(self, *, record: logging.LogRecord, message: str) -> ConsoleRenderable:
@@ -240,7 +235,7 @@ class _RichHandler(logging.Handler):
         return message_text
 
     def get_time_text(self, record: logging.LogRecord) -> Text:
-        log_time = datetime.fromtimestamp(record.created)
+        log_time = datetime.fromtimestamp(record.created, tz=datetime.now().astimezone().tzinfo)
         time_str = log_time.strftime("[%Y-%m-%d %X]")
         return Text(time_str, style="log.time", end=" ")
 
@@ -253,7 +248,9 @@ class _RichHandler(logging.Handler):
 
     def get_location_text(self, record: logging.LogRecord) -> Text:
         name_and_line = f"{record.name}:{record.lineno}" if record.name != "root" else "root"
-        text = f"[{name_and_line}, {record.hostname}, rank={record.local_rank}]"  # type: ignore
+        hostname = getattr(record, "hostname", "unknown")
+        local_rank = getattr(record, "local_rank", 0)
+        text = f"[{name_and_line}, {hostname}, rank={local_rank}]"
         return Text(text, style="log.path")
 
 
