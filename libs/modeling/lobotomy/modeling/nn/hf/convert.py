@@ -119,8 +119,6 @@ MODEL_TYPE_SPECIFIC_HF_TO_OLMO_CORE_MODULE_MAPPINGS: dict[str, dict[str, str]] =
 }
 
 
-
-
 #: Map of OLMo Core weight keys to Hugging Face weight keys, that is used to determine how OLMo Core state
 #: maps to HF state. You may configure this to change how OLMo Core state maps to HF state.
 #:

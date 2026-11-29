@@ -108,9 +108,7 @@ def reject_unsupported_parallelism(
     Each model class declares the strategies it implements with ``supports_*`` class
     attributes, so this check never has to know about a specific architecture.
     """
-    requested = (
-        ("float8", bool(float8_config and float8_config.enabled)),
-    )
+    requested = (("float8", bool(float8_config and float8_config.enabled)),)
     for capability, enabled in requested:
         if enabled and not getattr(model, f"supports_{capability}", True):
             raise ValueError(
@@ -174,9 +172,7 @@ def parallelize_model(
             )
             log.info(f"Applied FSDP to the model with {get_device_mesh_info(dp_mesh)}")
         elif dp_config.name == DataParallelType.ddp:
-            model.apply_ddp(
-                dp_mesh=dp_mesh, compile_enabled=compile_model, param_dtype=param_dtype
-            )
+            model.apply_ddp(dp_mesh=dp_mesh, compile_enabled=compile_model, param_dtype=param_dtype)
             log.info(f"Applied DDP to the model with {get_device_mesh_info(dp_mesh)}")
         else:
             raise NotImplementedError(dp_config.name)

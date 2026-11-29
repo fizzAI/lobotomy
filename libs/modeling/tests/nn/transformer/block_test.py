@@ -27,5 +27,3 @@ def _build_block(
         layer_norm=ln_cfg,
         init_device=init_device,
     )
-
-

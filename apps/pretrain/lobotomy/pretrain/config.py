@@ -428,10 +428,7 @@ def _configure_patch(config: FizzConfig, overrides: Overrides) -> None:
             raise ValueError("Configure patch training through recipe.patch")
         return
     module = config.train_module
-    if (
-        config.model.mtp is not None
-        or config.model.engram is not None
-    ):
+    if config.model.mtp is not None or config.model.engram is not None:
         raise ValueError("Fizz patch training requires a dense model without MTP or Engram")
     if not isinstance(config.dataset, NumpyPackedFSLDatasetConfig) and getattr(
         config.dataset, "generate_doc_lengths", False

@@ -54,12 +54,8 @@ def _validate_local_model(model: nn.Module):
     if any(isinstance(p, DTensor) for p in model.parameters()):
         raise OLMoConfigurationError("RL training does not support sharded model parameters")
     for part in model.modules():
-        if (
-            isinstance(part, (nn.parallel.DistributedDataParallel, nn.DataParallel))
-            or any(
-                getattr(part, mesh, None) is not None
-                for mesh in ("_dp_mesh",)
-            )
+        if isinstance(part, (nn.parallel.DistributedDataParallel, nn.DataParallel)) or any(
+            getattr(part, mesh, None) is not None for mesh in ("_dp_mesh",)
         ):
             raise OLMoConfigurationError("RL training does not support parallelized models")
 

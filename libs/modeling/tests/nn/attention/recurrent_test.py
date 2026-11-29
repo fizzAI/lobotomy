@@ -1,4 +1,3 @@
-
 import pytest
 import torch
 
@@ -69,5 +68,3 @@ def test_gated_delta_net_num_flops_per_token():
     gdn_flops = gdn.num_flops_per_token(seq_len)
     attn_flops = attn.num_flops_per_token(seq_len)  # type: ignore
     assert 0 < gdn_flops < attn_flops
-
-

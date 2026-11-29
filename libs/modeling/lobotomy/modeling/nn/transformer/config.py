@@ -282,6 +282,7 @@ class TransformerBlockConfig(ModuleConfig):
 
         return block_params
 
+
 @dataclass
 class MTPConfig(Config):
     """

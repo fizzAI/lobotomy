@@ -536,4 +536,3 @@ class PeriNormTransformerBlock(TransformerBlock):
                 self.feed_forward(self.feed_forward_norm(branch_input))
             ),
         )
-

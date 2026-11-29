@@ -63,6 +63,10 @@ extend-exclude = [
     # edit. Those copies are not part of the build and cannot be fixed, so they are not
     # linted; pyrefly.toml excludes the same directory.
     ".sl/**",
+    # The formatter also rewrites Python code blocks in Markdown. The blocks in the docs
+    # are samples of file contents rather than Python to be run, and they are JSON: a
+    # trailing comma, which is normal in Python, makes the sample invalid.
+    "**/*.md",
 ]
 
 [tool.ruff.lint]

@@ -120,7 +120,6 @@ class GatedDeltaNet(SequenceMixer):
         self.o_norm = FusedRMSNormGated(self.head_v_dim, eps=norm_eps, device=init_device)  # type: ignore
         self.w_out = nn.Linear(self.value_dim, d_model, bias=False, dtype=dtype, device=init_device)
 
-
     def forward(
         self,
         x: torch.Tensor,

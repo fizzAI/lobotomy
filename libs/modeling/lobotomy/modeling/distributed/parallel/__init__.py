@@ -186,7 +186,9 @@ def get_dp_shard_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
     :param device_mesh: The world mesh created by :func:`build_world_mesh()`.
     """
     if (dim_names := device_mesh.mesh_dim_names) is None:
-        raise RuntimeError("could not determine data parallel shard sub-mesh without dimension names")
+        raise RuntimeError(
+            "could not determine data parallel shard sub-mesh without dimension names"
+        )
     if MeshDimName.dp_shard in dim_names:
         return device_mesh[MeshDimName.dp_shard]
     raise RuntimeError(

@@ -111,5 +111,3 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
             device=device,
             **kwargs,
         )
-
-

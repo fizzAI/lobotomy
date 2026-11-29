@@ -1,4 +1,3 @@
-
 import torch
 
 from lobotomy.modeling.nn.cross_entropy_loss import CrossEntropyLoss
@@ -23,5 +22,3 @@ def compute_loss(
         loss = loss.sum()
 
     return loss
-
-

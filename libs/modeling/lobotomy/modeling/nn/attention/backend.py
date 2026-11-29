@@ -216,9 +216,7 @@ class AttentionBackend(nn.Module):
         cls.assert_capability("swa")
 
     @classmethod
-
     @classmethod
-
     @classmethod
     def assert_supports_packed_qkv(cls):
         """
@@ -270,7 +268,6 @@ class AttentionBackend(nn.Module):
             The sink contributes to the denominator but has an implicit zero value.
         """
         raise NotImplementedError
-
 
 
 @lru_cache(maxsize=16)
@@ -728,7 +725,6 @@ class TorchAttentionBackend(AttentionBackend):
                 f"'{self.__class__.__name__}' doesn't support intra-document masking"
             )
 
-
         if kv_cache_manager is not None:
             start = kv_cache_manager.current_position()
             end = start + q.shape[1]
@@ -799,7 +795,6 @@ class TorchAttentionBackend(AttentionBackend):
 
         # shape: (batch_size, seq_len, n_heads, head_dim)
         att = att.transpose(1, 2)
-
 
         return att.contiguous()
 
@@ -920,7 +915,6 @@ class FlashAttention2Backend(AttentionBackend):
         q, k, v = qkv
 
         if kv_cache_manager:
-
             return dispatch_flash_attn_with_kvcache(
                 q,
                 k=k,
@@ -935,7 +929,6 @@ class FlashAttention2Backend(AttentionBackend):
                     kv_cache_manager.cache_leftpad.shape[0]
                 ).contiguous(),
             )
-
 
         return dispatch_flash_attn(
             q,
@@ -1020,7 +1013,6 @@ class FlashAttention3Backend(AttentionBackend):
                     f"'{self.__class__.__name__}' doesn't support packed QKV with sliding window attention"
                 )
 
-
             return dispatch_flash_attn_3_qkvpacked(
                 qkv,
                 cu_seqlens=cu_doc_lens,
@@ -1047,7 +1039,6 @@ class FlashAttention3Backend(AttentionBackend):
                     kv_cache_manager.cache_leftpad.shape[0]
                 ).contiguous(),
             )
-
 
         return dispatch_flash_attn_3(
             q,
@@ -1149,7 +1140,6 @@ class FlashAttention4Backend(AttentionBackend):
                 sink_bias=sink_bias,
             )
 
-
         return dispatch_flash_attn_4(
             q,
             k,
@@ -1210,7 +1200,6 @@ class TEAttentionBackend(AttentionBackend):
             raise RuntimeError(
                 f"'{cls.__name__}' is missing the TransformerEngine package or is not supported on this platform."
             )
-
 
     @torch.compiler.disable(
         reason="Transformer Engine attention uses Python/pybind setup that Dynamo should not trace"

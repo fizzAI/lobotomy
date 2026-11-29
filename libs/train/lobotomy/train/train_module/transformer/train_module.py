@@ -165,13 +165,9 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         self.device = device or get_default_device()
         self.world_mesh: DeviceMesh | None = None
         if is_distributed():
-            self.world_mesh = build_world_mesh(
-                dp=dp_config, device_type=self.device.type
-            )
+            self.world_mesh = build_world_mesh(dp=dp_config, device_type=self.device.type)
             log.info(f"Data parallel world size = {get_world_size(self.dp_process_group):,d}")
-        elif (
-            dp_config is not None
-        ):
+        elif dp_config is not None:
             raise OLMoConfigurationError(
                 "Training parallelism configs are only valid for distributed training"
             )
