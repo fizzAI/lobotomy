@@ -1,6 +1,7 @@
 import contextlib
 import math
 import os
+from pathlib import Path
 
 import click
 from huggingface_hub import HfApi, login
@@ -19,7 +20,7 @@ def upload_to_branch(local_checkpoint_dir: str, repo_id: str, step: int, token: 
     files_to_upload = []
     for root, _, files in os.walk(local_checkpoint_dir):
         for file in files:
-            local_path = os.path.join(root, file)
+            local_path = str(Path(root) / file)
             repo_path = os.path.relpath(local_path, local_checkpoint_dir)
             files_to_upload.append((local_path, repo_path))
 

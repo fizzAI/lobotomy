@@ -82,7 +82,8 @@ def _get_transformer_config(
         )
     elif model_arch.startswith("olmo2_") and max_sequence_length != 4096:
         raise RuntimeError(
-            "If you get here, you have to add code that reflects how you extended RoPE when you did you long context training."
+            "If you get here, you have to add code that reflects how you extended RoPE "
+            "when you did you long context training."
         )
 
     return result
@@ -161,7 +162,7 @@ def convert_checkpoint_from_hf(
     tokenizer_config = TokenizerConfig.from_dict(tokenizer_config_dict)
 
     with TemporaryDirectory() as work_dir:
-        log.info(f"Loading HF checkpoint from '{hf_checkpoint_path}' (revision '{hf_revision}')")
+        log.info("Loading HF checkpoint from '%s' (revision '%s')", hf_checkpoint_path, hf_revision)
         load_hf_model(
             hf_checkpoint_path,
             model_state_dict,
@@ -173,12 +174,12 @@ def convert_checkpoint_from_hf(
         model.load_state_dict(model_state_dict)
 
     model_and_optim_dir = join_path(output_path, "model_and_optim")
-    log.info(f"Saving OLMo core checkpoint to '{model_and_optim_dir}'")
+    log.info("Saving OLMo core checkpoint to '%s'", model_and_optim_dir)
     save_model_and_optim_state(model_and_optim_dir, model, save_overwrite=True)
-    log.info(f"Successfully saved converted model to '{output_path}'")
+    log.info("Successfully saved converted model to '%s'", output_path)
 
     config_path = join_path(output_path, "config.json")
-    log.info(f"Writing partial experiment config to '{config_path}'")
+    log.info("Writing partial experiment config to '%s'", config_path)
     experiment_config_dict = {
         "model": transformer_config_dict,
         "dataset": {
@@ -190,9 +191,9 @@ def convert_checkpoint_from_hf(
         json.dump(experiment_config_dict, temp_file)
         temp_file.flush()  # make sure data is written to disk, json.dump doesn't flush.
         if hasattr(os, "fdatasync"):  # only available on linux
-            os.fdatasync(temp_file)  # type: ignore
+            os.fdatasync(temp_file)
         copy_file(temp_file.name, config_path, save_overwrite=True)
-        log.info(f"Successfully wrote partial experiment config to '{config_path}'")
+        log.info("Successfully wrote partial experiment config to '%s'", config_path)
 
     if validate:
         log.info("Validating converted model")
@@ -215,10 +216,12 @@ def load_config(config_path: PathOrStr) -> dict | None:
     try:
         return load_experiment_config(config_path)
     except FileNotFoundError:
-        log.warning(f"Config file not found at {config_path}")
+        log.warning("Config file not found at %s", config_path)
         return None
     except RuntimeError:
-        log.warning(f"Config file at {config_path} is not an OLMo core experiment config, ignoring")
+        log.warning(
+            "Config file at %s is not an OLMo core experiment config, ignoring", config_path
+        )
         return None
 
 
@@ -227,7 +230,9 @@ def load_config(config_path: PathOrStr) -> dict | None:
     "-i",
     "--checkpoint-input-path",
     required=True,
-    help="Local or remote directory containing the HF checkpoint, or the model id of a HF Hub repo.",
+    help=(
+        "Local or remote directory containing the HF checkpoint, or the model id of a HF Hub repo."
+    ),
 )
 @click.option(
     "-r",
@@ -246,14 +251,20 @@ def load_config(config_path: PathOrStr) -> dict | None:
     "-m",
     "--model-arch",
     default=None,
-    help="OLMo Core model architecture corresponding to the HF model. Required when no experiment config is provided.",
+    help=(
+        "OLMo Core model architecture corresponding to the HF model. "
+        "Required when no experiment config is provided."
+    ),
 )
 @click.option(
     "-t",
     "--tokenizer",
     default="dolma2",
     show_default=True,
-    help="OLMo Core tokenizer corresponding to the HF model. Used when no experiment config is provided.",
+    help=(
+        "OLMo Core tokenizer corresponding to the HF model. "
+        "Used when no experiment config is provided."
+    ),
 )
 @click.option(
     "-o",

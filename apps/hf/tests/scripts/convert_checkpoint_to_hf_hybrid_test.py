@@ -32,10 +32,10 @@ def _can_build_gdn() -> bool:
         return False
     try:
         from fla.modules import FusedRMSNormGated  # noqa: F401
-
-        return True
     except (ImportError, ModuleNotFoundError):
         return False
+    else:
+        return True
 
 
 requires_fla = pytest.mark.skipif(
@@ -281,7 +281,7 @@ def test_convert_checkpoint_to_hf_produces_valid_output(
     assert (output_dir / "model.safetensors").exists()
 
     # Load and validate config.json.
-    with open(output_dir / "config.json") as f:
+    with (output_dir / "config.json").open() as f:
         config = json.load(f)
 
     assert config["model_type"] == "olmo_hybrid"

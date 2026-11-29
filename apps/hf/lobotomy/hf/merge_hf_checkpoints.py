@@ -56,7 +56,7 @@ def merge_checkpoints(
         )
 
     n_checkpoints = len(model_name_or_paths)
-    log.info(f"Merging {n_checkpoints} checkpoints...")
+    log.info("Merging %d checkpoints...", n_checkpoints)
 
     # Track original dtype per tensor from first checkpoint
     original_dtypes: dict[str, torch.dtype] = {}
@@ -68,8 +68,11 @@ def merge_checkpoints(
             zip(model_name_or_paths, revisions, strict=False), 1
         ):
             log.info(
-                f"Loading checkpoint {i}/{n_checkpoints}: {model_path}"
-                + (f" (revision: {revision})" if revision else "")
+                "Loading checkpoint %d/%d: %s%s",
+                i,
+                n_checkpoints,
+                model_path,
+                f" (revision: {revision})" if revision else "",
             )
 
             # Load model
@@ -87,18 +90,15 @@ def merge_checkpoints(
             # Store original dtype per tensor from first checkpoint
             if len(original_dtypes) <= 0:
                 original_dtypes = {key: value.dtype for key, value in state_dict.items()}
-                log.info(f"Stored original dtypes for {len(original_dtypes)} tensors")
+                log.info("Stored original dtypes for %d tensors", len(original_dtypes))
 
             # Accumulate weights in float32
-            log.info(f"Accumulating weights from checkpoint {i}...")
+            log.info("Accumulating weights from checkpoint %d...", i)
             for key in list(state_dict.keys()):
                 value = state_dict.pop(key)
-                # Convert to float32 for accumulation (only if floating point)
-                if value.is_floating_point():
-                    value_float32 = value.float()
-                else:
-                    # For non-floating point tensors (e.g., integers), keep as-is
-                    value_float32 = value
+                # Convert to float32 for accumulation; non-floating point tensors
+                # (e.g., integers) stay as they are.
+                value_float32 = value.float() if value.is_floating_point() else value
                 del value
 
                 if key not in accumulated_state_dict:
@@ -138,7 +138,7 @@ def merge_checkpoints(
     # Save the merged model
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
-    log.info(f"Saving merged checkpoint to {output_path}...")
+    log.info("Saving merged checkpoint to %s...", output_path)
     merged_model.save_pretrained(output_path)
 
     # Also save the tokenizer from the first checkpoint
@@ -151,7 +151,7 @@ def merge_checkpoints(
     tokenizer = AutoTokenizer.from_pretrained(model_name_or_paths[0], **tokenizer_kwargs)
     tokenizer.save_pretrained(output_path)
 
-    log.info(f"Successfully saved merged checkpoint to {output_path}")
+    log.info("Successfully saved merged checkpoint to %s", output_path)
 
 
 @click.command(context_settings={"help_option_names": ["-h", "--help"]})
@@ -169,8 +169,11 @@ def merge_checkpoints(
     "-r",
     multiple=True,
     default=None,
-    help="Revision(s) to use for HF Hub models. If one revision is provided with multiple models, it applies to all. "
-    "Otherwise, number of revisions must match number of models. Defaults to 'main' for HF Hub models, ignored for local paths.",
+    help=(
+        "Revision(s) to use for HF Hub models. If one revision is provided with multiple "
+        "models, it applies to all. Otherwise, number of revisions must match number of "
+        "models. Defaults to 'main' for HF Hub models, ignored for local paths."
+    ),
 )
 @click.option(
     "--output",

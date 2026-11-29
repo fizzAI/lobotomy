@@ -66,7 +66,7 @@ def create_hf_checkpoint_with_seed(
 
     # Save config
     config_path = checkpoint_dir / "config.json"
-    with open(config_path, "w") as f:
+    with config_path.open("w") as f:
         json.dump(config_dict, f, indent=2)
 
     # Create and save model
@@ -92,7 +92,7 @@ def create_hf_checkpoint_with_seed(
     }
 
     tokenizer_config_path = checkpoint_dir / "tokenizer_config.json"
-    with open(tokenizer_config_path, "w") as f:
+    with tokenizer_config_path.open("w") as f:
         json.dump(tokenizer_config, f, indent=2)
 
     # Create a minimal tokenizer.json for PreTrainedTokenizerFast
@@ -161,7 +161,7 @@ def create_hf_checkpoint_with_seed(
     }
 
     tokenizer_path = checkpoint_dir / "tokenizer.json"
-    with open(tokenizer_path, "w") as f:
+    with tokenizer_path.open("w") as f:
         json.dump(tokenizer_json, f, indent=2)
 
 
@@ -202,6 +202,13 @@ def run_merge_hf_cli(
     args.extend(["--device", device])
 
     return runner.invoke(merge_module.main, args)
+
+
+def run_merge_hf_cli_raising(*args, **kwargs):
+    """Run the CLI and re-raise its exception, so a ``pytest.raises`` block holds one statement."""
+    result = run_merge_hf_cli(*args, **kwargs)
+    if result.exception:
+        raise result.exception
 
 
 def load_hf_checkpoint(checkpoint_dir: Path) -> tuple:
@@ -410,7 +417,7 @@ def test_tokenizer_copied_from_first(tmp_path):
     assert (output / "tokenizer.json").exists()
 
     # Verify tokenizer was copied from the first checkpoint
-    with open(output / "tokenizer_config.json") as f:
+    with (output / "tokenizer_config.json").open() as f:
         merged_config = json.load(f)
 
     # In HF transformers v5, the tokenizer class is "TokenizersBackend"
@@ -428,10 +435,10 @@ def test_config_copied_from_first(tmp_path):
     create_hf_checkpoint_with_seed(ckpt2, seed=123, hidden_size=32)
 
     # Modify second checkpoint's config slightly (non-architecture field)
-    with open(ckpt2 / "config.json") as f:
+    with (ckpt2 / "config.json").open() as f:
         config2 = json.load(f)
     config2["initializer_range"] = 0.05  # Different from default 0.02
-    with open(ckpt2 / "config.json", "w") as f:
+    with (ckpt2 / "config.json").open("w") as f:
         json.dump(config2, f)
 
     # Run merge
@@ -439,9 +446,9 @@ def test_config_copied_from_first(tmp_path):
     assert result.exit_code == 0
 
     # Verify config matches first checkpoint
-    with open(ckpt1 / "config.json") as f:
+    with (ckpt1 / "config.json").open() as f:
         config1 = json.load(f)
-    with open(output / "config.json") as f:
+    with (output / "config.json").open() as f:
         merged_config = json.load(f)
 
     # Architecture fields should match
@@ -499,11 +506,9 @@ def test_revision_count_mismatch(tmp_path):
 
     # Run with mismatched revision count (2 models, 3 revisions)
     with pytest.raises((Exception, SystemExit)) as exc_info:
-        result = run_merge_hf_cli(
+        run_merge_hf_cli_raising(
             [str(ckpt1), str(ckpt2)], str(output), revisions=["rev1", "rev2", "rev3"]
         )
-        if result.exception:
-            raise result.exception
 
     # Check the error message contains info about revision mismatch
     error_msg = str(exc_info.value).lower()
@@ -588,9 +593,7 @@ def test_incompatible_vocab_sizes(tmp_path):
 
     # Run merge - should fail due to incompatible shapes
     with pytest.raises((Exception, RuntimeError)) as exc_info:
-        result = run_merge_hf_cli([str(ckpt1), str(ckpt2)], str(output))
-        if result.exception:
-            raise result.exception
+        run_merge_hf_cli_raising([str(ckpt1), str(ckpt2)], str(output))
 
     # Error should be about size mismatch
     assert "size" in str(exc_info.value).lower() or "shape" in str(exc_info.value).lower()
@@ -607,9 +610,7 @@ def test_incompatible_hidden_sizes(tmp_path):
 
     # Run merge - should fail
     with pytest.raises((Exception, RuntimeError)) as exc_info:
-        result = run_merge_hf_cli([str(ckpt1), str(ckpt2)], str(output))
-        if result.exception:
-            raise result.exception
+        run_merge_hf_cli_raising([str(ckpt1), str(ckpt2)], str(output))
 
     assert "size" in str(exc_info.value).lower() or "shape" in str(exc_info.value).lower()
 
@@ -625,9 +626,7 @@ def test_incompatible_layer_counts(tmp_path):
 
     # Run merge - should fail
     with pytest.raises((Exception, RuntimeError)) as exc_info:
-        result = run_merge_hf_cli([str(ckpt1), str(ckpt2)], str(output))
-        if result.exception:
-            raise result.exception
+        run_merge_hf_cli_raising([str(ckpt1), str(ckpt2)], str(output))
 
     # Should have a KeyError for missing layer (e.g., 'transformer.h.2.ln_1.weight')
     # or other mismatch error

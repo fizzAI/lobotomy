@@ -15,7 +15,7 @@ from lobotomy.modeling.tokenizer import TokenizerConfig
 try:
     from transformers import Olmo3Config
 except ImportError:
-    Olmo3Config = None  # type: ignore
+    Olmo3Config = None
 
 
 # Builds full 190M-parameter models (16 layers, Dolma vocabulary) and round-trips them

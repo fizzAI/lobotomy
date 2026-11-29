@@ -170,13 +170,13 @@ def main(
         torch_validation_device = torch.device(validation_device)
 
     if not quiet:
-        log.info(f"Checkpoint: {checkpoint_dir}")
-        log.info(f"Output directory: {output_dir}")
+        log.info("Checkpoint: %s", checkpoint_dir)
+        log.info("Output directory: %s", output_dir)
         if dtype is not None:
-            log.info(f"Target dtype: {dtype}")
+            log.info("Target dtype: %s", dtype)
         if tokenizer_id is not None:
-            log.info(f"Tokenizer ID: {tokenizer_id}")
-        log.info(f"Validate: {validate}")
+            log.info("Tokenizer ID: %s", tokenizer_id)
+        log.info("Validate: %s", validate)
 
     output_path = Path(output_dir).absolute()
     with staged_output(output_path, overwrite) as staged_path:
@@ -203,7 +203,7 @@ def main(
             total_size = sum(f.stat().st_size for f in files)
             size_mb = total_size / (1024 * 1024)
             file_count = len(files)
-            log.info(f"Saved {file_count} files, total size: {size_mb:.2f} MB")
+            log.info("Saved %d files, total size: %.2f MB", file_count, size_mb)
 
 
 if __name__ == "__main__":
