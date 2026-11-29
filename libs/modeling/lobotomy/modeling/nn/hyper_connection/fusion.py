@@ -180,19 +180,21 @@ def _any_local_hooks(*modules) -> bool:
 
 
 def _local_hooks(module) -> bool:
+    # torch keeps the hook registries private and offers no reader for them.
     return bool(
-        module._forward_hooks
-        or module._forward_pre_hooks
-        or module._backward_hooks
-        or module._backward_pre_hooks
+        module._forward_hooks  # noqa: SLF001
+        or module._forward_pre_hooks  # noqa: SLF001
+        or module._backward_hooks  # noqa: SLF001
+        or module._backward_pre_hooks  # noqa: SLF001
     )
 
 
 def _global_hooks_installed() -> bool:
+    # As above, but the module-wide hooks live in the nn.modules.module namespace.
     module_namespace = nn.modules.module
     return bool(
-        module_namespace._global_forward_hooks
-        or module_namespace._global_forward_pre_hooks
-        or module_namespace._global_backward_hooks
-        or module_namespace._global_backward_pre_hooks
+        module_namespace._global_forward_hooks  # noqa: SLF001
+        or module_namespace._global_forward_pre_hooks  # noqa: SLF001
+        or module_namespace._global_backward_hooks  # noqa: SLF001
+        or module_namespace._global_backward_pre_hooks  # noqa: SLF001
     )

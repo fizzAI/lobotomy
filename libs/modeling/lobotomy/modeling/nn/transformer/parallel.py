@@ -65,8 +65,9 @@ class TransformerActivationCheckpointingConfig(Config):
 
     activation_memory_budget: float | None = None
     """
-    Required when :data:`mode` is "budget". Memory budget for activation checkpointing in range [0, 1].
-    0 = recompute all activations, 1 = recompute none (default). Requires compilation to be enabled.
+    Required when :data:`mode` is "budget". Memory budget for activation checkpointing in range
+    [0, 1]. 0 = recompute all activations, 1 = recompute none (default). Requires compilation to
+    be enabled.
 
     See https://pytorch.org/blog/activation-checkpointing-techniques/ for more details.
     """
@@ -147,7 +148,7 @@ def parallelize_model(
             activation_memory_budget=ac_config.activation_memory_budget,
             determinism_check=ac_config.determinism_check,
         )
-        log.info(f"Applied '{ac_config.mode}' activation checkpointing to the model")
+        log.info("Applied '%s' activation checkpointing to the model", ac_config.mode)
 
     # Maybe compile.
     if compile_model:
@@ -170,10 +171,10 @@ def parallelize_model(
                 wrapping_strategy=dp_config.wrapping_strategy,
                 prefetch_factor=dp_config.prefetch_factor,
             )
-            log.info(f"Applied FSDP to the model with {get_device_mesh_info(dp_mesh)}")
+            log.info("Applied FSDP to the model with %s", get_device_mesh_info(dp_mesh))
         elif dp_config.name == DataParallelType.ddp:
             model.apply_ddp(dp_mesh=dp_mesh, compile_enabled=compile_model, param_dtype=param_dtype)
-            log.info(f"Applied DDP to the model with {get_device_mesh_info(dp_mesh)}")
+            log.info("Applied DDP to the model with %s", get_device_mesh_info(dp_mesh))
         else:
             raise NotImplementedError(dp_config.name)
 

@@ -90,7 +90,7 @@ class ABFRoPEScalingConfig(RoPEScalingConfig):
         return inv_freq, self.attention_rescale_factor
 
     def to_hf_config(self) -> dict:
-        """ABF scaling doesn't have a direct HF equivalent (just modify the config's base frequency)."""
+        """ABF scaling has no direct HF equivalent; adjust the config's base frequency instead."""
         raise NotImplementedError
 
 
@@ -136,7 +136,8 @@ class StepwiseRoPEScalingConfig(RoPEScalingConfig):
 
     Reference: `Llama-3.1-8B README <https://huggingface.co/meta-llama/Llama-3.1-8B/blob/refs%2Fpr%2F3/README.md>`_
 
-    Scales RoPE to longer sequence lengths by interpolating between high- and low-frequency components.
+    Scales RoPE to longer sequence lengths by interpolating between high- and low-frequency
+    components.
 
     1. **High-frequency band** (short wavelengths) – keeps the original frequencies unchanged.
         These correspond to the very first dimensions of the rotary embedding and already encode
@@ -566,7 +567,8 @@ class RotaryEmbedding(RotaryEmbeddingBase):
         Apply RoPE to query (``q``) and key (``k``) matrices.
 
         :param q: The query matrix of shape ``(batch_size, num_heads, seq_len, head_size)``
-            if ``head_first`` (the default) otherwise ``(batch_size, seq_len, num_heads, head_size)``.
+            if ``head_first`` (the default) otherwise
+            ``(batch_size, seq_len, num_heads, head_size)``.
         :param k: The key matrix of shape ``(batch_size, num_kv_heads, seq_len, head_size)``
             if ``head_first`` (the default) otherwise
             ``(batch_size, seq_len, num_kv_heads, head_size)``.
@@ -670,7 +672,7 @@ class FusedRotaryEmbedding(RotaryEmbeddingBase):
         partial_rotary_factor: float = 1.0,
         hope: HoPEConfig | None = None,
     ):
-        from flash_attn.layers.rotary import apply_rotary_emb_qkv_  # type: ignore
+        from flash_attn.layers.rotary import apply_rotary_emb_qkv_  # type: ignore[missing-import]
 
         if partial_rotary_factor != 1.0:
             raise OLMoConfigurationError(
@@ -887,7 +889,8 @@ class ComplexRotaryEmbedding(RotaryEmbeddingBase):
         Apply RoPE to query (``q``) and key (``k``) matrices.
 
         :param q: The query matrix of shape ``(batch_size, num_heads, seq_len, head_size)``
-            if ``head_first`` (the default) otherwise ``(batch_size, seq_len, num_heads, head_size)``.
+            if ``head_first`` (the default) otherwise
+            ``(batch_size, seq_len, num_heads, head_size)``.
         :param k: The key matrix of shape ``(batch_size, num_kv_heads, seq_len, head_size)``
             if ``head_first`` (the default) otherwise
             ``(batch_size, seq_len, num_kv_heads, head_size)``.

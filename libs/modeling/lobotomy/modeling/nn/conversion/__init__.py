@@ -1,5 +1,6 @@
 """
-Common logic for converting :mod:`lobotomy.modeling.nn` features to/from other formats (like Hugging Face).
+Common logic for converting :mod:`lobotomy.modeling.nn` features to and from other formats
+(like Hugging Face).
 """
 
 from .state_converter import StateConverter

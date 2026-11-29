@@ -31,8 +31,8 @@ class ResidualConnection(nn.Module):
 
 class ResidualStream(ResidualConnection):
     """
-    A parameter-free module that just handles a residual stream connection, like those in a transformer
-    block. It exists so hooks can be attached to the read and update operations, for
+    A parameter-free module that just handles a residual stream connection, like those in a
+    transformer block. It exists so hooks can be attached to the read and update operations, for
     logging or other purposes.
 
     :param dtype: Optional activation dtype for both operands of the residual addition.
@@ -50,6 +50,7 @@ class ResidualStream(ResidualConnection):
 
     def update(self, state: torch.Tensor, output: torch.Tensor, handle):
         """Add the branch output to the residual in the configured activation dtype."""
+        del handle  # A plain residual stream attaches no state to its branches.
         if self.dtype is not None:
             state = state.to(self.dtype)
             output = output.to(self.dtype)

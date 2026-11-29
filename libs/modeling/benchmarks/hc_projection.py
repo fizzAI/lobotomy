@@ -20,7 +20,7 @@ def _project(
     P,
     R,
     D: tl.constexpr,
-    O: tl.constexpr,
+    OUT: tl.constexpr,
     EPS: tl.constexpr,
     B: tl.constexpr,
     H: tl.constexpr,
@@ -31,11 +31,11 @@ def _project(
     x = tl.load(X + row * D + c, c < D, 0).to(tl.float32)
     r = tl.rsqrt(tl.sum(x * x, 0) / D + EPS)
     y = (x * r).to(X.dtype.element_ty).to(tl.float32)
-    w = tl.load(W + h[:, None] * D + c[None, :], (h[:, None] < O) & (c[None, :] < D), 0).to(
+    w = tl.load(W + h[:, None] * D + c[None, :], (h[:, None] < OUT) & (c[None, :] < D), 0).to(
         tl.float32
     )
     p = tl.sum(w * y[None, :], 1)
-    tl.store(P + row * O + h, p, h < O)
+    tl.store(P + row * OUT + h, p, h < OUT)
     tl.store(R + row, r)
 
 
@@ -81,16 +81,16 @@ def project(x, w, eps):
 
 @triton.jit
 def _project_dx(
-    X, W, DP, R, DX, D: tl.constexpr, O: tl.constexpr, B: tl.constexpr, H: tl.constexpr
+    X, W, DP, R, DX, D: tl.constexpr, OUT: tl.constexpr, B: tl.constexpr, H: tl.constexpr
 ):
     row = tl.program_id(0)
     c = tl.arange(0, B)
     h = tl.arange(0, H)
     x = tl.load(X + row * D + c, c < D, 0).to(tl.float32)
-    w = tl.load(W + h[:, None] * D + c[None, :], (h[:, None] < O) & (c[None, :] < D), 0).to(
+    w = tl.load(W + h[:, None] * D + c[None, :], (h[:, None] < OUT) & (c[None, :] < D), 0).to(
         tl.float32
     )
-    dp = tl.load(DP + row * O + h, h < O, 0).to(tl.float32)
+    dp = tl.load(DP + row * OUT + h, h < OUT, 0).to(tl.float32)
     dy = tl.sum(w * dp[:, None], 0).to(X.dtype.element_ty).to(tl.float32)
     r = tl.load(R + row)
     dx = r * (dy - x * (r * r * tl.sum(dy * x, 0) / D))

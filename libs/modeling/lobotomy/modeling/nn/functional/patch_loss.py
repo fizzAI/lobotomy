@@ -73,7 +73,7 @@ class _FusedLinearPatchLoss(torch.autograd.Function):
 
     @staticmethod
     @once_differentiable
-    def backward(ctx, grad_loss, grad_z):
+    def backward(ctx, grad_loss, _grad_z):
         dx, dw, db = ctx.saved_tensors
         return (
             dx * grad_loss if dx is not None else None,
@@ -118,7 +118,9 @@ def fused_linear_patch_cross_entropy_loss(
         raise ValueError("Patch targets must have integer dtype")
     if torch.float64 in (hidden.dtype, weight.dtype):
         raise ValueError("Fused patch loss does not support float64")
-    torch._assert_async(
+    # The asynchronous form avoids a device synchronization on every batch; torch has no public
+    # equivalent for it.
+    torch._assert_async(  # noqa: SLF001
         ((targets == ignore_index) | ((targets >= 0) & (targets < weight.shape[0]))).all(),
         "Patch target outside vocabulary",
     )

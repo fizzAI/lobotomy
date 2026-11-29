@@ -29,7 +29,7 @@ has_quack = False
 
 
 try:
-    import torchao  # type: ignore
+    import torchao
 
     has_torchao = True
     del torchao
@@ -37,7 +37,7 @@ except ModuleNotFoundError:
     pass
 
 try:
-    import grouped_gemm  # type: ignore
+    import grouped_gemm  # type: ignore[missing-import]
 
     has_grouped_gemm = True
     del grouped_gemm
@@ -45,7 +45,7 @@ except ModuleNotFoundError:
     pass
 
 try:
-    import transformer_engine.pytorch  # type: ignore
+    import transformer_engine.pytorch  # type: ignore[missing-import]
 
     has_te = True
     del transformer_engine
@@ -54,7 +54,7 @@ except ImportError:
 
 
 try:
-    import quack  # type: ignore
+    import quack  # type: ignore[missing-import]
 
     has_quack = True
     del quack

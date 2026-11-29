@@ -65,6 +65,7 @@ class TransformerExtra:
         raise NotImplementedError
 
     def num_flops_per_token(self, seq_len: int) -> int:
+        del seq_len  # An extra's own parameters are all the FLOPs it needs to report.
         return 0
 
     def apply_compile(self, mode: str = "default") -> None:

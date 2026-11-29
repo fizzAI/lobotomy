@@ -130,13 +130,14 @@ def main():
             + (write * output.unsqueeze(-2)).to(residual.dtype)
         ).flatten(-2)
     if args.mode in ("baseline", "postmix"):
-        VirtualHeadAttention._expand_queries = lambda self, q, batch_size, seq_len: torch.einsum(
+        # The benchmark swaps in its own mixing kernels; these are the internals it replaces.
+        VirtualHeadAttention._expand_queries = lambda self, q, batch_size, seq_len: torch.einsum(  # noqa: SLF001
             "btid,gde->btgie",
             q.reshape(batch_size, seq_len, self.n_physical_heads, self.head_dim),
             self.premix,
         ).reshape(batch_size, seq_len, -1)
     if args.mode in ("baseline", "premix"):
-        VirtualHeadAttention._mix_attention = lambda self, att: (
+        VirtualHeadAttention._mix_attention = lambda self, att: (  # noqa: SLF001
             att
             + torch.einsum(
                 "btrd,hr->bthd",

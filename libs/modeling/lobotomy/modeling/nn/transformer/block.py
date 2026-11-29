@@ -63,7 +63,9 @@ class TransformerBlockBase(nn.Module):
         self,
         dp_mesh: DeviceMesh | None = None,
         prefetch_factor: int = 0,
-        wrapping_strategy: TransformerDataParallelWrappingStrategy = TransformerDataParallelWrappingStrategy.full,
+        wrapping_strategy: TransformerDataParallelWrappingStrategy = (
+            TransformerDataParallelWrappingStrategy.full
+        ),
         **fsdp_kwargs,
     ):
         raise NotImplementedError
@@ -118,8 +120,10 @@ class TransformerBlock(TransformerBlockBase):
     A typical "Llama-style" transformer block implementation.
 
     :param d_model: The model dimensionality.
-    :param block_idx: The index/position of the block within the model. Ranges from 0 to ``n_layers - 1``.
-    :param sequence_mixer: The sequence mixer module config (e.g. attention, recurrent, convolution, etc.).
+    :param block_idx: The index/position of the block within the model. Ranges from 0 to
+        ``n_layers - 1``.
+    :param sequence_mixer: The sequence mixer module config (e.g. attention, recurrent,
+        convolution, etc.).
     :param feed_forward: The feed forward module config.
     :param layer_norm: The layer norm config for both the attention LN and the feed forward LN.
     :param dropout: Dropout probability, applied to each branch output before it is added to
@@ -152,8 +156,9 @@ class TransformerBlock(TransformerBlockBase):
         self.d_model = d_model
         self.block_idx = block_idx
 
-        # NOTE: The `self.attention` naming is kept for backwards compatibility with old checkpoints.
-        # `self.attention` could contain any `SequenceMixer` implementation, such as a `GatedDeltaNet`.
+        # NOTE: The `self.attention` naming is kept for backwards compatibility with old
+        # checkpoints. `self.attention` could contain any `SequenceMixer` implementation, such as a
+        # `GatedDeltaNet`.
         # Generally it's ok to think of these as "attention" modules at the block level.
         self.attention = sequence_mixer.build(
             d_model, layer_idx=block_idx, n_layers=n_layers, init_device=init_device, cache=cache
@@ -219,7 +224,9 @@ class TransformerBlock(TransformerBlockBase):
         self,
         dp_mesh: DeviceMesh | None = None,
         prefetch_factor: int = 0,
-        wrapping_strategy: TransformerDataParallelWrappingStrategy = TransformerDataParallelWrappingStrategy.full,
+        wrapping_strategy: TransformerDataParallelWrappingStrategy = (
+            TransformerDataParallelWrappingStrategy.full
+        ),
         **fsdp_kwargs,
     ):
         if wrapping_strategy == TransformerDataParallelWrappingStrategy.fine_grained:

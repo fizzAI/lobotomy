@@ -24,8 +24,8 @@ def roundrobin(*iterables):
     nexts = cycle(iter(it).__next__ for it in iterables)
     while num_active:
         try:
-            for next in nexts:
-                yield next()
+            for take_next in nexts:
+                yield take_next()
         except StopIteration:
             # Remove the iterator we just exhausted from the cycle.
             num_active -= 1
@@ -43,12 +43,11 @@ def powers_of_2(x: int) -> list[int]:
 
 
 def capped_powers_of_2(x: int, cap: int) -> list[int]:
-    powers = []
+    powers: list[int] = []
     for i in powers_of_2(x):
         if i > cap:
             assert i % cap == 0
-            for _ in range(i // cap):
-                powers.append(cap)
+            powers.extend([cap] * (i // cap))
         else:
             powers.append(i)
     return powers
@@ -92,10 +91,11 @@ def record_flops(
 
     inp = inp if isinstance(inp, torch.Tensor) else torch.randn(inp)
 
-    # FlopCounterMode has some limitations, for example if activation recomputation is used,
-    # it will count the flops for the recomputation as well. This applies to SDPA kernels as well,
-    # since they use recomputation internally (a la flash attention). Additionally, if custom kernels
-    # are used, it will not count the flops for them unless a custom flop formula is registered.
+    # FlopCounterMode has some limitations, for example if activation recomputation is used, it
+    # will count the flops for the recomputation as well. This applies to SDPA kernels as well,
+    # since they use recomputation internally (a la flash attention). Additionally, if custom
+    # kernels are used, it will not count the flops for them unless a custom flop formula is
+    # registered.
     # https://github.com/pytorch/pytorch/issues/123800
     flop_counter = FlopCounterMode(display=display, depth=999999)
     with flop_counter:

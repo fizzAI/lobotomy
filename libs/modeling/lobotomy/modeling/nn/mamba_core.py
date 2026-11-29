@@ -62,12 +62,12 @@ class Mamba2(nn.Module):
         self.norm = RMSNorm(self.inner)
         self.out_proj = nn.Linear(self.inner, width, bias=False)
         for p in (self.A_log, self.dt_bias, self.D):
-            p._no_weight_decay = True
+            p._no_weight_decay = True  # noqa: SLF001 - the convention optimizers look for
         self.reset_parameters()
 
     def reset_parameters(self):
         for parameter in (self.A_log, self.dt_bias, self.D):
-            parameter._no_weight_decay = True
+            parameter._no_weight_decay = True  # noqa: SLF001 - as above
         with torch.no_grad():
             nn.init.uniform_(
                 self.conv_weight, -1 / math.sqrt(self.conv_size), 1 / math.sqrt(self.conv_size)

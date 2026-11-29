@@ -64,7 +64,7 @@ class TransformerDataParallelWrappingStrategy(StrEnum):
 
     fine_grained = "fine_grained"
     """
-    Wrap certain modules within each block in addition to wrapping each block (only applies to FSDP).
+    Wrap certain modules within each block in addition to wrapping each block (FSDP only).
     """
 
 
@@ -162,11 +162,13 @@ class TransformerBlockConfig(ModuleConfig):
     """
     attention_residual_alpha: float | None = None
     """
-    A scaling factor applied to the attention/recurrent output before adding it to the residual stream.
+    A scaling factor applied to the attention/recurrent output before it reaches the residual
+    stream.
     """
     feed_forward_residual_alpha: float | None = None
     """
-    A scaling factor applied to the feed-forward (MLP) output before adding it to the residual stream.
+    A scaling factor applied to the feed-forward (MLP) output before it reaches the residual
+    stream.
     """
 
     def __post_init__(self):
@@ -666,14 +668,16 @@ class TransformerConfig(ModelConfig):
             self.hyper_connection.__post_init__()
             if self.attention_residual is not None:
                 raise OLMoConfigurationError(
-                    "Hyperconnections, gated residuals and attention residuals are mutually exclusive"
+                    "Hyperconnections, gated residuals and attention residuals are mutually "
+                    "exclusive"
                 )
             if self.name != TransformerType.default or any(
                 value is not None
                 for value in (self.loop, self.engram, self.mtp, self.embedding_norm)
             ):
                 raise OLMoConfigurationError(
-                    "Hyperconnections require a standard transformer without loop, Engram, MTP, or embedding norm"
+                    "Hyperconnections require a standard transformer without loop, Engram, MTP, "
+                    "or embedding norm"
                 )
             if self.lm_head.name != "default":
                 raise OLMoConfigurationError("Hyperconnections require a standard LM head")
@@ -772,8 +776,9 @@ class TransformerConfig(ModelConfig):
         self.validate()
 
         log.info(
-            f"Building transformer with {self.num_params:,d} total params, "
-            f"{self.num_non_embedding_params:,d} non-embedding params"
+            "Building transformer with %s total params, %s non-embedding params",
+            f"{self.num_params:,d}",
+            f"{self.num_non_embedding_params:,d}",
         )
         if (folded_params := self.num_params_with_vha_folded) is not None:
             log.info("Estimated total params with VHA folded: %s", f"{folded_params:,d}")
@@ -835,10 +840,10 @@ class TransformerConfig(ModelConfig):
                 for pattern in self.freeze_params:
                     if fnmatch(name, pattern):
                         param.requires_grad = False
-                        log.info(f"Param '{name}' will be frozen")
+                        log.info("Param '%s' will be frozen", name)
                         break
                 else:
-                    log.info(f"Param '{name}' will be trainable")
+                    log.info("Param '%s' will be trainable", name)
 
         log.info("%s", model)
         parameter_summary = (
@@ -1478,7 +1483,6 @@ class TransformerConfig(ModelConfig):
         rope_theta: int = 10_000_000,
         partial_rotary_factor: float = 0.25,
         layer_norm_eps: float = 1e-6,
-        fused_ops: bool = False,
         attn_backend: AttentionBackendName | None = None,
         dtype: DType = DType.float32,
         **kwargs,
@@ -1591,7 +1595,8 @@ class TransformerConfig(ModelConfig):
         :param layer_norm_name: Override the layer norm implementation. Defaults to
             :data:`LayerNormType.fused_rms` when ``fused_ops=True``, otherwise
             :data:`LayerNormType.rms`.
-        :param block_mods: A dictionary of block indices to functions that take the base block config and return a modified block config.
+        :param block_mods: A dictionary of block indices to functions that take the base block
+            config and return a modified block config.
         :param dtype: The default data type to use for all parameters.
         """
         # Resolve hidden size of FFN in blocks.
@@ -1705,7 +1710,8 @@ class TransformerConfig(ModelConfig):
         :param local_window_size: Sliding window size for local attention layers.
         :param local_rope_theta: RoPE base frequency for local attention layers.
         :param global_rope_theta: RoPE base frequency for global attention layers.
-        :param global_layer_interval: Number of layers per pattern cycle (default 6 = 5 local + 1 global).
+        :param global_layer_interval: Number of layers per pattern cycle (default 6 = 5 local +
+            1 global).
         """
         layer_norm = LayerNormConfig(
             name=LayerNormType.fused_rms if fused_ops else LayerNormType.rms,
@@ -1817,6 +1823,7 @@ def validate_block_resolution_config(
     block_pattern: list[str] | None = None,
     block_overrides: dict[int, TransformerBlockConfig] | None = None,
 ) -> None:
+    del n_layers  # The caller applies the pattern; this only checks the layout itself.
     if not isinstance(block, dict):
         if block_pattern is not None:
             raise OLMoConfigurationError(

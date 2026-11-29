@@ -157,6 +157,8 @@ ignore = [
 "**/tests/scripts/**" = ["INP001"]
 "**/scripts/**" = ["INP001", "T201"]
 "tools/**" = ["INP001", "T201"]
+# Benchmarks are run by hand from their own directory, like the scripts above.
+"libs/modeling/benchmarks/**" = ["INP001"]
 "conftest.py" = ["ARG001"]
 # Kernel signatures follow the names the generated code and upstream Triton expect.
 "libs/modeling/lobotomy/modeling/kernels/**" = ["N802", "ARG001", "ARG002"]

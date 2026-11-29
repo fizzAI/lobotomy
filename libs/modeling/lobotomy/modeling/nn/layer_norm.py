@@ -271,12 +271,13 @@ class CuTeRMSNorm(RMSNorm):
         init_device: str = "cpu",
         dtype: torch.dtype = torch.float32,
     ):
-        from quack import rmsnorm as rms_norm_fn  # type: ignore
+        from quack import rmsnorm as rms_norm_fn  # type: ignore[missing-import]
 
         if not full_precision:
             # the CUTE kernel always casts to full precision internally
             raise NotImplementedError(
-                f"Currently only 'full_precision=True' is supported with '{self.__class__.__name__}'"
+                f"Currently only 'full_precision=True' is supported with "
+                f"'{self.__class__.__name__}'"
             )
 
         super().__init__(
@@ -321,16 +322,18 @@ class FusedRMSNorm(RMSNorm):
         init_device: str = "cpu",
         dtype: torch.dtype = torch.float32,
     ):
-        from flash_attn.ops.triton.layer_norm import rms_norm_fn  # type: ignore
+        from flash_attn.ops.triton.layer_norm import rms_norm_fn  # type: ignore[missing-import]
 
         if not elementwise_affine:
             raise NotImplementedError(
-                f"Currently only 'elementwise_affine=True' is supported with '{self.__class__.__name__}'"
+                f"Currently only 'elementwise_affine=True' is supported with "
+                f"'{self.__class__.__name__}'"
             )
         if not full_precision:
             # the triton kernel always casts to full precision internally
             raise NotImplementedError(
-                f"Currently only 'full_precision=True' is supported with '{self.__class__.__name__}'"
+                f"Currently only 'full_precision=True' is supported with "
+                f"'{self.__class__.__name__}'"
             )
 
         super().__init__(

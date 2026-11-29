@@ -195,17 +195,23 @@ class LMHead(nn.Module):
         Applies the language modeling (LM) head to the input hidden states.
 
         :param x: The input hidden states of shape ``(batch_size, seq_len, d_model)``.
-        :param labels: (Optional) Target token IDs of shape ``(batch_size, seq_len)`` or patch targets of shape ``(batch_size, seq_len, patch_size)``. If provided, the method computes and returns the loss.
-        :param ignore_index: Specifies a target value that is ignored and does not contribute to the loss.
-        :param loss_reduction: Specifies the reduction to apply to the output loss: "mean", "sum", or "none".
+        :param labels: (Optional) Target token IDs of shape ``(batch_size, seq_len)`` or patch
+            targets of shape ``(batch_size, seq_len, patch_size)``. If provided, the method
+            computes and returns the loss.
+        :param ignore_index: Specifies a target value that is ignored and does not contribute to
+            the loss.
+        :param loss_reduction: Specifies the reduction to apply to the output loss: "mean", "sum",
+            or "none".
         :param z_loss_multiplier: (Optional) Multiplier for the z-loss regularization term.
         :param loss_div_factor: (Optional) Divisor for the loss, can be a scalar or tensor.
         :param return_logits: If True, returns logits along with the loss when labels are provided,
             using ordinary cross-entropy instead of fused linear loss when necessary.
-        :param logits_to_keep: If nonzero, restricts computation to the last N positions (if int) or to specific positions (if tensor).
+        :param logits_to_keep: If nonzero, restricts computation to the last N positions (if int)
+            or to specific positions (if tensor).
 
-        :returns: If ``labels`` is ``None``, returns the logits tensor of shape ``(batch_size, seq_len, vocab_size)``.
-                  If ``labels`` is provided, returns an ``LMOutputWithLoss`` named tuple containing the loss and optionally the logits.
+        :returns: If ``labels`` is ``None``, returns the logits tensor of shape
+            ``(batch_size, seq_len, vocab_size)``. If ``labels`` is provided, returns an
+            ``LMOutputWithLoss`` named tuple containing the loss and optionally the logits.
         """
         B = x.shape[0]
 
@@ -270,14 +276,16 @@ class LMHead(nn.Module):
             ce_loss = loss - z_loss if z_loss is not None else loss
         else:
             raise NotImplementedError(
-                f"'{self.loss_implementation}' loss implementation is not supported by {self.__class__.__name__}"
+                f"'{self.loss_implementation}' loss implementation is not supported by "
+                f"{self.__class__.__name__}"
             )
 
         if return_logits is False:
             logits = None
         elif return_logits is True and logits is None:
             raise RuntimeError(
-                f"'return_logits=True' is not compatible '{self.loss_implementation}' loss implementation"
+                f"'return_logits=True' is not compatible '{self.loss_implementation}' loss "
+                "implementation"
             )
 
         return LMOutputWithLoss(

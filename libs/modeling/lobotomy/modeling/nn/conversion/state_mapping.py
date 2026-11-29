@@ -23,14 +23,15 @@ class StateType(StrEnum):
 
     weight = "weight"
     """
-    The state being converted corresponds to a weight. This is useful for converting between checkpoints,
-    where the state is the weight itself.
+    The state being converted corresponds to a weight. This is useful for converting between
+    checkpoints, where the state is the weight itself.
     """
 
     module = "module"
     """
-    The state being converted corresponds to a modules. This can be useful for comparing activations between
-    different implementations of the same model, where the states are the activations of submodules.
+    The state being converted corresponds to a module. This can be useful for comparing activations
+    between different implementations of the same model, where the states are the activations of
+    submodules.
     """
 
 
@@ -42,10 +43,10 @@ class StateMappingTemplate:
     for information like the layer number or a repeated submodule index. This class can be converted
     to a :class:`StateMapping` by providing the placeholder information.
 
-    The most standard mapping is a one-to-one state mapping, which corresponds to a single
-    string entry for both :data:`source_template_keys` and :data:`dest_template_keys`. The class also supports
-    more complicated mappings, like many-to-many mappings or mappings that also require further
-    manipulations of state like permuting dimensions.
+    The most standard mapping is a one-to-one state mapping, which corresponds to a single string
+    entry for both :data:`source_template_keys` and :data:`dest_template_keys`. The class also
+    supports more complicated mappings, like many-to-many mappings or mappings that also require
+    further manipulations of state like permuting dimensions.
     """
 
     source_template_keys: str | tuple[str, ...]
@@ -61,30 +62,33 @@ class StateMappingTemplate:
 
     source_key_per_placeholder: TemplatePlaceholder | None = None
     """
-    A placeholder in :data:`source_template_keys` for which this mapping should map all valid placeholder
-    values, rather than 1 specific value. For example, this enables mapping states from every
-    indexed repeat (using a placeholder such as ``TemplatePlaceholder.EXPERT``) to a single state.
+    A placeholder in :data:`source_template_keys` for which this mapping should map all valid
+    placeholder values, rather than 1 specific value. For example, this enables mapping states from
+    every indexed repeat (using a placeholder such as ``TemplatePlaceholder.EXPERT``) to a single
+    state.
 
     When provided, :data:`source_template_keys` must be a string.
     """
     dest_key_per_placeholder: TemplatePlaceholder | None = None
     """
-    A placeholder in :data:`dest_template_keys` for which this mapping should map all valid placeholder
-    values, rather than 1 specific value. For example, this enables mapping from a single state to
-    states from every indexed repeat (using ``TemplatePlaceholder.EXPERT``).
+    A placeholder in :data:`dest_template_keys` for which this mapping should map all valid
+    placeholder values, rather than 1 specific value. For example, this enables mapping from a
+    single state to states from every indexed repeat (using ``TemplatePlaceholder.EXPERT``).
 
     When provided, :data:`dest_template_keys` must be a string.
     """
 
     source_concat_dim: int = 0
     """
-    When many states are being mapping from, this specifies the dimension on which to combine them.
+    When many states are being mapped from, this specifies the dimension on which to combine
+    them.
     """
     unflatten_dim: tuple[int, tuple[TemplatePlaceholder | int, ...]] | None = None
     """
-    This specifies that the given dimension (``unflatten_dim[0]``) should be unflattened using the shape
-    given in ``unflatten_dim[1]``. A placeholder can be given instead of a number, to represent its
-    corresponding upper bound (e.g. ``TemplatePlaceholder.EXPERT`` represents the repeat count).
+    This specifies that the given dimension (``unflatten_dim[0]``) should be unflattened using the
+    shape given in ``unflatten_dim[1]``. A placeholder can be given instead of a number, to
+    represent its corresponding upper bound (e.g. ``TemplatePlaceholder.EXPERT`` represents the
+    repeat count).
     """
     dims_permutation: tuple[int, ...] | None = None
     """
@@ -93,23 +97,26 @@ class StateMappingTemplate:
     """
     flatten_dims: tuple[int, int] | None = None
     """
-    This specifies that all the dimensions between the 2 given dimensions (inclusive) should be flattened,
-    after any permutations from :data:`dims_permutation` have been applied.
+    This specifies that all the dimensions between the 2 given dimensions (inclusive) should be
+    flattened, after any permutations from :data:`dims_permutation` have been applied.
     """
     dest_chunk_dim: int = 0
     """
-    When many states are being mapping to, this specifies the dimension on which to (evenly) chunk them.
+    When many states are being mapped to, this specifies the dimension on which to (evenly) chunk
+    them.
     """
 
     def __post_init__(self):
         if self.source_key_per_placeholder and isinstance(self.source_template_keys, tuple):
             raise ValueError(
-                f"Having a key per {self.source_key_per_placeholder} is not supported with multiple template keys"
+                f"Having a key per {self.source_key_per_placeholder} is not supported with "
+                "multiple template keys"
             )
 
         if self.dest_key_per_placeholder and isinstance(self.dest_template_keys, tuple):
             raise ValueError(
-                f"Having a key per {self.dest_key_per_placeholder} is not supported with multiple template keys"
+                f"Having a key per {self.dest_key_per_placeholder} is not supported with "
+                "multiple template keys"
             )
 
     def _templates_to_keys(
@@ -135,7 +142,8 @@ class StateMappingTemplate:
 
             if key_per_placeholder not in template:
                 raise ValueError(
-                    f"Invalid template; placeholder {key_per_placeholder} is being expanded but is not present in template {template}"
+                    f"Invalid template; placeholder {key_per_placeholder} is being expanded but "
+                    f"is not present in template {template}"
                 )
 
             if key_per_placeholder not in placeholder_bounds:
@@ -257,12 +265,13 @@ class StateMapping:
 
     source_concat_dim: int = 0
     """
-    When many states are being mapping from, this specifies the dimension on which to combine them.
+    When many states are being mapped from, this specifies the dimension on which to combine
+    them.
     """
     unflatten_dim: tuple[int, tuple[int, ...]] | None = None
     """
-    This specifies that the given dimension (``unflatten_dim[0]``) should be unflattened using the shape
-    given in ``unflatten_dim[1]``.
+    This specifies that the given dimension (``unflatten_dim[0]``) should be unflattened using the
+    shape given in ``unflatten_dim[1]``.
     """
     dims_permutation: tuple[int, ...] | None = None
     """
@@ -271,10 +280,11 @@ class StateMapping:
     """
     flatten_dims: tuple[int, int] | None = None
     """
-    This specifies that all the dimensions between the 2 given dimensions (inclusive) should be flattened,
-    after any permutations from :data:`dims_permutation` have been applied.
+    This specifies that all the dimensions between the 2 given dimensions (inclusive) should be
+    flattened, after any permutations from :data:`dims_permutation` have been applied.
     """
     dest_chunk_dim: int = 0
     """
-    When many states are being mapping to, this specifies the dimension on which to (evenly) chunk them.
+    When many states are being mapped to, this specifies the dimension on which to (evenly) chunk
+    them.
     """

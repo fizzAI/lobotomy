@@ -14,11 +14,11 @@ def _aligned_sources(values) -> tuple[torch.Tensor, ...]:
     # A contiguous depth slice can still have an unaligned storage offset, e.g.
     # BF16 histories with an odd width and token count. FLA requires 16-byte alignment.
     sources = []
-    for source in values:
-        source = source.contiguous()
-        if source.data_ptr() % 16:
-            source = source.clone()
-        sources.append(source)
+    for value in values:
+        aligned = value.contiguous()
+        if aligned.data_ptr() % 16:
+            aligned = aligned.clone()
+        sources.append(aligned)
     return tuple(sources)
 
 

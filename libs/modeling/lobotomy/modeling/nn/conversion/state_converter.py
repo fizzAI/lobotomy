@@ -36,7 +36,8 @@ class StateConverter:
         placeholder_bounds: dict[TemplatePlaceholder, int],
         state_type: StateType = StateType.weight,
     ) -> list[StateMapping]:
-        # We consider all combinations of placeholders, including allowing each placeholder to not be set.
+        # We consider all combinations of placeholders, including allowing each placeholder to not
+        # be set.
         # If a placeholder is set when not need, the combination will be treated as invalid
         # and so ignored.
         placeholder_value_combinations: list[dict[TemplatePlaceholder, int | None]] = list(
@@ -84,7 +85,8 @@ class StateConverter:
         :param state_dict: The state dictionary in unconverted format.
         :param placeholder_bounds: Upper bound values for any relevant placeholders
             (e.g. for ``TemplatePlaceholder.EXPERT``, the repeat count).
-        :param state_type: The type of state this state dict corresponds to. Defaults to ``StateType.weight``.
+        :param state_type: The type of state this state dict corresponds to. Defaults to
+            ``StateType.weight``.
         """
 
         return self._get_mappings(state_dict, placeholder_bounds, state_type=state_type)
@@ -101,7 +103,8 @@ class StateConverter:
         :param state_dict: The state dictionary to convert.
         :param placeholder_bounds: Upper bound values for any relevant placeholders
             (e.g. for ``TemplatePlaceholder.EXPERT``, the repeat count).
-        :param state_type: The type of state this state dict corresponds to. Defaults to ``StateType.weight``.
+        :param state_type: The type of state this state dict corresponds to. Defaults to
+            ``StateType.weight``.
         """
 
         state_mappings = self._get_mappings(state_dict, placeholder_bounds, state_type=state_type)
@@ -130,8 +133,9 @@ class StateConverter:
                 for hf_key, state_chunk in zip(converted_keys, state_chunks, strict=False):
                     converted_state_dict[hf_key] = state_chunk.contiguous()
             else:
-                raise RuntimeError(
-                    f"Attempting to map {len(original_keys)} non-tensor states to {len(converted_keys)} keys"
+                raise TypeError(
+                    f"Attempting to map {len(original_keys)} non-tensor states to "
+                    f"{len(converted_keys)} keys"
                 )
 
             unused_original_keys -= set(original_keys)

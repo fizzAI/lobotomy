@@ -84,8 +84,10 @@ class Transformer(nn.Module):
     :param init_seed: The seed used when initializing parameters.
     :param init_std: The standard deviation used when initializing parameters.
     :param embedding_init_std: The standard deviation used when initializing the embeddings.
-    :param block_overrides: Overrides for specific blocks. Not supported if `block` is a dict of named blocks.
-    :param block_pattern: The pattern of blocks to use. Required if `block` is a dict of named blocks.
+    :param block_overrides: Overrides for specific blocks. Not supported if `block` is a dict of
+        named blocks.
+    :param block_pattern: The pattern of blocks to use. Required if `block` is a dict of named
+        blocks.
     :param embed_scale: The scale factor for the embeddings.
     :param residual_dtype: Optional dtype for hidden residual activations and additions.
     :param attention_residual: Optional Full/Block AttnRes for pre-norm or reordered-norm blocks.
@@ -267,8 +269,8 @@ class Transformer(nn.Module):
         # later.
         self.__dict__.pop("num_params", None)
         self.__dict__.pop("num_non_embedding_params", None)
-        self.num_params
-        self.num_non_embedding_params
+        _ = self.num_params
+        _ = self.num_non_embedding_params
 
     def tie_weights(self) -> None:
         if self.embeddings is None or self.lm_head is None:
@@ -365,12 +367,13 @@ class Transformer(nn.Module):
             tokens) expected.
         :param device: The device the local copy of the model will be trained on.
         """
+        del max_local_microbatch_size  # No path in this model needs the micro-batch bound.
         device = device or self.device
         self.to_empty(device=device)
 
         for module in self.modules():
             if hasattr(module, "reset_parameters"):
-                module.reset_parameters()  # type: ignore
+                module.reset_parameters()  # type: ignore[missing-attribute]
 
         seed = self.init_seed
         generator = torch.Generator(device).manual_seed(seed)
@@ -397,7 +400,6 @@ class Transformer(nn.Module):
 
         for block in self._all_blocks():
             # This might fail if it's wrapped.
-            #  assert isinstance(block, TransformerBlock)
             block = cast("TransformerBlock", block)
             att = cast("SequenceMixer", block.attention)
 
@@ -472,7 +474,7 @@ class Transformer(nn.Module):
         dict[int, dict[str, Any]],
         dict[str, Any],
     ]:
-        B, S = input_ids.shape[:2]
+        _B, _S = input_ids.shape[:2]
 
         all_block_kwargs: dict[str, Any] = {}
         per_block_kwargs: dict[int, dict[str, Any]] = defaultdict(dict)
@@ -651,7 +653,8 @@ class Transformer(nn.Module):
         if patch_size > 1:
             if self.mtp is not None or self.engrams:
                 raise NotImplementedError(
-                    "Patch training requires a dense model with data parallelism only, without MTP or Engram"
+                    "Patch training requires a dense model with data parallelism only, without "
+                    "MTP or Engram"
                 )
             if input_embeddings is not None:
                 raise NotImplementedError(
@@ -921,8 +924,8 @@ class Transformer(nn.Module):
             [0, 1]. 0 corresponds to the memory usage when recomputing all activations, and 1
             corresponds to the memory usage when recomputing no activations (which is the default).
             Requires compilation to be enabled.
-        :param determinism_check: Passed through to torch's ``checkpoint_wrapper``. "default" compares
-            forward vs. recompute tensor metadata; "none" skips the check.
+        :param determinism_check: Passed through to torch's ``checkpoint_wrapper``. "default"
+            compares forward vs. recompute tensor metadata; "none" skips the check.
         """
 
         if mode == TransformerActivationCheckpointingMode.budget:
@@ -930,7 +933,8 @@ class Transformer(nn.Module):
                 raise ValueError("'activation_memory_budget' is required for 'budget' mode")
             if activation_memory_budget < 0 or activation_memory_budget > 1:
                 raise ValueError("'activation_memory_budget' must be in the range [0, 1]")
-            torch._functorch.config.activation_memory_budget = activation_memory_budget
+            # torch exposes no public setter for the activation memory budget.
+            torch._functorch.config.activation_memory_budget = activation_memory_budget  # noqa: SLF001
             return
 
         from torch.distributed.algorithms._checkpoint.checkpoint_wrapper import (
@@ -961,19 +965,20 @@ class Transformer(nn.Module):
                 else:
                     continue
 
-                # NOTE: have to be careful not to try to wrap submodules of modules that have been wrapped.
+                # NOTE: have to be careful not to try to wrap submodules of modules that have been
+                # wrapped.
                 parent_name = ".".join(name.split(".")[:-1])
                 if parent_name in wrapped_modules:
                     continue
 
                 parent = self if not parent_name else self.get_submodule(parent_name)
-                module = ptd_checkpoint_wrapper(
+                wrapped = ptd_checkpoint_wrapper(
                     module,
                     preserve_rng_state=preserve_rng_state,
                     determinism_check=determinism_check,
                 )
-                parent.register_module(name.split(".")[-1], module)
-                log.info(f"Wrapped '{name}' for activation checkpointing")
+                parent.register_module(name.split(".")[-1], wrapped)
+                log.info("Wrapped '%s' for activation checkpointing", name)
                 wrapped_modules.add(name)
         else:
             block_owners = [(self.blocks, key) for key in self.blocks]
@@ -1042,20 +1047,23 @@ class Transformer(nn.Module):
         param_dtype: torch.dtype | None = None,
         reduce_dtype: torch.dtype = torch.float32,
         prefetch_factor: int = 0,
-        wrapping_strategy: TransformerDataParallelWrappingStrategy = TransformerDataParallelWrappingStrategy.full,
+        wrapping_strategy: TransformerDataParallelWrappingStrategy = (
+            TransformerDataParallelWrappingStrategy.full
+        ),
     ):
         """
         Apply FSDP(2) to the model.
 
         .. warning::
-            This should generally be called last if using any other parallelism strategies or optimizations
-            like :meth:`apply_compile()`.
+            This should generally be called last if using any other parallelism strategies or
+            optimizations like :meth:`apply_compile()`.
 
         :param dp_mesh: The model data parallel device mesh.
-        :param param_dtype: The data type to materialize params in. Defaults to the current param dtype.
+        :param param_dtype: The data type to materialize params in. Defaults to the current param
+            dtype.
         :param reduce_dtype: The data type for gradient reduction.
-        :prefetch_factor: For tuning the prefetch settings. 0 is the default, and higher values result
-            in more aggressive prefetching.
+        :prefetch_factor: For tuning the prefetch settings. 0 is the default, and higher values
+            result in more aggressive prefetching.
         :wrapping_strategy: The wrapping strategy.
         """
         mp_policy = MixedPrecisionPolicy(
@@ -1126,9 +1134,12 @@ class Transformer(nn.Module):
         # https://github.com/pytorch/torchtitan/blob/90c889e972b56b9faadebbb78fc985dedc537ed9/torchtitan/parallelisms/parallelize_llama.py#L328
         if compile_enabled:
             if autograd_compile_enabled:
-                torch._dynamo.config.optimize_ddp = "python_reducer_without_compiled_forward"  # type: ignore
+                # torch exposes no public setter for the DDP optimizer setting.
+                torch._dynamo.config.optimize_ddp = (  # noqa: SLF001
+                    "python_reducer_without_compiled_forward"
+                )
             else:
-                torch._dynamo.config.optimize_ddp = "ddp_optimizer"  # type: ignore
+                torch._dynamo.config.optimize_ddp = "ddp_optimizer"  # noqa: SLF001
 
         replicate(self, device_mesh=dp_mesh, bucket_cap_mb=100)
         # Some inputs need to be on CPU initially, but DDP will move everything to model's
@@ -1190,7 +1201,8 @@ class Transformer(nn.Module):
 
     def post_batch(self, dry_run: bool = False):
         """
-        Should be called right after the final backward of a complete batch but before the optimizer step.
+        Should be called right after the final backward of a complete batch but before the
+        optimizer step.
         """
         del dry_run
 

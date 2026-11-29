@@ -31,13 +31,12 @@ class _CELossFnWrapper(nn.Module):
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         if logits.shape[:-1] != labels.shape:
             raise RuntimeError(
-                f"expected labels to have shape {logits.shape[:-1]}, but found {tuple(labels.shape)} instead"
+                f"expected labels to have shape {logits.shape[:-1]}, but found "
+                f"{tuple(labels.shape)} instead"
             )
 
-        # shape: (B * S, V)
+        # logits_for_loss has shape (B * S, V); labels_for_loss is (B, S) flattened to (B * S,).
         logits_for_loss = logits.view(-1, logits.shape[-1])
-
-        # shape: (B, S) -> (B * S,)
         labels_for_loss = labels.view(-1)
 
         ce_loss, z_loss = self.base_loss_fn(
@@ -68,7 +67,7 @@ class CrossEntropyLoss(nn.Module):
         ignore_index: int = -100,
         reduction: Literal["mean", "sum", "none"] = "mean",
         z_loss_multiplier: float | None = None,
-        compile: bool = False,
+        compile_loss: bool = False,
     ):
         super().__init__()
 
@@ -79,7 +78,7 @@ class CrossEntropyLoss(nn.Module):
         )
 
         self._compile_enabled = False
-        if compile:
+        if compile_loss:
             if torch.cuda.is_available():
                 log.info("Compiling loss function...")
                 self.compile()
