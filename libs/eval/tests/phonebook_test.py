@@ -70,8 +70,13 @@ def test_seed_and_truncation(tokenizer):
 
 
 @pytest.mark.parametrize(
-    "kwargs", [{"dataset_name": "bad"}, {"num_samples": 0}, {"split": "train"}]
+    ("kwargs", "match"),
+    [
+        ({"dataset_name": "bad"}, "Unknown Phonebook context length"),
+        ({"num_samples": 0}, "num_samples must be a positive integer"),
+        ({"split": "train"}, "Phonebook supports validation and test splits"),
+    ],
 )
-def test_invalid_configuration(tokenizer, kwargs):
-    with pytest.raises(ValueError):
+def test_invalid_configuration(tokenizer, kwargs, match):
+    with pytest.raises(ValueError, match=match):
         Phonebook(tokenizer, **kwargs)

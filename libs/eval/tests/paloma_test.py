@@ -67,17 +67,17 @@ def test_registration(source, tokenizer, loader):
 
 
 @pytest.mark.parametrize(
-    "kwargs",
+    ("kwargs", "match"),
     [
-        {"dataset_name": []},
-        {"dataset_name": "unknown"},
-        {"dataset_name": ["ptb", "ptb"]},
-        {"split": "validation"},
-        {"num_samples": 0},
-        {"model_ctx_len": 0},
+        ({"dataset_name": []}, "Select at least one Paloma source"),
+        ({"dataset_name": "unknown"}, "Unknown Paloma sources"),
+        ({"dataset_name": ["ptb", "ptb"]}, "Select at least one Paloma source"),
+        ({"split": "validation"}, "Paloma split must be 'val' or 'test'"),
+        ({"num_samples": 0}, "model_ctx_len and num_samples must be positive"),
+        ({"model_ctx_len": 0}, "model_ctx_len and num_samples must be positive"),
     ],
 )
-def test_invalid_configuration(tokenizer, loader, kwargs):
-    with pytest.raises(ValueError):
+def test_invalid_configuration(tokenizer, loader, kwargs, match):
+    with pytest.raises(ValueError, match=match):
         Paloma(tokenizer, **kwargs)
     loader.assert_not_called()

@@ -44,15 +44,15 @@ class Tokenizer(metaclass=ABCMeta):
         """
         return None
 
-    def encode(self, input: str, add_special_tokens: bool = True) -> list[int]:
+    def encode(self, text: str, add_special_tokens: bool = True) -> list[int]:
         """
         Encode a string into token IDs.
 
-        :param input: The string to encode.
+        :param text: The string to encode.
         :param add_special_tokens: Include special tokens (like end-of-sentence tokens)
             in the encoding.
         """
-        return self.encode_batch([input], add_special_tokens=add_special_tokens)[0]
+        return self.encode_batch([text], add_special_tokens=add_special_tokens)[0]
 
     @abstractmethod
     def encode_batch(

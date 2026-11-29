@@ -57,7 +57,13 @@ def test_babilong_truncation(tokenizer, babilong_loader):
     assert sample["query"] == (sample["ctx"] + sample["continuation"][:-1])[-8:]
 
 
-@pytest.mark.parametrize("kwargs", [{"dataset_name": "qa1"}, {"split": "qa1"}])
-def test_babilong_rejects_mixed_lengths_or_partial_qa(tokenizer, kwargs):
-    with pytest.raises(ValueError):
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"dataset_name": "qa1"}, "Unknown Babilong context length"),
+        ({"split": "qa1"}, "all available QA splits"),
+    ],
+)
+def test_babilong_rejects_mixed_lengths_or_partial_qa(tokenizer, kwargs, match):
+    with pytest.raises(ValueError, match=match):
         Babilong(tokenizer, **kwargs)

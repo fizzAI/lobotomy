@@ -760,65 +760,53 @@ def run_verbose_tests():
     # Test Generative BPB Tasks
 
     for task_name in BPB_TASKS:
-        try:
-            task = build_task(task_name, tokenizer, model_ctx_len=512)
+        task = build_task(task_name, tokenizer, model_ctx_len=512)
 
-            metric = ICLMetric(metric_type="bpb")
-            dataloader = DataLoader(task, batch_size=4, collate_fn=task.collate_fn)
+        metric = ICLMetric(metric_type="bpb")
+        dataloader = DataLoader(task, batch_size=4, collate_fn=task.collate_fn)
 
-            for i, batch in enumerate(dataloader):
-                if i >= 3:
-                    break
-                logits = make_perfect_logits(batch, vocab_size)
-                metric.update(batch, lm_logits=logits)
+        for i, batch in enumerate(dataloader):
+            if i >= 3:
+                break
+            logits = make_perfect_logits(batch, vocab_size)
+            metric.update(batch, lm_logits=logits)
 
-            metric.compute()
+        metric.compute()
 
-            metric.reset()
-            for i, batch in enumerate(dataloader):
-                if i >= 3:
-                    break
-                logits = make_random_logits(batch, vocab_size)
-                metric.update(batch, lm_logits=logits)
+        metric.reset()
+        for i, batch in enumerate(dataloader):
+            if i >= 3:
+                break
+            logits = make_random_logits(batch, vocab_size)
+            metric.update(batch, lm_logits=logits)
 
-            metric.compute()
-
-        except Exception:
-            pass
+        metric.compute()
 
     # Test MC Acc Tasks
 
     for task_name in MC_ACC_TASKS:
-        try:
-            task = build_task(task_name, tokenizer, model_ctx_len=512)
+        task = build_task(task_name, tokenizer, model_ctx_len=512)
 
-            metric = ICLMetric(metric_type="acc")
-            samples = get_complete_document_samples(task, num_docs=5)
-            batch = task.collate_fn(samples)
-            logits = make_correct_answer_logits(batch, vocab_size)
-            metric.update(batch, lm_logits=logits)
+        metric = ICLMetric(metric_type="acc")
+        samples = get_complete_document_samples(task, num_docs=5)
+        batch = task.collate_fn(samples)
+        logits = make_correct_answer_logits(batch, vocab_size)
+        metric.update(batch, lm_logits=logits)
 
-            metric.compute()
-
-        except Exception:
-            pass
+        metric.compute()
 
     # Test MC Len-Norm Tasks
 
     for task_name in MC_LEN_NORM_TASKS:
-        try:
-            task = build_task(task_name, tokenizer, model_ctx_len=512)
+        task = build_task(task_name, tokenizer, model_ctx_len=512)
 
-            metric = ICLMetric(metric_type="len_norm")
-            samples = get_complete_document_samples(task, num_docs=5)
-            batch = task.collate_fn(samples)
-            logits = make_correct_answer_logits(batch, vocab_size)
-            metric.update(batch, lm_logits=logits)
+        metric = ICLMetric(metric_type="len_norm")
+        samples = get_complete_document_samples(task, num_docs=5)
+        batch = task.collate_fn(samples)
+        logits = make_correct_answer_logits(batch, vocab_size)
+        metric.update(batch, lm_logits=logits)
 
-            metric.compute()
-
-        except Exception:
-            pass
+        metric.compute()
 
 
 if __name__ == "__main__":

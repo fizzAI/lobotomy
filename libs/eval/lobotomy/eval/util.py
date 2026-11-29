@@ -1,6 +1,5 @@
 import gzip
 import json
-import os
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -25,9 +24,9 @@ def is_data_file(data_rel_path: str) -> bool:
 
 
 @contextmanager
-def get_data_path(data_rel_path: str) -> Generator[Path, None, None]:
+def get_data_path(data_rel_path: str | Path) -> Generator[Path, None, None]:
     try:
-        with importlib_resources.as_file(_get_data_traversable(data_rel_path)) as path:
+        with importlib_resources.as_file(_get_data_traversable(str(data_rel_path))) as path:
             yield path
     finally:
         pass
@@ -38,11 +37,12 @@ def load_hf_dataset(path: str, name: str | None, split: str):
     Loads a HuggingFace dataset. The dataset is assumed to be saved using
     `save_hf_dataset_to_disk` and located in `olmo_data/hf_datasets`.
     """
-    dataset_rel_path = os.path.join("hf_datasets", path, name or "none", split)
+    dataset_rel_path = Path("hf_datasets") / path / (name or "none") / split
     with get_data_path(dataset_rel_path) as dataset_path:
         if not dataset_path.is_dir():
             raise NotADirectoryError(
-                f"HF dataset {path} name {name} split {split} not found in directory {dataset_rel_path}"
+                f"HF dataset {path} name {name} split {split} not found in directory "
+                f"{dataset_rel_path}"
             )
         return datasets.load_from_disk(str(dataset_path))
 
@@ -52,9 +52,9 @@ def load_oe_eval_requests(path: str, name: str | None = None, split: str | None 
     Loads an oe-eval request file from this package.
     TODO: Add support from loading from S3 instead?
     """
-    dataset_rel_path = os.path.join("oe_eval_tasks", path)
+    dataset_rel_path = Path("oe_eval_tasks") / path
     if name is not None:
-        dataset_rel_path = os.path.join(dataset_rel_path, name)
+        dataset_rel_path = dataset_rel_path / name
     with get_data_path(dataset_rel_path) as dataset_path:
         if not dataset_path.is_dir():
             raise NotADirectoryError(f"OE Eval dataset not found in directory {dataset_rel_path}")
@@ -63,20 +63,18 @@ def load_oe_eval_requests(path: str, name: str | None = None, split: str | None 
             data_file = dataset_path / "requests.jsonl"
         if not data_file.is_file():
             raise FileNotFoundError(
-                f"OE Eval dataset file requests-{split}.jsonl(.gz) missing in directory {dataset_rel_path}"
+                f"OE Eval dataset file requests-{split}.jsonl(.gz) missing in directory "
+                f"{dataset_rel_path}"
             )
-        requests = []
         if data_file.suffix == ".gz":
             with gzip.open(data_file, "r") as file:
-                for line in file:
-                    requests.append(json.loads(line.decode("utf-8").strip()))
+                requests = [json.loads(line.decode("utf-8").strip()) for line in file]
         else:
-            with open(data_file) as file:
-                for line2 in file:
-                    requests.append(json.loads(line2.strip()))
+            with data_file.open() as file:
+                requests = [json.loads(line.strip()) for line in file]
         config = None
         config_file = dataset_path / "config.json"
         if config_file.is_file():
-            with open(config_file) as file:
+            with config_file.open() as file:
                 config = json.load(file)
         return config, requests

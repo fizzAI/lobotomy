@@ -5,7 +5,7 @@ import random
 import re
 import string
 from collections.abc import Sequence
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import datasets
 import torch
@@ -87,7 +87,7 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
                 ctx = self._encode_context(doc_text)
 
                 if doc_id == 0:
-                    log.info(f"First tokens of in-loop eval context: {ctx[:5]}")
+                    log.info("First tokens of in-loop eval context: %s", ctx[:5])
 
                 dc = self.token_encode(self.doc_to_domain_conditional(doc))
                 if self.log_instances > 0:
@@ -96,8 +96,12 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
                     if isinstance(ds_name, list):
                         ds_name = ds_name[0]
                     log.info(
-                        f"Sample doc from ({self.dataset_path}, {ds_name}, {self.current_prompt}):"
-                        f"\ndoc_text: {doc_text}\ncontinuations: {continuations}"
+                        "Sample doc from (%s, %s, %s):\ndoc_text: %s\ncontinuations: %s",
+                        self.dataset_path,
+                        ds_name,
+                        self.current_prompt,
+                        doc_text,
+                        continuations,
                     )
 
                 for cont_id, continuation_str in enumerate(continuations):
@@ -149,9 +153,9 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
         # logits   1 2 3|4 5 6 7 8 9   <- the ctx half gets tossed out by the
         # cont_toks      4 5 6 7 8 9      [:, -len(continuation_enc):, :self.vocab_size] slice
 
-        # The original implementation did not count the first character (usually the leading space) as
-        # part of the continuation length (e.g., " A", " " is not counted). The OLMES standard does not
-        # do this, but we track both for backwards compatibility.
+        # The original implementation did not count the first character (usually the leading
+        # space) as part of the continuation length (e.g., " A", " " is not counted). The OLMES
+        # standard does not do this, but we track both for backwards compatibility.
         cont_str_len_no_leading_space = len(continuation_str) - 1
         cont_byte_len_no_leading_space = len(continuation_str[1:].encode("utf-8"))
 
@@ -160,14 +164,16 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
 
         continuation = self.token_encode(continuation_str)
 
-        # query, remove last token from continuation, truncate from left is longer than model ctx length
+        # query, remove last token from continuation, truncate from left is longer than model ctx
+        # length
         query = ctx + continuation[:-1]
         query = query[-self.model_ctx_len :]
         # this will be different from len(ctx) when truncated by model_ctx_len
         actual_ctx_len = len(query) - len(continuation) + 1
 
         # get domain conditional query
-        # we don't expect this to be longer than self.model_ctx_len and it won't make sense to truncate from left
+        # we don't expect this to be longer than self.model_ctx_len and it won't make sense to
+        # truncate from left
         dc_query = dc + continuation[:-1]
 
         # form a sample
@@ -244,8 +250,8 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
         """
         if len(tokens) > self.model_ctx_len:
             return tokens[-self.model_ctx_len :]
-        # pad to max_len, but check again if this padding exceeded self.model_ctx_len
-        # this time truncate from right side of the sequence because additional padding caused len(tokens) > self.model_ctx_len
+        # pad to max_len, then truncate from the right if the padding pushed the sequence
+        # past self.model_ctx_len, since the padding is what made it longer
         tokens = tokens + [self.tokenizer.pad_token_id] * (max_len - len(tokens))
 
         if len(tokens) > self.model_ctx_len:
@@ -265,7 +271,8 @@ class ICLMultiChoiceTaskDataset(metaclass=abc.ABCMeta):
             self._max_sequence_length = max_seq_len
 
         assert self._max_sequence_length != 0, (
-            f'Max sequence length for "{self.dataset_name}" cannot be 0. Found {self.samples} samples.'
+            f'Max sequence length for "{self.dataset_name}" cannot be 0. '
+            f"Found {self.samples} samples."
         )
 
         return self._max_sequence_length
@@ -422,8 +429,12 @@ class PIQA(ICLMultiChoiceTaskDataset):
 
     {
         'goal': "How do I ready a guinea pig cage for it's new occupants?",
-        'sol1': 'Provide the guinea pig with a cage full of a few inches of bedding made of ripped paper strips, you will also need to supply it with a water bottle and a food dish.',
-        'sol2': 'Provide the guinea pig with a cage full of a few inches of bedding made of ripped jeans material, you will also need to supply it with a water bottle and a food dish.',
+        'sol1': 'Provide the guinea pig with a cage full of a few inches of bedding made of
+                ripped paper strips, you will also need to supply it with a water bottle and a
+                food dish.',
+        'sol2': 'Provide the guinea pig with a cage full of a few inches of bedding made of
+                ripped jeans material, you will also need to supply it with a water bottle and
+                a food dish.',
         'label': 0
     }
     """
@@ -460,15 +471,16 @@ class PIQA(ICLMultiChoiceTaskDataset):
 
 
 class HellaSwag(ICLMultiChoiceTaskDataset):
-    """HellaSwag concats "ACTIVITY_LABEL: CTX_A CTX_B.capitalize()" to form context and then sends endings as continuations
-        space added as prefix to each continuation
+    """HellaSwag concats "ACTIVITY_LABEL: CTX_A CTX_B.capitalize()" to form context and then sends
+    endings as continuations. Space added as prefix to each continuation.
 
     {
         'activity_label': 'Roof shingle removal',
         'ctx_a': 'A man is sitting on a roof.',
         'ctx_b': 'he',
         'ctx': 'A man is sitting on a roof. he',
-        'endings': ['is using wrap to wrap a pair of skis.', 'is ripping level tiles off.', "is holding a rubik's cube.", 'starts pulling up roofing on a roof.'],
+        'endings': ['is using wrap to wrap a pair of skis.', 'is ripping level tiles off.',
+                    "is holding a rubik's cube.", 'starts pulling up roofing on a roof.'],
         'label': '3'
     }
     """
@@ -520,16 +532,20 @@ class HellaSwag(ICLMultiChoiceTaskDataset):
 
 
 class WinoGrande(ICLMultiChoiceTaskDataset):
-    """Prompt: split sentence at _ "SENTENCE[:idx] + OPTION1/OPTION2", where idx = SENTENCE.index("_")
+    """Prompt: split sentence at _ "SENTENCE[:idx] + OPTION1/OPTION2", where idx =
+        SENTENCE.index("_")
         implement PMI_DC
         acc, random at 50%
         continuation is everything in setnence after '_' (" SENTENCE[idx:].strip()")
 
-        Req_loglikelihood('People think Samantha', ' is embarassed, because Samantha made snide comments about the shirt Rebecca was wearing.')
-        Req_loglikelihood('People think Rebecca', ' is embarassed, because Samantha made snide comments about the shirt Rebecca was wearing.')
+        Req_loglikelihood('People think Samantha',
+                          ' is embarassed, because Samantha made snide comments about the shirt')
+        Req_loglikelihood('People think Rebecca',
+                          ' is embarassed, because Samantha made snide comments about the shirt')
 
     {
-        'sentence': 'People think _ is embarassed, because Samantha made snide comments about the shirt Rebecca was wearing.',
+        'sentence': 'People think _ is embarassed, because Samantha made snide comments about
+                    the shirt Rebecca was wearing.',
         'option1': 'Samantha',
         'option2': 'Rebecca',
         'answer': '2'
@@ -557,8 +573,7 @@ class WinoGrande(ICLMultiChoiceTaskDataset):
 
     def prep_examples(self):
         """Overwrite for WinoGrande as multiple ctx, single continuation"""
-        doc_id = 0
-        for doc in self.dataset:
+        for doc_id, doc in enumerate(self.dataset):
             # here ctx is a list
             ctxs = self.doc_to_text(doc)
             dcs = self.doc_to_domain_conditional(doc)
@@ -566,9 +581,9 @@ class WinoGrande(ICLMultiChoiceTaskDataset):
             continuation_str = self.doc_to_continuations(doc)
             label_id = self.doc_to_label(doc)
 
-            # The original implementation did not count the first character (usually the leading space) as
-            # part of the continuation length (e.g., " A", " " is not counted). The OLMES standard does not
-            # do this, but we track both for backwards compatibility.
+            # The original implementation did not count the first character (usually the leading
+            # space) as part of the continuation length (e.g., " A", " " is not counted). The
+            # OLMES standard does not do this, but we track both for backwards compatibility.
             cont_str_len_no_leading_space = len(continuation_str) - 1
             cont_byte_len_no_leading_space = len(continuation_str[1:].encode("utf-8"))
 
@@ -578,8 +593,8 @@ class WinoGrande(ICLMultiChoiceTaskDataset):
             # tokenize
             continuation = self.token_encode(continuation_str)
 
-            for cont_id, (ctx, dc) in enumerate(zip(ctxs, dcs, strict=False)):
-                ctx = self.token_encode(ctx)
+            for cont_id, (raw_ctx, raw_dc) in enumerate(zip(ctxs, dcs, strict=False)):
+                ctx = self.token_encode(raw_ctx)
 
                 # Add BOS token if it is exists in the tokenizer
                 if (
@@ -589,16 +604,18 @@ class WinoGrande(ICLMultiChoiceTaskDataset):
                     ctx = [self.tokenizer.bos_token_id, *ctx]
 
                 if doc_id == 0:
-                    log.info(f"First tokens of in-loop eval context: {ctx[:5]}")
+                    log.info("First tokens of in-loop eval context: %s", ctx[:5])
 
-                dc = self.token_encode(dc)
+                dc = self.token_encode(raw_dc)
 
-                # query, remove last token from continuation, truncate from left is longer than model ctx length
+                # query, remove last token from continuation, truncate from left is longer than
+                # model ctx length
                 query = ctx + continuation[:-1]
                 query = query[-self.model_ctx_len :]
 
                 # get domain conditional query
-                # we don't expect this to be longer than self.model_ctx_len and it won't make sense to truncate from left
+                # we don't expect this to be longer than self.model_ctx_len and it won't make sense
+                # to truncate from left
                 dc_query = dc + continuation[:-1]
 
                 # form a sample
@@ -623,17 +640,13 @@ class WinoGrande(ICLMultiChoiceTaskDataset):
                     }
                 )
 
-            doc_id += 1
-
     def doc_to_text(self, doc):
         # special case where there are multiple ctx and single continuation
         pronoun_loc = doc["sentence"].index("_")
 
-        ctx = []
-        for option in [doc["option1"], doc["option2"]]:
-            ctx.append(doc["sentence"][:pronoun_loc] + option)
-
-        return ctx
+        return [
+            doc["sentence"][:pronoun_loc] + option for option in (doc["option1"], doc["option2"])
+        ]
 
     def doc_to_continuations(self, doc):
         # add spaces in front of continuation
@@ -649,13 +662,14 @@ class WinoGrande(ICLMultiChoiceTaskDataset):
 
 
 class OpenBookQA(ICLMultiChoiceTaskDataset):
-    """OBQA: question_stem is sent as context (no special prompt format) and choices are sent as continuation
-        space added as prefix to each continuation
+    """OBQA: question_stem is sent as context (no special prompt format) and choices are sent as
+    continuation. Space added as prefix to each continuation.
 
         implement PMI_DC
 
     {
-        'question_stem': 'Frilled sharks and angler fish live far beneath the surface of the ocean, which is why they are known as',
+        'question_stem': 'Frilled sharks and angler fish live far beneath the surface of the
+                         ocean, which is why they are known as',
         'choices': {'text': ['Deep sea animals', 'fish', 'Long Sea Fish', 'Far Sea Animals'],
         'label': ['A', 'B', 'C', 'D']},
         'answerKey': 'A'
@@ -699,7 +713,10 @@ class BoolQ(ICLMultiChoiceTaskDataset):
 
     {
         'question': 'is ncis new orleans over for the season',
-        'passage': 'NCIS: New Orleans (season 4) -- The fourth season of NCIS: New Orleans premiered on September 26, 2017 on CBS. The series continues to air following Bull, Tuesday at 10:00 p.m. (ET) and contained 24 episodes. The season concluded on May 15, 2018.',
+        'passage': 'NCIS: New Orleans (season 4) -- The fourth season of NCIS: New Orleans
+                   premiered on September 26, 2017 on CBS. The series continues to air following
+                   Bull, Tuesday at 10:00 p.m. (ET) and contained 24 episodes. The season
+                   concluded on May 15, 2018.',
         'label': 1
     }
     """
@@ -740,8 +757,8 @@ class BoolQ(ICLMultiChoiceTaskDataset):
 
 
 class SciQ(ICLMultiChoiceTaskDataset):
-    """SciQ sends context as "SUPPORT\nQuestion: QUESTION\nAnswer:" and then distractors + correct_answer as continuations
-        space added as prefix to each continuation
+    """SciQ sends context as "SUPPORT\nQuestion: QUESTION\nAnswer:" and then distractors +
+    correct_answer as continuations. Space added as prefix to each continuation.
 
         implement PMI_DC
 
@@ -793,8 +810,8 @@ class SciQ(ICLMultiChoiceTaskDataset):
 
 
 class ArcEasy(ICLMultiChoiceTaskDataset):
-    """ArcEasy creates context with "Question: QUESTION\nAnswer:" and sends the choices as continuations
-        space added as prefix to each continuation
+    """ArcEasy creates context with "Question: QUESTION\nAnswer:" and sends the choices as
+    continuations. Space added as prefix to each continuation.
 
     {
         'question': 'Which technology was developed most recently?',
@@ -937,7 +954,8 @@ class CommonsenseQA(ArcEasy):
 class SocialIQa(ICLMultiChoiceTaskDataset):
     """SocialIQa
     Example:
-    {'context': 'Jordan was in charge of taking the food on the camping trip and left all the food at home.',
+    {'context': 'Jordan was in charge of taking the food on the camping trip and left all the
+                food at home.',
      'question': 'How would Jordan feel afterwards?',
      'answerA': 'horrible that he let his friends down on the camping trip',
      'answerB': "happy that he doesn't need to do the cooking on the trip",
@@ -981,7 +999,8 @@ class SocialIQa(ICLMultiChoiceTaskDataset):
 
 class COPA(ICLMultiChoiceTaskDataset):
     """Prompt: "PREMISE.strip()[:-1] because/therefore"
-    Req_loglikelihood('The pair of students came under scrutiny by the teacher because', ' the students both received excellent grades.'
+    Req_loglikelihood('The pair of students came under scrutiny by the teacher because',
+                      ' the students both received excellent grades.')
     continuations: CHOICE1/CHOICE2
 
     "cause": "because",
@@ -1042,7 +1061,9 @@ class RTE(ICLMultiChoiceTaskDataset):
     continuations: True, False
 
     {
-        'sentence1': 'The number of Danes opposed to swapping the krone for the euro has increased slightly to 35.3 percent, up from 34.6 percent in April, according to a poll published on Thursday by Danske Bank.',
+        'sentence1': 'The number of Danes opposed to swapping the krone for the euro has
+                     increased slightly to 35.3 percent, up from 34.6 percent in April,
+                     according to a poll published on Thursday by Danske Bank.',
         'sentence2': 'The introduction of the euro has been opposed.',
         'label': 0,
     }
@@ -1088,7 +1109,10 @@ class CommitmentBank(ICLMultiChoiceTaskDataset):
         acc/F1, random at 33% acc. (SuperGLUE)
 
     {
-        'premise': 'Then they would awake, terrified and sweating, to find themselves in white starched linen, in a comfortable bed, in peaceful England. And all would be well. It may be said that although he survived it the siege nevertheless had a bad effect on the Collector.',
+        'premise': 'Then they would awake, terrified and sweating, to find themselves in white
+                   starched linen, in a comfortable bed, in peaceful England. And all would be
+                   well. It may be said that although he survived it the siege nevertheless had
+                   a bad effect on the Collector.',
         'hypothesis': 'the siege nevertheless had a bad effect on the Collector',
         'label': 0
     }
@@ -1132,12 +1156,14 @@ class CommitmentBank(ICLMultiChoiceTaskDataset):
 
 
 class MRPC(ICLMultiChoiceTaskDataset):
-    """Prompt for MRPC is formed using "Sentence 1: SENTENCE1\nSentence 2: SENTENCE2\nQuestion: Do both sentences mean the same thing?\nAnswer:"
+    """Prompt for MRPC is formed using "Sentence 1: SENTENCE1\nSentence 2: SENTENCE2\nQuestion:
+    Do both sentences mean the same thing?\nAnswer:"
     acc/F1, random at 50% acc. (GLUE)
     continuations: yes and no
 
     {
-        'sentence1': 'In fiction : Edward P. Jones ( " The Known World " ) and Scott Spencer ( " A Ship Made of Paper " ) .',
+        'sentence1': 'In fiction : Edward P. Jones ( " The Known World " ) and Scott Spencer
+                     ( " A Ship Made of Paper " ) .',
         'sentence2': 'The fifth nominee for fiction is Scott Spencer , for A Ship Made of Paper .',
         'label': 0
     }
@@ -1195,7 +1221,8 @@ class MRPC(ICLMultiChoiceTaskDataset):
 
 
 class SST2(ICLMultiChoiceTaskDataset):
-    """SST2 task formats prompts as "SENTENCE\nQuestion: Is this sentence positive or negative?\nAnswer:"
+    """SST2 task formats prompts as "SENTENCE\nQuestion: Is this sentence positive or
+    negative?\nAnswer:"
     some preprocessing done on sentence
 
     constructs 2 requests, 1 for positive and another for negative
@@ -1207,7 +1234,8 @@ class SST2(ICLMultiChoiceTaskDataset):
     acc, random at 50% (GLUE)
 
     {
-        'sentence': "harrison 's flowers puts its heart in the right place , but its brains are in no particular place at all . ",
+        'sentence': "harrison 's flowers puts its heart in the right place , but its brains are
+                    in no particular place at all . ",
         'label': 1,
     }
     """
@@ -1247,11 +1275,10 @@ class SST2(ICLMultiChoiceTaskDataset):
     def doc_to_continuations(self, doc):
         del doc
         # add spaces in front of continuation
-        # # {1: "positive", 0: "negative"}
         return [" negative", " positive"]
 
     def doc_to_label(self, doc):
-        # {1: "positive", 0: "negative"}
+        # label 1 is positive, 0 is negative
         return doc["label"]
 
     def doc_to_domain_conditional(self, doc):
@@ -1260,11 +1287,12 @@ class SST2(ICLMultiChoiceTaskDataset):
 
 
 class MMLU(ICLMultiChoiceTaskDataset):
-    """MMLU creates context with "Question: QUESTION\nAnswer:" and sends the choices as continuations
-           space added as prefix to each continuation
+    """MMLU creates context with "Question: QUESTION\nAnswer:" and sends the choices as
+    continuations. Space added as prefix to each continuation.
 
        {
-           'question': "Which of the following terms describes the body's ability to maintain its normal state?",
+           'question': "Which of the following terms describes the body's ability to maintain
+                       its normal state?",
            'subject': 'anatomy',
            'choices': ['Anabolism', 'Catabolism', 'Tolerance', 'Homeostasis'],
     '       answer': 3
@@ -1273,7 +1301,7 @@ class MMLU(ICLMultiChoiceTaskDataset):
 
     metric_type = "len_norm"  # Ideally pmi_dc
 
-    _subcategories = {
+    _subcategories: ClassVar[dict[str, list[str]]] = {
         "abstract_algebra": ["math"],
         "anatomy": ["health"],
         "astronomy": ["physics"],
@@ -1333,7 +1361,7 @@ class MMLU(ICLMultiChoiceTaskDataset):
         "world_religions": ["philosophy"],
     }
 
-    _categories = {
+    _categories: ClassVar[dict[str, list[str]]] = {
         "stem": ["physics", "chemistry", "biology", "computer science", "math", "engineering"],
         "humanities": ["history", "philosophy", "law"],
         "social_sciences": ["politics", "culture", "economics", "geography", "psychology"],
@@ -1411,7 +1439,10 @@ class MMLU(ICLMultiChoiceTaskDataset):
             prefix = ""
             if "inst" in self.current_prompt:
                 subject = doc.get("subject").replace("_", " ")
-                prefix = f"The following are multiple choice questions (with answers) about {subject}:\n\n"
+                prefix = (
+                    "The following are multiple choice questions (with answers) about "
+                    f"{subject}:\n\n"
+                )
             num_shots = re.findall("\\+(\\d+)", self.current_prompt)
             if num_shots:
                 dev_set = self.dev_set.get(doc.get("subject"), [])
@@ -1575,6 +1606,7 @@ class Babilong(ICLMultiChoiceTaskDataset):
 
     def load_dataset(self, split: str) -> datasets.Dataset:
         # These contexts are too large to bundle. HF caches downloaded data locally.
+        del split
         qa_datasets = datasets.load_dataset(self.dataset_path, self.dataset_name)
         qa_count = 20 if self.dataset_name == "0k" else 5 if self.dataset_name == "10M" else 10
         return datasets.concatenate_datasets(
@@ -1588,9 +1620,11 @@ class Babilong(ICLMultiChoiceTaskDataset):
         return [" " + doc["target"]]
 
     def doc_to_label(self, doc):
+        del doc
         return 0
 
     def doc_to_domain_conditional(self, doc):
+        del doc
         return "Answer:"
 
 
@@ -1622,7 +1656,8 @@ class Phonebook(Babilong):
     def load_dataset(self, split: str) -> datasets.Dataset:
         if split not in ("validation", "test"):
             raise ValueError("Phonebook supports validation and test splits")
-        rng = random.Random(self.seed + (1 if split == "test" else 0))
+        # Seeded synthetic names and numbers, not secrets.
+        rng = random.Random(self.seed + (1 if split == "test" else 0))  # noqa: S311
         docs = []
         for _ in range(self.num_samples):
             entries: list[tuple[str, str, str]] = []
@@ -1747,7 +1782,7 @@ class OEEvalTask(ICLMultiChoiceTaskDataset):
                 ctx = self._encode_context(doc_text)
 
                 if doc_id == 0:
-                    log.info(f"First tokens of in-loop eval context: {ctx[:5]}")
+                    log.info("First tokens of in-loop eval context: %s", ctx[:5])
 
                 dc = self.token_encode(self.doc_to_domain_conditional(doc))
                 if self.log_instances > 0:
@@ -1756,8 +1791,11 @@ class OEEvalTask(ICLMultiChoiceTaskDataset):
                     if isinstance(ds_name, list):
                         ds_name = ds_name[0]
                     log.info(
-                        f"Sample doc from ({self.dataset_path}, {ds_name}):"
-                        f"\ndoc_text: {doc_text}\ncontinuation: {continuation_str}"
+                        "Sample doc from (%s, %s):\ndoc_text: %s\ncontinuation: %s",
+                        self.dataset_path,
+                        ds_name,
+                        doc_text,
+                        continuation_str,
                     )
 
                 new_samples.append(

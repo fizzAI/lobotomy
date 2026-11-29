@@ -78,17 +78,18 @@ class ICLMetric(Metric):
                 "PMI_DC acc type selected but no domain conditional logits provided"
             )
 
-        for idx, (doc_id, cont_id) in enumerate(
+        for idx, (raw_doc_id, raw_cont_id) in enumerate(
             zip(batch["doc_id"], batch["cont_id"], strict=False)
         ):
-            doc_id = int(doc_id)
-            cont_id = int(cont_id)
+            doc_id = int(raw_doc_id)
+            cont_id = int(raw_cont_id)
 
             # [cont_len]: continuation is padded for batching
             cont_tokens = batch["continuation"][idx][: batch["cont_len"][idx]]
             # get logits from LM for the continuation: [cont_len, vocab]
             # batch['input_ids'][idx] -> ctx + cont + padding
-            # -1 in both indices: lm_logits will be left shited 1 pos as 0th pos in input generates next token in the 0th pos of lm_logits
+            # -1 in both indices: lm_logits will be left shited 1 pos as 0th pos in input
+            # generates next token in the 0th pos of lm_logits
             lm_cont_logits = lm_logits[idx][
                 batch["ctx_len"][idx] - 1 : batch["ctx_len"][idx] + batch["cont_len"][idx] - 1
             ]
@@ -109,13 +110,14 @@ class ICLMetric(Metric):
                     _cont_id = cont_id
                     _cont_tokens = cont_tokens
 
-                # Skip choices for Qs with less than the max choices (for questions w/ different nubmers of choices)
+                # Skip choices for Qs with less than the max choices (for questions w/ different
+                # nubmers of choices)
                 is_empty_choice = (choice_token.unsqueeze(-1).unsqueeze(-1) == -1).all().item()
                 if is_empty_choice:
                     continue
 
-                # Compute the sum of log probabilities at continuation token indices.
-                # NOTE: -F.cross_entropy("sum") is equivalent to gather(log_softmax(logits), indices).sum()
+                # Compute the sum of log probabilities at continuation token indices. This equals
+                # gather(log_softmax(logits), indices).sum().
                 cont_log_probs_sum = -F.cross_entropy(lm_cont_logits, _cont_tokens, reduction="sum")
 
                 log_likelihood: torch.Tensor
@@ -135,7 +137,8 @@ class ICLMetric(Metric):
                         dc_lm_cont_logits, _cont_tokens, reduction="sum"
                     )
 
-                    # gather log-probs at continuation token indices but divide by domain conditional prob
+                    # gather log-probs at continuation token indices but divide by domain
+                    # conditional prob
                     log_likelihood = cont_log_probs_sum / dc_cont_log_probs_sum
                     celoss = -log_likelihood
                     bpb = -log_likelihood  # the normalization factors cancel out
@@ -296,9 +299,9 @@ class ICLMetric(Metric):
             preds_no_leading_space = []
             labels = []
 
-        for doc_id in loglikelihood_dict:
+        for doc_id, continuations in loglikelihood_dict.items():
             # each doc_id might have a different number of continuation
-            num_continuations = len(loglikelihood_dict[doc_id].keys())
+            num_continuations = len(continuations.keys())
             loglikelihoods = torch.tensor([-float("inf")] * num_continuations)
             loglikelihoods_no_leading_space = torch.tensor([-float("inf")] * num_continuations)
             celosses = torch.tensor([float("inf")] * num_continuations)
@@ -307,9 +310,9 @@ class ICLMetric(Metric):
             bpbs_no_leading_space = torch.tensor([float("inf")] * num_continuations)
 
             skip_document = False
-            for cont_id in loglikelihood_dict[doc_id]:
+            for cont_id, loglikelihood in continuations.items():
                 try:
-                    loglikelihoods[cont_id] = loglikelihood_dict[doc_id][cont_id]
+                    loglikelihoods[cont_id] = loglikelihood
                     loglikelihoods_no_leading_space[cont_id] = loglikelihood_no_leading_space_dict[
                         doc_id
                     ][cont_id]
@@ -366,7 +369,9 @@ class ICLMetric(Metric):
                     ].item()
                 )
 
-        # v1 vs. v2 corresponds to whether we add a 1 to the num chars or num bytes when normalizing the answer length. See https://github.com/allenai/OLMo-in-loop-evals/pull/6
+        # v1 vs. v2 corresponds to whether we add a 1 to the num chars or num bytes when
+        # normalizing the answer length. See
+        # https://github.com/allenai/OLMo-in-loop-evals/pull/6
 
         if self.metric_type == "f1":
             assert preds is not None
