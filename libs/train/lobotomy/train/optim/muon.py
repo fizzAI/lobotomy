@@ -25,7 +25,10 @@ class MuonAdjustLRStrategy(StrEnum):
     """Adjust based on spectral norm, for learning rate transfer across model scale."""
 
     rms_norm = "rms_norm"
-    """Adjust based on RMS norm, for learning rate compatibility with Adam/AdamW (Kimi/Moonlight style: https://arxiv.org/abs/2502.16982)"""
+    """
+    Adjust based on RMS norm, for learning rate compatibility with Adam/AdamW (Kimi/Moonlight
+    style: https://arxiv.org/abs/2502.16982).
+    """
 
 
 @OptimConfig.register("muon")
@@ -171,7 +174,7 @@ class MuonConfig(MatrixAwareOptimConfig):
             # FSDP configuration: use the DP mesh
             parallelism_config["distributed_mesh"] = get_dp_model_mesh(world_mesh)
 
-        log.info(f"Muon parallelism_config: {parallelism_config}")
+        log.info("Muon parallelism_config: %s", parallelism_config)
         return parallelism_config
 
     def create_optimizer(self, model: torch.nn.Module, strict: bool = True, **kwargs):

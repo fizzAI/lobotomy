@@ -58,8 +58,10 @@ class SFPlusDiagnostics:
         if opt.latest_loss is None:
             return False
         scale = opt.latest_gradient_scale
-        self.step = opt._step_count
-        beta = opt._compute_beta_tilde(self.step + 1)
+        # These scheduler internals are the quantities being reported; prejac exposes no
+        # readers for them.
+        self.step = opt._step_count  # noqa: SLF001
+        beta = opt._compute_beta_tilde(self.step + 1)  # noqa: SLF001
         proxy = quadratic = inner = dot_direction = 0.0
         for p, group in active:
             state = opt.state[p]
@@ -139,11 +141,11 @@ class SFPlusDiagnostics:
             for metric, value in _movement(*global_values).items():
                 self.metrics[f"movement/{key}/{metric}"] = value
         self.metrics["gradient_dot_realized_y_update"] = realized_dot
-        count = opt._polyak_ema_count
+        count = opt._polyak_ema_count  # noqa: SLF001
         self.metrics["denominator/ema"] = (
-            opt._polyak_ema / (1 - opt.polyak_beta**count) if count else 0.0
+            opt._polyak_ema / (1 - opt.polyak_beta**count) if count else 0.0  # noqa: SLF001
         )
-        self.metrics["step_accepted"] = float(opt._step_count > self.step)
+        self.metrics["step_accepted"] = float(opt._step_count > self.step)  # noqa: SLF001
         self.snapshots.clear()
         return dict(self.metrics)
 

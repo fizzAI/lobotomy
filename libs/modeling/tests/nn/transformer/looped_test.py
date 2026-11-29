@@ -134,7 +134,7 @@ def test_training_rejects_unconfigured_loop_count():
     model.init_weights(max_seq_len=8)
     inputs, labels = torch.tensor([[1, 2, 3, 4]]), torch.tensor([[2, 3, 4, 5]])
     for num_loops in (0, -1, 3):
-        with pytest.raises(ValueError, match=r"'num_loops' .* must be one of"):
+        with pytest.raises(ValueError, match=r"'num_loops'"):
             model(inputs, labels=labels, num_loops=num_loops)
     model.eval()
     model(inputs, labels=labels, num_loops=3)

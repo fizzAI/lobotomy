@@ -62,19 +62,21 @@ def _prepare_prejac_checkpoint_state(
 
     # PyTorch initializes empty optimizer state by temporarily setting each LR to zero and taking
     # a zero-gradient step. Prejac requires group LRs to match peak_lr, so prepare that state here.
-    optim._olmo_checkpoint_peak_lr = optim.peak_lr  # type: ignore[attr-defined]
+    # Prejac's scheduler state is private, and these markers keep the values the dummy step
+    # overwrites so that _restore_prejac_peak_lr can put them back.
+    optim._olmo_checkpoint_peak_lr = optim.peak_lr  # noqa: SLF001
     optim.peak_lr = 0.0
 
     # When anneal_steps=-1, _compute_beta_tilde needs _total_steps to be set.
     # Save and set a placeholder so the dummy step doesn't fail.
     if getattr(optim, "anneal_steps", 0) == -1 and getattr(optim, "_total_steps", None) is None:
-        optim._olmo_checkpoint_total_steps = optim._total_steps  # type: ignore[attr-defined]
-        optim._total_steps = 1  # type: ignore[attr-defined]
+        optim._olmo_checkpoint_total_steps = optim._total_steps  # noqa: SLF001
+        optim._total_steps = 1  # noqa: SLF001
 
     for group in optim.param_groups:
         for param in group["params"]:
             if param.requires_grad:
-                optim._init_state(param, group)
+                optim._init_state(param, group)  # noqa: SLF001
 
 
 def _restore_prejac_peak_lr(
@@ -83,11 +85,11 @@ def _restore_prejac_peak_lr(
     """Restore the peak LR after distributed checkpoint state initialization."""
     del args, kwargs
     if hasattr(optim, "_olmo_checkpoint_peak_lr"):
-        optim.peak_lr = optim._olmo_checkpoint_peak_lr  # type: ignore[attr-defined]
-        del optim._olmo_checkpoint_peak_lr  # type: ignore[attr-defined]
+        optim.peak_lr = optim._olmo_checkpoint_peak_lr  # noqa: SLF001
+        del optim._olmo_checkpoint_peak_lr  # noqa: SLF001
     if hasattr(optim, "_olmo_checkpoint_total_steps"):
-        optim._total_steps = optim._olmo_checkpoint_total_steps  # type: ignore[attr-defined]
-        del optim._olmo_checkpoint_total_steps  # type: ignore[attr-defined]
+        optim._total_steps = optim._olmo_checkpoint_total_steps  # noqa: SLF001
+        del optim._olmo_checkpoint_total_steps  # noqa: SLF001
 
 
 def _register_prejac_hooks(optim: torch.optim.Optimizer) -> None:
@@ -166,11 +168,17 @@ class OptimConfig[Opt: torch.optim.Optimizer](Config, Registrable, metaclass=ABC
                 for name in frozen_param_names:
                     if fnmatch(name, pattern):
                         log.warning(
-                            f"optim group {g_idx} override pattern '{pattern}' matches a frozen parameter and will be ignored"
+                            "optim group %d override pattern '%s' matches a frozen parameter and "
+                            "will be ignored",
+                            g_idx,
+                            pattern,
                         )
                         break
                 else:
-                    msg = f"optim group {g_idx} override pattern '{pattern}' does not match any parameters"
+                    msg = (
+                        f"optim group {g_idx} override pattern '{pattern}' does not match any "
+                        "parameters"
+                    )
                     if strict:
                         raise OLMoConfigurationError(msg)
                     log.warning(msg)
@@ -187,11 +195,17 @@ class OptimConfig[Opt: torch.optim.Optimizer](Config, Registrable, metaclass=ABC
         :param strict: If ``True`` an error is raised if a pattern in ``group_overrides`` doesn't
             match any parameter.
         """
-        return self._build_groups(model, self.group_overrides or [], strict=strict)
+        return self.build_groups_from_overrides(model, self.group_overrides or [], strict=strict)
 
-    def _build_groups(
+    def build_groups_from_overrides(
         self, model: nn.Module, overrides: list[OptimGroupOverride], strict: bool
     ) -> list[dict[str, Any]]:
+        """
+        Build parameter groups from explicit overrides.
+
+        This is the shared body of :meth:`build_groups`, for configurations whose groups are
+        derived rather than read from ``group_overrides``.
+        """
         all_params: dict[str, torch.Tensor] = OrderedDict()
         frozen_params: set = set()
         for n, p in model.named_parameters():
@@ -291,7 +305,9 @@ class OptimConfig[Opt: torch.optim.Optimizer](Config, Registrable, metaclass=ABC
                     fixed_fields[k] = group[k]
 
         log.info(
-            f"Building {type(optim).__name__} optimizer with {len(optim.param_groups)} param group(s)..."
+            "Building %s optimizer with %d param group(s)...",
+            type(optim).__name__,
+            len(optim.param_groups),
         )
         for g_idx, group in enumerate(optim.param_groups):
             group_fields_list = "\n - ".join(
@@ -299,10 +315,13 @@ class OptimConfig[Opt: torch.optim.Optimizer](Config, Registrable, metaclass=ABC
             )
             if group_fields_list:
                 log.info(
-                    f"Group {g_idx}, {len(group['params'])} parameter(s):\n - {group_fields_list}"
+                    "Group %d, %d parameter(s):\n - %s",
+                    g_idx,
+                    len(group["params"]),
+                    group_fields_list,
                 )
             else:
-                log.info(f"Group {g_idx}, {len(group['params'])} parameter(s)")
+                log.info("Group %d, %d parameter(s)", g_idx, len(group["params"]))
 
         if self.compile:
             log.info("Compiling optimizer step...")
@@ -433,7 +452,9 @@ class MatrixAwareOptimConfig[Opt: torch.optim.Optimizer](OptimConfig):
             raise OLMoConfigurationError(
                 "Manual group_overrides are not supported for matrix-aware optimizers"
             )
-        return self._build_groups(model, self.default_group_overrides(model), strict=strict)
+        return self.build_groups_from_overrides(
+            model, self.default_group_overrides(model), strict=strict
+        )
 
     def build(self, model: nn.Module, strict: bool = True) -> Opt:
         """

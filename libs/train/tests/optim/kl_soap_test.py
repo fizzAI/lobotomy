@@ -338,7 +338,7 @@ def test_kl_soap_auxiliary_higher_rank_and_validation(optim_cls):
     assert not torch.equal(p, torch.ones_like(p))
     with pytest.raises(ValueError, match="scalars, vectors, and matrices"):
         optim_cls([p])
-    with pytest.raises(ValueError, match="Unsupported.*algorithm"):
+    with pytest.raises(ValueError, match=r"Unsupported.*algorithm"):
         optim_cls([{"params": [p], "algorithm": "invalid"}])
 
 

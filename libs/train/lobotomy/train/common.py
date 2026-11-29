@@ -59,9 +59,8 @@ class MetricMergeStrategy(StrEnum):
 def reshape_inputs_for_loss(
     logits: torch.Tensor, labels: torch.Tensor
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    # shape: (B * S, V)
+    # logits_for_loss has shape (B * S, V), and labels_for_loss is (B, S) flattened to (B * S,).
     logits_for_loss = logits.view(-1, logits.size(-1))
-    # shape: (B, S) -> (B * S,)
     labels_for_loss = labels.view(-1)
     return logits_for_loss, labels_for_loss
 

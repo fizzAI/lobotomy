@@ -81,7 +81,7 @@ def state_dict_to_load(
         # Remove any keys in the 'state_dict' that are not present in the checkpoint.
         pruned_keys = prune_state_dict(state_dict, set(metadata.state_dict_metadata.keys()))
         if pruned_keys:
-            log.warning(f"Checkpoint is missing the following keys: {pruned_keys}")
+            log.warning("Checkpoint is missing the following keys: %s", pruned_keys)
 
     return state_dict
 

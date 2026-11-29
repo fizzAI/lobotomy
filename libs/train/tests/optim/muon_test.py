@@ -70,7 +70,8 @@ def test_muon(device: torch.device, tmp_path):
     optim.step()
 
     # Test that initial_lr is a "fixed field" that gets reset on checkpoint load.
-    # Corrupt initial_lr, save, then load—initial_lr should be restored to original, not loaded from checkpoint.
+    # Corrupt initial_lr, save, then load: it should be restored to the original value rather than
+    # read back from the checkpoint.
     original_initial_lrs = [group["initial_lr"] for group in optim.param_groups]
     for group in optim.param_groups:
         group["initial_lr"] = 1e-8

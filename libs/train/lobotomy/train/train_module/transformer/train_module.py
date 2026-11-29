@@ -9,9 +9,8 @@ import torch
 import torch.distributed as dist
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 from prejac import ScheduleFreePlusAdamW
-from torch.distributed.fsdp import FSDPModule
-from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
-from torch.nn.parallel import DistributedDataParallel as DDP
+from torch.distributed.fsdp import FSDPModule, FullyShardedDataParallel
+from torch.nn.parallel import DistributedDataParallel
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data.utils import get_labels, get_patch_labels, split_batch
@@ -105,7 +104,8 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         when saving a checkpoint.
     :param state_dict_load_opts: Can be used to override the state dict options used
         when loading a checkpoint.
-    :param load_key_mapping: Can be used to load a checkpoint where certain parameter have different names.
+    :param load_key_mapping: Can be used to load a checkpoint where certain parameter have
+        different names.
         This dictionary should map current keys to keys in the checkpoint to be loaded.
     """
 
@@ -166,7 +166,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         self.world_mesh: DeviceMesh | None = None
         if is_distributed():
             self.world_mesh = build_world_mesh(dp=dp_config, device_type=self.device.type)
-            log.info(f"Data parallel world size = {get_world_size(self.dp_process_group):,d}")
+            log.info("Data parallel world size = %s", f"{get_world_size(self.dp_process_group):,d}")
         elif dp_config is not None:
             raise OLMoConfigurationError(
                 "Training parallelism configs are only valid for distributed training"
@@ -412,7 +412,8 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         # Split into micro-batches.
         if self.rank_microbatch_size < (seq_len := batch["input_ids"].shape[1] // patch_size):
             raise RuntimeError(
-                f"Microbatch size ({self.rank_microbatch_size}) is too small relative to sequence length ({seq_len})"
+                f"Microbatch size ({self.rank_microbatch_size}) is too small relative to "
+                f"sequence length ({seq_len})"
             )
         micro_batches = split_batch(batch, self.rank_microbatch_size // seq_len)
         num_micro_batches = len(micro_batches)
@@ -562,7 +563,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             model_kwargs["num_loops"] = num_loops
 
         with self._eval_batch_context():
-            output = self.model_forward(
+            return self.model_forward(
                 input_ids,
                 labels=labels,
                 ignore_index=self.label_ignore_index,
@@ -570,8 +571,6 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
                 return_logits=True,
                 **model_kwargs,
             )
-
-        return output
 
     def optim_step(self):
         if isinstance(self.optim, ScheduleFreeOptimizer):
@@ -681,7 +680,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         with self._model_forward_context():
             return self.model(input_ids, labels=labels, **kwargs)
 
-    @lru_cache
+    @lru_cache  # noqa: B019 - matches the abstract method's cached interface
     def num_flops_per_token(self, seq_len: int) -> int | None:
         try:
             return self.model.num_flops_per_token(seq_len)
@@ -712,16 +711,15 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         with contextlib.ExitStack() as stack:
             if isinstance(self.model, FSDPModule):
                 assert self.dp_config is not None
-                # On the last backward FSDP waits on pending gradient reduction and clears internal data
-                # data structures for backward prefetching.
+                # On the last backward FSDP waits on pending gradient reduction and clears
+                # internal data structures for backward prefetching.
                 self.model.set_is_last_backward(is_last_mb)
                 # For HSDP we can delay the gradients all-reduce until the final micro-batch.
                 if self.dp_config.name == DataParallelType.hsdp:
                     self.model.set_requires_all_reduce(is_last_mb)
-            elif isinstance(self.model, DDP):
+            elif isinstance(self.model, DistributedDataParallel) and not is_last_mb:
                 # For DDP, only sync gradients on the final micro-batch.
-                if not is_last_mb:
-                    stack.enter_context(self.model.no_sync())
+                stack.enter_context(self.model.no_sync())
 
             yield
 
@@ -766,7 +764,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
     def _clip_grad_norm(
         self, max_grad_norm: float, norm_type: float = 2.0, foreach: bool | None = None
     ) -> torch.Tensor:
-        if isinstance(self.model, FSDP):
+        if isinstance(self.model, FullyShardedDataParallel):
             return self.model.clip_grad_norm_(max_grad_norm)
 
         parameters = list(self.model.parameters())

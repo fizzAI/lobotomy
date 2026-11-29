@@ -203,7 +203,7 @@ class TrainModule(Stateful, metaclass=ABCMeta):
         raise NotImplementedError
 
     @abstractmethod
-    @lru_cache
+    @lru_cache  # noqa: B019 - subclasses cache per instance and are few and long-lived
     def num_flops_per_token(self, seq_len: int) -> int | None:
         """
         Returns the number of flops per token for the given sequence length, or ``None`` if flops
@@ -351,7 +351,8 @@ class BasicTrainModule(TrainModule):
         # Split into micro-batches.
         if self.rank_microbatch_size < (seq_len := batch["input_ids"].shape[1]):
             raise RuntimeError(
-                f"Microbatch size ({self.rank_microbatch_size}) is too small relative to sequence length ({seq_len})"
+                f"Microbatch size ({self.rank_microbatch_size}) is too small relative to "
+                f"sequence length ({seq_len})"
             )
         micro_batches = split_batch(batch, self.rank_microbatch_size // seq_len)
 
@@ -362,7 +363,8 @@ class BasicTrainModule(TrainModule):
             # Run forward pass.
             logits = self.model_forward(micro_batch)
 
-            # shape: (batch_size * (seq_len - 1), vocab_size), (batch_size * (seq_len - 1),)
+            # logits_for_loss has shape (batch_size * (seq_len - 1), vocab_size) and
+            # labels_for_loss is (batch_size * (seq_len - 1),).
             logits_for_loss, labels_for_loss = get_inputs_for_loss(
                 micro_batch,
                 logits,
@@ -371,8 +373,9 @@ class BasicTrainModule(TrainModule):
 
             # Calculate loss.
             # NOTE: we use the "sum" loss reduction and then divide by 'batch_num_tokens_for_loss'
-            # (the total number of tokens used in the loss across the whole batch, not just the micro batch)
-            # to avoid biasing the loss in the case where micro-batches might not be the same size.
+            # (the total number of tokens used in the loss across the whole batch, not just the
+            # micro batch) to avoid biasing the loss in the case where micro-batches might not be
+            # the same size.
             ce_loss, _ = self.loss_fn(
                 logits_for_loss,
                 labels_for_loss,
@@ -457,7 +460,7 @@ class BasicTrainModule(TrainModule):
     def model_forward(self, micro_batch: dict[str, Any]) -> torch.Tensor:
         return self.model(input_ids=micro_batch["input_ids"])
 
-    @lru_cache
+    @lru_cache  # noqa: B019 - matches the abstract method's cached interface
     def num_flops_per_token(self, seq_len: int) -> int | None:
         raise NotImplementedError
 

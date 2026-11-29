@@ -3,8 +3,8 @@ from inspect import signature
 from types import SimpleNamespace
 from typing import Any, Literal
 
+import prejac
 import torch
-from prejac import KLSOAP as PrejacKLSOAP
 from prejac import SkipStepKLSOAP as PrejacSkipStepKLSOAP
 from prejac import WeightDecayMode, kl_soap_step
 from prejac.optimizers.adamw import _run_adamw_optimizer_step
@@ -33,7 +33,8 @@ class _RoutedKLSOAP(torch.optim.Optimizer):
         for group in self.param_groups:
             algorithm = group.setdefault("algorithm", "kl_soap")
             if algorithm == "kl_soap":
-                PrejacKLSOAP._validate_parameters(group["params"])
+                # Prejac exposes its parameter checks only on the class itself.
+                prejac.KLSOAP._validate_parameters(group["params"])  # noqa: SLF001
             elif algorithm == "adamw":
                 for p in group["params"]:
                     if is_dtensor(p):
@@ -74,7 +75,7 @@ class _RoutedKLSOAP(torch.optim.Optimizer):
                 )
 
 
-class KLSOAP(_RoutedKLSOAP, PrejacKLSOAP):
+class KLSOAP(_RoutedKLSOAP, prejac.KLSOAP):
     """Prejac KL-SOAP with optional ``algorithm='adamw'`` auxiliary groups."""
 
     @with_closure
@@ -262,4 +263,4 @@ def _build_auxiliary_groups(config, model, strict):
     for group in groups:
         if group.opts["algorithm"] == "muon":
             group.opts["algorithm"] = "kl_soap"
-    return config._build_groups(model, groups, strict=strict)
+    return config.build_groups_from_overrides(model, groups, strict=strict)
