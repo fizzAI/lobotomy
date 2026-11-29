@@ -90,9 +90,9 @@ class EngramExtra(TransformerExtra):
         shared_latents,
         residual_dtype,
     ):
-        memory = self.engrams.get(block_key, None)
-        if memory is None:
+        if block_key not in self.engrams:
             return h
+        memory = self.engrams[block_key]
         if shared_latents is None:
             memory_update = memory(input_ids, h, document_ids)
         else:
