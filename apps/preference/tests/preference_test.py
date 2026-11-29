@@ -39,7 +39,7 @@ def margin(model, batch):
 
 
 @pytest.mark.cpu_intensive
-@pytest.mark.parametrize("objective", ["dpo", "simpo"])
+@pytest.mark.parametrize("objective", ["dpo", "simpo", "apo_zero"])
 def test_training_improves_the_margin_and_writes_a_reloadable_checkpoint(
     monkeypatch, tmp_path, tokenizer, objective
 ):

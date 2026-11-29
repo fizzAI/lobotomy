@@ -570,10 +570,15 @@ terminator, and it never counts a prompt token as a response token. Conversation
 than `--max-length` lose prompt tokens from the left first, keeping one prompt token of
 context, and then the tail of the completion.
 
-`--objective` selects `dpo` (default), `ipo`, `simpo`, or `orpo`. DPO and IPO compare
-the policy against a frozen reference model; SimPO and ORPO do not. SimPO and ORPO
-average over completion tokens, so a longer completion does not earn a larger margin on
-its own. `--beta` sets the preference strength, `--simpo-margin` SimPO's target margin,
+`--objective` selects `dpo` (default), `ipo`, `simpo`, `orpo`, or `apo_zero`. DPO, IPO,
+and APO-zero compare the policy against a frozen reference model; SimPO and ORPO do not.
+DPO and IPO act on the difference between the two completions' implicit rewards, while
+APO-zero weights each completion on its own, by how close its own reward is to zero: it
+corrects whichever completion the policy has not yet moved away from the reference, and
+stops correcting one it has moved far. SimPO and ORPO average over completion tokens, so
+a longer completion does not earn a larger margin on its own. APO-zero's per-completion
+weight is at most a quarter of DPO's, so it moves a policy more gently at the same
+`--beta`. `--beta` sets the preference strength, `--simpo-margin` SimPO's target margin,
 and `--orpo-weight` the weight of ORPO's odds-ratio term against its supervised term.
 
 The reference model is a frozen copy of the starting checkpoint, kept on the same device,

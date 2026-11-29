@@ -5,12 +5,15 @@ Every objective takes the same argument, a :class:`Logprobs` of what the policy 
 values worth reporting. The training loop therefore does not learn a new signature per
 method.
 
-The four differ along three axes, which is what makes one table enough:
+The five differ along four axes, which is what makes one table enough:
 
-- whether they compare against a reference model (DPO, IPO) or not (SimPO, ORPO);
+- whether they compare against a reference model (DPO, IPO, APO-zero) or not (SimPO,
+  ORPO);
 - whether they use the summed log probability of the completion or its per-token mean
-  (DPO and IPO use the sum; SimPO and ORPO normalize, so a longer completion does not
-  earn a larger margin on its own);
+  (DPO, IPO, and APO-zero use the sum; SimPO and ORPO normalize, so a longer completion
+  does not earn a larger margin on its own);
+- whether they score the completions through their difference (DPO, IPO, SimPO, ORPO)
+  or one at a time (APO-zero);
 - whether they add a term of their own (ORPO adds a supervised loss on the chosen
   completion).
 """
@@ -31,6 +34,7 @@ class ObjectiveName(StrEnum):
     ipo = "ipo"
     simpo = "simpo"
     orpo = "orpo"
+    apo_zero = "apo_zero"
 
 
 OBJECTIVE_LABELS = {
@@ -38,6 +42,7 @@ OBJECTIVE_LABELS = {
     ObjectiveName.ipo: "IPO",
     ObjectiveName.simpo: "SimPO",
     ObjectiveName.orpo: "ORPO",
+    ObjectiveName.apo_zero: "APO-zero",
 }
 
 #: Whether an objective scores the policy against a frozen reference model.
@@ -51,6 +56,8 @@ METRIC_NAMES = {
     "normalized margin": "train/normalized margin",
     "sft loss": "train/SFT loss",
     "odds loss": "train/odds ratio loss",
+    "chosen reward": "train/chosen reward",
+    "rejected reward": "train/rejected reward",
 }
 
 
@@ -109,16 +116,36 @@ def mean_logprob(logprobs: torch.Tensor, lengths: torch.Tensor) -> torch.Tensor:
     return logprobs.float() / lengths.clamp_min(1).float()
 
 
+def reference_logprobs(logprobs: Logprobs) -> tuple[torch.Tensor, torch.Tensor]:
+    """The reference's log probabilities, or an error when the objective needs them."""
+    if logprobs.reference_chosen is None or logprobs.reference_rejected is None:
+        raise ValueError("this objective needs reference log probabilities")
+    return logprobs.reference_chosen, logprobs.reference_rejected
+
+
+def implicit_rewards(logprobs: Logprobs, beta: float) -> tuple[torch.Tensor, torch.Tensor]:
+    """What each completion earns under the policy relative to the reference.
+
+    This is the reward a Bradley-Terry preference model implies for a policy, scaled by
+    ``beta``: zero while the policy and the reference agree, positive for a completion
+    the policy has made more likely, and negative for one it has made less likely. The
+    reference is frozen, so its log probability carries no gradient.
+    """
+    reference_chosen, reference_rejected = reference_logprobs(logprobs)
+    chosen = beta * (logprobs.chosen.float() - reference_chosen.float())
+    rejected = beta * (logprobs.rejected.float() - reference_rejected.float())
+    return chosen, rejected
+
+
 def reference_margin(logprobs: Logprobs) -> torch.Tensor:
     """How much more the policy favors the chosen completion than the reference does.
 
     This is the learned quantity for DPO and IPO: not the policy's margin, but the
     change in its margin relative to the model it started from.
     """
-    if logprobs.reference_chosen is None or logprobs.reference_rejected is None:
-        raise ValueError("this objective needs reference log probabilities")
-    chosen = logprobs.chosen.float() - logprobs.reference_chosen.float()
-    rejected = logprobs.rejected.float() - logprobs.reference_rejected.float()
+    reference_chosen, reference_rejected = reference_logprobs(logprobs)
+    chosen = logprobs.chosen.float() - reference_chosen.float()
+    rejected = logprobs.rejected.float() - reference_rejected.float()
     return chosen - rejected
 
 
@@ -212,11 +239,40 @@ def orpo_objective(settings: ObjectiveSettings) -> ObjectiveLoss:
     return objective
 
 
+def apo_zero_objective(settings: ObjectiveSettings) -> ObjectiveLoss:
+    """APO-zero: raise one completion's reward and lower the other's, separately.
+
+    Where DPO acts on the difference of the two rewards, this objective acts on each
+    reward on its own: ``sigmoid(reward_rejected) - sigmoid(reward_chosen)``.
+    Differentiating it gives the published update exactly:
+    ``-beta * [grad log p(chosen) * s'(reward_chosen)
+    - grad log p(rejected) * s'(reward_rejected)]``
+    where ``s'`` is the derivative of the sigmoid, which peaks at a reward of zero.
+    A completion therefore moves most while the policy still agrees with the reference
+    about it, and stops moving once its reward is far from zero in either direction.
+
+    ``s'`` is at most ``1/4`` while DPO's weight on the margin is at most ``1``, so this
+    objective moves a policy more gently than DPO at the same ``beta``.
+    """
+
+    def objective(logprobs: Logprobs):
+        chosen, rejected = implicit_rewards(logprobs, settings.beta)
+        loss = (torch.sigmoid(rejected) - torch.sigmoid(chosen)).mean()
+        return loss, {
+            **preference_metrics(logprobs),
+            "chosen reward": chosen.mean().detach(),
+            "rejected reward": rejected.mean().detach(),
+        }
+
+    return objective
+
+
 OBJECTIVE_BUILDERS = {
     ObjectiveName.dpo: dpo_objective,
     ObjectiveName.ipo: ipo_objective,
     ObjectiveName.simpo: simpo_objective,
     ObjectiveName.orpo: orpo_objective,
+    ObjectiveName.apo_zero: apo_zero_objective,
 }
 
 

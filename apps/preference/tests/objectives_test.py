@@ -171,3 +171,55 @@ def test_preference_accuracy_counts_rows_that_favor_the_chosen_completion():
     _, metrics = built.loss(batch)
     assert float(metrics["accuracy"]) == pytest.approx(1 / 3)
     assert float(metrics["margin"]) == pytest.approx((1.0 - 4.0 + 0.0) / 3)
+
+
+def test_apo_zero_scores_each_completion_against_zero_not_against_each_other():
+    built = objective("apo_zero", beta=0.1)
+    # Both completions moved the same distance from the reference, so both have the same
+    # reward. DPO would call this a failed separation; APO-zero has nothing to do here.
+    batch = logprobs([-1.0], [-1.0], reference_chosen=[-3.0], reference_rejected=[-3.0])
+    loss, metrics = built.loss(batch)
+    assert float(loss) == pytest.approx(0.0, abs=1e-6)
+    assert float(metrics["chosen reward"]) == pytest.approx(0.2)
+    assert float(metrics["rejected reward"]) == pytest.approx(0.2)
+
+
+def test_apo_zero_gradient_matches_the_published_update():
+    """The implemented loss must differentiate to the update APO-zero is defined by.
+
+    With ``r = beta * (log p - log p_ref)`` and the loss ``sigmoid(r_l) - sigmoid(r_w)``,
+    the gradient is ``-beta * s'(r_w)`` on the chosen log probability and ``+beta *
+    s'(r_l)`` on the rejected one, where ``s'`` peaks at a reward of zero.
+    """
+    built = objective("apo_zero", beta=0.1)
+    batch = logprobs([-1.0], [-1.0], reference_chosen=[-3.0], reference_rejected=[-3.0])
+    batch.chosen.requires_grad_(True)
+    batch.rejected.requires_grad_(True)
+    loss, _ = built.loss(batch)
+    loss.backward()
+
+    reward = torch.tensor(0.1 * 2.0)
+    weight = 0.1 * torch.sigmoid(reward) * (1 - torch.sigmoid(reward))
+    assert batch.chosen.grad is not None
+    assert batch.rejected.grad is not None
+    assert float(batch.chosen.grad) == pytest.approx(-float(weight))
+    assert float(batch.rejected.grad) == pytest.approx(float(weight))
+    # A quarter of the steepest gradient DPO would produce on the same pair.
+    assert abs(float(weight)) < 0.1 * 0.5
+
+
+def test_apo_zero_is_symmetric_in_the_two_completions():
+    built = objective("apo_zero", beta=1.0)
+    rejected_ahead = logprobs([-3.0], [-1.0], reference_chosen=[-3.0], reference_rejected=[-3.0])
+    chosen_ahead = logprobs([-1.0], [-3.0], reference_chosen=[-3.0], reference_rejected=[-3.0])
+    worse, _ = built.loss(rejected_ahead)
+    better, _ = built.loss(chosen_ahead)
+    ahead = float(torch.sigmoid(torch.tensor(2.0)) - torch.sigmoid(torch.tensor(0.0)))
+    assert float(worse) == pytest.approx(ahead)
+    assert float(better) == pytest.approx(-float(worse))
+    assert float(worse) > 0.0
+
+
+def test_apo_zero_requires_reference_log_probabilities():
+    with pytest.raises(ValueError, match="reference log probabilities"):
+        objective("apo_zero").loss(logprobs([-1.0], [-2.0]))
