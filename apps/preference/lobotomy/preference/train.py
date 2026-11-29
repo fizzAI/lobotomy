@@ -17,6 +17,7 @@ resumption; a run either finishes or is repeated.
 import argparse
 import itertools
 import logging
+from collections.abc import Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any
@@ -107,11 +108,30 @@ def has_examples(batch: PreferenceBatch) -> bool:
     return batch.size > 0
 
 
-def learning_rate_for_step(args: argparse.Namespace, step: int) -> float:
-    """Learning rate for a 1-based step, honoring ``--lr-schedule``."""
-    if args.lr_schedule == "constant":
+def learning_rate_for_step(args: argparse.Namespace, step: int, horizon: int | None) -> float:
+    """Learning rate for a 1-based step, or the constant rate when ``horizon`` is None.
+
+    ``horizon`` is the number of steps the schedule decays over, which is the number of
+    steps the run expects to take rather than anything the caller passed as a cap.
+    """
+    if horizon is None:
         return args.learning_rate
-    return scheduled_learning_rate(step, args.learning_rate, args.warmup_steps, args.steps)
+    return scheduled_learning_rate(step, args.learning_rate, args.warmup_steps, horizon)
+
+
+def planned_steps(args: argparse.Namespace, per_pass: int | None) -> int | None:
+    """Steps the run expects to take, from one pass over the data and ``--epochs``.
+
+    ``--steps`` still caps the run, but the estimate is per pass, so the cap is applied
+    after multiplying by the epoch count rather than before.
+
+    :param per_pass: Estimated steps in one pass, or ``None`` when the dataset does not
+        publish row counts.
+    """
+    if per_pass is None:
+        return args.steps
+    planned = per_pass * args.epochs
+    return planned if args.steps is None else min(planned, args.steps)
 
 
 @dataclass
@@ -124,7 +144,8 @@ class TrainingSetup:
     objective: Objective
     device: torch.device
     total_steps: int | None
-    dataset: dict[str, Any]
+    horizon: int | None
+    """Steps ``--lr-schedule`` decays over, or None for a constant rate."""
     collate: PairCollator
     evaluation: list[PreferenceBatch]
     config: dict[str, Any]
@@ -153,6 +174,33 @@ def evaluate(setup: TrainingSetup, model: Transformer) -> dict[str, float]:
     }
 
 
+def training_groups(setup: TrainingSetup) -> Iterator[tuple[int, list[PreferenceBatch]]]:
+    """Microbatch groups for every epoch, labelled with the epoch they belong to.
+
+    Each epoch reads the same split selection again with a different shuffle seed, so a
+    second pass does not replay the first pass in the same order.
+    """
+    args = setup.args
+    for epoch in range(1, args.epochs + 1):
+        log.info("Starting epoch %d of %d", epoch, args.epochs)
+        sources = stream_splits(
+            args.dataset,
+            config=args.dataset_config,
+            split=args.split,
+            seed=args.seed + epoch,
+            shuffle_buffer=args.shuffle_buffer,
+        )
+        for group in source_groups(
+            sources,
+            args.batch_size,
+            args.gradient_accumulation_steps,
+            args.seed + epoch,
+            setup.collate,
+            keep=has_examples,
+        ):
+            yield epoch, group
+
+
 def train(setup: TrainingSetup) -> None:
     args = setup.args
     model = setup.policy.model
@@ -175,21 +223,15 @@ def train(setup: TrainingSetup) -> None:
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
     try:
-        groups = source_groups(
-            setup.dataset,
-            args.batch_size,
-            args.gradient_accumulation_steps,
-            args.seed,
-            setup.collate,
-            keep=has_examples,
-        )
+        groups = training_groups(setup)
         if args.steps is not None:
             groups = itertools.islice(groups, args.steps)
         phase.current = "loading data"
-        for group in groups:
+        for epoch, group in groups:
+            metrics.trainer.epoch = epoch
             optimizer.zero_grad(set_to_none=True)
             for parameter_group in optimizer.param_groups:
-                parameter_group["lr"] = learning_rate_for_step(args, completed + 1)
+                parameter_group["lr"] = learning_rate_for_step(args, completed + 1, setup.horizon)
             pair_count = sum(batch.size for batch in group)
             step_metrics: dict[str, torch.Tensor] = {}
             for microbatch in group:
@@ -240,6 +282,13 @@ def train(setup: TrainingSetup) -> None:
         save_checkpoint(args.output, model, setup.config)
         if args.steps is None or completed < args.steps:
             log.info("Dataset exhausted after %d steps", completed)
+        if setup.horizon is not None and completed < setup.horizon:
+            log.warning(
+                "The cosine schedule planned %d steps and the data ran out at %d, so the "
+                "learning rate did not finish decaying; raise --epochs or lower --steps",
+                setup.horizon,
+                completed,
+            )
     except BaseException as exc:
         log.exception("Preference training failed at optimizer step %d", completed + 1)
         if isinstance(exc, torch.cuda.OutOfMemoryError):
@@ -392,10 +441,16 @@ def parse_arguments(argv: list[str] | None = None):
         help="Microbatches per optimizer step (default: 1)",
     )
     parser.add_argument(
+        "--epochs",
+        type=int_at_least(1, "must be positive"),
+        default=1,
+        help="Passes over the data, reshuffled between passes (default: 1)",
+    )
+    parser.add_argument(
         "--steps",
         type=int_at_least(1, "must be positive"),
         default=None,
-        help="Maximum steps (default: one pass through the data)",
+        help="Maximum steps (default: one pass per --epochs)",
     )
     parser.add_argument(
         "--learning-rate",
@@ -456,13 +511,35 @@ def parse_arguments(argv: list[str] | None = None):
         parser.error("--checkpoint-dir requires --checkpoint-interval")
     if args.activation_checkpointing == "budget" and not args.compile_model:
         parser.error("budget activation checkpointing requires --compile-model")
-    if args.lr_schedule == "cosine" and args.steps is None:
-        parser.error("the cosine schedule decays over --steps, so it needs an explicit step budget")
-    if args.lr_schedule == "cosine" and args.warmup_steps >= args.steps:
+    if args.lr_schedule == "cosine" and args.steps is not None and args.warmup_steps >= args.steps:
         parser.error("warmup steps must be fewer than --steps")
     if args.eval_interval and not args.eval_split:
         parser.error("--eval-interval needs --eval-split to score")
     return args, values
+
+
+def schedule_horizon(args: argparse.Namespace, total_steps: int | None) -> int | None:
+    """Steps a cosine schedule decays over, or None for a constant learning rate.
+
+    The parser cannot check this, because the horizon depends on the dataset's row
+    counts and on ``--epochs``. Returning the horizon rather than only validating it
+    keeps the schedule's total from having to be re-derived, or re-trusted, later.
+
+    :raises SystemExit: If a cosine schedule has nowhere to decay to.
+    """
+    if args.lr_schedule != "cosine":
+        return None
+    if total_steps is None:
+        raise SystemExit(
+            "--lr-schedule cosine needs a step horizon: pass --steps, or point --dataset at "
+            "a dataset that publishes row counts"
+        )
+    if args.warmup_steps >= total_steps:
+        raise SystemExit(
+            f"--warmup-steps ({args.warmup_steps}) must be fewer than the {total_steps} steps "
+            "this run plans"
+        )
+    return total_steps
 
 
 def main() -> None:
@@ -470,6 +547,23 @@ def main() -> None:
     prepare_cli_environment()
     torch.manual_seed(args.seed)
     device = torch.device(args.device) if args.device else get_default_device()
+    # The run's length is decided by the data, not the model, so resolve it first: a
+    # schedule with nowhere to decay should fail before a checkpoint is read.
+    per_pass = estimated_steps(
+        args.dataset,
+        args.split,
+        args.batch_size,
+        None,
+        args.gradient_accumulation_steps,
+        config=args.dataset_config,
+    )
+    total_steps = planned_steps(args, per_pass)
+    horizon = schedule_horizon(args, total_steps)
+    log.info(
+        "Estimated total steps: %s across %d epoch(s), before dropping unusable pairs",
+        total_steps if total_steps is not None else "unknown",
+        args.epochs,
+    )
     policy = load_model_from_checkpoint(args.checkpoint, values, device)
     objective = build_objective(
         ObjectiveName(args.objective),
@@ -486,18 +580,6 @@ def main() -> None:
         compile_model=args.compile_model,
         compile_mode=args.compile_mode,
     )
-    total_steps = estimated_steps(
-        args.dataset,
-        args.split,
-        args.batch_size,
-        args.steps,
-        args.gradient_accumulation_steps,
-        config=args.dataset_config,
-    )
-    log.info(
-        "Estimated total steps: %s (before dropping unusable pairs)",
-        total_steps if total_steps is not None else "unknown",
-    )
     collate = PairCollator(
         tokenizer=policy.tokenizer,
         max_length=args.max_length,
@@ -512,13 +594,7 @@ def main() -> None:
             objective=objective,
             device=device,
             total_steps=total_steps,
-            dataset=stream_splits(
-                args.dataset,
-                config=args.dataset_config,
-                split=args.split,
-                seed=args.seed,
-                shuffle_buffer=args.shuffle_buffer,
-            ),
+            horizon=horizon,
             collate=collate,
             evaluation=load_evaluation(args, collate),
             config={

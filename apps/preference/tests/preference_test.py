@@ -30,6 +30,67 @@ ROWS = [
 ]
 
 
+def test_planned_steps_counts_every_epoch_under_the_cap():
+    from argparse import Namespace
+
+    from lobotomy.preference.train import planned_steps
+
+    def args(epochs, steps):
+        return Namespace(epochs=epochs, steps=steps)
+
+    assert planned_steps(args(3, None), 100) == 300
+    assert planned_steps(args(3, 250), 100) == 250
+    assert planned_steps(args(3, 1000), 100) == 300
+    assert planned_steps(args(1, 500), None) == 500
+    assert planned_steps(args(1, None), None) is None
+
+
+def test_cosine_gets_its_horizon_from_the_planned_steps():
+    import pytest
+
+    from lobotomy.preference.train import (
+        learning_rate_for_step,
+        parse_arguments,
+        schedule_horizon,
+    )
+
+    args, _ = parse_arguments(
+        [
+            "checkpoint",
+            "output",
+            "--dataset",
+            "dataset",
+            "--lr-schedule",
+            "cosine",
+            "--learning-rate",
+            "1e-6",
+            "--warmup-steps",
+            "10",
+        ]
+    )
+    # No --steps is needed; the horizon is whatever the run expects to take.
+    assert args.steps is None
+    assert schedule_horizon(args, 20) == 20
+    assert learning_rate_for_step(args, 10, 20) == pytest.approx(1e-6)
+    assert learning_rate_for_step(args, 15, 20) == pytest.approx(5e-7)
+    assert learning_rate_for_step(args, 20, 20) == pytest.approx(0.0)
+
+
+def test_cosine_is_rejected_without_a_horizon_to_decay_over():
+    import pytest
+
+    from lobotomy.preference.train import parse_arguments, schedule_horizon
+
+    args, _ = parse_arguments(
+        ["checkpoint", "output", "--dataset", "dataset", "--lr-schedule", "cosine"]
+    )
+    with pytest.raises(SystemExit, match="step horizon"):
+        schedule_horizon(args, None)
+    args.warmup_steps = 20
+    with pytest.raises(SystemExit, match="fewer than the 20 steps"):
+        schedule_horizon(args, 20)
+
+
 def margin(model, batch):
     """Mean log-probability gap between the chosen and rejected completions."""
     with torch.no_grad():
@@ -109,8 +170,12 @@ def test_training_improves_the_margin_and_writes_a_reloadable_checkpoint(
             "test/preference",
             "--objective",
             objective,
-            "--steps",
-            "10",
+            "--epochs",
+            "2",
+            "--lr-schedule",
+            "cosine",
+            "--warmup-steps",
+            "2",
             "--batch-size",
             "2",
             "--max-length",
@@ -135,10 +200,11 @@ def test_training_improves_the_margin_and_writes_a_reloadable_checkpoint(
 
     saved = json.loads((output / "config.json").read_text())
     assert saved["training"]["objective"] == objective
+    assert saved["training"]["epochs"] == 2
     assert saved["training"]["dataset"] == "test/preference"
     restored = load_model_from_checkpoint(str(output), {}, torch.device("cpu"))
     after = margin(restored.model, sample)
     assert after > before + 1.0, (before, after)
-    # The held-out split is scored at steps 5 and 10.
-    assert len(evaluations) == 2
+    # Two epochs of ten batches each, scored every five steps.
+    assert len(evaluations) == 4
     assert set(evaluations[0]) == {"eval/preference accuracy", "eval/logprob margin"}

@@ -588,6 +588,16 @@ instead. Scoring uses the language model's own per-token loss, so selecting the 
 linear loss implementation (`--model.lm_head.loss_implementation=fused_linear`, with
 `liger-kernel` installed) avoids materializing vocabulary-sized logits.
 
+By default a run makes one pass over the data. `--epochs N` makes N passes and reshuffles
+between them, so a later pass is not an earlier one replayed. `--steps` still caps the run
+at a maximum number of optimizer steps.
+
+`--lr-schedule cosine` decays over the number of steps the run expects to take: `--steps`
+when it is given, otherwise the dataset's published row counts times `--epochs`. That
+estimate counts rows that collation will drop, so the data can run out before the decay
+finishes; the run logs a warning when it does, and raising `--epochs` or lowering
+`--steps` fixes the horizon.
+
 `--eval-split` scores a fixed held-out sample every `--eval-interval` steps and reports
 how often, and by how much, the policy prefers the chosen completion. `--checkpoint-interval`
 writes periodic checkpoints under `OUTPUT_DIR/checkpoints`, or under `--checkpoint-dir`
