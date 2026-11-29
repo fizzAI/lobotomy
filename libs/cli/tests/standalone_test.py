@@ -10,7 +10,7 @@ from lobotomy.cli.standalone import MetricsLogger, estimated_steps, source_group
 
 
 def test_metrics_use_fizz_callbacks_and_finish_on_error(monkeypatch, tmp_path, caplog):
-    calls = []
+    calls: list[tuple] = []
     fake_wandb = SimpleNamespace(
         run=SimpleNamespace(path="entity/project/run"),
         init=lambda **kwargs: calls.append(("init", kwargs)),
@@ -202,9 +202,11 @@ def test_grad_norm_combines_every_parameter_gradient():
 def test_remote_checkpoint_uploads_its_config(monkeypatch):
     import json
 
+    import torch
+
     from lobotomy.cli import standalone
 
-    calls = []
+    calls: list[tuple] = []
     monkeypatch.setattr(standalone, "file_exists", lambda path: False)
     monkeypatch.setattr(
         standalone,
@@ -217,7 +219,7 @@ def test_remote_checkpoint_uploads_its_config(monkeypatch):
         lambda source, target: calls.append(("config", target, json.loads(source.read_text()))),
     )
     path = "hf://buckets/org/bucket/embeddings/step2"
-    standalone.save_checkpoint(path, object(), {"model": {"name": "test"}})
+    standalone.save_checkpoint(path, torch.nn.Module(), {"model": {"name": "test"}})
     assert calls == [
         ("weights", path + "/model_and_optim"),
         ("config", path + "/config.json", {"model": {"name": "test"}}),

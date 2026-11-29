@@ -22,6 +22,7 @@ dev = [
     "pretrain",
     "experiments",
     "hf",
+    "preference",
     "pytest",
     "pytest-xdist",
     "ruff>=0.17.6",
@@ -46,6 +47,7 @@ utils = { workspace = true }
 pretrain = { workspace = true }
 experiments = { workspace = true }
 hf = { workspace = true }
+preference = { workspace = true }
 
 [tool.uv.workspace]
 members = ["apps/*", "libs/*"]

@@ -118,6 +118,7 @@ for a complete example. Both commands are also available as Python modules:
 | [`apps/tokenize`](apps/tokenize) | `lobotomy.tokenize` | Streaming Hugging Face dataset tokenization and shard publication |
 | [`apps/pretrain`](apps/pretrain) | `lobotomy.pretrain` | The Fizz pretraining application |
 | [`apps/hf`](apps/hf) | `lobotomy.hf` | Hugging Face checkpoint import/export, merging, and Hub upload (`lobotomy-export-hf`) |
+| [`apps/preference`](apps/preference) | `lobotomy.preference` | Offline preference optimization: DPO, IPO, SimPO, and ORPO (`lobotomy-train-preference`) |
 | [`tools/`](tools) | not a package | Repository scripts. `tools/run_tests.py` runs every suite in its own process |
 
 `utils`, `io`, and `config` form the dependency base. `runtime` adds execution-time
@@ -173,8 +174,8 @@ knows (`attention` to `sequence_mixer`, `use_flash` to `backend`, scheduler fiel
 and so on), and it emits a `DeprecationWarning` whenever a config still names an
 `olmo_core.*` class through `_CLASS_`. Those class paths are not rewritten: the named
 classes have to be importable, or the config has to be migrated explicitly, as
-`lobotomy.embedding.train.checkpoint_config` does for the embedding trainer. New upstream
-layouts will not be supported. Migrate existing checkpoints now.
+`lobotomy.cli.standalone.migrate_checkpoint_config` does for the fine-tuning trainers. New
+upstream layouts will not be supported. Migrate existing checkpoints now.
 
 ## Tests
 
@@ -527,3 +528,66 @@ from sentence_transformers import SentenceTransformer
 model = SentenceTransformer("OUTPUT_DIR", trust_remote_code=True)
 embeddings = model.encode(["example text"])
 ```
+
+### Preference training
+
+Optimize a native lobotomy checkpoint on paired preference data:
+
+```sh
+uv run --package preference lobotomy-train-preference CHECKPOINT_DIR OUTPUT_DIR \
+  --dataset HuggingFaceH4/ultrafeedback_binarized
+```
+
+Rows are read from a streaming Hugging Face dataset and tokenized when their batch is
+built, so no tokenized copy of the corpus is written. A local dataset directory works
+wherever a dataset name does. `--dataset-config` selects a configuration and `--split`
+restricts the run to one split; by default training reads every split once and chooses
+among them uniformly, so uneven splits are consumed at the same rate.
+
+Each row is either an explicit prompt beside two completions, or an implicit prompt,
+where the prompt is the opening turns the two completions share:
+
+```python
+{"prompt": [{"role": "user", "content": "What color is the sky?"}],
+ "chosen": [{"role": "assistant", "content": "It is blue."}],
+ "rejected": [{"role": "assistant", "content": "It is green."}]}
+
+{"chosen": [{"role": "user", "content": "What color is the sky?"},
+            {"role": "assistant", "content": "It is blue."}],
+ "rejected": [{"role": "user", "content": "What color is the sky?"},
+              {"role": "assistant", "content": "It is green."}]}
+```
+
+Plain strings work too, with `prompt`/`chosen`/`rejected` becoming single messages.
+An implicit prompt requires message lists, because a string carries no boundary between
+the prompt and the completion. Rows that cannot be read as a pair are dropped and
+counted rather than ending the run.
+
+The response span comes from the checkpoint tokenizer's own chat template: the prompt is
+rendered with a generation prompt, the conversation is rendered whole, and only the
+tokens beyond what the two renders share are supervised. That includes the completion's
+terminator, and it never counts a prompt token as a response token. Conversations longer
+than `--max-length` lose prompt tokens from the left first, keeping one prompt token of
+context, and then the tail of the completion.
+
+`--objective` selects `dpo` (default), `ipo`, `simpo`, or `orpo`. DPO and IPO compare
+the policy against a frozen reference model; SimPO and ORPO do not. SimPO and ORPO
+average over completion tokens, so a longer completion does not earn a larger margin on
+its own. `--beta` sets the preference strength, `--simpo-margin` SimPO's target margin,
+and `--orpo-weight` the weight of ORPO's odds-ratio term against its supervised term.
+
+The reference model is a frozen copy of the starting checkpoint, kept on the same device,
+so a run needs roughly twice the weight memory and one extra forward pass per
+completion. `--reference-checkpoint` points the reference at a different checkpoint
+instead. Scoring uses the language model's own per-token loss, so selecting the fused
+linear loss implementation (`--model.lm_head.loss_implementation=fused_linear`, with
+`liger-kernel` installed) avoids materializing vocabulary-sized logits.
+
+`--eval-split` scores a fixed held-out sample every `--eval-interval` steps and reports
+how often, and by how much, the policy prefers the chosen completion. `--checkpoint-interval`
+writes periodic checkpoints under `OUTPUT_DIR/checkpoints`, or under `--checkpoint-dir`
+when given; the final model is always written to `OUTPUT_DIR`.
+
+Runs are single-device: no sharding, no data-parallel split, and no mid-run resumption.
+Use `--activation-checkpointing`, `--compile-model`, a smaller `--max-length`, or a
+smaller `--batch-size` to fit a run in device memory.
