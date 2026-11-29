@@ -173,6 +173,12 @@ def _apply_rotary_pos_emb(q, k, position_embeddings):
     return rotated
 
 
+def _attn_implementation(config) -> str:
+    """The attention implementation transformers chose for this config."""
+    # transformers keeps this on the config but exposes no public accessor for it.
+    return config._attn_implementation  # noqa: SLF001
+
+
 def _prepare_attention_mask(length, key_length, past_length, window, attention_mask, device):
     # SDPA's causal flag aligns non-square matrices at the upper left, so only
     # use it for prefill. A one-token decode can attend to all existing keys.
@@ -208,7 +214,7 @@ def _prepare_flex_mask(length, key_length, past_length, window, attention_mask, 
     else:
         padding_mask = None
 
-    def mask_mod(batch, head, query, key):
+    def mask_mod(batch, _head, query, key):
         position = query + past_length
         valid = key <= position
         if window != -1:
@@ -310,7 +316,7 @@ class RambleyV2Attention(nn.Module):
             k, v = cache.update(k, v, self.layer_idx)
         repeats = cfg["n_heads"] // cfg["n_kv_heads"]
         weights = None
-        if self.config._attn_implementation == "flex_attention" and not output_attentions:
+        if _attn_implementation(self.config) == "flex_attention" and not output_attentions:
             from torch.nn.attention.flex_attention import flex_attention
 
             if q.device.type == "cuda":
@@ -347,7 +353,7 @@ class RambleyV2Attention(nn.Module):
                     lse = aux.lse
                 factor = (lse.float() - self.sink_bias.float()[None, :, None]).sigmoid()
                 output = (output.float() * factor.unsqueeze(-1)).to(output.dtype)
-        elif not output_attentions and self.config._attn_implementation != "eager":
+        elif not output_attentions and _attn_implementation(self.config) != "eager":
             if self.sink_bias is not None:
                 k = torch.cat((k, k.new_zeros(*k.shape[:-2], 1, k.shape[-1])), dim=-2)
                 v = torch.cat((v, v.new_zeros(*v.shape[:-2], 1, v.shape[-1])), dim=-2)
@@ -866,7 +872,7 @@ class RambleyV2MTPModule(nn.Module):
         )
         prepare_mask = (
             _prepare_flex_mask
-            if self.block.self_attn.config._attn_implementation == "flex_attention"
+            if _attn_implementation(self.block.self_attn.config) == "flex_attention"
             else _prepare_attention_mask
         )
         mask, is_causal = prepare_mask(
@@ -1002,6 +1008,7 @@ class RambleyV2Model(RambleyV2PreTrainedModel):
         IDs may differ from physical cache positions, for example with left padding.
         The default cache keeps full K/V history, including for sliding layers.
         """
+        del kwargs  # transformers passes options this implementation does not take.
         if (input_ids is None) == (inputs_embeds is None):
             raise ValueError("Provide exactly one of input_ids and inputs_embeds")
         x = self.embed_tokens(input_ids) if inputs_embeds is None else inputs_embeds
@@ -1041,7 +1048,7 @@ class RambleyV2Model(RambleyV2PreTrainedModel):
         }
         prepare_mask = (
             _prepare_flex_mask
-            if self.config._attn_implementation == "flex_attention" and not output_attentions
+            if _attn_implementation(self.config) == "flex_attention" and not output_attentions
             else _prepare_attention_mask
         )
         masks = {

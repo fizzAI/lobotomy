@@ -114,11 +114,13 @@ def _get_rambley_v2_hf_config(
         if isinstance(att, VirtualHeadAttention):
             if vha_export in ("folded", "fold-premix") and att.clip_qkv is not None:
                 raise NotImplementedError(
-                    "VHA query folding does not support QKV clipping; use fold-postmix or unfolded export"
+                    "VHA query folding does not support QKV clipping; use fold-postmix or "
+                    "unfolded export"
                 )
             if vha_export in ("folded", "fold-postmix") and att.gate is not None:
                 raise NotImplementedError(
-                    "VHA postmix folding does not support attention gating; use fold-premix or unfolded export"
+                    "VHA postmix folding does not support attention gating; use fold-premix or "
+                    "unfolded export"
                 )
         eps = (
             (att.q_norm.eps if att.q_norm is not None else gr.config.eps)
@@ -256,7 +258,7 @@ def _get_rambley_v2_hf_config(
 
 
 try:
-    from transformers import Olmo3Config  # type: ignore
+    from transformers import Olmo3Config
 except ImportError:
     Olmo3Config = None
 
@@ -284,12 +286,14 @@ def get_hf_config(model: Transformer, *, vha_export: str = "unfolded") -> Pretra
         raise NotImplementedError("VHA export requires Rambley v2 pre-norm blocks")
     if not isinstance(first_block, ReorderedNormTransformerBlock):
         raise NotImplementedError(
-            f"Block is not a {ReorderedNormTransformerBlock.__name__}, unable to build HF config for {model.__class__.__name__}"
+            f"Block is not a {ReorderedNormTransformerBlock.__name__}, unable to build HF config "
+            f"for {model.__class__.__name__}"
         )
 
     if not isinstance(first_block.attention, Attention):
         raise NotImplementedError(
-            f"Attention is not a {Attention.__name__}, unable to build HF config for {model.__class__.__name__}"
+            f"Attention is not a {Attention.__name__}, unable to build HF config for "
+            f"{model.__class__.__name__}"
         )
     if first_block.attention.backend is None:
         raise ValueError("Attention backend is not set.")
@@ -403,7 +407,8 @@ def _get_and_validate_rope_scaling_config(blocks) -> dict | None:
         raise NotImplementedError(
             f"RoPE scaling is configured on sliding window attention layers {sliding_indices}, "
             f"but HuggingFace only supports RoPE scaling on full attention layers. "
-            f"Please remove RoPE scaling from sliding window layers or convert them to full attention."
+            "Please remove RoPE scaling from sliding window layers or convert them to full "
+            "attention."
         )
 
     # Collect RoPE scaling configs from full attention layers only
@@ -444,7 +449,7 @@ def _get_and_validate_rope_scaling_config(blocks) -> dict | None:
 
 @beta_feature
 def is_olmo_hybrid_model(model: Transformer) -> bool:
-    """Return ``True`` if the model has both :class:`GatedDeltaNet` and :class:`Attention` layers."""
+    """Return ``True`` if the model has both :class:`GatedDeltaNet` and :class:`Attention`."""
     has_gdn = False
     has_attn = False
     for block in model.blocks.values():
@@ -472,7 +477,7 @@ def get_hybrid_layer_types(model: Transformer) -> list[str]:
         elif isinstance(block.attention, Attention):
             layer_types.append("full_attention")
         else:
-            raise ValueError(f"Unknown sequence mixer type at layer {idx}: {type(block.attention)}")
+            raise TypeError(f"Unknown sequence mixer type at layer {idx}: {type(block.attention)}")
     return layer_types
 
 
@@ -549,7 +554,7 @@ def get_hybrid_hf_config(
             rope_parameters.update(rope_scaling)
         else:
             rope_parameters["rope_type"] = "default"
-        log.info(f"RoPE: {rope_parameters}")
+        log.info("RoPE: %s", rope_parameters)
     else:
         log.info("No RoPE configured")
 

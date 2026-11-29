@@ -37,7 +37,7 @@ from lobotomy.runtime.dtypes import DType
 from .vha import fold_virtual_attention
 
 try:
-    from accelerate import init_empty_weights  # type: ignore
+    from accelerate import init_empty_weights
 except ImportError:
 
     @contextmanager
@@ -82,8 +82,9 @@ def prepare_block_for_hf_conversion(
                 f"Block {block_label} has an unsupported sequence mixing config: {attention_config}"
             )
         log.info(
-            f"Block {block_label} uses non-attention sequence mixer "
-            f"({type(attention_config).__name__}), skipping attention backend override"
+            "Block %s uses non-attention sequence mixer (%s), skipping attention backend override",
+            block_label,
+            type(attention_config).__name__,
         )
         return device, validation_device
     if attention_config.dynamic_conv is not None:
@@ -100,20 +101,27 @@ def prepare_block_for_hf_conversion(
         try:
             backend.assert_supported()
             log.info(
-                f"Fused attention requires flash attention for {block_label}, using GPU and {backend} backend for conversion and validation"
+                "Fused attention requires flash attention for %s, using GPU and %s backend for "
+                "conversion and validation",
+                block_label,
+                backend,
             )
             device = torch.device("cuda")
             validation_device = torch.device("cuda")
             attention_config.backend = backend
         except RuntimeError as e:
             raise RuntimeError(
-                f"Fused attention requires a flash attention backend for {block_label}, but {backend} is not supported"
+                f"Fused attention requires a flash attention backend for {block_label}, but "
+                f"{backend} is not supported"
             ) from e
 
     elif validate and attention_config.backend != AttentionBackendName.torch:
         backend_name = attention_config.backend.name if attention_config.backend else "None"
         log.info(
-            f"Overriding attention backend from {backend_name} to torch for {block_label} conversion and validation to make validation less likely to fail."
+            "Overriding attention backend from %s to torch for %s conversion and validation to "
+            "make validation less likely to fail.",
+            backend_name,
+            block_label,
         )
         attention_config.backend = AttentionBackendName.torch
 
@@ -135,12 +143,13 @@ def load_hf_model(
     """
     Loads an OLMo Core model state dict using a model in Hugging Face transformers format.
 
-    :param model_name_or_path: The name of a model in HF Hub or the path to a model saved in HF format.
+    :param model_name_or_path: The name of a model in HF Hub or the path to a model saved in HF
+        format.
     :param model_state_dict: The OLMo Core model state dict in which to load HF state.
-    :param revision: If ``model_name_or_path`` is the id of a model in HF Hub, then this is the revision
-        (branch) of that model. Defaults to "main".
-    :param model_id: Deprecated, model-specific mappings are now determined by the model architecture,
-        in :mod:`lobotomy.modeling.nn.hf.convert`
+    :param revision: If ``model_name_or_path`` is the id of a model in HF Hub, then this is the
+        revision (branch) of that model. Defaults to "main".
+    :param model_id: Deprecated, model-specific mappings are now determined by the model
+        architecture, in :mod:`lobotomy.modeling.nn.hf.convert`
     :param num_embeddings: The number of embeddings in the OLMo Core model being loaded into,
         defaults to the number of embeddings in the HF model.
     :param process_group: The process group to use for distributed communication.
@@ -154,7 +163,8 @@ def load_hf_model(
 
     if is_url(model_name_or_path):
         log.warning(
-            "Model id or path provided is a remote Hugging Face directory. This may not be suitable for unshared file systems."
+            "Model id or path provided is a remote Hugging Face directory. This may not be "
+            "suitable for unshared file systems."
         )
         assert work_dir is not None
         assert (
@@ -175,7 +185,8 @@ def load_hf_model(
         )
     elif repo_exists(str(model_name_or_path)):
         log.warning(
-            "Model id or path provided is a Hugging Face model id. This may not be suitable for unshared file systems."
+            "Model id or path provided is a Hugging Face model id. This may not be suitable for "
+            "unshared file systems."
         )
     else:
         raise NotImplementedError
@@ -191,7 +202,7 @@ def load_hf_model(
     hf_model = AutoModelForCausalLM.from_pretrained(
         model_name_or_path, revision=revision, trust_remote_code=trust_remote_code
     )
-    log.info(f"Loaded hf model: {hf_model}")
+    log.info("Loaded hf model: %s", hf_model)
     hf_model.resize_token_embeddings(num_embeddings)
 
     converted_state_dict: dict[str, torch.Tensor] = convert_state_from_hf(
@@ -236,7 +247,8 @@ def save_hf_model(
     :param save_dir: Directory in which to save model.
     :param model_state_dict: The OLMo Core model state dict being saved in HF format.
     :param dtype: The torch dtype that model weights should be saved as.
-    :param vocab_size: The size of the vocab, defaults to the number of embeddings in the OLMo Core model.
+    :param vocab_size: The size of the vocab, defaults to the number of embeddings in the OLMo
+        Core model.
     :param process_group: The process group to use for distributed communication.
     :param work_dir: A local directory that can be used for holding temporary state. Required when
         downloading a model from a cloud directory.
@@ -349,15 +361,15 @@ def save_hf_hybrid_model(
         if "lm_head.weight" in hf_state:
             hf_state["lm_head.weight"] = hf_state["lm_head.weight"][:vocab_size]
 
-    log.info(f"Converted state dict has {len(hf_state)} keys")
+    log.info("Converted state dict has %d keys", len(hf_state))
 
     save_path = Path(save_dir)
     save_path.mkdir(parents=True, exist_ok=True)
 
     config_path = save_path / "config.json"
-    with open(config_path, "w") as f:
+    with config_path.open("w") as f:
         json.dump(hf_config, f, indent=2)
-    log.info(f"Saved config to {config_path}")
+    log.info("Saved config to %s", config_path)
 
     save_file(hf_state, save_path / "model.safetensors")
-    log.info(f"Saved weights to {save_path / 'model.safetensors'}")
+    log.info("Saved weights to %s", save_path / "model.safetensors")

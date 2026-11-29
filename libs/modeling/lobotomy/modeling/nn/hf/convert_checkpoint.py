@@ -125,7 +125,7 @@ def convert_checkpoint_to_hf(
             tokenizer_config, output_path, max_sequence_length=max_sequence_length or 32768
         )
     elif tokenizer_path is not None and tokenizer_path.exists():
-        log.info(f"Saving preexisting tokenizer from {tokenizer_path}")
+        log.info("Saving preexisting tokenizer from %s", tokenizer_path)
         huggingface_tokenizer = AutoTokenizer.from_pretrained(tokenizer_path)
         huggingface_tokenizer.save_pretrained(output_path)
         max_sequence_length = max_sequence_length or getattr(
@@ -135,7 +135,9 @@ def convert_checkpoint_to_hf(
         tokenizer_id = tokenizer_id or tokenizer_config.identifier
         if tokenizer_id is not None:
             log.info(
-                f"Saving HF tokenizer {tokenizer_id}, using updated config from tokenizer config data and script arguments"
+                "Saving HF tokenizer %s, using updated config from tokenizer config data and "
+                "script arguments",
+                tokenizer_id,
             )
             huggingface_tokenizer = AutoTokenizer.from_pretrained(tokenizer_id)
             max_sequence_length = max_sequence_length or getattr(
@@ -146,10 +148,11 @@ def convert_checkpoint_to_hf(
             huggingface_tokenizer.bos_token_id = tokenizer_config.bos_token_id
             huggingface_tokenizer.eos_token_id = tokenizer_config.eos_token_id
             huggingface_tokenizer.save_pretrained(output_path)
-            log.info(f"Successfully saved tokenizer {tokenizer_id}")
+            log.info("Successfully saved tokenizer %s", tokenizer_id)
         else:
             log.info(
-                "No tokenizer passed in script arguments or in experiment config, skipping saving tokenizer"
+                "No tokenizer passed in script arguments or in experiment config, skipping "
+                "saving tokenizer"
             )
 
     with TemporaryDirectory() as work_dir:
@@ -160,19 +163,19 @@ def convert_checkpoint_to_hf(
                 if str(original_checkpoint_path).rstrip("/").endswith("/model_and_optim")
                 else join_path(original_checkpoint_path, "model_and_optim")
             )
-            log.info(f"Loading checkpoint from '{model_and_optim_dir}'")
+            log.info("Loading checkpoint from '%s'", model_and_optim_dir)
             load_model_and_optim_state(
                 model_and_optim_dir,
                 model,
                 work_dir=work_dir,
             )
-            log.info(f"Saving checkpoint to '{output_path}'")
+            log.info("Saving checkpoint to '%s'", output_path)
             state_dict_options = dist_cp_sd.StateDictOptions(
                 flatten_optimizer_state_dict=True, cpu_offload=True
             )
             model_state_dict = dist_cp_sd.get_model_state_dict(model, options=state_dict_options)
         else:
-            log.info(f"Using provided model state dict, saving to '{output_path}'")
+            log.info("Using provided model state dict, saving to '%s'", output_path)
             # Load the provided state dict into the model so that validation works.
             model.load_state_dict(model_state_dict)
 
@@ -181,7 +184,8 @@ def convert_checkpoint_to_hf(
             output_weight = model_state_dict["lm_head.w_out.weight"]
             if not torch.equal(embedding_weight, output_weight):
                 log.warning(
-                    "Checkpoint has different input and output weights despite tie_word_embeddings=true; preserving both as untied weights"
+                    "Checkpoint has different input and output weights despite "
+                    "tie_word_embeddings=true; preserving both as untied weights"
                 )
                 model.tie_word_embeddings = False
 
@@ -216,7 +220,7 @@ def convert_checkpoint_to_hf(
                 vha_export=vha_export,
             )
 
-        log.info(f"Successfully saved converted model to '{output_path}'")
+        log.info("Successfully saved converted model to '%s'", output_path)
 
     # Fix up config.json with tokenizer info and max_position_embeddings.
     log.info(
@@ -230,7 +234,8 @@ def convert_checkpoint_to_hf(
     huggingface_config.eos_token_id = tokenizer_config.eos_token_id
     huggingface_config.save_pretrained(output_path)
     log.info(
-        "Successfully fixed config using updated config from tokenizer config data and script arguments"
+        "Successfully fixed config using updated config from tokenizer config data and script "
+        "arguments"
     )
 
     if validate:

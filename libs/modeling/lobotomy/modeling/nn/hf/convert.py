@@ -40,8 +40,12 @@ HF_TO_OLMO_CORE_WEIGHT_MAPPINGS: dict[str, str] = {
     f"model.layers.{LAYER}.mlp.up_proj.weight": f"blocks.{LAYER}.feed_forward.w3.weight",
     # Layer norms.
     f"model.layers.{LAYER}.input_layernorm.weight": f"blocks.{LAYER}.attention_norm.weight",
-    f"model.layers.{LAYER}.post_attention_layernorm.weight": f"blocks.{LAYER}.attention_norm.weight",
-    f"model.layers.{LAYER}.post_feedforward_layernorm.weight": f"blocks.{LAYER}.feed_forward_norm.weight",
+    f"model.layers.{LAYER}.post_attention_layernorm.weight": (
+        f"blocks.{LAYER}.attention_norm.weight"
+    ),
+    f"model.layers.{LAYER}.post_feedforward_layernorm.weight": (
+        f"blocks.{LAYER}.feed_forward_norm.weight"
+    ),
     f"model.layers.{LAYER}.self_attn.q_norm.weight": f"blocks.{LAYER}.attention.q_norm.weight",
     f"model.layers.{LAYER}.self_attn.k_norm.weight": f"blocks.{LAYER}.attention.k_norm.weight",
 }
@@ -76,31 +80,43 @@ HF_TO_OLMO_CORE_MODULE_MAPPINGS: dict[str, str] = {
 }
 
 
-#: Map of Hugging Face weight keys to OLMo Core weight keys. This map captures overrides of the standard
-#: one-to-one mappings in :data:`HF_TO_OLMO_CORE_WEIGHT_MAPPINGS`, in case a given HF key can refer to
-#: different OLMo Core states depending on the HF model architecture. You may configure this to change
-#: how HF state maps to OLMo Core state.
+#: Map of Hugging Face weight keys to OLMo Core weight keys. This map captures overrides of the
+#: standard one-to-one mappings in :data:`HF_TO_OLMO_CORE_WEIGHT_MAPPINGS`, in case a given HF key
+#: can refer to different OLMo Core states depending on the HF model architecture. You may
+#: configure this to change how HF state maps to OLMo Core state.
 MODEL_TYPE_SPECIFIC_HF_TO_OLMO_CORE_WEIGHT_MAPPINGS: dict[str, dict[str, str]] = {
     "llama": {
-        f"model.layers.{LAYER}.post_attention_layernorm.weight": f"blocks.{LAYER}.feed_forward_norm.weight"
+        f"model.layers.{LAYER}.post_attention_layernorm.weight": (
+            f"blocks.{LAYER}.feed_forward_norm.weight"
+        )
     },
     "gemma3_text": {
-        f"model.layers.{LAYER}.post_attention_layernorm.weight": f"blocks.{LAYER}.post_attention_norm.weight",
-        f"model.layers.{LAYER}.pre_feedforward_layernorm.weight": f"blocks.{LAYER}.feed_forward_norm.weight",
-        f"model.layers.{LAYER}.post_feedforward_layernorm.weight": f"blocks.{LAYER}.post_feed_forward_norm.weight",
+        f"model.layers.{LAYER}.post_attention_layernorm.weight": (
+            f"blocks.{LAYER}.post_attention_norm.weight"
+        ),
+        f"model.layers.{LAYER}.pre_feedforward_layernorm.weight": (
+            f"blocks.{LAYER}.feed_forward_norm.weight"
+        ),
+        f"model.layers.{LAYER}.post_feedforward_layernorm.weight": (
+            f"blocks.{LAYER}.post_feed_forward_norm.weight"
+        ),
     },
     "qwen3": {
-        f"model.layers.{LAYER}.post_attention_layernorm.weight": f"blocks.{LAYER}.feed_forward_norm.weight"
+        f"model.layers.{LAYER}.post_attention_layernorm.weight": (
+            f"blocks.{LAYER}.feed_forward_norm.weight"
+        )
     },
     "qwen3_5_text": {
-        f"model.layers.{LAYER}.post_attention_layernorm.weight": f"blocks.{LAYER}.feed_forward_norm.weight"
+        f"model.layers.{LAYER}.post_attention_layernorm.weight": (
+            f"blocks.{LAYER}.feed_forward_norm.weight"
+        )
     },
 }
 
-#: Map of Hugging Face module keys to OLMo Core module keys. This map captures overrides of the standard
-#: one-to-one mappings in :data:`HF_TO_OLMO_CORE_MODULE_MAPPINGS`, in case a given HF key can refer to
-#: different OLMo Core states depending on the HF model architecture. You may configure this to change
-#: how HF state maps to OLMo Core state.
+#: Map of Hugging Face module keys to OLMo Core module keys. This map captures overrides of the
+#: standard one-to-one mappings in :data:`HF_TO_OLMO_CORE_MODULE_MAPPINGS`, in case a given HF key
+#: can refer to different OLMo Core states depending on the HF model architecture. You may
+#: configure this to change how HF state maps to OLMo Core state.
 MODEL_TYPE_SPECIFIC_HF_TO_OLMO_CORE_MODULE_MAPPINGS: dict[str, dict[str, str]] = {
     "llama": {
         f"model.layers.{LAYER}.post_attention_layernorm": f"blocks.{LAYER}.feed_forward_norm"
@@ -108,7 +124,9 @@ MODEL_TYPE_SPECIFIC_HF_TO_OLMO_CORE_MODULE_MAPPINGS: dict[str, dict[str, str]] =
     "gemma3_text": {
         f"model.layers.{LAYER}.post_attention_layernorm": f"blocks.{LAYER}.post_attention_norm",
         f"model.layers.{LAYER}.pre_feedforward_layernorm": f"blocks.{LAYER}.feed_forward_norm",
-        f"model.layers.{LAYER}.post_feedforward_layernorm": f"blocks.{LAYER}.post_feed_forward_norm",
+        f"model.layers.{LAYER}.post_feedforward_layernorm": (
+            f"blocks.{LAYER}.post_feed_forward_norm"
+        ),
     },
     "qwen3": {
         f"model.layers.{LAYER}.post_attention_layernorm": f"blocks.{LAYER}.feed_forward_norm"
@@ -119,8 +137,9 @@ MODEL_TYPE_SPECIFIC_HF_TO_OLMO_CORE_MODULE_MAPPINGS: dict[str, dict[str, str]] =
 }
 
 
-#: Map of OLMo Core weight keys to Hugging Face weight keys, that is used to determine how OLMo Core state
-#: maps to HF state. You may configure this to change how OLMo Core state maps to HF state.
+#: Map of OLMo Core weight keys to Hugging Face weight keys, that is used to determine how OLMo
+#: Core state maps to HF state. You may configure this to change how OLMo Core state maps to HF
+#: state.
 #:
 #: This map only captures one-to-one mappings from OLMo Core to HF.
 OLMO_CORE_TO_HF_WEIGHT_MAPPINGS: dict[str, str] = {
@@ -137,15 +156,20 @@ OLMO_CORE_TO_HF_WEIGHT_MAPPINGS: dict[str, str] = {
     f"blocks.{LAYER}.feed_forward.w2.weight": f"model.layers.{LAYER}.mlp.down_proj.weight",
     f"blocks.{LAYER}.feed_forward.w3.weight": f"model.layers.{LAYER}.mlp.up_proj.weight",
     # Layer norms.
-    f"blocks.{LAYER}.attention_norm.weight": f"model.layers.{LAYER}.post_attention_layernorm.weight",
-    f"blocks.{LAYER}.feed_forward_norm.weight": f"model.layers.{LAYER}.post_feedforward_layernorm.weight",
+    f"blocks.{LAYER}.attention_norm.weight": (
+        f"model.layers.{LAYER}.post_attention_layernorm.weight"
+    ),
+    f"blocks.{LAYER}.feed_forward_norm.weight": (
+        f"model.layers.{LAYER}.post_feedforward_layernorm.weight"
+    ),
     f"blocks.{LAYER}.attention.q_norm.weight": f"model.layers.{LAYER}.self_attn.q_norm.weight",
     f"blocks.{LAYER}.attention.k_norm.weight": f"model.layers.{LAYER}.self_attn.k_norm.weight",
 }
 
 
-#: Map of OLMo Core module keys to Hugging Face module keys, that is used to determine how OLMo Core state
-#: maps to HF state. You may configure this to change how OLMo Core state maps to HF state.
+#: Map of OLMo Core module keys to Hugging Face module keys, that is used to determine how OLMo
+#: Core state maps to HF state. You may configure this to change how OLMo Core state maps to HF
+#: state.
 #:
 #: This map only captures one-to-one mappings from OLMo Core to HF.
 OLMO_CORE_TO_HF_MODULE_MAPPINGS: dict[str, str] = {
@@ -292,9 +316,8 @@ def _apply_gemma3_norm_transform(state: dict[str, Any]) -> dict[str, Any]:
     ]
 
     for key, value in state.items():
-        if any(pattern in key for pattern in norm_patterns):
-            if isinstance(value, torch.Tensor):
-                state[key] = value + 1.0
+        if any(pattern in key for pattern in norm_patterns) and isinstance(value, torch.Tensor):
+            state[key] = value + 1.0
 
     return state
 
@@ -315,9 +338,8 @@ def _apply_qwen3_5_norm_transform(state: dict[str, Any]) -> dict[str, Any]:
     ]
 
     for key, value in state.items():
-        if any(pattern in key for pattern in norm_patterns):
-            if isinstance(value, torch.Tensor):
-                state[key] = value + 1.0
+        if any(pattern in key for pattern in norm_patterns) and isinstance(value, torch.Tensor):
+            state[key] = value + 1.0
 
     return state
 
@@ -742,9 +764,8 @@ def _apply_gemma3_norm_inverse_transform(state: dict[str, Any]) -> dict[str, Any
     ]
 
     for key, value in state.items():
-        if any(pattern in key for pattern in norm_patterns):
-            if isinstance(value, torch.Tensor):
-                state[key] = value - 1.0
+        if any(pattern in key for pattern in norm_patterns) and isinstance(value, torch.Tensor):
+            state[key] = value - 1.0
 
     return state
 
@@ -754,7 +775,8 @@ def convert_state_to_hf(
     config: PretrainedConfig, olmo_core_state: dict[str, Any]
 ) -> dict[str, Any]:
     """
-    Converts an *unsharded* model state dict of OLMo Core format into Hugging Face transformers format.
+    Converts an *unsharded* model state dict of OLMo Core format into Hugging Face transformers
+    format.
 
     :param config: The Hugging Face config for the model
     :param olmo_core_state: An unsharded OLMo Core model state dict. None of the states can be

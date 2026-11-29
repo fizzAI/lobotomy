@@ -140,9 +140,10 @@ class RambleyV2Config(PretrainedConfig):
                     raise ValueError("swiglu_limit must be finite and positive")
             expansion = cfg.get("virtual_expansion")
             rank = cfg.get("postmix_rank")
-            if expansion is not None:
-                if type(expansion) is not int or expansion < 1 or cfg["n_heads"] % expansion:
-                    raise ValueError("virtual_expansion must be a positive divisor of n_heads")
+            if expansion is not None and (
+                type(expansion) is not int or expansion < 1 or cfg["n_heads"] % expansion
+            ):
+                raise ValueError("virtual_expansion must be a positive divisor of n_heads")
             if rank is not None and (type(rank) is not int or rank < 1):
                 raise ValueError("postmix_rank must be a positive integer")
             if cfg["head_dim"] <= 0 or (cfg["rope_theta"] is not None and cfg["head_dim"] % 2):

@@ -25,7 +25,6 @@ def _register_debug_hooks(hf_model: torch.nn.Module, model: Transformer):
 
     def module_hook(
         debug_state: dict[str, tuple[int, torch.Tensor]],
-        model_type: str,
         name: str,
         _: torch.nn.Module,
         args,
@@ -33,10 +32,10 @@ def _register_debug_hooks(hf_model: torch.nn.Module, model: Transformer):
     ):
         if len(args) >= 1 and isinstance(args[0], torch.Tensor):
             state_name = f"{name}|input"
-            input = args[0].detach()
-            for i, size in enumerate(input.shape):
-                input = input.narrow(i, 0, min(size, MAX_DIM_SIZE))
-            debug_state[state_name] = (len(debug_state), input)
+            hook_input = args[0].detach()
+            for i, size in enumerate(hook_input.shape):
+                hook_input = hook_input.narrow(i, 0, min(size, MAX_DIM_SIZE))
+            debug_state[state_name] = (len(debug_state), hook_input)
         if isinstance(output, torch.Tensor):
             state_name = f"{name}|output"
             output = output.detach()
@@ -47,14 +46,10 @@ def _register_debug_hooks(hf_model: torch.nn.Module, model: Transformer):
     handles = []
     for name, module in model.named_modules():
         handles.append(
-            module.register_forward_hook(
-                partial(module_hook, olmo_core_debug_state, "lobotomy.modeling", name)
-            )
+            module.register_forward_hook(partial(module_hook, olmo_core_debug_state, name))
         )
     for name, module in hf_model.named_modules():
-        handles.append(
-            module.register_forward_hook(partial(module_hook, hf_debug_state, "hf", name))
-        )
+        handles.append(module.register_forward_hook(partial(module_hook, hf_debug_state, name)))
 
     return olmo_core_debug_state, hf_debug_state, handles
 
@@ -231,9 +226,9 @@ def _compare_debug_states(
         if len(mapping.source_keys) == 1
     }
 
-    log.info(f"simple mapping: {simple_module_name_mapping}")
-    log.info(f"{destination_label} state keys: {destination_state.keys()}")
-    log.info(f"{source_label} state keys: {source_state.keys()}")
+    log.info("simple mapping: %s", simple_module_name_mapping)
+    log.info("%s state keys: %s", destination_label, destination_state.keys())
+    log.info("%s state keys: %s", source_label, source_state.keys())
 
     for source_state_name, (_, source_tensor) in sorted(
         source_state.items(), key=lambda item: item[1][0]
@@ -241,8 +236,9 @@ def _compare_debug_states(
         source_key, state_type = source_state_name.split("|")
         if source_key not in simple_module_name_mapping:
             log.warning(
-                f"No 1-to-many param mapping found for module {source_key}, "
-                f"cannot compare to {destination_label}"
+                "No 1-to-many param mapping found for module %s, cannot compare to %s",
+                source_key,
+                destination_label,
             )
             continue
 
@@ -251,16 +247,20 @@ def _compare_debug_states(
             destination_state_name = f"{destination_name}|{state_type}"
             if destination_state_name not in destination_state:
                 log.warning(
-                    f"No {destination_label} state found for param {destination_state_name}, "
-                    f"cannot compare to {source_label}"
+                    "No %s state found for param %s, cannot compare to %s",
+                    destination_label,
+                    destination_state_name,
+                    source_label,
                 )
                 continue
 
             _, destination_tensor = destination_state[destination_state_name]
             if destination_tensor.shape[0] < len(destination_names):
                 log.warning(
-                    f"Unable to chunk {destination_label} state {destination_state_name} "
-                    f"into {len(destination_names)} pieces"
+                    "Unable to chunk %s state %s into %d pieces",
+                    destination_label,
+                    destination_state_name,
+                    len(destination_names),
                 )
                 continue
             destination_tensor = destination_tensor.tensor_split(len(destination_names), dim=0)[
@@ -269,36 +269,47 @@ def _compare_debug_states(
 
             if source_tensor.shape != destination_tensor.shape:
                 log.info(
-                    f"{source_state_name}, {destination_state_name} shape mismatch: "
-                    f"{source_tensor.shape} {destination_tensor.shape}"
+                    "%s, %s shape mismatch: %s %s",
+                    source_state_name,
+                    destination_state_name,
+                    source_tensor.shape,
+                    destination_tensor.shape,
                 )
             if source_tensor.dtype != destination_tensor.dtype:
                 log.info(
-                    f"{source_state_name}, {destination_state_name} dtype mismatch: "
-                    f"{source_tensor.dtype} {destination_tensor.dtype}"
+                    "%s, %s dtype mismatch: %s %s",
+                    source_state_name,
+                    destination_state_name,
+                    source_tensor.dtype,
+                    destination_tensor.dtype,
                 )
             if len(source_tensor.squeeze().shape) == len(destination_tensor.squeeze().shape):
-                source_tensor = source_tensor.squeeze()
-                destination_tensor = destination_tensor.squeeze()
+                source_chunk = source_tensor.squeeze()
+                destination_chunk = destination_tensor.squeeze()
 
                 common_shape = tuple(
                     min(source_dim, destination_dim)
                     for source_dim, destination_dim in zip(
-                        source_tensor.shape, destination_tensor.shape, strict=False
+                        source_chunk.shape, destination_chunk.shape, strict=False
                     )
                 )
                 for i, dim in enumerate(common_shape):
-                    source_tensor = source_tensor.narrow(i, 0, dim)
-                    destination_tensor = destination_tensor.narrow(i, 0, dim)
-                if not torch.is_floating_point(source_tensor) or not torch.is_floating_point(
-                    destination_tensor
+                    source_chunk = source_chunk.narrow(i, 0, dim)
+                    destination_chunk = destination_chunk.narrow(i, 0, dim)
+                if not torch.is_floating_point(source_chunk) or not torch.is_floating_point(
+                    destination_chunk
                 ):
-                    diff_elements = source_tensor != destination_tensor
+                    diff_elements = source_chunk != destination_chunk
                     log.info(
-                        f"{source_state_name}, {destination_state_name} different elements: "
-                        f"{diff_elements.sum()} / {diff_elements.numel()}"
+                        "%s, %s different elements: %s / %s",
+                        source_state_name,
+                        destination_state_name,
+                        diff_elements.sum(),
+                        diff_elements.numel(),
                     )
                 log.info(
-                    f"{source_state_name}, {destination_state_name} element diff abs mean: "
-                    f"{(source_tensor - destination_tensor).float().abs().mean()}"
+                    "%s, %s element diff abs mean: %s",
+                    source_state_name,
+                    destination_state_name,
+                    (source_chunk - destination_chunk).float().abs().mean(),
                 )

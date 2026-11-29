@@ -8,6 +8,7 @@ The exported checkpoint has to run without the ``lobotomy`` packages installed, 
 
 import json
 from pathlib import Path
+from typing import ClassVar
 
 from transformers import PreTrainedTokenizer
 
@@ -22,8 +23,8 @@ _AUTO_MAP = ["byte_tokenizer_hf.HFByteTokenizer", None]
 class HFByteTokenizer(PreTrainedTokenizer):
     """Wrap :class:`ByteTokenizer` in the ``PreTrainedTokenizer`` interface."""
 
-    vocab_files_names = {"vocab_file": "byte_vocab.json"}
-    model_input_names = ["input_ids", "attention_mask"]
+    vocab_files_names: ClassVar[dict[str, str]] = {"vocab_file": "byte_vocab.json"}
+    model_input_names: ClassVar[list[str]] = ["input_ids", "attention_mask"]
 
     def __init__(self, vocab_file=None, special_tokens=None, **kwargs):
         if vocab_file is not None:
@@ -47,6 +48,7 @@ class HFByteTokenizer(PreTrainedTokenizer):
         return {**self._vocab, **self.added_tokens_encoder}
 
     def _tokenize(self, text, **kwargs):
+        del kwargs  # PreTrainedTokenizer passes options this tokenizer does not take.
         return [chr(0xE000 + i) for i in text.encode("utf-8")]
 
     def _convert_token_to_id(self, token):
@@ -56,6 +58,7 @@ class HFByteTokenizer(PreTrainedTokenizer):
         return self._inverse[index]
 
     def _decode(self, token_ids, skip_special_tokens=False, **kwargs):
+        del kwargs  # As in _tokenize: nothing here consumes the extra options.
         return self.byte_tokenizer.decode(token_ids, skip_special_tokens)
 
     def save_vocabulary(self, save_directory, filename_prefix=None):

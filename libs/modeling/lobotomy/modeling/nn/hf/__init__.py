@@ -1,7 +1,8 @@
 """
 Utilities for converting models between OLMo Core and Hugging Face formats. To configure the
 mappings between OLMo Core and Hugging Face, you may change the variables in
-:mod:`lobotomy.modeling.nn.hf.convert` (e.g. :data:`lobotomy.modeling.nn.hf.convert.HF_TO_OLMO_CORE_WEIGHT_MAPPINGS`).
+:mod:`lobotomy.modeling.nn.hf.convert` (e.g.
+:data:`lobotomy.modeling.nn.hf.convert.HF_TO_OLMO_CORE_WEIGHT_MAPPINGS`).
 """
 
 from .checkpoint import load_hf_model, save_hf_hybrid_model, save_hf_model
