@@ -248,10 +248,8 @@ class RLTrainModule(BasicTrainModule):
         # inference tensors created by a cold cache cannot be saved for backward.
         with torch.no_grad():
             for part in model.modules():
-                if isinstance(part, RotaryEmbeddingBase) and any(
-                    torch.is_inference(value) for value in part._cache.values()
-                ):
-                    part._cache.clear()
+                if isinstance(part, RotaryEmbeddingBase):
+                    part.clear_inference_cache()
             model.get_rope_buffers(config.max_sequence_length, device=self.device)
         optim = config.optim.build(model)
         if isinstance(optim, (ScheduleFreeOptimizer, SkipStepOptimizer)):
@@ -318,7 +316,7 @@ class RLTrainModule(BasicTrainModule):
 
     def _clear_caches(self):
         self._generator.free_inference_cache()
-        self._generator._model_mode = None
+        self._generator.forget_model_mode()
 
     @overload
     def _log_probs(
@@ -374,7 +372,7 @@ class RLTrainModule(BasicTrainModule):
         return gathered, entropy
 
     @overload
-    def _score(
+    def score(
         self,
         model: nn.Module,
         ids: torch.Tensor,
@@ -384,7 +382,7 @@ class RLTrainModule(BasicTrainModule):
     ) -> torch.Tensor: ...
 
     @overload
-    def _score(
+    def score(
         self,
         model: nn.Module,
         ids: torch.Tensor,
@@ -393,7 +391,7 @@ class RLTrainModule(BasicTrainModule):
         with_entropy: Literal[True] = True,
     ) -> tuple[torch.Tensor, torch.Tensor]: ...
 
-    def _score(
+    def score(
         self,
         model: nn.Module,
         ids: torch.Tensor,
@@ -478,12 +476,13 @@ class RLTrainModule(BasicTrainModule):
                         )
                     for record, response in zip(chunk, tokens.cpu().tolist(), strict=False):
                         reason = "length"
+                        completion = response
                         for j, token in enumerate(response):
                             if token == g.eos_token_id or token in (g.stop_token_ids or []):
                                 reason = "eos" if token == g.eos_token_id else "stop"
-                                response = response[: j + 1]
+                                completion = response[: j + 1]
                                 break
-                        generated_records.append((record, response, reason))
+                        generated_records.append((record, completion, reason))
             generated_records.sort(key=lambda r: r[0][0])
             for (index, ids, meta), response, reason in generated_records:
                 prompt_ids.append(ids)
@@ -528,15 +527,13 @@ class RLTrainModule(BasicTrainModule):
             if not (self.config.mask_truncated_completions and truncated[i]):
                 mask[i, len(prompt_ids[i]) - 1 : len(ids) - 1] = True
         score_start = time.perf_counter()
-        old, entropy = self._score(self.model, ids_tensor, with_entropy=True)
+        old, entropy = self.score(self.model, ids_tensor, with_entropy=True)
         self.rollout_timings["student scoring (s)"] = time.perf_counter() - score_start
         # Mean policy entropy over completion positions: falling values warn of
         # the saturation trap long before the divergence metrics move.
         self._student_entropy = entropy[mask].sum() / mask.sum().clamp_min(1)
         score_start = time.perf_counter()
-        ref = (
-            None if self.reference_model is None else self._score(self.reference_model, ids_tensor)
-        )
+        ref = None if self.reference_model is None else self.score(self.reference_model, ids_tensor)
         if self.reference_model is not None:
             self.rollout_timings["reference scoring (s)"] = time.perf_counter() - score_start
         return RolloutBatch(
@@ -710,8 +707,10 @@ class RLTrainModule(BasicTrainModule):
     @lru_cache  # noqa: B019 - Match the cached TrainModule interface.
     def num_flops_per_token(self, seq_len: int) -> int | None:
         """RL generation FLOP estimation is not yet supported."""
+        del seq_len
         return None
 
     def global_num_flops_in_batch(self, batch: dict[str, Any]) -> int | None:
         """RL generation FLOP estimation is not yet supported."""
+        del batch
         return None

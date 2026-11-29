@@ -44,25 +44,21 @@ def main(
     left_run = api.run(parse_run_path(left_run_path))
     right_run = api.run(parse_run_path(right_run_path))
 
-    left_config = flatten_dict(left_run._attrs["rawconfig"])
-    right_config = flatten_dict(right_run._attrs["rawconfig"])
+    # wandb exposes the run's raw config only through its private attribute bag; the public
+    # ``config`` object resolves values but does not keep the keys that were never set.
+    left_config = flatten_dict(left_run._attrs["rawconfig"])  # noqa: SLF001
+    right_config = flatten_dict(right_run._attrs["rawconfig"])  # noqa: SLF001
 
-    left_only_keys = left_config.keys() - right_config.keys()
-    if len(left_only_keys) > 0:
-        pass
-
-    right_only_keys = right_config.keys() - left_config.keys()
-    if len(right_only_keys) > 0:
-        pass
-
-    keys_with_differences = {
+    left_only_keys = sorted(left_config.keys() - right_config.keys())
+    right_only_keys = sorted(right_config.keys() - left_config.keys())
+    keys_with_differences = sorted(
         k for k in left_config.keys() & right_config.keys() if left_config[k] != right_config[k]
-    }
-    if len(keys_with_differences) > 0:
-        if len(left_only_keys) > 0 or len(right_only_keys) > 0:
-            pass
-    else:
-        pass
+    )
+
+    print(f"only in {left_run_path}: {left_only_keys}")
+    print(f"only in {right_run_path}: {right_only_keys}")
+    for key in keys_with_differences:
+        print(f"{key}: {left_config[key]!r} -> {right_config[key]!r}")
 
 
 if __name__ == "__main__":

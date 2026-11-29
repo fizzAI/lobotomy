@@ -61,7 +61,8 @@ class RLPromptDataLoader(DataLoaderBase):
         self._epoch = epoch if epoch is not None else (self._epoch or 0) + 1
         self._order = list(range(len(self.records)))
         if self.shuffle:
-            random.Random(self.seed + self._epoch).shuffle(self._order)
+            # Seeded epoch order, not secrets: the same seed must reproduce the same batches.
+            random.Random(self.seed + self._epoch).shuffle(self._order)  # noqa: S311
 
     def _iter_batches(self) -> Iterable[dict[str, Any]]:
         while self._cursor < len(self.records):

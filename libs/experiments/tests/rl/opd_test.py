@@ -287,8 +287,8 @@ def test_rollout_padding_and_selection_preserve_token_targets():
 def test_teacher_checkpoint_and_pending_update_resume(tmp_path):
     module = make_module()
     trainer = make_trainer(tmp_path / "original", module, steps=1)
-    teacher_scores = MagicMock(wraps=module._score)
-    module._score = teacher_scores
+    teacher_scores = MagicMock(wraps=module.score)
+    module.score = teacher_scores
     trainer._dry_run_batch()
     assert all(c.args[0] is module.model for c in teacher_scores.call_args_list)
     teacher_scores.reset_mock()

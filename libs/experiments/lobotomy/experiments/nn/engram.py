@@ -176,7 +176,7 @@ class EngramConfig(Config):
                 return tuple(sizes)
         raise AssertionError("unreachable")
 
-    def _tensorized_config(self):
+    def tensorized_config(self):
         from .tensorized_engram import TensorizedEngramConfig
 
         return TensorizedEngramConfig(
@@ -193,7 +193,7 @@ class EngramConfig(Config):
     def num_params(self, d_model: int, vocab_size: int, *, layer_idx: int | None = None) -> int:
         """Return parameters for one memory layer (the first layer by default)."""
         if self.type == EngramType.tensorized:
-            return self._tensorized_config().num_params(d_model, vocab_size)
+            return self.tensorized_config().num_params(d_model, vocab_size)
         layer = self.layers[0] if layer_idx is None else layer_idx
         sparse = sum(self.table_sizes_for_layer(layer)) * (self.embedding_dim // self.num_heads)
         memory_dim = (self.max_order - 1) * self.embedding_dim
@@ -205,7 +205,7 @@ class EngramConfig(Config):
             return sum(self.table_sizes_for_layer(self.layers[0])) * (
                 self.embedding_dim // self.num_heads
             )
-        return self._tensorized_config().factor_num_params(vocab_size)
+        return self.tensorized_config().factor_num_params(vocab_size)
 
     def num_active_params(self, d_model: int, vocab_size: int) -> int:
         """Return parameters touched by one token, counting only retrieved embedding rows."""
@@ -228,7 +228,7 @@ class EngramConfig(Config):
         """Build the selected memory implementation for one transformer layer."""
         self.validate_dimensions(vocab_size)
         if self.type == EngramType.tensorized:
-            return self._tensorized_config().build(d_model, vocab_size, init_device)
+            return self.tensorized_config().build(d_model, vocab_size, init_device)
         return Engram(d_model, vocab_size, self, layer_idx=layer_idx, init_device=init_device)
 
 
@@ -421,7 +421,7 @@ class Engram(EngramTables):
         nn.init.zeros_(self.conv.weight)
 
     def num_flops_per_token(self, seq_len: int) -> int:
-        """Estimate forward/backward projection and convolution FLOPs; excludes lookups and gates."""
+        """Estimate projection and convolution FLOPs; excludes lookups and gates."""
         del seq_len
         return 6 * (self.key.weight.numel() + self.value.weight.numel() + self.conv.weight.numel())
 

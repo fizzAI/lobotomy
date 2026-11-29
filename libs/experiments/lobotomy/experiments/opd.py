@@ -104,6 +104,7 @@ class TokenIdsDecoder:
 
     def decode(self, token_ids: list[int], *, skip_special_tokens: bool = True) -> str:
         """Render token IDs; OPD uses token log probabilities rather than this text."""
+        del skip_special_tokens
         return " ".join(map(str, token_ids))
 
 

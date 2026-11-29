@@ -35,7 +35,7 @@ class EngramExtra(TransformerExtra):
         if shared_hashed:
             self.factors = EngramTables(vocab_size, memory_config, init_device=init_device)
         elif memory_config.share_factors:
-            tn_config = memory_config._tensorized_config()
+            tn_config = memory_config.tensorized_config()
             assert tn_config is not None
             self.factors = TensorizedEngramFactors(vocab_size, tn_config, init_device=init_device)
         for layer in memory_config.layers:

@@ -4,6 +4,7 @@ Simple script to load and inspect safetensors files.
 Shows tensor names, shapes, dtypes, and other metadata.
 """
 
+import math
 import sys
 
 from cached_path import cached_path
@@ -15,43 +16,27 @@ def inspect_safetensors(file_path, show_values=False):
 
     file_path = cached_path(file_path)
 
-    # Open the safetensors file
+    # pytorch tensors are requested when their values are shown, since numpy has no bfloat16.
     with safe_open(file_path, framework="pt" if show_values else "numpy") as f:
-        # Get metadata if available
-        metadata = f.metadata()
-        if metadata:
-            for key in metadata:
-                pass
-
-        # Get all tensor keys
-        keys = f.keys()
-
-        # Display info for each tensor
+        if metadata := f.metadata():
+            print(f"metadata: {metadata}")
 
         total_params = 0
-        for key in keys:
+        for key in f:
             if show_values:
-                # Load actual tensor for pytorch
                 tensor = f.get_tensor(key)
-                shape = tuple(tensor.shape)
-                str(tensor.dtype)
-
-                # Calculate number of parameters
-                num_params = tensor.numel()
-                total_params += num_params
-
-                # Show first and last few values
-                tensor.flatten()
+                shape, dtype = tuple(tensor.shape), str(tensor.dtype)
+                num_params = math.prod(shape)
+                values = tensor.flatten()[:8].tolist()
+                print(f"{key}  shape={shape}  dtype={dtype}  values={values}")
             else:
-                tensor = f.get_slice(key)
-                shape = tensor.get_shape()
-                tensor.get_dtype()
+                header = f.get_slice(key)
+                shape, dtype = tuple(header.get_shape()), header.get_dtype()
+                num_params = math.prod(shape)
+                print(f"{key}  shape={shape}  dtype={dtype}")
+            total_params += num_params
 
-                # Calculate number of parameters
-                num_params = 1
-                for dim in shape:
-                    num_params *= dim
-                total_params += num_params
+        print(f"total parameters: {total_params}")
 
 
 def main():

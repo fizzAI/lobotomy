@@ -142,6 +142,15 @@ class TransformerGenerationModule(GenerationModule):
             assert isinstance(block.attention, Attention)
             cast("Attention", block.attention).kv_cache_manager = None
 
+    def forget_model_mode(self) -> None:
+        """
+        Forget which mode the model was last put in.
+
+        Call this after the underlying model's mode is changed outside this module, so the
+        next forward re-applies the mode it needs.
+        """
+        self._model_mode = None
+
     def _set_model_mode(self, mode: Literal["train", "eval"]):
         if self._model_mode != mode:
             if mode == "train":

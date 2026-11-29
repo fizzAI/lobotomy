@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 import numpy as np
 import pytest
 import torch
@@ -115,8 +117,10 @@ def test_hashes_match_authors_numpy_algorithm():
             for offset in range(1, order):
                 shifted = np.pad(tokens, ((0, 0), (offset, 0)), constant_values=0)[:, :5]
                 mixed = np.bitwise_xor(mixed, shifted * multipliers[offset])
-            for size in config.table_sizes_for_layer(layer)[(order - 2) * 2 : (order - 1) * 2]:
-                expected.append(mixed % size)
+            expected.extend(
+                mixed % size
+                for size in config.table_sizes_for_layer(layer)[(order - 2) * 2 : (order - 1) * 2]
+            )
         torch.testing.assert_close(
             memory.hash_indices(torch.from_numpy(tokens)),
             torch.from_numpy(np.stack(expected, axis=-1)),
@@ -128,7 +132,18 @@ def test_hashes_match_authors_numpy_algorithm():
 
 
 class FakeTokenizer:
-    texts = ["Apple", " apple", "ÁPPLE", "ＡＰＰＬＥ", "\t\n", " ", "", "�", "�", "<special>"]
+    texts: ClassVar[list[str]] = [
+        "Apple",
+        " apple",
+        "ÁPPLE",
+        "ＡＰＰＬＥ",
+        "\t\n",
+        " ",
+        "",
+        "�",
+        "�",
+        "<special>",
+    ]
 
     def __len__(self):
         return len(self.texts)

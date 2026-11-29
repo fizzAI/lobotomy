@@ -152,9 +152,10 @@ ignore = [
     "S607",
     "SLF001",
 ]
-# Standalone scripts are entry points, not importable packages.
+# Standalone scripts are entry points, not importable packages, and report their results
+# by writing to stdout rather than to a log.
 "**/tests/scripts/**" = ["INP001"]
-"**/scripts/**" = ["INP001"]
+"**/scripts/**" = ["INP001", "T201"]
 "tools/**" = ["INP001", "T201"]
 "conftest.py" = ["ARG001"]
 # Kernel signatures follow the names the generated code and upstream Triton expect.

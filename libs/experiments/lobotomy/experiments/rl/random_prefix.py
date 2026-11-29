@@ -171,7 +171,8 @@ class RandomPrefixDataLoader(DataLoaderBase):
             raise OLMoConfigurationError("EOS-aware prefix sampling requires eos_token_id")
         self.respect_eos = respect_eos
         self.eos_token_id = eos_token_id if respect_eos else None
-        self._prefix_rng = random.Random(seed)
+        # Seeded prefix sampling, not secrets: resumes replay the same cutoffs.
+        self._prefix_rng = random.Random(seed)  # noqa: S311
         super().__init__(
             work_dir=source.work_dir,
             global_batch_size=source.global_batch_size // sequence_length,
@@ -230,7 +231,8 @@ class RandomPrefixDataLoader(DataLoaderBase):
             if attention_mask.shape != input_ids.shape:
                 raise ValueError("source attention_mask must align with input_ids")
         prompts = []
-        for i, row in enumerate(input_ids):
+        for i, source_row in enumerate(input_ids):
+            row = source_row
             if attention_mask is not None:
                 positions = attention_mask[i].nonzero().flatten()
                 if len(positions) and positions[-1] - positions[0] + 1 != len(positions):
@@ -288,7 +290,7 @@ class RandomPrefixDataLoader(DataLoaderBase):
 
     def get_mock_batch(self) -> dict[str, Any]:
         """Convert a source mock batch without advancing either loader or cutoff RNG."""
-        rng = random.Random()
+        rng = random.Random()  # noqa: S311 - replays the seeded prefix RNG, no secrets
         rng.setstate(self._prefix_rng.getstate())
         with torch.device("cpu"), torch.random.fork_rng(devices=[]):
             return self._prompts(self.source.get_mock_batch(), rng)

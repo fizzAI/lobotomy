@@ -51,12 +51,17 @@ def evaluate_rewards(specs: Sequence[RewardSpec], batch: RewardBatch) -> dict[st
     results = {}
     for spec in specs:
         try:
-            values = torch.as_tensor(spec.fn(batch), dtype=torch.float32, device="cpu").detach()
-            if values.shape != (len(batch.completions),):
-                raise ValueError(f"expected {len(batch.completions)} scores, got {values.shape}")
-            if not torch.isfinite(values).all():
-                raise ValueError("scores must be finite")
+            results[spec.name] = _evaluate_reward(spec, batch)
         except Exception as exc:
             raise RuntimeError(f"Reward '{spec.name}' failed: {exc}") from exc
-        results[spec.name] = values
     return results
+
+
+def _evaluate_reward(spec: RewardSpec, batch: RewardBatch) -> torch.Tensor:
+    """Compute one reward's scores, rejecting the shapes and values a batch cannot use."""
+    values = torch.as_tensor(spec.fn(batch), dtype=torch.float32, device="cpu").detach()
+    if values.shape != (len(batch.completions),):
+        raise ValueError(f"expected {len(batch.completions)} scores, got {values.shape}")
+    if not torch.isfinite(values).all():
+        raise ValueError("scores must be finite")
+    return values

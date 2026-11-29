@@ -108,7 +108,7 @@ def test_checkpoint_weights_survive_opd_setup_and_generation(tmp_path, monkeypat
         # The first rollout's scores must actually come from the loaded parameters.
         torch.testing.assert_close(
             rollout.old_log_probs[rollout.completion_mask],
-            module._score(student, rollout.input_ids)[rollout.completion_mask],
+            module.score(student, rollout.input_ids)[rollout.completion_mask],
         )
         trainer.fit()
         assert any(
@@ -156,9 +156,14 @@ def test_muon_defaults_and_native_optimizer_overrides():
     )
     assert isinstance(adam, AdamWConfig)
     assert adam.lr == 0.001
-    for bad in (["--typo=1"], ["--train_module.optim.lrr=0.1"], ["--trainer.bad=1"]):
-        with pytest.raises(ValueError):
-            _optimizer_config(None, bad)
+    bad_overrides = [
+        (["--typo=1"], "Expected --section.field=value"),
+        (["--train_module.optim.lrr=0.1"], "Unknown configuration field: lrr"),
+        (["--trainer.bad=1"], "Only --train_module.optim.FIELD=VALUE"),
+    ]
+    for overrides, match in bad_overrides:
+        with pytest.raises(ValueError, match=match):
+            _optimizer_config(None, overrides)
 
 
 def test_muon_smoke_checkpoint_resume_and_wandb_logging(tmp_path, monkeypatch, capsys):

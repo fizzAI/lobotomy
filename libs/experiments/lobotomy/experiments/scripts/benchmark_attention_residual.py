@@ -8,10 +8,14 @@ shape with PyTorch SDPA, BF16 autocast, and BF16 residuals.
 
 Examples::
 
-    uv run python -m lobotomy.experiments.scripts.benchmark_attention_residual --block-size 4
-    uv run python -m lobotomy.experiments.scripts.benchmark_attention_residual --block-size 0
-    uv run python -m lobotomy.experiments.scripts.benchmark_attention_residual --kind mixer --depth 8
-    uv run python -m lobotomy.experiments.scripts.benchmark_attention_residual --kind patch_loss --loss-implementation fused_linear
+    uv run python -m lobotomy.experiments.scripts.benchmark_attention_residual \
+        --block-size 4
+    uv run python -m lobotomy.experiments.scripts.benchmark_attention_residual \
+        --block-size 0
+    uv run python -m lobotomy.experiments.scripts.benchmark_attention_residual \
+        --kind mixer --depth 8
+    uv run python -m lobotomy.experiments.scripts.benchmark_attention_residual \
+        --kind patch_loss --loss-implementation fused_linear
 """
 
 import argparse

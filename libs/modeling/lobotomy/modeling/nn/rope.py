@@ -453,6 +453,16 @@ class RotaryEmbeddingBase(nn.Module):
             inv_freq = self.hope.apply(inv_freq, original_inv_freq=original_inv_freq)
         return inv_freq, attention_factor
 
+    def clear_inference_cache(self) -> None:
+        """
+        Drop cached buffers that were built inside ``torch.inference_mode()``.
+
+        Inference tensors cannot be saved for backward, so a cache warmed while generating
+        has to be discarded before the same module is used for training again.
+        """
+        if any(torch.is_inference(value) for value in self._cache.values()):
+            self._cache.clear()
+
     @abstractmethod
     def warmup_cache(self, max_seq_len: int, device: torch.device):
         """

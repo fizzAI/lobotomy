@@ -168,7 +168,7 @@ class OPDTrainModule(RLTrainModule):
         rollout = super().collect_rollouts(prompt_batch)
         self.teacher_model.eval()
         score_start = time.perf_counter()
-        teacher = self._score(self.teacher_model, rollout.input_ids, temperature=1.0)
+        teacher = self.score(self.teacher_model, rollout.input_ids, temperature=1.0)
         self.rollout_timings["teacher scoring (s)"] = time.perf_counter() - score_start
         mask = rollout.completion_mask
         if not torch.isfinite(teacher[mask]).all():

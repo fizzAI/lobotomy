@@ -129,8 +129,8 @@ class RLTrainer(Trainer):
         # These change execution and the sampling RNG stream, not the objective.
         # Pending rollouts keep their original tokens/log-probs on resume.
         resume_configs = []
-        for config in (rl["module_config"], expected["module_config"]):
-            config = copy.deepcopy(config)
+        for saved_config in (rl["module_config"], expected["module_config"]):
+            config = copy.deepcopy(saved_config)
             # Checkpoints predating dense OPD always used the sampled objective,
             # and predate the prompt-anchor coefficients.
             if config["algorithm"] == RLAlgorithm.opd:
@@ -230,11 +230,11 @@ class RLTrainer(Trainer):
             size = self.rl_module.config.group_size
             ids = torch.tensor([[g.eos_token_id, g.pad_token_id]] * size, device="cpu")
             mask = torch.ones((size, 1), dtype=torch.bool, device="cpu")
-            old = self.rl_module._score(self.rl_module.model, ids)
+            old = self.rl_module.score(self.rl_module.model, ids)
             ref = (
                 None
                 if self.rl_module.reference_model is None
-                else self.rl_module._score(self.rl_module.reference_model, ids)
+                else self.rl_module.score(self.rl_module.reference_model, ids)
             )
             rollout = RolloutBatch(
                 ids,

@@ -10,6 +10,8 @@ import argparse
 import logging
 import pickle
 import sys
+import tempfile
+from pathlib import Path
 from typing import Any
 
 import torch
@@ -32,7 +34,7 @@ log = logging.getLogger(__name__)
 def load_data_paths(checkpoint_dir: str) -> list[str]:
     """Load data_paths.txt from checkpoint directory."""
     data_paths_file = f"{checkpoint_dir}/data_paths.txt"
-    with open(cached_path(data_paths_file)) as f:
+    with Path(cached_path(data_paths_file)).open() as f:
         return [line.strip() for line in f if line.strip()]
 
 
@@ -52,13 +54,17 @@ def verify_paths_match_mix(
 
     if len(data_paths) != len(mix_paths):
         log.error(
-            f"Path count mismatch: data_paths.txt has {len(data_paths)} paths, mix has {len(mix_paths)}"
+            "Path count mismatch: data_paths.txt has %d paths, mix has %d",
+            len(data_paths),
+            len(mix_paths),
         )
         return False
 
     for i, (actual, expected) in enumerate(zip(data_paths, mix_paths, strict=False)):
         if normalize_path(actual) != normalize_path(expected):
-            log.error(f"Path mismatch at index {i}:\n  Actual:   {actual}\n  Expected: {expected}")
+            log.error(
+                "Path mismatch at index %d:\n  Actual:   %s\n  Expected: %s", i, actual, expected
+            )
             return False
     return True
 
@@ -66,8 +72,8 @@ def verify_paths_match_mix(
 def main():
     parser = argparse.ArgumentParser(
         description=(
-            "Download exact training batch for a specific training step. "
-            "The checkpoint is only used to get the dataset configuration (paths, tokenizer, seed, etc.)."
+            "Download exact training batch for a specific training step. The checkpoint is only "
+            "used to get the dataset configuration (paths, tokenizer, seed, etc.)."
         )
     )
     parser.add_argument(
@@ -88,13 +94,16 @@ def main():
         "--output",
         type=str,
         required=False,
-        help="Output path. Will write a pickle file. If not given, it writes the token ids to stdout.",
+        help=(
+            "Output path. Will write a pickle file. If not given, it writes the token ids to "
+            "stdout."
+        ),
         default=None,
     )
     parser.add_argument(
         "--work-dir",
         type=str,
-        default="/tmp/download_training_tokens",
+        default=str(Path(tempfile.gettempdir()) / "download_training_tokens"),
         help="Working directory for dataset cache",
     )
     parser.add_argument(
@@ -115,7 +124,7 @@ def main():
     checkpoint_dir = normalize_path(args.checkpoint)
 
     # Load checkpoint files
-    log.info(f"Loading checkpoint from {checkpoint_dir}")
+    log.info("Loading checkpoint from %s", checkpoint_dir)
     config = load_experiment_config_from_checkpoint(checkpoint_dir)
     data_paths = load_data_paths(checkpoint_dir)
     trainer_state = load_trainer_state(checkpoint_dir)
@@ -125,8 +134,10 @@ def main():
 
     if args.step < trainer_state["global_step"]:
         log.warning(
-            f"Requested step {args.step} is before checkpoint step {trainer_state['global_step']}. "
-            f"Make sure this checkpoint has the correct dataset configuration for that earlier step."
+            "Requested step %d is before checkpoint step %d. Make sure this checkpoint has the "
+            "correct dataset configuration for that earlier step.",
+            args.step,
+            trainer_state["global_step"],
         )
 
     # Extract configuration
@@ -135,7 +146,7 @@ def main():
 
     # Verify FSL dataset
     if data_loader_state["dataset_type"] != "fsl":
-        log.error(f"Only FSL datasets are supported, got: {data_loader_state['dataset_type']}")
+        log.error("Only FSL datasets are supported, got: %s", data_loader_state["dataset_type"])
         sys.exit(1)
 
     # Verify that data_paths.txt matches the mix
@@ -157,13 +168,14 @@ def main():
     dataset_class_name = dataset_config_dict["_CLASS_"]
     if dataset_class_name == "lobotomy.data.numpy_dataset.NumpyDatasetConfig":
         log.warning(
-            "Dataset config class is 'NumpyDatasetConfig' (base class). Assuming 'NumpyFSLDatasetConfig'."
+            "Dataset config class is 'NumpyDatasetConfig' (base class). "
+            "Assuming 'NumpyFSLDatasetConfig'."
         )
         config_class = NumpyFSLDatasetConfig
     elif dataset_class_name == "lobotomy.data.numpy_dataset.NumpyFSLDatasetConfig":
         config_class = NumpyFSLDatasetConfig
     else:
-        log.error(f"Unsupported dataset config class: {dataset_class_name}")
+        log.error("Unsupported dataset config class: %s", dataset_class_name)
         sys.exit(1)
 
     # Start with the full dataset config and only modify what we need
@@ -193,12 +205,13 @@ def main():
     # Verify fingerprint
     if dataset.fingerprint != data_loader_state["dataset_fingerprint"]:
         log.error(
-            f"Dataset fingerprint mismatch!\n"
-            f"  Checkpoint: {data_loader_state['dataset_fingerprint']}\n"
-            f"  Computed:   {dataset.fingerprint}"
+            "Dataset fingerprint mismatch!\n  Checkpoint: %s\n  Computed:   %s",
+            data_loader_state["dataset_fingerprint"],
+            dataset.fingerprint,
         )
         log.error(
-            "This may indicate the dataset has changed in the code since the checkpoint was created."
+            "This may indicate the dataset has changed in the code since the checkpoint was "
+            "created."
         )
         sys.exit(1)
 
@@ -222,7 +235,7 @@ def main():
     batch = data_loader[args.step]
 
     if args.output is not None:
-        with open(args.output, "wb") as f:
+        with Path(args.output).open("wb") as f:
             pickle.dump(batch, f)
     else:
         for _instance in batch["input_ids"]:
