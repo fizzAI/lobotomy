@@ -42,7 +42,8 @@ def file_size(url: str) -> int:
     if content_length is None:
         raise OLMoNetworkError(
             f"No content-length header found for {url}. "
-            f"This can happen when the server is rate-limiting requests or when DDoS protection flags this request. "
+            "This can happen when the server is rate-limiting requests or when DDoS "
+            "protection flags this request. "
             f"Headers: {dict(response.headers)}"
         )
     return int(content_length)

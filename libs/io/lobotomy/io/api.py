@@ -53,7 +53,7 @@ def resource_path(folder: PathOrStr, fname: str, local_cache: PathOrStr | None =
     url = f"{folder}/{fname}"
     local_path = Path(local_cache) / fname if local_cache is not None else None
     if local_path is not None and local_path.is_file():
-        log.info(f"Found local cache of {fname} at {local_path}")
+        log.info("Found local cache of %s at %s", fname, local_path)
         return local_path
     return download(url, local_path=local_path)
 
@@ -74,8 +74,9 @@ def download(url: PathOrStr, local_path: PathOrStr | None = None) -> Path:
     return Path(cached_path(url, quiet=True))
 
 
+# ``use_cache`` is read by the maybe_cache condition above, not by the body.
 @maybe_cache(condition=lambda path, use_cache=True: is_url(path) and use_cache)
-def get_file_size(path: PathOrStr, use_cache: bool = True) -> int:
+def get_file_size(path: PathOrStr, use_cache: bool = True) -> int:  # noqa: ARG001
     """
     Get the size of a local or remote file in bytes.
 
@@ -105,7 +106,7 @@ def get_file_size(path: PathOrStr, use_cache: bool = True) -> int:
         if parsed.scheme == "file":
             return get_file_size(str(path).replace("file://", "", 1))
         raise NotImplementedError(f"file size not implemented for '{parsed.scheme}' files")
-    return os.stat(path).st_size
+    return Path(path).stat().st_size
 
 
 def get_bytes_range(path: PathOrStr, bytes_start: int, num_bytes: int) -> bytes:
@@ -137,7 +138,7 @@ def get_bytes_range(path: PathOrStr, bytes_start: int, num_bytes: int) -> bytes:
         if parsed.scheme == "file":
             return get_bytes_range(str(path).replace("file://", "", 1), bytes_start, num_bytes)
         raise NotImplementedError(f"file size not implemented for '{parsed.scheme}' files")
-    with open(path, "rb") as f:
+    with Path(path).open("rb") as f:
         f.seek(bytes_start)
         return f.read(num_bytes)
 
@@ -156,7 +157,7 @@ def upload(source: PathOrStr, target: str, save_overwrite: bool = False, quiet: 
     assert source.is_file()
     num_bytes = get_file_size(source)
     if not quiet:
-        log.info(f"Uploading {format_bytes(num_bytes)} from '{source}' to '{target}'...")
+        log.info("Uploading %s from '%s' to '%s'...", format_bytes(num_bytes), source, target)
     parsed = urlparse(target)
 
     if parsed.scheme == "gs":
@@ -175,7 +176,7 @@ def upload(source: PathOrStr, target: str, save_overwrite: bool = False, quiet: 
         raise NotImplementedError(f"Upload not implemented for '{parsed.scheme}' scheme")
 
     if not quiet:
-        log.info(f"Uploaded {format_bytes(num_bytes)} to '{target}'")
+        log.info("Uploaded %s to '%s'", format_bytes(num_bytes), target)
 
 
 def copy_file(
@@ -227,7 +228,8 @@ def copy_dir(
     :param num_threads: The number of threads to use.
 
     :raises FileNotFoundError: If the ``source`` dir doesn't exist.
-    :raises FileExistsError: If any source files already exist in the ``target`` and ``save_overwrite=False``.
+    :raises FileExistsError: If any source files already exist in the ``target`` and
+        ``save_overwrite=False``.
     """
     source = normalize_path(source)
     target = normalize_path(target)
@@ -237,7 +239,7 @@ def copy_dir(
 
     with ThreadPoolExecutor(max_workers=num_threads) as executor:
         if not quiet:
-            log.info(f"Collecting source files from '{source}' to copy to '{target}'...")
+            log.info("Collecting source files from '%s' to copy to '%s'...", source, target)
 
         futures = []
         for source_path in list_directory(source, recurse=True, include_dirs=False):
@@ -251,7 +253,7 @@ def copy_dir(
             )
 
         if not quiet:
-            log.info(f"Collected {len(futures)} source files to copy")
+            log.info("Collected %d source files to copy", len(futures))
 
         deque(
             track(
@@ -264,18 +266,18 @@ def copy_dir(
         )
 
 
-def dir_is_empty(dir: PathOrStr) -> bool:
+def dir_is_empty(directory: PathOrStr) -> bool:
     """
     Check if a local or remote directory is empty.
     This also returns true if the directory does not exist.
 
-    :param dir: Path/URL to the directory.
+    :param directory: Path/URL to the directory.
     """
     try:
-        next(list_directory(dir))
-        return False
+        next(list_directory(directory))
     except (StopIteration, FileNotFoundError):
         return True
+    return False
 
 
 def file_exists(path: PathOrStr) -> bool:
@@ -339,7 +341,7 @@ def remove_file(path: PathOrStr):
     return None
 
 
-def clear_directory(dir: PathOrStr, force: bool = False):
+def clear_directory(directory: PathOrStr, force: bool = False):
     """
     Clear out the contents of a local or remote directory.
 
@@ -349,15 +351,15 @@ def clear_directory(dir: PathOrStr, force: bool = False):
         By default, for safety, this raise a :class:`ValueError` if you attempt to clear a remote
         directory too close to the root of the bucket. Set ``force=True`` to override.
 
-    :param dir: Path/URL to the directory.
+    :param directory: Path/URL to the directory.
     :param force: See note about safety.
     """
-    dir = normalize_path(dir)
+    directory = normalize_path(directory)
 
-    if is_url(dir):
+    if is_url(directory):
         from urllib.parse import urlparse
 
-        parsed = urlparse(str(dir))
+        parsed = urlparse(str(directory))
         if parsed.scheme in ("s3", "r2", "weka", "gs"):
             prefix = parsed.path.strip("/")
             # For safety (so people don't accidentally delete a whole bunch of important data),
@@ -370,12 +372,12 @@ def clear_directory(dir: PathOrStr, force: bool = False):
         elif parsed.scheme == "hf":
             # The path after 'hf://buckets/<namespace>/<bucket>' is the subpath. Ensure it is at
             # least 2 folders deep for safety.
-            if str(dir).startswith(_hf_bucket.PREFIX):
-                _, prefix = _hf_bucket.parse_bucket_url(str(dir))
+            if str(directory).startswith(_hf_bucket.PREFIX):
+                _, prefix = _hf_bucket.parse_bucket_url(str(directory))
             else:
                 from huggingface_hub.utils import parse_hf_uri
 
-                prefix = parse_hf_uri(str(dir)).path_in_repo
+                prefix = parse_hf_uri(str(directory)).path_in_repo
             if not force and len(prefix.split("/")) < 2:
                 raise ValueError(
                     "For safety, clearing a remote directory this close to the root of a bucket is "
@@ -389,35 +391,39 @@ def clear_directory(dir: PathOrStr, force: bool = False):
             prefix = parsed.path.strip("/")
             return s3.clear_directory(parsed.scheme, parsed.netloc, prefix)
         if parsed.scheme == "hf":
-            return hf.clear_directory(str(dir))
+            return hf.clear_directory(str(directory))
         raise NotImplementedError(f"clear_directory not implemented for '{parsed.scheme}' folders")
-    if Path(dir).is_dir():
-        shutil.rmtree(dir, ignore_errors=True)
+    if Path(directory).is_dir():
+        shutil.rmtree(directory, ignore_errors=True)
     return None
 
 
 def list_directory(
-    dir: PathOrStr, recurse: bool = False, include_files: bool = True, include_dirs: bool = True
+    directory: PathOrStr,
+    recurse: bool = False,
+    include_files: bool = True,
+    include_dirs: bool = True,
 ) -> Generator[str, None, None]:
     """
     List the contents of a local or remote directory.
     If ``recurse=False``, only the immediate children of the directory are returned, otherwise
     every sub-folder is recursed into.
 
-    :param dir: Path/URL to the directory.
+    :param directory: Path/URL to the directory.
     :param recurse: Whether to recurse into sub-folders.
     :param include_files: Include regular files in the results.
     :param include_dirs: Include directories in the results.
 
-    :returns: A generator over paths in the directory. If the ``dir`` is a URL, the results will be
-        full URLs. If the ``dir`` is a local path, the results will be of the form ``join_path(dir, p)``.
+    :returns: A generator over paths in the directory. If the ``directory`` is a URL, the results
+        will be full URLs. If the ``directory`` is a local path, the results will be of the form
+        ``join_path(directory, p)``.
 
     :raises FileNotFoundError: If the ``source`` file doesn't exist.
     """
-    dir = normalize_path(dir)
+    directory = normalize_path(directory)
 
-    if not is_url(dir):
-        for p in Path(dir).iterdir():
+    if not is_url(directory):
+        for p in Path(directory).iterdir():
             if (p.is_file() and include_files) or (p.is_dir() and include_dirs):
                 yield str(p)
             if recurse and p.is_dir():
@@ -427,7 +433,7 @@ def list_directory(
     else:
         from urllib.parse import urlparse
 
-        parsed = urlparse(dir)
+        parsed = urlparse(directory)
         if parsed.scheme == "gs":
             yield from gcs.list_directory(
                 parsed.netloc,
@@ -447,7 +453,10 @@ def list_directory(
             )
         elif parsed.scheme == "hf":
             yield from hf.list_directory(
-                str(dir), recurse=recurse, include_files=include_files, include_dirs=include_dirs
+                str(directory),
+                recurse=recurse,
+                include_files=include_files,
+                include_dirs=include_dirs,
             )
         else:
             raise NotImplementedError(
@@ -471,7 +480,7 @@ def glob_directory(pattern: str) -> Generator[str, None, None]:
         if "*" in part:
             break
         base_parts.append(part)
-    dir = "/".join(base_parts) if base_parts else "."
+    base_dir = "/".join(base_parts) if base_parts else "."
 
     # Translate the glob pattern into a regex.
     # For example, "src/scripts/**/*.py" --> "^src/scripts/.*[^/]*\\.py$".
@@ -481,7 +490,7 @@ def glob_directory(pattern: str) -> Generator[str, None, None]:
         + "$"
     )
 
-    for path in list_directory(dir, recurse="**" in pattern):
+    for path in list_directory(base_dir, recurse="**" in pattern):
         if pattern_regex.match(path):
             yield path
 
@@ -500,8 +509,8 @@ def deterministic_glob_directory(pattern: str) -> list[str]:
 
 def init_client(remote_path: str):
     """
-    Initialize the right client for the given remote resource. This is helpful to avoid threading issues
-    with boto3.
+    Initialize the right client for the given remote resource. This is helpful to avoid threading
+    issues with boto3.
     """
     if remote_path.startswith("s3://"):
         s3.get_client("s3")

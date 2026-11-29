@@ -1,4 +1,4 @@
-from glob import glob
+from pathlib import Path
 
 import pytest
 
@@ -199,7 +199,7 @@ def test_hf_functionality(tmp_path, hf_checkpoint_dir):
     if not (
         os.environ.get("HF_TOKEN")
         or os.environ.get("HUGGING_FACE_HUB_TOKEN")
-        or os.path.exists(os.path.expanduser(constants.HF_TOKEN_PATH))
+        or Path(constants.HF_TOKEN_PATH).expanduser().exists()
     ):
         pytest.skip("Requires a Hugging Face token")
 
@@ -213,8 +213,8 @@ def test_glob_directory(tmp_path, monkeypatch):
     (tmp_path / "scripts" / "huggingface" / "convert.py").touch()
     monkeypatch.chdir(tmp_path)
 
-    assert set(glob("*.md")) == set(glob_directory("*.md"))
-    assert set(glob("scripts/huggingface/**/*.py", recursive=True)) == set(
+    assert {str(p) for p in Path().glob("*.md")} == set(glob_directory("*.md"))
+    assert {str(p) for p in Path().glob("scripts/huggingface/**/*.py")} == set(
         glob_directory("scripts/huggingface/**/*.py")
     )
 

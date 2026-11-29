@@ -70,8 +70,8 @@ def file_size(bucket_name: str, key: str) -> int:
     blob = bucket.blob(key)
     try:
         blob.reload(retry=_get_gcs_retry())
-    except NotFound:
-        raise FileNotFoundError(f"gs://{bucket_name}/{key}")
+    except NotFound as exc:
+        raise FileNotFoundError(f"gs://{bucket_name}/{key}") from exc
     assert blob.size is not None
     return blob.size
 
@@ -86,8 +86,8 @@ def remove_file(bucket_name: str, key: str):
     try:
         blob.reload(retry=_get_gcs_retry())
         bucket.delete_blob(blob.name)
-    except NotFound:
-        raise FileNotFoundError(f"gs://{bucket_name}/{key}")
+    except NotFound as exc:
+        raise FileNotFoundError(f"gs://{bucket_name}/{key}") from exc
 
 
 @retriable(retry_condition=_gcs_is_retriable)
@@ -99,13 +99,13 @@ def get_bytes_range(bucket_name: str, key: str, bytes_start: int, num_bytes: int
     blob = bucket.blob(key)
     try:
         blob.reload(retry=_get_gcs_retry())
-    except NotFound:
-        raise FileNotFoundError(f"gs://{bucket_name}/{key}")
+    except NotFound as exc:
+        raise FileNotFoundError(f"gs://{bucket_name}/{key}") from exc
     return blob.download_as_bytes(
         start=bytes_start,
         end=bytes_start + num_bytes - 1,
         retry=_get_gcs_retry(),
-        checksum=None,  # type: ignore
+        checksum=None,
     )
 
 
@@ -125,7 +125,7 @@ def upload(source: Path, bucket_name: str, key: str, save_overwrite: bool = Fals
             source,
             # NOTE: mypy and language servers may complain about the type here, but it does
             # not in fact need to be a ConditionalRetry, a plain old Retry is fine.
-            retry=_get_gcs_retry(),  # type: ignore
+            retry=_get_gcs_retry(),
         )
     except Exception as e:
         raise OLMoUploadError(
@@ -179,11 +179,11 @@ def list_directory(
                 match_glob=match_glob,
                 retry=_get_gcs_retry(),
             )
-        except NotFound:
-            raise FileNotFoundError(f"gs://{bucket_name}/{prefix}")
+        except NotFound as exc:
+            raise FileNotFoundError(f"gs://{bucket_name}/{prefix}") from exc
 
-        # NOTE: need to iterate over these blobs even if not yielding files, otherwise 'blobs.prefixes'
-        # won't be populated.
+        # NOTE: need to iterate over these blobs even if not yielding files, otherwise
+        # 'blobs.prefixes' won't be populated.
         for blob in blobs:
             if include_files:
                 yield f"gs://{bucket_name}/{blob.name}"

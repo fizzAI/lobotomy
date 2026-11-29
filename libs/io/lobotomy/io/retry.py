@@ -25,10 +25,10 @@ def default_thread_count() -> int:
     if env_val is not None:
         try:
             return int(env_val)
-        except ValueError:
+        except ValueError as exc:
             raise OLMoEnvironmentError(
                 f"Invalid value for OLMO_NUM_THREADS environment variable ('{env_val}')"
-            )
+            ) from exc
     else:
         return max(1, (os.cpu_count() or 1) * 5)
 
@@ -65,18 +65,22 @@ def retriable(
                         retry_condition is not None and retry_condition(exc)
                     ):
                         if attempt >= max_attempts:
-                            # When torch's DataLoader intercepts exceptions, it may try to re-raise them
-                            # by recalling their constructor with a single message arg. Torch has some
-                            # logic to deal with the absence of a single-parameter constructor, but it
-                            # doesn't gracefully handle other possible failures in calling such a constructor
-                            # This can cause an irrelevant exception (e.g. KeyError: 'error'), resulting
-                            # in us losing the true exception info. To avoid this, we change the exception
-                            # to a type that has a single-parameter constructor.
+                            # When torch's DataLoader intercepts exceptions, it may try to
+                            # re-raise them by recalling their constructor with a single message
+                            # arg. Torch has some logic to deal with the absence of a
+                            # single-parameter constructor, but it doesn't gracefully handle
+                            # other possible failures in calling such a constructor. This can
+                            # cause an irrelevant exception (e.g. KeyError: 'error'), resulting
+                            # in us losing the true exception info. To avoid this, we change
+                            # the exception to a type that has a single-parameter constructor.
                             raise OLMoNetworkError(
                                 f"'{func.__name__}' failed {max_attempts} attempts with: {exc}"
                             ) from exc
                         log.warning(
-                            f"'{func.__name__}' failed attempt {attempt} with retriable error: {exc}"
+                            "'%s' failed attempt %d with retriable error: %s",
+                            func.__name__,
+                            attempt,
+                            exc,
                         )
                         _wait_before_retry(attempt)
                     else:

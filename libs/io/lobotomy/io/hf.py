@@ -49,9 +49,9 @@ def file_exists(url: str) -> bool:
     if url.startswith(_hf_bucket.PREFIX):
         try:
             _hf_bucket.file_info(url)
-            return True
         except FileNotFoundError:
             return False
+        return True
     return _hf_bucket.call(lambda: get_file_system().exists(url, refresh=True))
 
 

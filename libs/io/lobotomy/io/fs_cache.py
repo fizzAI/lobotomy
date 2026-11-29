@@ -22,9 +22,9 @@ F = TypeVar("F", bound=Callable[..., object])
 
 
 def maybe_cache(*, condition: Callable[..., bool] | None = None) -> Callable[[F], F]:
-    f"""
+    """
     Similar ``functools.cache``, but uses a persistent cache on the filesystem when the env var
-    '{CACHE_DIR_ENV_VAR}' is set, otherwise caching is disabled.
+    ``OLMO_CORE_FS_CACHE_DIR`` is set, otherwise caching is disabled.
 
     Arguments must be JSON-serializable. The result must be pickle-able.
     """
@@ -49,9 +49,11 @@ def maybe_cache(*, condition: Callable[..., bool] | None = None) -> Callable[[F]
                             "Loading result for %s() from filesystem cache...",
                             user_function.__qualname__,
                         )
-                        # Cache hit. Load and return the cached result.
+                        # Cache hit. Load and return the cached result. The cache directory is
+                        # written by this module under the path the user configured, so the
+                        # pickles read here are the ones _deterministic_hash named.
                         with cache_path.open("rb") as f:
-                            return pickle.load(f)
+                            return pickle.load(f)  # noqa: S301
                     else:
                         # Cache miss. Call the user function and cache the result.
                         log.debug(
@@ -59,23 +61,11 @@ def maybe_cache(*, condition: Callable[..., bool] | None = None) -> Callable[[F]
                             user_function.__qualname__,
                         )
                         result = user_function(*args, **kwargs)
-                        tmp_file = tempfile.NamedTemporaryFile(
-                            mode="wb", dir=cache_dir, prefix=key, suffix=".tmp", delete=False
-                        )
-                        tmp_path = Path(tmp_file.name)
+                        tmp_path = _write_cache_file(cache_dir, key, result)
                         try:
-                            pickle.dump(result, tmp_file)
-
-                            # Ensure all data is written to disk.
-                            tmp_file.flush()
-                            if hasattr(os, "fdatasync"):  # only available on linux
-                                os.fdatasync(tmp_file)  # type: ignore
-                            tmp_file.close()
-
                             # Copy to final destination.
                             tmp_path.replace(cache_path)
                         finally:
-                            tmp_file.close()
                             tmp_path.unlink(missing_ok=True)
                         return result
             else:
@@ -84,6 +74,26 @@ def maybe_cache(*, condition: Callable[..., bool] | None = None) -> Callable[[F]
         return typing.cast("F", wrapper)
 
     return decorator
+
+
+def _write_cache_file(cache_dir: Path, key: str, result: object) -> Path:
+    """Write ``result`` to a new temporary file in ``cache_dir`` and return its path."""
+    with tempfile.NamedTemporaryFile(
+        mode="wb", dir=cache_dir, prefix=key, suffix=".tmp", delete=False
+    ) as tmp_file:
+        tmp_path = Path(tmp_file.name)
+        try:
+            pickle.dump(result, tmp_file)
+
+            # Ensure all data is written to disk.
+            tmp_file.flush()
+            if hasattr(os, "fdatasync"):  # only available on linux
+                os.fdatasync(tmp_file)  # type: ignore[attr-defined]
+        except BaseException:
+            tmp_file.close()
+            tmp_path.unlink(missing_ok=True)
+            raise
+    return tmp_path
 
 
 def _deterministic_hash(obj) -> str:

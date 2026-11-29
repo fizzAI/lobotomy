@@ -205,9 +205,9 @@ def download_files(files: list[tuple[str, Path]], batch_size: int = 256) -> None
         buckets.setdefault(bucket_id, []).append((relative, path))
     for bucket_id, pairs in buckets.items():
         # Stable global lock order avoids deadlocks when jobs request overlapping sets.
-        pairs = sorted(set(pairs), key=lambda pair: str(pair[1]))
-        for start in range(0, len(pairs), batch_size):
-            batch = pairs[start : start + batch_size]
+        ordered_pairs = sorted(set(pairs), key=lambda pair: str(pair[1]))
+        for start in range(0, len(ordered_pairs), batch_size):
+            batch = ordered_pairs[start : start + batch_size]
             with ExitStack() as locks:
                 pending: list[tuple[str, Path]] = []
                 for relative, path in batch:
@@ -246,7 +246,7 @@ def download_files(files: list[tuple[str, Path]], batch_size: int = 256) -> None
                         if temporary.stat().st_size != info.size:
                             raise OSError(f"Incomplete HF bucket download: {info.path}")
                     for _, temporary, path in staged:
-                        os.replace(temporary, path)
+                        temporary.replace(path)
                 finally:
                     for _, temporary, _ in staged:
                         temporary.unlink(missing_ok=True)
@@ -270,6 +270,6 @@ def _download_file(bucket_id: str, info: Any, path: Path) -> None:
         )
         if Path(temporary).stat().st_size != info.size:
             raise OSError(f"Incomplete HF bucket download: {info.path}")
-        os.replace(temporary, path)
+        Path(temporary).replace(path)
     finally:
         Path(temporary).unlink(missing_ok=True)

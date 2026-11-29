@@ -1,5 +1,6 @@
 """S3 and S3-compatible files (``s3://``, ``r2://``, and ``weka://``)."""
 
+import contextlib
 import io
 import os
 import ssl
@@ -53,7 +54,8 @@ def get_client(scheme: str):
 
 def _get_s3_profile_name(scheme: str) -> str | None:
     if scheme == "s3":
-        # For backwards compatibility, we assume S3 uses the default profile if S3_PROFILE is not set.
+        # For backwards compatibility, we assume S3 uses the default profile if S3_PROFILE is
+        # not set.
         return os.environ.get("S3_PROFILE")
     if scheme == "r2":
         profile_name = os.environ.get("R2_PROFILE")
@@ -90,7 +92,8 @@ def _get_s3_endpoint_url(scheme: str) -> str | None:
         weka_endpoint_url = os.environ.get("WEKA_ENDPOINT_URL")
         if weka_endpoint_url is None:
             raise OLMoEnvironmentError(
-                "WEKA endpoint url is not set. Did you forget to set the 'WEKA_ENDPOINT_URL' env var?"
+                "WEKA endpoint url is not set. Did you forget to set the "
+                "'WEKA_ENDPOINT_URL' env var?"
             )
 
         return weka_endpoint_url
@@ -160,8 +163,9 @@ def get_bytes_range(
             raise FileNotFoundError(f"{scheme}://{bucket_name}/{key}") from e
         if e.response["Error"]["Code"] == "InvalidRange":
             raise OLMoInvalidRangeRequestError(
-                f"Invalid range request to '{scheme}://{bucket_name}/{key}' ({bytes_start=}, {num_bytes=})"
-            )
+                f"Invalid range request to '{scheme}://{bucket_name}/{key}' "
+                f"({bytes_start=}, {num_bytes=})"
+            ) from e
         raise
 
 
@@ -200,12 +204,11 @@ def clear_directory(scheme: str, bucket_name: str, prefix: str):
     try:
         for o in get_client(scheme).list_objects_v2(Bucket=bucket_name, Prefix=prefix)["Contents"]:
             get_client(scheme).delete_object(Bucket=bucket_name, Key=o["Key"])
-        return
     except ClientError as e:
-        if e.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
-            return
+        if e.response["ResponseMetadata"]["HTTPStatusCode"] != 404:
+            raise
     except KeyError:
-        return
+        pass
 
 
 def list_directory(
@@ -308,8 +311,6 @@ def warmup_clients(paths: Iterable[PathOrStr]) -> None:
         get_client("s3")
     for scheme in ("r2", "weka"):
         if scheme in schemes:
-            try:
+            # These providers may not be needed, so a missing profile is not fatal here.
+            with contextlib.suppress(OLMoEnvironmentError):
                 get_client(scheme)
-            except OLMoEnvironmentError:
-                # These providers may not be needed, so a missing profile is not fatal here.
-                pass

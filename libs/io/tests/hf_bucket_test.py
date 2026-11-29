@@ -33,7 +33,7 @@ def api(monkeypatch):
     ],
 )
 def test_invalid_bucket_urls(url):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="HF bucket URL"):
         bucket.parse_bucket_url(url)
 
 
@@ -110,7 +110,7 @@ def test_directory_deletion_respects_prefix_boundary(api):
     ]
     io.clear_directory("hf://buckets/test/data/train/run")
     api.batch_bucket_files.assert_called_once_with("test/data", delete=["train/run/shard.npy"])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="not allowed by default"):
         io.clear_directory("hf://buckets/test/data/train")
 
 
