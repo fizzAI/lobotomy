@@ -223,3 +223,66 @@ def test_apo_zero_is_symmetric_in_the_two_completions():
 def test_apo_zero_requires_reference_log_probabilities():
     with pytest.raises(ValueError, match="reference log probabilities"):
         objective("apo_zero").loss(logprobs([-1.0], [-2.0]))
+
+
+def test_averaging_removes_the_length_difference_from_the_margin():
+    # The same per-token log probabilities at four times the length. The summed margin
+    # grows with length; the averaged one does not move.
+    short = logprobs(
+        [-8.0],
+        [-1.0],
+        chosen_lengths=[4],
+        rejected_lengths=[1],
+        reference_chosen=[-8.0],
+        reference_rejected=[-1.0],
+    )
+    long = logprobs(
+        [-32.0],
+        [-4.0],
+        chosen_lengths=[16],
+        rejected_lengths=[4],
+        reference_chosen=[-32.0],
+        reference_rejected=[-4.0],
+    )
+    _, short_sum = objective("dpo").loss(short)
+    _, long_sum = objective("dpo").loss(long)
+    assert float(short_sum["margin"]) == pytest.approx(-7.0)
+    assert float(long_sum["margin"]) == pytest.approx(-28.0)
+
+    _, short_avg = objective("dpo", average_log_prob=True).loss(short)
+    _, long_avg = objective("dpo", average_log_prob=True).loss(long)
+    assert float(short_avg["margin"]) == pytest.approx(-1.0)
+    assert float(long_avg["margin"]) == pytest.approx(-1.0)
+
+
+def test_averaging_normalizes_the_reference_by_the_response_length():
+    batch = logprobs(
+        [-8.0],
+        [-1.0],
+        chosen_lengths=[4],
+        rejected_lengths=[1],
+        reference_chosen=[-12.0],
+        reference_rejected=[-1.0],
+    )
+    # The policy is one nat per token above the reference on the chosen completion and
+    # level with it on the rejected one.
+    _, summed = objective("dpo").loss(batch)
+    assert float(summed["reference margin"]) == pytest.approx(4.0)
+    _, averaged_metrics = objective("dpo", average_log_prob=True).loss(batch)
+    assert float(averaged_metrics["reference margin"]) == pytest.approx(1.0)
+
+
+def test_averaging_leaves_objectives_that_already_average_alone():
+    batch = logprobs([-8.0], [-1.0], chosen_lengths=[4], rejected_lengths=[1])
+    for name in ("simpo", "orpo"):
+        plain, _ = objective(name).loss(batch)
+        flagged, _ = objective(name, average_log_prob=True).loss(batch)
+        assert float(flagged) == pytest.approx(float(plain))
+
+
+def test_averaged_logprobs_have_one_token_per_completion():
+    batch = logprobs([-8.0], [-1.0], chosen_lengths=[4], rejected_lengths=[1])
+    averaged_batch = batch.averaged()
+    assert [int(v) for v in averaged_batch.chosen_lengths] == [1]
+    assert float(averaged_batch.chosen) == pytest.approx(-2.0)
+    assert float(averaged_batch.rejected) == pytest.approx(-1.0)

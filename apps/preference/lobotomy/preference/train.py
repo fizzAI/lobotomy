@@ -403,6 +403,12 @@ def parse_arguments(argv: list[str] | None = None):
         help="Strength of the preference term (default: 0.1)",
     )
     parser.add_argument(
+        "--average-log-prob",
+        action="store_true",
+        help="Compare per-token mean log probabilities instead of sums, so a longer "
+        "completion does not dominate its pair or its batch",
+    )
+    parser.add_argument(
         "--simpo-margin",
         type=float_at_least(0.0, "must be nonnegative"),
         default=1.0,
@@ -596,7 +602,12 @@ def main() -> None:
     policy = load_model_from_checkpoint(args.checkpoint, values, device)
     objective = build_objective(
         ObjectiveName(args.objective),
-        ObjectiveSettings(beta=args.beta, margin=args.simpo_margin, sft_weight=args.orpo_weight),
+        ObjectiveSettings(
+            beta=args.beta,
+            average_log_prob=args.average_log_prob,
+            margin=args.simpo_margin,
+            sft_weight=args.orpo_weight,
+        ),
     )
     # The reference is copied before the policy is compiled or activation-checkpointed,
     # so the copy is a plain model rather than a wrapped one.

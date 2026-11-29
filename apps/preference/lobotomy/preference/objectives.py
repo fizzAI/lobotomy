@@ -66,6 +66,8 @@ class ObjectiveSettings:
     """The knobs the objectives read, whether or not the chosen one uses them."""
 
     beta: float = 0.1
+    average_log_prob: bool = False
+    """Compare per-token mean log probabilities instead of sums."""
     margin: float = 1.0
     """SimPO's target difference between the two normalized log probabilities."""
     sft_weight: float = 0.1
@@ -87,6 +89,28 @@ class Logprobs:
     rejected_lengths: torch.Tensor
     reference_chosen: torch.Tensor | None = None
     reference_rejected: torch.Tensor | None = None
+
+    def averaged(self) -> "Logprobs":
+        """The same likelihoods per token rather than in total.
+
+        Summed log probabilities grow with completion length, so when the chosen and
+        rejected completions of a pair differ in length the margin measures length as
+        much as preference, and one long pair outweighs the rest of its batch. Dividing
+        each completion by its own length puts every pair on the same scale. The lengths
+        become one, which leaves objectives that normalize again unaffected.
+        """
+        return Logprobs(
+            chosen=mean_logprob(self.chosen, self.chosen_lengths),
+            rejected=mean_logprob(self.rejected, self.rejected_lengths),
+            chosen_lengths=torch.ones_like(self.chosen_lengths),
+            rejected_lengths=torch.ones_like(self.rejected_lengths),
+            reference_chosen=None
+            if self.reference_chosen is None
+            else mean_logprob(self.reference_chosen, self.chosen_lengths),
+            reference_rejected=None
+            if self.reference_rejected is None
+            else mean_logprob(self.reference_rejected, self.rejected_lengths),
+        )
 
 
 #: What a built objective returns: the loss to optimize and values to report.
@@ -286,15 +310,29 @@ OBJECTIVE_BUILDERS = {
 }
 
 
+def averaged(loss: ObjectiveLoss) -> ObjectiveLoss:
+    """``loss`` applied to per-token means instead of totals.
+
+    Objectives that normalize internally, SimPO and ORPO, are unchanged by this because
+    :meth:`Logprobs.averaged` leaves them with one-token completions.
+    """
+
+    def objective(logprobs: Logprobs) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+        return loss(logprobs.averaged())
+
+    return objective
+
+
 def build_objective(name: ObjectiveName, settings: ObjectiveSettings) -> Objective:
     """The objective named by ``name``, with the settings it reads already applied."""
     name = ObjectiveName(name)
     builder = OBJECTIVE_BUILDERS.get(name)
     if builder is None:
         raise ValueError(f"unknown objective {name!r}")
+    loss = builder(settings)
     return Objective(
         name=name,
         label=OBJECTIVE_LABELS[name],
         needs_reference=name not in REFERENCE_FREE,
-        loss=builder(settings),
+        loss=averaged(loss) if settings.average_log_prob else loss,
     )

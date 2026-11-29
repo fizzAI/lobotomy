@@ -578,10 +578,17 @@ terminator, and it never counts a prompt token as a response token. Conversation
 than `--max-length` lose prompt tokens from the left first, keeping one prompt token of
 context, and then the tail of the completion.
 
+By default the objectives that use log probabilities compare their **sums**, as their
+papers do. Sums grow with completion length, so on data whose two completions differ in
+length the margin partly measures length: a short rejected reply beats a long chosen one
+on total likelihood while losing on every token, and one long pair outweighs the rest of
+its batch. `--average-log-prob` compares per-token means instead, which puts every pair
+on the same scale. SimPO and ORPO already average and are unaffected.
+
 Reported margins come in two forms. `train/logprob margin` sums log probabilities, so it
 scales with completion length and a fifteen-pair batch is dominated by its longest pair;
 `train/per-token margin` divides each completion by its own length first, and is the one
-to read as a trend.
+to read as a trend. With `--average-log-prob` the two are the same number.
 
 `--objective` selects `dpo` (default), `ipo`, `simpo`, `orpo`, or `apo_zero`. DPO, IPO,
 and APO-zero compare the policy against a frozen reference model; SimPO and ORPO do not.
