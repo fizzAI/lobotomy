@@ -79,7 +79,7 @@ def scalar_read(x, gate):
 
 
 @triton.jit
-def _postmix(
+def postmix_kernel(
     X,
     A,
     C,
@@ -118,7 +118,7 @@ def _postmix(
 
 
 @triton.jit
-def _postmix_backward(
+def postmix_backward_kernel(
     X,
     A,
     C,
@@ -182,7 +182,7 @@ class _Postmix(torch.autograd.Function):
         h, d = x.shape[-2:]
         r = a.shape[-1]
         y = torch.empty(x.shape, device=x.device, dtype=x.dtype)
-        _postmix[(x.numel() // (h * d),)](
+        postmix_kernel[(x.numel() // (h * d),)](
             x,
             a,
             b,
@@ -222,7 +222,7 @@ class _Postmix(torch.autograd.Function):
         block_tokens = 4 if h * d <= 1024 else 2
         blocks = triton.cdiv(rows, block_tokens)
         partial = torch.empty((blocks, 2, h, r), device=x.device, dtype=torch.float32)
-        _postmix_backward[(blocks,)](
+        postmix_backward_kernel[(blocks,)](
             x,
             a,
             b,
@@ -249,7 +249,7 @@ def postmix(x, a, b):
 
 
 @triton.jit
-def _update(
+def update_kernel(
     X,
     O,
     W,
@@ -277,7 +277,7 @@ def _update(
 
 
 @triton.jit
-def _update_backward(
+def update_backward_kernel(
     DY,
     O,
     W,
@@ -321,7 +321,7 @@ class _Update(torch.autograd.Function):
         d = output.shape[-1]
         result = torch.empty_like(residual)
         product_fp32 = torch.float32 in (output.dtype, write.dtype)
-        _update[(output.numel() // d,)](
+        update_kernel[(output.numel() // d,)](
             residual,
             output,
             write,
@@ -354,7 +354,7 @@ class _Update(torch.autograd.Function):
         grad = grad.contiguous()
         grad_output = torch.empty_like(output)
         grad_write = torch.empty_like(write)
-        _update_backward[(output.numel() // d,)](
+        update_backward_kernel[(output.numel() // d,)](
             grad,
             output,
             write,
@@ -885,7 +885,7 @@ def identity_mix(residual, weights, read_base, write_base, read_scale, write_sca
 
 
 @triton.jit
-def _expand_queries(
+def expand_queries_kernel(
     Q,
     W,
     Y,
@@ -917,7 +917,7 @@ def _expand_queries(
 
 
 @triton.jit
-def _expand_queries_backward_q(
+def expand_queries_backward_q_kernel(
     GRAD,
     W,
     DQ,
@@ -959,7 +959,7 @@ class _ExpandQueries(torch.autograd.Function):
         b, t, p, d = q.shape
         g = premix.shape[0]
         output = torch.empty((b, t, g, p, d), device=q.device, dtype=q.dtype)
-        _expand_queries[(triton.cdiv(b * t * p, 32), g)](
+        expand_queries_kernel[(triton.cdiv(b * t * p, 32), g)](
             q, premix, output, b * t, p, d, g, 32, triton.next_power_of_2(d)
         )
         ctx.save_for_backward(q, premix)
@@ -975,7 +975,7 @@ class _ExpandQueries(torch.autograd.Function):
             g = premix.shape[0]
             grad = grad.contiguous()
             grad_q = torch.empty_like(q)
-            _expand_queries_backward_q[(triton.cdiv(b * t * p, 32),)](
+            expand_queries_backward_q_kernel[(triton.cdiv(b * t * p, 32),)](
                 grad,
                 premix,
                 grad_q,

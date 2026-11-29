@@ -3,6 +3,7 @@
 import re
 import sys
 from collections import defaultdict
+from pathlib import Path
 
 LINE = re.compile(r"^\s*([0-9.]+) ms\s+(\d+)\s+(.*)$")
 
@@ -15,13 +16,13 @@ def category(name: str) -> str:
         return "rms_norm"
     if "rms_norm" in lowered:
         return "rms_norm_other"
-    if "_postmix" in lowered:
+    if "postmix" in lowered:
         return "postmix"
-    if "_expand_queries" in lowered:
+    if "expand_queries" in lowered:
         return "expand_queries"
     if "_identity_read" in lowered:
         return "identity_read"
-    if "_update" in lowered:
+    if "update_" in lowered:
         return "stream_update"
     if "_scaled_mm" in lowered:
         return "fp8_scaled_mm"
@@ -44,7 +45,7 @@ def main(path: str) -> None:
     totals = defaultdict(lambda: [0.0, 0])
     rows = []
     in_table = False
-    with open(path) as handle:
+    with Path(path).open() as handle:
         for line in handle:
             if "GPU kernels by total time" in line:
                 in_table = True

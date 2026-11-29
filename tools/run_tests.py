@@ -4,7 +4,7 @@
     uv run python tools/run_tests.py                    # fast lane: no GPU, network, or slow tests
     uv run python tools/run_tests.py --suite modeling
     uv run python tools/run_tests.py -m "not slow"      # include GPU and network tests
-    uv run python tools/run_tests.py -n 4 --empty-cache # 4 xdist workers per suite, bounded device memory
+    uv run python tools/run_tests.py -n 4 --empty-cache # 4 workers per suite, bounded device memory
 
 Why a process per suite
 -----------------------
@@ -155,7 +155,7 @@ def run_suite(
         return None
 
     started = time.monotonic()
-    completed = subprocess.run(command, cwd=ROOT)
+    completed = subprocess.run(command, cwd=ROOT, check=False)  # noqa: S603
     return Result(
         suite=str(suite.relative_to(ROOT)),
         returncode=completed.returncode,

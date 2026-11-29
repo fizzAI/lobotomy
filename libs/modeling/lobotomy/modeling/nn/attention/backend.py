@@ -284,7 +284,7 @@ def _use_small_flex_mask_blocks(device: torch.device) -> bool:
 
 @torch.compiler.disable()
 @lru_cache(maxsize=32)
-def _get_flex_block_mask(
+def get_flex_block_mask(
     seq_len: int,
     window_size: tuple[int, int],
     device: torch.device,
@@ -522,7 +522,7 @@ class FlexAttentionBackend(AttentionBackend):
 
     def warmup_cache(self, max_seq_len: int, device: torch.device):
         """Build and cache the static causal/window mask before training."""
-        _get_flex_block_mask(max_seq_len, self.window_size, device, self._mask_block_size(device))
+        get_flex_block_mask(max_seq_len, self.window_size, device, self._mask_block_size(device))
 
     def _mask_block_size(self, device: torch.device) -> tuple[int, int]:
         if (
@@ -613,7 +613,7 @@ class FlexAttentionBackend(AttentionBackend):
                 self.kernel_backend,
             )
         elif cu_doc_lens is None:
-            mask = _get_flex_block_mask(
+            mask = get_flex_block_mask(
                 q.shape[2], self.window_size, q.device, self._mask_block_size(q.device)
             )
         else:

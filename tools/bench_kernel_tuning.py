@@ -1,6 +1,7 @@
 """Time individual HC/VHA Triton kernels with alternative launch shapes."""
 
 import argparse
+from functools import partial
 
 import torch
 import triton
@@ -36,9 +37,10 @@ def bench_postmix(batch, tokens, heads, width, rank):
     rows = batch * tokens
     for block in (1, 2, 4, 8):
         blocks = triton.cdiv(rows, block)
-        partial = torch.empty((blocks, 2, heads, rank), device=device, dtype=torch.float32)
+        partials = torch.empty((blocks, 2, heads, rank), device=device, dtype=torch.float32)
         fwd = cuda_ms(
-            lambda: hyper_mix._postmix[(rows,)](
+            partial(
+                hyper_mix.postmix_kernel[(rows,)],
                 x,
                 a,
                 b,
@@ -54,13 +56,14 @@ def bench_postmix(batch, tokens, heads, width, rank):
             )
         )
         bwd = cuda_ms(
-            lambda: hyper_mix._postmix_backward[(blocks,)](
+            partial(
+                hyper_mix.postmix_backward_kernel[(blocks,)],
                 x,
                 a,
                 b,
                 dy,
                 dx,
-                partial,
+                partials,
                 rows,
                 heads,
                 width,
@@ -92,7 +95,8 @@ def bench_expand(batch, tokens, physical, width, expansion):
     for block in (16, 32, 64, 128):
         grid = (triton.cdiv(rows, block), expansion)
         fwd = cuda_ms(
-            lambda: hyper_mix._expand_queries[grid](
+            partial(
+                hyper_mix.expand_queries_kernel[grid],
                 q,
                 premix,
                 out,
@@ -106,7 +110,8 @@ def bench_expand(batch, tokens, physical, width, expansion):
         )
         bgrid = (triton.cdiv(rows, block),)
         bwd = cuda_ms(
-            lambda: hyper_mix._expand_queries_backward_q[bgrid](
+            partial(
+                hyper_mix.expand_queries_backward_q_kernel[bgrid],
                 grad,
                 premix,
                 dq,
@@ -138,7 +143,8 @@ def bench_update(batch, tokens, streams, width):
     rows = batch * tokens
     for warps in (1, 2, 4, 8):
         fwd = cuda_ms(
-            lambda: hyper_mix._update[(rows,)](
+            partial(
+                hyper_mix.update_kernel[(rows,)],
                 residual,
                 output,
                 write,
@@ -153,7 +159,8 @@ def bench_update(batch, tokens, streams, width):
             )
         )
         bwd = cuda_ms(
-            lambda: hyper_mix._update_backward[(rows,)](
+            partial(
+                hyper_mix.update_backward_kernel[(rows,)],
                 grad,
                 output,
                 write,

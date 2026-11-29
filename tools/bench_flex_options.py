@@ -37,9 +37,9 @@ def bench(name, window, batch, seq, heads, kv_heads, dim, warmup, steps, mask_bl
     scale = dim**-0.5
     block = (mask_block, mask_block)
     if window == "full":
-        mask = attention_backend._get_flex_block_mask(seq, (-1, -1), device, block)
+        mask = attention_backend.get_flex_block_mask(seq, (-1, -1), device, block)
     else:
-        mask = attention_backend._get_flex_block_mask(seq, (127, 0), device, block)
+        mask = attention_backend.get_flex_block_mask(seq, (127, 0), device, block)
     options = CONFIGS[name]
 
     def step():
@@ -62,8 +62,8 @@ def bench(name, window, batch, seq, heads, kv_heads, dim, warmup, steps, mask_bl
         torch.cuda.synchronize()
         samples.append((time.perf_counter() - start) * 1000)
     print(
-        f"window={window} mask_block={mask_block} config={name} batch={batch} median_ms={statistics.median(samples):.3f} "
-        f"min_ms={min(samples):.3f}",
+        f"window={window} mask_block={mask_block} config={name} batch={batch} "
+        f"median_ms={statistics.median(samples):.3f} min_ms={min(samples):.3f}",
         flush=True,
     )
 
