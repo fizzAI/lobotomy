@@ -300,7 +300,9 @@ def test_fla_cuda_model_checkpointing(block_size, block_name, compile_model, dty
                     torch.zeros_like(grad_rms_error),
                     atol=abs_tol + rel_tol * reference_rms.item(),
                     rtol=0,
-                    msg=lambda message: f"{name}, shape=({batch}, {seq_len}):\n{message}",
+                    msg=lambda message, name=name, batch=batch, seq_len=seq_len: (
+                        f"{name}, shape=({batch}, {seq_len}):\n{message}"
+                    ),
                 )
     finally:
         if compile_model:

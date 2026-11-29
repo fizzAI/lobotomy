@@ -10,7 +10,7 @@ def test_raw_bytes_and_unicode():
     for text in ("", "hello\x00world", "中文 हिन्दी 👩🏽‍💻", "é e\u0301", "<|eos|>"):
         assert tokenizer.decode(tokenizer.encode(text)) == text
         assert tokenizer.encode(text) == list(text.encode("utf-8"))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid byte token ID: 999"):
         tokenizer.decode_bytes([999])
 
 

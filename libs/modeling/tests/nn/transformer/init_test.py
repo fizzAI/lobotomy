@@ -33,7 +33,7 @@ from lobotomy.modeling.nn.transformer.init import InitMethod
     ],
 )
 def test_fan_in_init_dense(d_model, init_device, device):
-    """Test that fan_in init uses correct std for embeddings, attention, feed-forward, and LM head."""
+    """Test that fan_in init uses the right std for embeddings, attention, FF, and LM head."""
     hidden_size = d_model * 4
     config = TransformerConfig.llama_like(
         d_model=d_model,
@@ -138,7 +138,7 @@ def test_fan_in_init_raises_for_gdn():
         lm_head=LMHeadConfig(bias=False),
     )
     model = config.build(init_device="cpu")
-    with pytest.raises(NotImplementedError, match="fan_in.*not supported.*GatedDeltaNet"):
+    with pytest.raises(NotImplementedError, match=r"fan_in.*not supported.*GatedDeltaNet"):
         model.init_weights(device=torch.device("cpu"))
 
 

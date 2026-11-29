@@ -36,11 +36,15 @@ def test_fused_linear_explicit_logits(reduction):
 
 
 @requires_gpu
+@pytest.mark.parametrize("d_model", [256])
+@pytest.mark.parametrize("vocab_size", [1024])
+@pytest.mark.parametrize("z_loss_multiplier", [1e-3])
+@pytest.mark.parametrize("loss_reduction", ["sum"])
 def test_lm_head_fused_linear_loss(
-    d_model: int = 256,
-    vocab_size: int = 1024,
-    z_loss_multiplier: float = 1e-3,
-    loss_reduction: str = "sum",
+    d_model: int,
+    vocab_size: int,
+    z_loss_multiplier: float,
+    loss_reduction: str,
 ):
     seed_all(42)
     device = torch.device("cuda")
@@ -152,6 +156,6 @@ def test_lm_head_num_flops_per_token(
         abs(estimated_flops_per_token - actual_flops_per_token) / actual_flops_per_token
     )
     assert relative_error < tolerance, (
-        f"Estimated FLOPs ({estimated_flops_per_token}) differs too much from actual ({actual_flops_per_token}), "
-        f"{relative_error=:.2%}, {tolerance=:.2%}"
+        f"Estimated FLOPs ({estimated_flops_per_token}) differs too much from actual "
+        f"({actual_flops_per_token}), {relative_error=:.2%}, {tolerance=:.2%}"
     )

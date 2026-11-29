@@ -278,12 +278,12 @@ def test_mlp_state_roundtrip(ungated):
 def test_rambley_v2_rejects_reordered_norm(reordered):
     """The portable architecture has a fixed default block normalization order."""
     model = _model_config(block_size=1 if reordered else None, reordered=True).build()
-    with pytest.raises(NotImplementedError, match="pre-norm|Unsupported block"):
+    with pytest.raises(NotImplementedError, match=r"pre-norm|Unsupported block"):
         get_hf_config(model)
 
 
 def test_custom_mtp_block_export_and_resave(tmp_path):
-    """Retain custom auxiliary blocks without adding depth attention or running them in generation."""
+    """Retain custom auxiliary blocks without adding depth attention or running generation."""
     config = _model_config(sinks=True)
     block = deepcopy(config.block)
     block.sequence_mixer.n_heads = 4

@@ -37,8 +37,8 @@ def test_feed_forward_num_flops_per_token(ungated: bool):
         abs(estimated_flops_per_token - actual_flops_per_token) / actual_flops_per_token
     )
     assert relative_error < tolerance, (
-        f"Estimated FLOPs ({estimated_flops_per_token}) differs too much from actual ({actual_flops_per_token}), "
-        f"{relative_error=:.2%}, {tolerance=:.2%}"
+        f"Estimated FLOPs ({estimated_flops_per_token}) differs too much from actual "
+        f"({actual_flops_per_token}), {relative_error=:.2%}, {tolerance=:.2%}"
     )
 
 

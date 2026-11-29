@@ -60,7 +60,8 @@ class TransformerGenerationModuleConfig(Config):
         Build the corresponding :class:`TransformerGenerationModule`.
 
         :param checkpoint_dir: Checkpoint directory to load from.
-        :param transformer_config: The :class:`~lobotomy.modeling.nn.transformer.TransformerConfig` to use for generation.
+        :param transformer_config: The
+            :class:`~lobotomy.modeling.nn.transformer.TransformerConfig` to use for generation.
         :param device: The device to use for generation.
         :param process_group: The process group for distributed loading.
         :param work_dir: Working directory for temporary files during loading.
@@ -87,7 +88,7 @@ class TransformerGenerationModuleConfig(Config):
         return TransformerGenerationModule.from_checkpoints(
             checkpoint_dirs=[checkpoint_dir]
             if isinstance(checkpoint_dir, PathOrStr)
-            else checkpoint_dir,  # type: ignore  # mypy bug with Union isinstance
+            else checkpoint_dir,
             transformer_config=transformer_config,
             device=device,
             process_group=process_group,

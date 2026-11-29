@@ -4,7 +4,6 @@ Utilities for training in Float8 via `torchao <https://github.com/pytorch/ao>`_.
 
 import logging
 from dataclasses import dataclass
-from typing import List, Optional, Set
 
 from torch import nn
 
@@ -102,9 +101,9 @@ class Float8Config(Config):
                 return False
             return bool(isinstance(m, torch.nn.Linear) and hasattr(m, "weight"))
 
-        # NOTE: there's a bug with `Float8Linear.from_float()` where it will override `requires_grad=False`
-        # when `enable_fsdp_float8_all_gather=True`. So we have to reset frozen params after the fact.
-        # https://github.com/pytorch/ao/issues/1871
+        # NOTE: there's a bug with `Float8Linear.from_float()` where it will override
+        # `requires_grad=False` when `enable_fsdp_float8_all_gather=True`. So we have to reset
+        # frozen params after the fact. https://github.com/pytorch/ao/issues/1871
         frozen_params: set[str] = set()
         for n, p in model.named_parameters():
             if not p.requires_grad:
@@ -122,7 +121,8 @@ class Float8Config(Config):
             ao_quantize_(
                 model,
                 config=mx_linear_config,
-                filter_fn=quantize_filter_fn,  # !!! Opposite semantics of the module_filter_fn below
+                # NOTE: this has the opposite semantics of the module_filter_fn below.
+                filter_fn=quantize_filter_fn,
             )
 
         else:
@@ -146,12 +146,13 @@ class Float8Config(Config):
             )
 
         if modules_to_ignore is not None and modules_to_ignore != ignored_modules_found:
+            ignored = list(modules_to_ignore - ignored_modules_found)
             raise OLMoConfigurationError(
-                f"invalid module name(s) in 'modules_to_ignore': {list(modules_to_ignore - ignored_modules_found)}"
+                f"invalid module name(s) in 'modules_to_ignore': {ignored}"
             )
 
         if ignored_modules_found:
-            log.info(f"Ignored modules for Float8 conversion: {sorted(ignored_modules_found)}")
+            log.info("Ignored modules for Float8 conversion: %s", sorted(ignored_modules_found))
 
         for n in frozen_params:
             p = model.get_parameter(n)

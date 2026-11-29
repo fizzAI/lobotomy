@@ -74,7 +74,7 @@ def test_template_to_mapping_invalid_source_template(source_templates, source_ke
     mapping_template = StateMappingTemplate(
         source_templates, "b", source_key_per_placeholder=source_key_per_placeholder
     )
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid template"):
         mapping_template.to_mapping({}, {LAYER: 3})
 
 
@@ -89,7 +89,7 @@ def test_template_to_mapping_invalid_dest_template(dest_templates, dest_key_per_
     mapping_template = StateMappingTemplate(
         "a", dest_templates, dest_key_per_placeholder=dest_key_per_placeholder
     )
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid template"):
         mapping_template.to_mapping({}, {LAYER: 3})
 
 

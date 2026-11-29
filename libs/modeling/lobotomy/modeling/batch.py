@@ -41,8 +41,8 @@ def attention_mask_to_cache_leftpad(
     prefix_ok = (attention_mask.cummax(dim=1).values & ~attention_mask).any().item() is False
     if not prefix_ok:
         raise ValueError(
-            "attention_mask must represent *prefix padding* (all padding tokens precede valid tokens) "
-            "for conversion to flash attention cache leftpad."
+            "attention_mask must represent *prefix padding* (all padding tokens precede valid "
+            "tokens) for conversion to flash attention cache leftpad."
         )
 
     # Find the first True value in each row (where valid tokens start)

@@ -3,16 +3,21 @@ CLI script for chatbot-style text generation using TransformerGenerationModule.
 
 Example usage:
     # Basic usage
-    python -m lobotomy.modeling.generate.chat path/to/checkpoint --max-new-tokens 512 --temperature 0.7
+    python -m lobotomy.modeling.generate.chat path/to/checkpoint \
+        --max-new-tokens 512 --temperature 0.7
 
     # With custom chat template
-    python -m lobotomy.modeling.generate.chat path/to/checkpoint --chat-template "{% for message in messages %}{{ message['content'] }}{% endfor %}"
+    python -m lobotomy.modeling.generate.chat path/to/checkpoint \
+        --chat-template "{% for message in messages %}{{ message['content'] }}{% endfor %}"
 
     # Greedy decoding (deterministic)
     python -m lobotomy.modeling.generate.chat path/to/checkpoint --do-sample False
 
-    # Example usage from a Mac M4 with a public checkpoint (`--attention-backend torch --no-use-cache` to avoid flash attn dependency)
-    python -m lobotomy.modeling.generate.chat https://olmo-checkpoints.org/ai2-llm/Olmo-3-1025-7B/stage2/step47684/ --attention-backend torch --no-use-cache
+    # Example usage from a Mac M4 with a public checkpoint
+    # (``--attention-backend torch --no-use-cache`` avoids the flash attn dependency)
+    python -m lobotomy.modeling.generate.chat \
+        https://olmo-checkpoints.org/ai2-llm/Olmo-3-1025-7B/stage2/step47684/ \
+        --attention-backend torch --no-use-cache
 """
 
 import argparse
@@ -255,14 +260,20 @@ Examples:
         type=str,
         default=None,
         choices=[backend.value for backend in AttentionBackendName],
-        help=f"Override attention backend (default: auto-chosen based on --use-cache). Options: {[backend.value for backend in AttentionBackendName]}",
+        help=(
+            "Override attention backend (default: auto-chosen based on --use-cache). "
+            f"Options: {[backend.value for backend in AttentionBackendName]}"
+        ),
     )
     parser.add_argument(
         "--dtype",
         type=str,
         default="bfloat16",
         choices=[dtype.value for dtype in DType],
-        help=f"Data type for model parameters (default: bfloat16). Options: {[dtype.value for dtype in DType]}",
+        help=(
+            "Data type for model parameters (default: bfloat16). "
+            f"Options: {[dtype.value for dtype in DType]}"
+        ),
     )
     parser.add_argument(
         "--system-prompt",
@@ -274,13 +285,19 @@ Examples:
         "--show-special-tokens",
         action="store_true",
         default=False,
-        help="Show special tokens (e.g., <|endoftext|>, <|endofsequence|>) in generated text (default: False)",
+        help=(
+            "Show special tokens (e.g., <|endoftext|>, <|endofsequence|>) in generated text "
+            "(default: False)"
+        ),
     )
     parser.add_argument(
         "--chat-template",
         type=str,
         default=DEFAULT_CHAT_TEMPLATE,
-        help="Jinja2 chat template string. The default is to just concatenate the messages, no system prompt, no assistant prompt.",
+        help=(
+            "Jinja2 chat template string. The default is to just concatenate the messages, no "
+            "system prompt, no assistant prompt."
+        ),
     )
     parser.add_argument(
         "--verbosity",
@@ -293,7 +310,7 @@ Examples:
     args = parser.parse_args()
 
     device = get_default_device()
-    log.info(f"Using device: {device}")
+    log.info("Using device: %s", device)
 
     # Load tokenizer config and tokenizer
     tokenizer_config = load_tokenizer_config_from_checkpoint(args.checkpoint_dir)
@@ -303,11 +320,8 @@ Examples:
 
     try:
         tokenizer = load_tokenizer(tokenizer_config)
-    except Exception as e:
-        log.error(
-            f"Failed to load tokenizer from identifier '{tokenizer_config.identifier}': {e}",
-            exc_info=True,
-        )
+    except Exception:
+        log.exception("Failed to load tokenizer from identifier '%s'", tokenizer_config.identifier)
         raise
 
     # Display tokenizer info
@@ -329,10 +343,10 @@ Examples:
     attention_backend = None
     if args.attention_backend:
         attention_backend = AttentionBackendName(args.attention_backend)
-        log.info(f"Using explicitly specified attention backend: {attention_backend}")
+        log.info("Using explicitly specified attention backend: %s", attention_backend)
 
     dtype = DType(args.dtype)
-    log.info(f"Using dtype: {dtype}")
+    log.info("Using dtype: %s", dtype)
 
     log.info("Loading model from checkpoint...")
     try:
@@ -343,8 +357,8 @@ Examples:
             dtype=dtype,
             attention_backend=attention_backend,
         )
-    except Exception as e:
-        log.error(f"Failed to load checkpoint: {e}", exc_info=True)
+    except Exception:
+        log.exception("Failed to load checkpoint")
         sys.exit(1)
 
     console.print("[bold green]✓ Model loaded successfully![/bold green]")
@@ -441,7 +455,7 @@ Examples:
                 console.print(render_assistant_message(response_text))
                 conversation_history.append({"role": "assistant", "content": response_text})
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - one bad turn must not end the session
                 log_or_print(log, f"Generation error: {e}", level=logging.ERROR)
                 error_panel = Panel(
                     Text(f"Error: {e}", style="red"),
@@ -455,7 +469,7 @@ Examples:
 
     except Exception as e:
         console.print(f"[bold red]Unexpected error:[/bold red] {e}")
-        log.error(f"Unexpected error: {e}", exc_info=True)
+        log.exception("Unexpected error")
         sys.exit(1)
 
 

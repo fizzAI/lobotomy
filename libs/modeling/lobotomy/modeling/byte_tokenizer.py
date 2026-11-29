@@ -42,6 +42,7 @@ class ByteTokenizer:
     def encode_batch(
         self, texts: Iterable[str], add_special_tokens: bool = False, **kwargs
     ) -> list[list[int]]:
+        del kwargs  # Accepted so callers can pass tokenizer options uniformly.
         return [self.encode(text, add_special_tokens) for text in texts]
 
     def decode_bytes(self, ids: Sequence[int], skip_special_tokens: bool = True) -> bytes:
@@ -52,8 +53,8 @@ class ByteTokenizer:
             258: "<|bos|>",
             **{i: s for s, i in self.special_tokens.items()},
         }
-        for token in ids:
-            token = int(token)
+        for raw_token in ids:
+            token = int(raw_token)
             if 0 <= token < 256:
                 result.append(token)
             elif token not in names:

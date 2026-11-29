@@ -34,16 +34,17 @@ class _AOTypePlaceholder[T]:
     def to_ao_type(self) -> T:
         if isinstance(self, Config):
             kwargs: dict[str, Any] = {}
-            for k, v in self.as_dict(exclude_none=True, recurse=False).items():
-                if isinstance(v, _AOTypePlaceholder):
-                    v = v.to_ao_type()
-                elif isinstance(v, DType):
-                    v = v.as_pt()
-                kwargs[k] = v
+            for key, value in self.as_dict(exclude_none=True, recurse=False).items():
+                if isinstance(value, _AOTypePlaceholder):
+                    kwargs[key] = value.to_ao_type()
+                elif isinstance(value, DType):
+                    kwargs[key] = value.as_pt()
+                else:
+                    kwargs[key] = value
 
             return self.ao_type(**kwargs)
         if isinstance(self, StrEnum):
-            for option in self.ao_type:  # type: ignore
+            for option in self.ao_type:  # type: ignore[not-iterable]
                 if option.value == self:
                     return option
             raise ValueError(self)
@@ -190,13 +191,14 @@ class AOMXLinearConfig(Config, _AOTypePlaceholder["MXLinearConfig"]):
     Applies to MXFP8 and MXFP4 formats.
     https://github.com/pytorch/ao/blob/main/torchao/prototype/mx_formats/config.py#L106
 
-    Useful reference for MXFP8 training: https://docs.nvidia.com/deeplearning/transformer-engine/user-guide/examples/fp8_primer.html
+    Useful reference for MXFP8 training:
+    https://docs.nvidia.com/deeplearning/transformer-engine/user-guide/examples/fp8_primer.html
     """
 
     block_size: int | None = None
     """block size, defaults to 32 if not specified"""
     elem_dtype: DType | None = None
-    """element dtype, used for activations, weights and gradients, defaults to e4m3fn if not specified"""
+    """element dtype for activations, weights and gradients; defaults to e4m3fn"""
     elem_dtype_weight_override: DType | None = None
     """optional element dtype override for weights"""
     elem_dtype_grad_output_override: DType | None = None
@@ -205,7 +207,7 @@ class AOMXLinearConfig(Config, _AOTypePlaceholder["MXLinearConfig"]):
     note that e4m3 is thought to be fine here because of the block-wise nature of MXFP8.
     """
     kernel_preference: AOKernelPreference | None = None
-    """if the preferred kernel is not supported on the given hardware an exception will be thrown"""
+    """if the preferred kernel is not supported on the hardware, an exception is thrown"""
     mxfp8_cast_kernel_choice: AOMXFP8Dim1CastKernelChoice | None = None
     """
     which kernel to use for the mx fp8 cast along dim1 (dim0 is always torch).
@@ -214,10 +216,14 @@ class AOMXLinearConfig(Config, _AOTypePlaceholder["MXLinearConfig"]):
     scale_calculation_mode: AOScaleCalculationMode | None = None
     """
     how to calculate the mx block scaling factors.
-    * floor [default]: strightforward method but most prone to overflow / bad for gradient calculation (dont use)
+
+    * floor [default]: straightforward method, but most prone to overflow and bad for gradient
+      calculation (don't use).
     * rceil (ratio ceil): computes the tightest valid ceiling. has good support from nvidia.
-    * ceil: similar to floor but avoids overflow; prone to underflow / precision loss / quant to zero.
-    * even: best choice from a mathematical standpoint. unbiased error distribution. but does not yet work with torch.compile.
+    * ceil: similar to floor but avoids overflow; prone to underflow / precision loss / quant to
+      zero.
+    * even: best choice from a mathematical standpoint, unbiased error distribution, but does not
+      yet work with torch.compile.
     """
 
     @classmethod

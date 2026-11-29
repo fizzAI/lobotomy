@@ -17,25 +17,31 @@ class GenerationConfig(Config):
     """Maximum length of input + newly generated tokens."""
 
     max_new_tokens: int | None = None
-    """Maximum number of new tokens to generate. If provided, this takes precedence over max_length."""
+    """Maximum number of new tokens to generate; takes precedence over max_length."""
 
     do_sample: bool = True
-    """Whether to use sampling for generation. If False, greedy decoding is used. This overrides temperature, top_k, and top_p."""
+    """
+    Whether to use sampling for generation. If False, greedy decoding is used, which overrides
+    temperature, top_k, and top_p.
+    """
 
     temperature: float = 0.0
     """Temperature for sampling. If 0, this is equivalent to greedy selection."""
 
     top_k: int = -1
-    """Top-k sampling. Only consider the top k tokens with the highest probabilities. -1 means no filtering."""
+    """Top-k sampling: only consider the k likeliest tokens. -1 means no filtering."""
 
     top_p: float = 1.0
-    """Top-p (nucleus) sampling. Only consider the smallest set of tokens whose cumulative probability exceeds this threshold. 1.0 means no filtering."""
+    """
+    Top-p (nucleus) sampling: only consider the smallest set of tokens whose cumulative
+    probability exceeds this threshold. 1.0 means no filtering.
+    """
 
     use_cache: bool = True
     """Whether to use an inference cache (e.g. a kv-cache) for generation."""
 
     stop_token_ids: list[int] | None = None
-    """Tokens to stop generation at. If provided, the generation will stop when any of these tokens are generated."""
+    """Tokens to stop generation at; generation stops when any of them are generated."""
 
     def __post_init__(self):
         self.validate()
@@ -48,7 +54,8 @@ class GenerationConfig(Config):
             raise ValueError(f"eos_token_id must be non-negative, got {self.eos_token_id}")
         if self.pad_token_id == self.eos_token_id:
             raise ValueError(
-                f"pad_token_id and eos_token_id must be different, got {self.pad_token_id} and {self.eos_token_id}"
+                f"pad_token_id and eos_token_id must be different, got {self.pad_token_id} and "
+                f"{self.eos_token_id}"
             )
         if self.max_length is not None and self.max_length <= 0:
             raise ValueError(f"max_length must be positive, got {self.max_length}")

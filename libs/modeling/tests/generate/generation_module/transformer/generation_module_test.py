@@ -84,7 +84,7 @@ def test_generation_module_basic(compile_model: bool, use_cache: bool):
     input_ids = torch.randint(2, 100, (batch_size, context_len), device=device)
     attention_mask = torch.ones(batch_size, context_len, device=device, dtype=torch.bool)
 
-    output_ids, output_logits, output_logprobs = generation_module.generate_batch(  # type: ignore
+    output_ids, output_logits, output_logprobs = generation_module.generate_batch(
         input_ids,
         attention_mask=attention_mask,
         return_logits=True,
@@ -490,7 +490,7 @@ def create_test_checkpoint_for_merging(
     import json
 
     config_path = checkpoint_dir / "config.json"
-    with open(config_path, "w") as f:
+    with config_path.open("w") as f:
         # from_checkpoint expects the config to be nested under "model" key
         # and also needs a "dataset" with "tokenizer" config
         config_dict = {
@@ -529,7 +529,7 @@ def test_from_checkpoints_single_checkpoint(tmp_path: Path):
 
 
 def test_from_checkpoints_weight_averaging(tmp_path: Path):
-    """Test that weights are correctly averaged across all tensors with proper shape and dtype preservation."""
+    """Test that weights are averaged across all tensors with shape and dtype preserved."""
     config = small_transformer_config(n_layers=2)
 
     # Create three checkpoints with different seeds to test averaging

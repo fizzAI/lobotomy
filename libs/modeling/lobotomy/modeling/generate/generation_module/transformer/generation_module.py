@@ -183,19 +183,22 @@ class TransformerGenerationModule(GenerationModule):
         Generate text with autoregressive decoding.
 
         :param input_ids: Input token IDs of shape ``(batch_size, seq_len)``.
-        :param attention_mask: Optional attention mask of shape ``(batch_size, seq_len)``. This should be
-            a *left-padding* mask, not an arbitrary attention mask. If not provided, the model
-            will assume there are no left-padding tokens.
+        :param attention_mask: Optional attention mask of shape ``(batch_size, seq_len)``. This
+            should be a *left-padding* mask, not an arbitrary attention mask. If not provided, the
+            model will assume there are no left-padding tokens.
         :param return_logits: If ``True``, return logits along with generated tokens.
-        :param return_logprobs: If ``True``, return log probabilities *for the generated tokens* along with
-            generated tokens. This is notably more memory efficient than ``return_logits``.
+        :param return_logprobs: If ``True``, return log probabilities *for the generated tokens*
+            along with generated tokens. This is notably more memory efficient than
+            ``return_logits``.
         :param completions_only: If ``True``, return only the completions, not the entire sequence.
         :param generation_kwargs: Generation configuration overrides.
 
         :returns: Tuple of ``(generated_ids, logits, logprobs)`` where:
             - ``generated_ids``: Generated token IDs of shape ``(batch_size, output_length)``.
-            - ``logits``: Full logits if ``return_logits=True``, else ``None``. Shape: ``(batch_size, output_length, vocab_size)``.
-            - ``logprobs``: Log probabilities of generated tokens if ``return_logprobs=True``, else ``None``. Shape: ``(batch_size, output_length)``.
+            - ``logits``: Full logits if ``return_logits=True``, else ``None``. Shape:
+              ``(batch_size, output_length, vocab_size)``.
+            - ``logprobs``: Log probabilities of generated tokens if ``return_logprobs=True``,
+              else ``None``. Shape: ``(batch_size, output_length)``.
         """
         start_time = time.perf_counter()
 
@@ -341,11 +344,15 @@ class TransformerGenerationModule(GenerationModule):
                 decode_time = end_time - decode_start_time
                 completion_time = end_time - decode_start_time
                 stats_lines.append(
-                    f"  Throughput:\n"
-                    f"    Setup: {setup_time:.3f}s | Prefill: {time_to_first_token:.3f}s | Decode: {decode_time:.3f}s | Total: {total_time:.3f}s\n"
-                    f"    Overall TPS: {tokens_per_sec_per_seq:.1f} /seq | {tokens_per_sec_total:.1f} /total\n"
-                    f"    Prefill TPS: {prompt_len / time_to_first_token:.1f} /seq | {prefill_tokens / time_to_first_token:.1f} /total\n"
-                    f"    Completion TPS: {tokens_generated / completion_time:.1f} /seq | {completion_tokens / completion_time:.1f} /total",
+                    "  Throughput:\n"
+                    f"    Setup: {setup_time:.3f}s | Prefill: {time_to_first_token:.3f}s | "
+                    f"Decode: {decode_time:.3f}s | Total: {total_time:.3f}s\n"
+                    f"    Overall TPS: {tokens_per_sec_per_seq:.1f} /seq | "
+                    f"{tokens_per_sec_total:.1f} /total\n"
+                    f"    Prefill TPS: {prompt_len / time_to_first_token:.1f} /seq | "
+                    f"{prefill_tokens / time_to_first_token:.1f} /total\n"
+                    f"    Completion TPS: {tokens_generated / completion_time:.1f} /seq | "
+                    f"{completion_tokens / completion_time:.1f} /total",
                 )
 
             stats_lines.append(f"{'=' * 60}")
@@ -353,7 +360,8 @@ class TransformerGenerationModule(GenerationModule):
 
         if completions_only:
             generated = generated[:, prompt_len:]
-            # NOTE: completions_only does not apply to logits/logprobs. They are already computed only for completions.
+            # NOTE: completions_only does not apply to logits/logprobs. They are already computed
+            # only for completions.
         return generated, logits, logprobs
 
     def load_checkpoint(
@@ -465,8 +473,8 @@ class TransformerGenerationModule(GenerationModule):
             config_path = join_path(checkpoint_dir, "config.json")
             try:
                 config_dict = load_experiment_config_from_checkpoint(checkpoint_dir)
-                # Avoid loading the entire experiment config b/c we don't care about validation outside
-                # of the transformer config and the tokenizer config
+                # Avoid loading the entire experiment config, since only the transformer config and
+                # the tokenizer config are used here.
                 transformer_config = TransformerConfig.from_dict(config_dict["model"])
                 tokenizer_config = TokenizerConfig.from_dict(config_dict["dataset"]["tokenizer"])
             except (KeyError, RuntimeError) as e:
@@ -474,9 +482,10 @@ class TransformerGenerationModule(GenerationModule):
                     f"Failed to load config from checkpoint at {config_path}: {e}"
                 ) from e
 
-        # Create work directory on rank 0
+        # Create work directory on rank 0. Other ranks get "/tmp", which is only a placeholder
+        # until the work dir is broadcast below.
         work_dir = Path(
-            work_dir or (tempfile.mkdtemp() if get_rank(process_group) == 0 else "/tmp")
+            work_dir or (tempfile.mkdtemp() if get_rank(process_group) == 0 else "/tmp")  # noqa: S108
         )
 
         # Broadcast config and work_dir to all ranks
@@ -502,7 +511,8 @@ class TransformerGenerationModule(GenerationModule):
             )
             log_or_print(
                 log,
-                f"No generation config provided, using defaults from checkpoint config: {generation_config}",
+                "No generation config provided, using defaults from checkpoint config: "
+                f"{generation_config}",
             )
 
         # Build model and generation module
@@ -551,7 +561,7 @@ class TransformerGenerationModule(GenerationModule):
         if len(checkpoint_dirs) == 1:
             return cls.from_checkpoint(checkpoint_dirs[0], dtype=dtype, **kwargs)
 
-        log.info(f"Merging {len(checkpoint_dirs)} checkpoints")
+        log.info("Merging %d checkpoints", len(checkpoint_dirs))
 
         # Override device to CPU for intermediate checkpoint loading to save GPU memory
         cpu_kwargs = kwargs.copy()
@@ -560,7 +570,7 @@ class TransformerGenerationModule(GenerationModule):
         log.info(
             "Loading checkpoints on CPU for merging, will transfer to target device at the end"
         )
-        log.info(f"Merging {checkpoint_dirs[0]}")
+        log.info("Merging %s", checkpoint_dirs[0])
         first_generation_module = cls.from_checkpoint(
             checkpoint_dirs[0], dtype=DType.float32, **cpu_kwargs
         )
@@ -574,7 +584,7 @@ class TransformerGenerationModule(GenerationModule):
 
         # Average weights from all checkpoints
         for i, checkpoint_dir in enumerate(checkpoint_dirs[1:], start=2):
-            log.info(f"Merging {checkpoint_dir}")
+            log.info("Merging %s", checkpoint_dir)
             next_generation_module = cls.from_checkpoint(
                 checkpoint_dir, dtype=DType.float32, **cpu_kwargs
             )
@@ -607,7 +617,7 @@ class TransformerGenerationModule(GenerationModule):
             return final_generation_module
 
         # Otherwise, load with the target dtype and convert the merged weights
-        log.info(f"Loading merged checkpoint with dtype {dtype}")
+        log.info("Loading merged checkpoint with dtype %s", dtype)
         final_generation_module = cls.from_checkpoint(checkpoint_dirs[0], dtype=dtype, **kwargs)
         final_state_dict = final_generation_module.state_dict()
         assert merged_state_dict["model"].keys() == final_state_dict["model"].keys()
