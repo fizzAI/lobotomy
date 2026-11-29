@@ -3,8 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from lobotomy.cli.export_utils import staged_output
-from lobotomy.embedding.train import checkpoint_config
-from lobotomy.modeling.distributed.checkpoint import load_experiment_config_from_checkpoint
+from lobotomy.cli.standalone import load_checkpoint_config
 from lobotomy.modeling.nn.hf.convert_checkpoint import convert_checkpoint_to_hf
 from lobotomy.modeling.tokenizer import TokenizerConfig
 from lobotomy.runtime.environment import prepare_cli_environment
@@ -85,7 +84,7 @@ def main():
     from sentence_transformers.sentence_transformer.modules import Normalize, Pooling, Transformer
 
     prepare_cli_environment()
-    config = checkpoint_config(load_experiment_config_from_checkpoint(args.checkpoint))
+    config = load_checkpoint_config(args.checkpoint)
     tokenizer_config = TokenizerConfig.from_dict(config["dataset"]["tokenizer"])
     with TemporaryDirectory() as temporary:
         hf_path = Path(temporary) / "hf"

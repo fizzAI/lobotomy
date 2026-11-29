@@ -3,7 +3,7 @@
 Upstream ``olmo_core`` compatibility is deprecated. The field renames below still apply
 to checkpoints written by upstream releases, but class paths in the ``olmo_core``
 namespace are not rewritten: they must be importable, or migrated explicitly (see
-``lobotomy.embedding.train.checkpoint_config`` for one such migration). Every call that
+``lobotomy.cli.standalone.migrate_checkpoint_config`` for one such migration). Every call that
 sees an ``olmo_core`` class path emits a :class:`DeprecationWarning`. New upstream
 layouts will not be supported; migrate existing checkpoints now.
 """

@@ -1,6 +1,6 @@
 import pytest
 
-from lobotomy.embedding.train import checkpoint_config
+from lobotomy.cli.standalone import migrate_checkpoint_config
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
 from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.modeling.tokenizer import TokenizerConfig
@@ -32,92 +32,12 @@ def test_legacy_checkpoint_config_restores_model_and_tokenizer():
         {"model": model.as_config_dict(), "dataset": {"tokenizer": tokenizer.as_config_dict()}}
     )
     config["trainer"] = {"_CLASS_": "olmo_core.removed.MissingTrainer"}
-    # The embedding trainer is the explicit migration that upstream compatibility asks for;
-    # the shared migration still warns that the namespace is deprecated.
+    # This is the explicit migration that upstream compatibility asks for; the shared
+    # migration still warns that the namespace is deprecated.
     with pytest.warns(DeprecationWarning, match="olmo_core"):
-        resolved = checkpoint_config(config)
+        resolved = migrate_checkpoint_config(config)
     assert TransformerConfig.from_dict(resolved["model"]).as_config_dict() == model.as_config_dict()
     assert TokenizerConfig.from_dict(resolved["dataset"]["tokenizer"]) == tokenizer
-
-
-def test_metrics_use_fizz_callbacks_and_finish_on_error(monkeypatch, tmp_path, caplog):
-    import logging
-    from types import SimpleNamespace
-
-    from lobotomy.cli.callbacks.wandb import WandBCallback
-    from lobotomy.embedding.train import MetricsLogger
-
-    calls = []
-    fake_wandb = SimpleNamespace(
-        run=SimpleNamespace(path="entity/project/run"),
-        init=lambda **kwargs: calls.append(("init", kwargs)),
-        log=lambda data, step: calls.append(("log", step, data)),
-        finish=lambda exit_code: calls.append(("finish", exit_code)),
-    )
-    monkeypatch.setenv("WANDB_API_KEY", "test")
-    monkeypatch.setattr(WandBCallback, "_wandb", fake_wandb)
-    args = SimpleNamespace(
-        output=str(tmp_path),
-        steps=5,
-        log_interval=3,
-        wandb=True,
-        wandb_name="run",
-        wandb_project="project",
-        wandb_entity=None,
-        wandb_group=None,
-    )
-    logger = MetricsLogger(args, {"training": {"steps": 5}})
-    with caplog.at_level(logging.INFO, logger="lobotomy.cli.callbacks.console_logger"):
-        logger.start()
-        logger.log(1, {"loss": 1.5, "ess": 0.25, "cosine": 0.1, "grad_norm": 0.5}, 0.001)
-        logger.log(2, {"loss": 1.0, "ess": 0.5, "cosine": 0.2, "grad_norm": 0.4}, 0.001)
-        logger.log(3, {"loss": 0.5, "ess": 0.75, "cosine": 0.3, "grad_norm": 0.3}, 0.001)
-        logger.close(RuntimeError("failed"))
-    assert calls[0][1]["config"] == {"training": {"steps": 5}}
-    assert [call[1] for call in calls if call[0] == "log"] == [1, 2, 3]
-    assert calls[1][2] == {
-        "train/InfoNCE loss": 1.5,
-        "train/ESS": 0.25,
-        "train/mean cosine similarity": 0.1,
-        "optim/total grad norm": 0.5,
-        "optim/LR": 0.001,
-    }
-    assert calls[-1] == ("finish", 1)
-    assert "[step=1/5" in caplog.text
-    assert "[step=2/5" not in caplog.text
-    assert "[step=3/5" in caplog.text
-
-
-def test_flatnce_metrics_use_the_objective_name(tmp_path, caplog):
-    import logging
-    from types import SimpleNamespace
-
-    from lobotomy.embedding.train import MetricsLogger
-
-    args = SimpleNamespace(
-        output=str(tmp_path),
-        steps=1,
-        log_interval=1,
-        wandb=False,
-        wandb_name=None,
-        wandb_project=None,
-        wandb_entity=None,
-        wandb_group=None,
-    )
-    logger = MetricsLogger(args, {}, loss="flatnce")
-    with caplog.at_level(logging.INFO, logger="lobotomy.cli.callbacks.console_logger"):
-        logger.log(
-            1,
-            {"loss": 2.0, "ess": 0.5, "cosine": 0.25, "grad_norm": 1.5},
-            1e-5,
-            None,
-            {"eval/STS-B spearman": 0.71},
-        )
-    assert "train/FlatNCE loss=2.000" in caplog.text
-    assert "train/ESS=0.5000" in caplog.text
-    assert "train/mean cosine similarity=0.2500" in caplog.text
-    assert "optim/total grad norm=1.500" in caplog.text
-    assert "eval/STS-B spearman=0.7100" in caplog.text
 
 
 def test_load_pairs_streams_parquet_splits_without_converting(monkeypatch, tmp_path):
@@ -193,27 +113,6 @@ def test_default_work_dir_is_a_stable_cache_location(monkeypatch, tmp_path):
     assert default_work_dir() == str(tmp_path / "lobotomy" / "embeddings")
     monkeypatch.delenv("XDG_CACHE_HOME")
     assert default_work_dir() == str(pathlib.Path.home() / ".cache" / "lobotomy" / "embeddings")
-
-
-def test_estimated_steps_uses_metadata_and_caps(monkeypatch):
-    from types import SimpleNamespace
-
-    import datasets
-
-    from lobotomy.embedding.train import estimated_steps
-
-    info = SimpleNamespace(
-        splits={
-            "one": SimpleNamespace(num_examples=9),
-            "two": SimpleNamespace(num_examples=6),
-        }
-    )
-    monkeypatch.setattr(datasets, "load_dataset_builder", lambda *args: SimpleNamespace(info=info))
-    assert estimated_steps(None, 4, None) == 4
-    assert estimated_steps("one", 4, None) == 2
-    assert estimated_steps(None, 4, 2) == 2
-    assert estimated_steps(None, 4, None, 3) == 2
-    assert estimated_steps(None, 4, 1, 3) == 1
 
 
 def test_periodic_checkpoint_is_loadable(monkeypatch, tmp_path):
@@ -293,32 +192,6 @@ def test_periodic_checkpoint_is_loadable(monkeypatch, tmp_path):
     assert (output / "model_and_optim" / ".metadata").exists()
 
 
-def test_checkpoint_remote_uploads_config(monkeypatch, tmp_path):
-    import json
-
-    from lobotomy.embedding import train as train_module
-    from lobotomy.embedding.train import save_checkpoint
-
-    calls = []
-    monkeypatch.setattr(train_module, "file_exists", lambda path: False)
-    monkeypatch.setattr(
-        train_module,
-        "save_model_and_optim_state",
-        lambda path, model: calls.append(("weights", str(path))),
-    )
-    monkeypatch.setattr(
-        train_module,
-        "upload",
-        lambda source, target: calls.append(("config", target, json.loads(source.read_text()))),
-    )
-    path = "hf://buckets/org/bucket/embeddings/step2"
-    save_checkpoint(path, object(), {"model": {"name": "test"}})
-    assert calls == [
-        ("weights", path + "/model_and_optim"),
-        ("config", path + "/config.json", {"model": {"name": "test"}}),
-    ]
-
-
 @pytest.mark.parametrize("objective", ["infonce", "flatnce"])
 def test_accumulation_updates_match_weighted_microbatch_losses(monkeypatch, tmp_path, objective):
     import json
@@ -361,7 +234,7 @@ def test_accumulation_updates_match_weighted_microbatch_losses(monkeypatch, tmp_
         "load_pairs",
         lambda *args: {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))},
     )
-    monkeypatch.setattr(train, "estimated_steps", lambda *args: 1)
+    monkeypatch.setattr(train, "estimated_steps", lambda *args, **kwargs: 1)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -490,17 +363,6 @@ def test_objective_returns_the_contrastive_loss_and_its_diagnostics():
     assert float(metrics["ess"]) == pytest.approx(float(effective_sample_size(logits)))
 
 
-def test_scheduled_learning_rate_warms_up_then_decays():
-    from lobotomy.embedding.train import scheduled_learning_rate
-
-    assert scheduled_learning_rate(1, 1.0, 4, 20) == pytest.approx(0.25)
-    assert scheduled_learning_rate(4, 1.0, 4, 20) == pytest.approx(1.0)
-    assert scheduled_learning_rate(12, 1.0, 4, 20) == pytest.approx(0.5)
-    assert scheduled_learning_rate(20, 1.0, 4, 20) == pytest.approx(0.0)
-    assert scheduled_learning_rate(30, 1.0, 4, 20) == pytest.approx(0.0)
-    assert scheduled_learning_rate(1, 1.0, 0, 4) == pytest.approx(0.8535533905932737)
-
-
 def test_mean_cosine_similarity_measures_anisotropy():
     import torch
 
@@ -515,19 +377,6 @@ def test_mean_cosine_similarity_measures_anisotropy():
     assert float(mean_cosine_similarity(torch.tensor([[1.0, 0.0], [-1.0, 0.0]]))) == pytest.approx(
         -1.0
     )
-
-
-def test_grad_norm_combines_every_parameter_gradient():
-    import torch
-
-    from lobotomy.embedding.train import grad_norm
-
-    first = torch.nn.Parameter(torch.zeros(2))
-    second = torch.nn.Parameter(torch.zeros(3))
-    unused = torch.nn.Parameter(torch.zeros(2))
-    first.grad = torch.tensor([3.0, 0.0])
-    second.grad = torch.tensor([0.0, 4.0, 0.0])
-    assert float(grad_norm([first, second, unused])) == 5.0
 
 
 def test_cuda_memory_metrics_distinguishes_live_and_reserved(monkeypatch):
@@ -597,7 +446,7 @@ def test_failure_traceback_is_logged_before_wandb_closes(monkeypatch, tmp_path, 
             yield
 
     monkeypatch.setattr(train, "load_pairs", lambda *args: {"test": BrokenDataset()})
-    monkeypatch.setattr(train, "estimated_steps", lambda *args: 1)
+    monkeypatch.setattr(train, "estimated_steps", lambda *args, **kwargs: 1)
     closed = []
 
     def close(self, error=None):
@@ -766,7 +615,7 @@ def test_supervised_trainer_streams_and_uses_hard_negatives(monkeypatch, tmp_pat
         return {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))}
 
     monkeypatch.setattr(train, "load_pairs", load)
-    monkeypatch.setattr(train, "estimated_steps", lambda *args: 1)
+    monkeypatch.setattr(train, "estimated_steps", lambda *args, **kwargs: 1)
     original_logits = train.contrast_logits
 
     def record_logits(queries, documents, temperature, hard_negatives=None):
@@ -976,7 +825,7 @@ def test_evaluation_scores_are_logged_on_the_configured_interval(monkeypatch, tm
         "load_pairs",
         lambda *args: {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))},
     )
-    monkeypatch.setattr(train, "estimated_steps", lambda *args: 3)
+    monkeypatch.setattr(train, "estimated_steps", lambda *args, **kwargs: 3)
     monkeypatch.setattr(train, "load_sts_pairs", lambda cache_dir: (["a"], ["b"], [3.0]))
     scored = []
 
@@ -1082,7 +931,7 @@ def test_training_downloads_the_corpus_into_the_work_dir(monkeypatch, tmp_path):
         return {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))}
 
     monkeypatch.setattr(train, "load_pairs", load_pairs)
-    monkeypatch.setattr(train, "estimated_steps", lambda *args: 1)
+    monkeypatch.setattr(train, "estimated_steps", lambda *args, **kwargs: 1)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -1138,7 +987,7 @@ def test_cosine_schedule_sets_the_learning_rate_of_each_step(monkeypatch, tmp_pa
         "load_pairs",
         lambda *args: {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))},
     )
-    monkeypatch.setattr(train, "estimated_steps", lambda *args: 4)
+    monkeypatch.setattr(train, "estimated_steps", lambda *args, **kwargs: 4)
     logged = []
 
     def record_log(self, step, values, lr, memory=None, evaluation=None):
@@ -1208,7 +1057,7 @@ def test_svr_flags_reach_the_objective_and_its_metrics(monkeypatch, tmp_path):
         "load_pairs",
         lambda *args: {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))},
     )
-    monkeypatch.setattr(train, "estimated_steps", lambda *args: 2)
+    monkeypatch.setattr(train, "estimated_steps", lambda *args, **kwargs: 2)
     logged = []
 
     def record_log(self, step, values, lr, memory=None, evaluation=None):
@@ -1244,66 +1093,6 @@ def test_svr_flags_reach_the_objective_and_its_metrics(monkeypatch, tmp_path):
         assert {"loss", "ess", "cosine", "grad_norm", "svr", "dimensionality"} == set(values)
         assert float(values["dimensionality"]) >= 1.0
         assert torch.isfinite(torch.as_tensor(values["svr"]))
-
-
-def test_source_groups_keep_each_update_in_one_split_and_cover_data():
-    import torch
-    from datasets import IterableDataset
-
-    from lobotomy.embedding.train import source_groups
-
-    def sources():
-        result = {}
-        for name, count in (("a", 7), ("b", 6), ("c", 4)):
-            rows = [{"source": name, "id": index} for index in range(count)]
-            result[name] = IterableDataset.from_generator(lambda rows=rows: iter(rows))
-        return result
-
-    def collate(rows):
-        return ({"input_ids": torch.ones(len(rows), 1), "rows": rows},)
-
-    def run():
-        groups = list(
-            source_groups(sources(), batch_size=2, accumulation_steps=2, seed=7, collate=collate)
-        )
-        rows_by_group = [[row for batch in group for row in batch[0]["rows"]] for group in groups]
-        assert all(len({row["source"] for row in group}) == 1 for group in rows_by_group)
-        return [[(row["source"], row["id"]) for row in group] for group in rows_by_group]
-
-    first = run()
-    assert first == run()
-    seen = [row for group in first for row in group]
-    assert len(seen) == 16
-    assert len(set(seen)) == len(seen)
-    assert set(seen) == {
-        (name, index) for name, count in (("a", 6), ("b", 6), ("c", 4)) for index in range(count)
-    }
-
-
-def test_source_selection_is_uniform_despite_unequal_sizes():
-    import itertools
-    from types import SimpleNamespace
-
-    import torch
-
-    from lobotomy.embedding.train import source_groups
-
-    class Source(torch.utils.data.IterableDataset):
-        def __init__(self, name, size):
-            self.name = name
-            self.info = SimpleNamespace(splits={name: SimpleNamespace(num_examples=size)})
-
-        def __iter__(self):
-            return itertools.repeat(self.name)
-
-    def collate(rows):
-        return ({"input_ids": torch.ones(len(rows), 1), "source": rows[0]},)
-
-    sources = {"small": Source("small", 10), "large": Source("large", 1000000)}
-    selected = [
-        next(source_groups(sources, 2, 1, seed, collate))[0][0]["source"] for seed in range(200)
-    ]
-    assert 70 < selected.count("small") < 130
 
 
 def test_training_retains_tied_weights_after_loading_checkpoint(monkeypatch, tmp_path):
@@ -1346,7 +1135,7 @@ def test_training_retains_tied_weights_after_loading_checkpoint(monkeypatch, tmp
         "load_pairs",
         lambda *args: {"test": datasets.IterableDataset.from_generator(lambda: iter(rows))},
     )
-    monkeypatch.setattr(train, "estimated_steps", lambda *args: 1)
+    monkeypatch.setattr(train, "estimated_steps", lambda *args, **kwargs: 1)
     saved = []
 
     def save(path, trained, config):
