@@ -286,3 +286,42 @@ def test_averaged_logprobs_have_one_token_per_completion():
     assert [int(v) for v in averaged_batch.chosen_lengths] == [1]
     assert float(averaged_batch.chosen) == pytest.approx(-2.0)
     assert float(averaged_batch.rejected) == pytest.approx(-1.0)
+
+
+def test_the_anchor_is_zero_at_the_reference_and_grows_with_distance():
+    lengths = {"chosen_lengths": [4], "rejected_lengths": [5]}
+    at_reference = logprobs(
+        [-8.0], [-10.0], reference_chosen=[-8.0], reference_rejected=[-10.0], **lengths
+    )
+    drifted = logprobs(
+        [-4.0], [-25.0], reference_chosen=[-8.0], reference_rejected=[-10.0], **lengths
+    )
+    built = objective("dpo", beta=1.0, average_log_prob=True, kl_weight=1.0)
+
+    _, at = built.loss(at_reference)
+    _, away = built.loss(drifted)
+    assert float(at["anchor"]) == pytest.approx(0.0)
+    # chosen is one nat per token above the reference, rejected three below:
+    # half of 1**2 plus half of 3**2.
+    assert float(away["anchor"]) == pytest.approx(0.5 * 1.0 + 0.5 * 9.0)
+
+
+def test_the_anchor_sees_a_drift_the_margin_cannot():
+    # Both completions fall by the same amount per token, so the margin is untouched and
+    # DPO's own term is blind to it. That is the direction a policy drifts in when it is
+    # no longer writing text the reference would have written.
+    lengths = {"chosen_lengths": [4], "rejected_lengths": [4]}
+    together = logprobs(
+        [-24.0], [-20.0], reference_chosen=[-8.0], reference_rejected=[-4.0], **lengths
+    )
+    built = objective("dpo", beta=1.0, average_log_prob=True, kl_weight=1.0)
+    _, without_anchor = objective("dpo", beta=1.0, average_log_prob=True).loss(together)
+    _, with_anchor = built.loss(together)
+    assert float(without_anchor["margin"]) == pytest.approx(-1.0)
+    assert float(with_anchor["margin"]) == pytest.approx(-1.0)
+    assert float(with_anchor["anchor"]) == pytest.approx(4.0**2)
+
+
+def test_the_anchor_needs_an_objective_that_reads_a_reference():
+    with pytest.raises(ValueError, match="no distribution to stay near"):
+        objective("simpo", kl_weight=1.0)

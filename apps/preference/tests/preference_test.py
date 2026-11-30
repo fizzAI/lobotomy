@@ -71,6 +71,7 @@ def test_cosine_gets_its_horizon_from_the_planned_steps():
     # No --steps is needed; the horizon is whatever the run expects to take.
     assert args.steps is None
     assert args.average_log_prob is False
+    assert args.kl_weight == 0.0
     assert schedule_horizon(args, 20) == 20
     assert learning_rate_for_step(args, 10, 20) == pytest.approx(1e-6)
     assert learning_rate_for_step(args, 15, 20) == pytest.approx(5e-7)

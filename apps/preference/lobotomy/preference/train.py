@@ -409,6 +409,13 @@ def parse_arguments(argv: list[str] | None = None):
         help="Strength of the preference term (default: 0.1)",
     )
     parser.add_argument(
+        "--kl-weight",
+        type=float_at_least(0.0, "must be nonnegative"),
+        default=0.0,
+        help="Charge for moving away from the reference: the squared per-token log ratio, "
+        "weighted by this (default: 0, off)",
+    )
+    parser.add_argument(
         "--average-log-prob",
         action="store_true",
         help="Compare per-token mean log probabilities instead of sums, so a longer "
@@ -611,6 +618,7 @@ def main() -> None:
         ObjectiveSettings(
             beta=args.beta,
             average_log_prob=args.average_log_prob,
+            kl_weight=args.kl_weight,
             margin=args.simpo_margin,
             sft_weight=args.orpo_weight,
         ),

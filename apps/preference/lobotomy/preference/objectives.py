@@ -55,6 +55,7 @@ METRIC_NAMES = {
     "reference margin": "train/reference margin",
     "per-token margin": "train/per-token margin",
     "per-token accuracy": "train/per-token accuracy",
+    "anchor": "train/anchor",
     "sft loss": "train/SFT loss",
     "odds loss": "train/odds ratio loss",
     "chosen reward": "train/chosen reward",
@@ -73,6 +74,9 @@ class ObjectiveSettings:
     """SimPO's target difference between the two normalized log probabilities."""
     sft_weight: float = 0.1
     """Weight of ORPO's supervised term relative to its odds-ratio term."""
+    kl_weight: float = 0.0
+    """Weight of the trust-region penalty on how far the policy has moved from the
+    reference, in per-token log probability squared. Zero leaves the objective alone."""
 
 
 @dataclass(frozen=True)
@@ -327,6 +331,32 @@ def averaged(loss: ObjectiveLoss) -> ObjectiveLoss:
     return objective
 
 
+def anchored(loss: ObjectiveLoss, weight: float) -> ObjectiveLoss:
+    """``loss`` plus a charge for moving away from the reference.
+
+    The preference term has no upper bound on how far it may push: it rewards a larger
+    margin whether or not the text that produces it is anything the model would otherwise
+    write, and per token the cheapest way to widen the margin is often repetitive or
+    formulaic text. The penalty here is the squared per-token log ratio, so it grows in
+    both directions from the reference and cannot be reduced by assigning every
+    completion less probability, which a penalty on the ratio itself would allow.
+    """
+
+    def objective(logprobs: Logprobs) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+        reference_chosen, reference_rejected = reference_logprobs(logprobs)
+        moved = 0.5 * (
+            mean_logprob(logprobs.chosen - reference_chosen, logprobs.chosen_lengths).pow(2).mean()
+            + mean_logprob(logprobs.rejected - reference_rejected, logprobs.rejected_lengths)
+            .pow(2)
+            .mean()
+        )
+        loss_value, metrics = loss(logprobs)
+        metrics["anchor"] = moved.detach()
+        return loss_value + weight * moved, metrics
+
+    return objective
+
+
 def build_objective(name: ObjectiveName, settings: ObjectiveSettings) -> Objective:
     """The objective named by ``name``, with the settings it reads already applied."""
     name = ObjectiveName(name)
@@ -334,6 +364,13 @@ def build_objective(name: ObjectiveName, settings: ObjectiveSettings) -> Objecti
     if builder is None:
         raise ValueError(f"unknown objective {name!r}")
     loss = builder(settings)
+    if settings.kl_weight > 0:
+        if name in REFERENCE_FREE:
+            raise ValueError(
+                f"{name} compares no reference, so it has no distribution to stay near; "
+                "--kl-weight needs an objective that reads one"
+            )
+        loss = anchored(loss, settings.kl_weight)
     return Objective(
         name=name,
         label=OBJECTIVE_LABELS[name],
