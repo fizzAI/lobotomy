@@ -604,12 +604,16 @@ weight is at most a quarter of DPO's, so it moves a policy more gently at the sa
 `--beta`. `--beta` sets the preference strength, `--simpo-margin` SimPO's target margin,
 and `--orpo-weight` the weight of ORPO's odds-ratio term against its supervised term.
 
-IPO and SimPO have an explicit target margin, expressed in whatever units the objective
-works in: `1 / (2 * beta)` and `simpo-margin / beta`. Where per-token margins run a few
-tenths of a nat, `--beta 0.1` puts those targets at 5 and 10 nats per token, which
-nothing reaches, so they push at full weight rather than targeting a margin. Use
-`--beta 1.5` for IPO, or `--simpo-margin 0.03` with `--beta 0.1` for SimPO, to target
-about 0.3 nats per token.
+Every objective here pushes towards a margin and decays as it approaches one, so `--beta`
+is a choice of where the run stops rather than only of how hard it starts. DPO, IPO, and
+SimPO push until the margin reaches roughly `2 / beta`, `1 / (2 * beta)`, and
+`simpo-margin / beta` respectively, in whatever units the objective works in. Where the
+margin is measured per token those targets need a beta around 1; the default of 0.1 was
+chosen for summed log probabilities of fifty-token completions, and per token it targets
+20 nats, which nothing reaches. Nothing reaching the target is not neutral: the fastest
+way to raise log probability per token is to repeat one token, so a run that never
+approaches its target keeps going until the policy is doing that. Set `--beta` for the
+margin the model can hold together on your data, not for the scale of the loss.
 
 The reference model is a frozen copy of the starting checkpoint, kept on the same device,
 so a run needs roughly twice the weight memory and one extra forward pass per
