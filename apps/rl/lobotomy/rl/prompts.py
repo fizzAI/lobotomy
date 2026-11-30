@@ -49,6 +49,22 @@ def chat_stop_tokens(tokenizer: TokenizerLike, eos_token_id: int) -> list[int]:
     return []
 
 
+def filter_to_budget(env: Environment, budget: int) -> tuple[Environment, int, int]:
+    """Drop prompts longer than the context budget, returning the drop counts.
+
+    Real prompt datasets contain occasional long rows; the IF-RLVR recipe filters
+    those rather than failing the run. Counts let the caller report what was dropped.
+    """
+    train = [r for r in env.train_prompts if len(r["input_ids"]) <= budget]
+    evals = [r for r in env.eval_prompts if len(r["input_ids"]) <= budget]
+    filtered = Environment(train_prompts=train, rewards=env.rewards, eval_prompts=evals)
+    return (
+        filtered,
+        len(env.train_prompts) - len(train),
+        len(env.eval_prompts) - len(evals),
+    )
+
+
 def tokenize_record(record: dict[str, Any], tokenizer: TokenizerLike, *, chat: bool) -> dict:
     """One prompt record to ``input_ids`` plus metadata.
 

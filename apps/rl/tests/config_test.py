@@ -12,7 +12,7 @@ from lobotomy.rl.defaults import DEFAULT_WARMUP_STEPS
 from lobotomy.rl.envs import EnvConfig
 from lobotomy.rl.envs.addition import AdditionConfig
 from lobotomy.rl.envs.echo import EchoConfig
-from lobotomy.rl.train import validate_prompt_budget
+from lobotomy.rl.train import apply_prompt_budget
 from lobotomy.runtime.dtypes import DType
 from lobotomy.train.optim import AdamWConfig
 from lobotomy.train.optim.scheduler import CosWithWarmup
@@ -134,7 +134,7 @@ def test_env_config_roundtrip():
     assert restored == env
 
 
-def test_prompt_budget_validation():
+def test_prompt_budget_filters_and_requires_survivors():
     from lobotomy.rl.envs import Environment
 
     config = build_config(
@@ -143,8 +143,15 @@ def test_prompt_budget_validation():
             "--train_module.generation.max_new_tokens=8",
         )
     )
-    short = Environment(train_prompts=[{"input_ids": [2] * 24}], rewards=[])
-    validate_prompt_budget(config, short)
-    long = Environment(train_prompts=[{"input_ids": [2] * 25}], rewards=[])
+    mixed = Environment(
+        train_prompts=[{"input_ids": [2] * 24}, {"input_ids": [2] * 25}],
+        rewards=[],
+        eval_prompts=[{"input_ids": [2] * 30}],
+    )
+    filtered = apply_prompt_budget(config, mixed)
+    assert len(filtered.train_prompts) == 1
+    assert filtered.eval_prompts == []
     with pytest.raises(ValueError, match="context budget"):
-        validate_prompt_budget(config, long)
+        apply_prompt_budget(
+            config, Environment(train_prompts=[{"input_ids": [2] * 25}], rewards=[])
+        )

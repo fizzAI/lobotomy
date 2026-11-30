@@ -3352,6 +3352,7 @@ dependencies = [
 
 [package.optional-dependencies]
 hf = [
+    { name = "datasets" },
     { name = "tokenizers" },
     { name = "transformers" },
 ]
@@ -3364,6 +3365,7 @@ requires-dist = [
     { name = "cli", editable = "libs/cli" },
     { name = "config", editable = "libs/config" },
     { name = "data", editable = "libs/data" },
+    { name = "datasets", marker = "extra == 'hf'", specifier = ">=5.1.0" },
     { name = "experiments", editable = "libs/experiments" },
     { name = "io", editable = "libs/io" },
     { name = "modeling", editable = "libs/modeling" },

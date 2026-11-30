@@ -60,8 +60,8 @@ class EnvConfig(Config, Registrable, metaclass=ABCMeta):
     def build(self) -> Environment:
         """Produce prompt records and reward functions, without tokenizing.
 
-        Prompt token lengths must fit the training context budget
-        (``train_module.max_sequence_length - train_module.generation.max_new_tokens``);
-        the app validates every record after tokenization at startup.
+        Prompts longer than the training context budget
+        (``train_module.max_sequence_length - train_module.generation.max_new_tokens``)
+        are dropped at startup, after tokenization.
         """
         raise NotImplementedError

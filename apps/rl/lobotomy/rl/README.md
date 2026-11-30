@@ -27,7 +27,7 @@ weights, tokenizer files, or prompts (a checkpoint's `config.json` is read when
 
 | Choice | Configuration |
 | --- | --- |
-| Environment | `--env.type=addition` (default), `--env.type=echo`, or `--env.type=instruct`; fields like `--env.num_prompts=512`, `--env.seed=1`, `--env.max_operand=999` |
+| Environment | `--env.type=addition` (default), `echo`, `instruct`, or `ifrlvr`; fields like `--env.num_prompts=512`, `--env.seed=1`, `--env.max_operand=999` |
 | Chat formatting | `--env.chat=true` renders prompts through the tokenizer's chat template |
 | Algorithm | `--train_module.algorithm=grpo` (default), `gspo`, or `dapo` |
 | Model shape (fresh runs) | `--recipe.model_shape=toy` (default) or `--recipe.model_shape=10m` |
@@ -124,9 +124,65 @@ choices:
   constraints (exact/bounded word counts, required keywords, lowercase-only, ending
   phrases, JSON output). The `constraints` reward is the fraction satisfied, giving
   partial credit without a judge model.
+- `ifrlvr`: the full IF-RLVR recipe (below): 36 verifiable constraint types from the
+  IFEval and IFTrain taxonomies, real or synthetic prompts, and the paper's summed
+  constraint reward.
 
 All sample deterministically from `--env.seed` and hold out `--env.num_eval_prompts`
 prompts for the eval callback.
+
+### IF-RLVR (`ifrlvr`)
+
+Implements the training recipe of [Generalizing Verifiable Instruction Following](https://arxiv.org/abs/2507.02833)
+(IF-RLVR): append 1 to `--env.max_constraints` mutually compatible constraints to an
+instruction, and reward the number satisfied (the paper's instance reward with unit
+weights). The taxonomy in `envs/if_constraints.py` covers 36 types: the IFEval classics
+(keyword existence/frequency/forbidden words, letter frequency, word/sentence/paragraph
+counts, JSON, titles, highlights, bullets, sections, postscripts, placeholders, case,
+ending phrases, quotation, no-comma, repeat-prompt) plus IFTrain constraints (word-once,
+exclude-a-word-from-the-prompt, exact letter counts, newline paragraphs, first/last word
+of the response and of each sentence, verbatim copying, no-dots/no-exclamation,
+all-unique words, same first/last word, square-bracketed words, palindromes). A conflict
+table excludes contradictory combinations; copying constraints are always solo.
+Verification follows the Apache-2.0 semantics released in `allenai/IFBench`, with two
+documented deviations: sentence counting approximates nltk punkt with a punctuation
+split, and case checks skip the langdetect English gate. `--env.loose=true` (default)
+also accepts IFEval's cleaned variants (trimmed first/last lines, removed markdown stars).
+
+Prompts come from `--env.source`:
+
+| Source | Configuration |
+| --- | --- |
+| `synthetic` (default) | Built-in instruction topics; fully offline |
+| `prompts` | `--env.dataset=HF_ID --env.prompt_column=prompt` (a string or message list) |
+| `sft` | `--env.dataset=HF_ID --env.messages_column=messages`; each conversation is kept up to and including its first user message, dropping later turns |
+
+HF sources stream the first `--env.pool_size` rows (default 4096) and sample from them
+deterministically; use `--env.dataset_config=NAME` and `--env.split=NAME` for subsets and
+splits. Constraints are appended to the prompt text, or inside the last user message when
+the record carries chat messages, so `--env.chat=true` keeps them in-turn. Examples:
+
+```bash
+# SFT conversations (Tülu-style), chat-templated policy
+python -m lobotomy.rl.train \
+    --trainer.load_path=./sft-run/step4000 --trainer.save_folder=./if-rlvr \
+    --env.type=ifrlvr --env.source=sft --env.dataset=allenai/tulu-3-sft-mixture \
+    --env.chat=true --env.max_constraints=4 --env.num_prompts=4096 \
+    --train_module.optim.lr=5e-7 --train_module.group_size=16
+
+# A prompt dataset with a plain instruction column
+python -m lobotomy.rl.train \
+    --trainer.save_folder=./if-rlvr-alpaca \
+    --env.type=ifrlvr --env.source=prompts \
+    --env.dataset=tatsu-lab/alpaca --env.prompt_column=instruction
+```
+
+The paper's headline settings are GRPO with temperature 1, 16 samples per prompt
+(`--train_module.group_size=16`), learning rate 5e-7, and up to 5-6 constraints per
+prompt; larger constraint combinations generalized better than single constraints.
+Resuming requires the same dataset contents: the prompt loader fingerprints the sampled
+records, so a changed dataset revision fails the resume check rather than silently
+training on different prompts.
 
 ### Adding an environment
 
@@ -162,8 +218,9 @@ class WordCountConfig(EnvConfig):
 ```
 
 The new environment is selected with `env.type=word_count` and tuned with
-`env.words=7` (as dotted overrides, like every other setting). Prompt token lengths must fit `train_module.max_sequence_length`
-minus `train_module.generation.max_new_tokens`; every record is validated at startup.
+`env.words=7` (as dotted overrides, like every other setting). Prompts longer than
+`train_module.max_sequence_length` minus `train_module.generation.max_new_tokens` are
+dropped at startup with a warning; the run fails only if no training prompt fits.
 Reward functions receive a `RewardBatch` with decoded prompts and completions, token
 IDs, metadata, and termination reasons, and return one finite score per completion.
 

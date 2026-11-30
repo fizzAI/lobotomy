@@ -140,6 +140,27 @@ def test_chat_without_template_support_fails(tmp_path, monkeypatch):
 
 
 @pytest.mark.cpu_intensive
+def test_ifrlvr_synthetic_run(tmp_path, monkeypatch):
+    run(
+        monkeypatch,
+        f"--trainer.save_folder={tmp_path}",
+        "--trainer.max_duration.value=1",
+        "--trainer.no_checkpoints=true",
+        "--env.type=ifrlvr",
+        "--env.num_prompts=8",
+        "--env.num_eval_prompts=2",
+        "--env.max_constraints=3",
+        "--train_module.max_sequence_length=384",
+        "--train_module.generation.max_new_tokens=32",
+        "--train_module.group_size=4",
+        "--train_module.microbatch_size=4",
+        "--trainer.rollout_prompt_batch_size=2",
+        "--trainer.callbacks.wandb.enabled=false",
+        "--trainer.callbacks.rl_eval.eval_interval=1",
+    )
+
+
+@pytest.mark.cpu_intensive
 def test_dry_run_allocates_nothing(tmp_path, monkeypatch, capsys):
     run(
         monkeypatch,

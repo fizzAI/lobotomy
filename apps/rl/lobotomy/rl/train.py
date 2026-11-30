@@ -1,5 +1,7 @@
 """Train a policy on an inline environment from typed recipe and dotted overrides."""
 
+import logging
+
 import torch
 
 from lobotomy.cli import prepare_training_environment, teardown_training_environment
@@ -14,24 +16,32 @@ from .cli import get_parser
 from .config import RLConfig, build_config
 from .envs import Environment
 from .evaluation import attach_eval_prompts
-from .prompts import chat_stop_tokens, tokenize_environment
+from .prompts import chat_stop_tokens, filter_to_budget, tokenize_environment
 from .reporting import report_dry_run
 
+log = logging.getLogger(__name__)
 
-def validate_prompt_budget(config: RLConfig, env: Environment) -> None:
-    """Every prompt must leave room for the completion budget inside the context."""
+
+def apply_prompt_budget(config: RLConfig, env: Environment) -> Environment:
+    """Drop prompts that leave no room for the completion budget inside the context."""
     tm = config.train_module
     assert tm.generation.max_new_tokens is not None
     budget = tm.max_sequence_length - tm.generation.max_new_tokens
-    for split, records in (("train", env.train_prompts), ("eval", env.eval_prompts)):
-        for index, record in enumerate(records):
-            length = len(record["input_ids"])
-            if length > budget:
-                raise ValueError(
-                    f"{split} prompt {index} tokenizes to {length} tokens, but the context "
-                    f"budget is {budget} (train_module.max_sequence_length minus "
-                    f"generation.max_new_tokens); shorten the prompts or raise the budget"
-                )
+    env, dropped_train, dropped_eval = filter_to_budget(env, budget)
+    if dropped_train or dropped_eval:
+        log.warning(
+            "Dropped %d train and %d eval prompts over the %d-token context budget",
+            dropped_train,
+            dropped_eval,
+            budget,
+        )
+    if not env.train_prompts:
+        raise ValueError(
+            f"all training prompts exceed the {budget}-token context budget "
+            "(train_module.max_sequence_length minus generation.max_new_tokens); "
+            "raise the budget or choose shorter prompts"
+        )
+    return env
 
 
 def main() -> None:
@@ -56,7 +66,7 @@ def main() -> None:
                     dict.fromkeys([*stops, *(generation.stop_token_ids or [])])
                 )
         env = tokenize_environment(config.env.build(), tokenizer, chat=config.env.chat)
-        validate_prompt_budget(config, env)
+        env = apply_prompt_budget(config, env)
         device = (
             torch.device(config.trainer.device) if config.trainer.device else get_default_device()
         )
