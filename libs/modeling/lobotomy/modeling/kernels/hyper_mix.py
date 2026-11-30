@@ -953,6 +953,18 @@ def expand_queries_backward_q_kernel(
     )
 
 
+def _expand_backward_num_stages(limit: int, itemsize: int, bm: int, bd: int) -> int:
+    """Stage count for the pipelined G loop that fits the device's shared memory.
+
+    Triton's default num_stages=3 buffers three iterations of (bm, bd) gradient and
+    (bd, bd) weight tiles. At bd=128 that exceeds the opt-in shared memory of Ada-class
+    GPUs (99KB), so scale the stage count by the device limit instead. The 1.25 factor
+    leaves headroom for Triton's mma buffering beyond the raw tiles.
+    """
+    per_stage = int((bm * bd + bd * bd) * itemsize * 1.25)
+    return max(1, min(3, limit // per_stage))
+
+
 class _ExpandQueries(torch.autograd.Function):
     @staticmethod
     def forward(ctx, q, premix):
@@ -975,6 +987,14 @@ class _ExpandQueries(torch.autograd.Function):
             g = premix.shape[0]
             grad = grad.contiguous()
             grad_q = torch.empty_like(q)
+            bd = triton.next_power_of_2(d)
+            stages = 3
+            if grad.device.type == "cuda":
+                props = torch.cuda.get_device_properties(grad.device)
+                limit = getattr(
+                    props, "shared_memory_per_block_optin", props.shared_memory_per_block
+                )
+                stages = _expand_backward_num_stages(limit, grad.element_size(), 32, bd)
             expand_queries_backward_q_kernel[(triton.cdiv(b * t * p, 32),)](
                 grad,
                 premix,
@@ -984,7 +1004,8 @@ class _ExpandQueries(torch.autograd.Function):
                 d,
                 g,
                 32,
-                triton.next_power_of_2(d),
+                bd,
+                num_stages=stages,
             )
         grad_premix = torch.einsum("btid,btgie->gde", q, grad).to(premix.dtype)
         return grad_q, grad_premix
