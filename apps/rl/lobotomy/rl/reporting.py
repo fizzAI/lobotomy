@@ -30,4 +30,4 @@ def report_dry_run(config: RLConfig) -> None:
         f"{trainer.rollout_prompt_batch_size} prompt groups per rollout, "
         f"{trainer.updates_per_rollout} update(s) per rollout"
     )
-    rich.print("Prompt token lengths are validated against the context budget at startup.")
+    rich.print("Prompts over the context budget are dropped at startup.")
