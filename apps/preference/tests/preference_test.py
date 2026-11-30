@@ -97,9 +97,8 @@ def test_training_defaults_to_the_train_split(monkeypatch):
 
     from lobotomy.preference.train import parse_arguments, plan_training_split
 
-    info = SimpleNamespace(splits={"train": object(), "test": object()})
     monkeypatch.setattr(
-        datasets, "load_dataset_builder", lambda *args, **kwargs: SimpleNamespace(info=info)
+        datasets, "load_dataset", lambda *args, **kwargs: {"train": object(), "test": object()}
     )
     args, _ = parse_arguments(["checkpoint", "output", "--dataset", "dataset"])
     assert plan_training_split(args) == "train"
@@ -117,10 +116,7 @@ def test_a_dataset_without_a_train_split_trains_on_what_it_has(monkeypatch):
 
     from lobotomy.preference.train import parse_arguments, plan_training_split
 
-    info = SimpleNamespace(splits={"default": object()})
-    monkeypatch.setattr(
-        datasets, "load_dataset_builder", lambda *args, **kwargs: SimpleNamespace(info=info)
-    )
+    monkeypatch.setattr(datasets, "load_dataset", lambda *args, **kwargs: {"default": object()})
     args, _ = parse_arguments(["checkpoint", "output", "--dataset", "dataset"])
     assert plan_training_split(args) is None
     args.eval_split = "default"

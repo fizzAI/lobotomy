@@ -132,13 +132,14 @@ def parse_pair(row: Mapping[str, Any]) -> PreferencePair:
 
 def split_names(dataset: str, *, config: str | None = None) -> tuple[str, ...]:
     """The splits a dataset publishes, sorted."""
-    from datasets import load_dataset_builder
+    from datasets import load_dataset
 
-    if config is None:
-        info = load_dataset_builder(dataset).info
-    else:
-        info = load_dataset_builder(dataset, name=config).info
-    return tuple(sorted(str(name) for name in (info.splits or {})))
+    loaded = (
+        load_dataset(dataset, streaming=True)
+        if config is None
+        else load_dataset(dataset, name=config, streaming=True)
+    )
+    return tuple(sorted(str(name) for name in loaded))
 
 
 def resolve_split(split: str | None, available: Sequence[str]) -> str | None:
