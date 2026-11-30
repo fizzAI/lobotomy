@@ -4,7 +4,6 @@ import random
 from dataclasses import dataclass
 
 from lobotomy.experiments.rl import RewardBatch, RewardSpec
-from lobotomy.modeling.tokenizer import TokenizerLike
 
 from .base import EnvConfig, Environment
 
@@ -44,7 +43,7 @@ class EchoConfig(EnvConfig):
         if not 1 <= self.min_word_length <= self.max_word_length:
             raise ValueError("require 1 <= min_word_length <= max_word_length")
 
-    def build(self, tokenizer: TokenizerLike) -> Environment:
+    def build(self) -> Environment:
         capacity = sum(
             len(_CONSONANTS) ** ((length + 1) // 2) * len(_VOWELS) ** (length // 2)
             for length in range(self.min_word_length, self.max_word_length + 1)
@@ -63,9 +62,7 @@ class EchoConfig(EnvConfig):
                 seen.add(word)
                 out.append(
                     {
-                        "input_ids": tokenizer.encode(
-                            f"Repeat exactly: {word}\n", add_special_tokens=False
-                        ),
+                        "text": f"Repeat exactly: {word}\n",
                         "metadata": {"word": word},
                     }
                 )

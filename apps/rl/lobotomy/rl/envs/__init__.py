@@ -4,7 +4,7 @@ New environments are added by importing their module here; selection is
 ``--env.type=NAME`` through the :class:`EnvConfig` registry.
 """
 
-from . import addition, echo
+from . import addition, echo, instruct
 from .base import EnvConfig, Environment
 
-__all__ = ["EnvConfig", "Environment", "addition", "echo"]
+__all__ = ["EnvConfig", "Environment", "addition", "echo", "instruct"]

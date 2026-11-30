@@ -5,7 +5,6 @@ import re
 from dataclasses import dataclass
 
 from lobotomy.experiments.rl import RewardBatch, RewardSpec
-from lobotomy.modeling.tokenizer import TokenizerLike
 
 from .base import EnvConfig, Environment
 
@@ -42,7 +41,7 @@ class AdditionConfig(EnvConfig):
         if self.max_operand < 0:
             raise ValueError("max_operand must be nonnegative")
 
-    def build(self, tokenizer: TokenizerLike) -> Environment:
+    def build(self) -> Environment:
         capacity = (self.max_operand + 1) ** 2
 
         def records(count: int, seed: int, exclude: set[tuple[int, int]]) -> list[dict]:
@@ -57,10 +56,9 @@ class AdditionConfig(EnvConfig):
                 if (a, b) in seen and len(seen) < capacity:
                     continue
                 seen.add((a, b))
-                text = f"{a} + {b} ="
                 out.append(
                     {
-                        "input_ids": tokenizer.encode(text, add_special_tokens=False),
+                        "text": f"{a} + {b} =",
                         "metadata": {"answer": str(a + b), "a": a, "b": b},
                     }
                 )

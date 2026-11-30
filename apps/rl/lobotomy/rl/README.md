@@ -27,7 +27,8 @@ weights, tokenizer files, or prompts (a checkpoint's `config.json` is read when
 
 | Choice | Configuration |
 | --- | --- |
-| Environment | `--env.type=addition` (default) or `--env.type=echo`; fields like `--env.num_prompts=512`, `--env.seed=1`, `--env.max_operand=999` |
+| Environment | `--env.type=addition` (default), `--env.type=echo`, or `--env.type=instruct`; fields like `--env.num_prompts=512`, `--env.seed=1`, `--env.max_operand=999` |
+| Chat formatting | `--env.chat=true` renders prompts through the tokenizer's chat template |
 | Algorithm | `--train_module.algorithm=grpo` (default), `gspo`, or `dapo` |
 | Model shape (fresh runs) | `--recipe.model_shape=toy` (default) or `--recipe.model_shape=10m` |
 | Tokenizer (fresh runs) | `--recipe.tokenizer=auto` (bytes), `bytes`, `dolma2`, or `rambley` |
@@ -76,17 +77,55 @@ requires the same environment settings, rewards, and objective; execution settin
 Lower the learning rate for large pretrained policies; the `1e-4` default suits the
 small fresh presets.
 
+## Chat-templated policies
+
+`--env.chat=true` renders every prompt through the tokenizer's chat template with a
+generation prompt, so completions continue the assistant turn exactly as in chat
+fine-tuning. Plain-text prompts are wrapped as one user message; environments may also
+supply full `messages` lists. The tokenizer must provide a chat template, which chat
+fine-tunes' tokenizers do and base tokenizers (dolma2, bytes) do not; a missing template
+fails at startup with a clear error. Reward functions see decoded completion text with
+special tokens removed, so template markers never affect scores.
+
+To train an instruction-following expert from a chat SFT checkpoint:
+
+```bash
+python -m lobotomy.rl.train \
+    --trainer.load_path=./sft-run/step4000 \
+    --trainer.save_folder=./ifeval-expert \
+    --recipe.load_mode=continue \
+    --env.type=instruct --env.chat=true --env.num_prompts=1024 \
+    --train_module.optim.lr=1e-5
+```
+
+With `env.chat=true`, the app also derives the template's end-of-turn stop token: it
+renders a probe conversation and, when the assistant turn ends in a special token other
+than EOS, adds it to `generation.stop_token_ids`. Rambley's template, for example, ends
+turns with `<|im_end|>` (16021) rather than `<|eos|>` (16001); without that stop token,
+completions would run past the turn boundary to the full budget. Explicit
+`generation.stop_token_ids` are kept and merged with the derived one. The `instruct`
+environment trains the skills IFEval measures (verifiable formatting constraints) on
+synthetic instructions; it is not the benchmark itself, so evaluate the resulting
+checkpoint on IFEval separately.
+
 ## Environments
 
-An environment supplies prompt records (`input_ids` plus `metadata`) and weighted
-reward functions that score decoded completions. Built-in choices:
+An environment supplies prompt records and weighted reward functions that score decoded
+completions. Records hold `text` (a plain prompt) or `messages` (chat messages), plus
+`metadata` the rewards read; pre-tokenized `input_ids` records pass through unchanged.
+The app tokenizes every record once, so environments never handle tokenizers. Built-in
+choices:
 
 - `addition`: prompts `"A + B ="`; the `correct` reward checks the last integer in the
   completion against the sum. `--env.max_operand` bounds the operands.
 - `echo`: prompts `"Repeat exactly: WORD"`; the `exact` reward checks stripped equality.
   `--env.min_word_length` and `--env.max_word_length` bound the generated words.
+- `instruct`: simple instructions with 1 to `--env.max_constraints` IFEval-style
+  constraints (exact/bounded word counts, required keywords, lowercase-only, ending
+  phrases, JSON output). The `constraints` reward is the fraction satisfied, giving
+  partial credit without a judge model.
 
-Both sample deterministically from `--env.seed` and hold out `--env.num_eval_prompts`
+All sample deterministically from `--env.seed` and hold out `--env.num_eval_prompts`
 prompts for the eval callback.
 
 ### Adding an environment
@@ -98,7 +137,6 @@ the module in `lobotomy/rl/envs/__init__.py`. Nothing else in the app changes:
 from dataclasses import dataclass
 
 from lobotomy.experiments.rl import RewardBatch, RewardSpec
-from lobotomy.modeling.tokenizer import TokenizerLike
 
 from .base import EnvConfig, Environment
 
@@ -112,10 +150,9 @@ def length_reward(batch: RewardBatch) -> list[float]:
 class WordCountConfig(EnvConfig):
     words: int = 5
 
-    def build(self, tokenizer: TokenizerLike) -> Environment:
-        text = f"Write exactly {self.words} words.\n"
+    def build(self) -> Environment:
         record = {
-            "input_ids": tokenizer.encode(text, add_special_tokens=False),
+            "text": f"Write exactly {self.words} words.\n",
             "metadata": {"words": self.words},
         }
         return Environment(

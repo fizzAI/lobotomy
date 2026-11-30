@@ -13,8 +13,9 @@ def report_dry_run(config: RLConfig) -> None:
     rich.print(f"[b blue]Total parameters:[/] {model.num_params:,d}")
     rich.print(f"[b blue]Non-embedding parameters:[/] {model.num_non_embedding_params:,d}")
     env_name = EnvConfig.get_registered_name(type(config.env))
+    formatting = "chat template" if config.env.chat else "raw text"
     rich.print(
-        f"[b blue]Environment:[/] {env_name} "
+        f"[b blue]Environment:[/] {env_name}, {formatting} "
         f"({config.env.num_prompts} train prompts, {config.env.num_eval_prompts} eval prompts)"
     )
     tm = config.train_module

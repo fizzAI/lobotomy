@@ -72,6 +72,73 @@ def test_tiny_run_resume_and_warm_start(tmp_path, monkeypatch):
     )
 
 
+class ChatBytesTokenizer:
+    """Offline stand-in for a chat fine-tune's tokenizer."""
+
+    eos_token_id = 256
+    pad_token_id = 257
+
+    def __init__(self):
+        from lobotomy.modeling.tokenizer import TokenizerConfig
+
+        self._bytes = TokenizerConfig.bytes().build()
+
+    def encode(self, text, add_special_tokens=False):
+        return self._bytes.encode(text, add_special_tokens=add_special_tokens)
+
+    def decode(self, ids, *, skip_special_tokens=True):
+        return self._bytes.decode(ids, skip_special_tokens=skip_special_tokens)
+
+    def apply_chat_template(self, messages, *, tokenize, add_generation_prompt, return_dict):
+        del tokenize, return_dict
+        text = "\n".join(m["content"] for m in messages)
+        return self.encode(text + "\nASSISTANT: " if add_generation_prompt else text)
+
+
+@pytest.mark.cpu_intensive
+def test_chat_templated_run(tmp_path, monkeypatch):
+    monkeypatch.setattr("lobotomy.rl.train.build_tokenizer", lambda config: ChatBytesTokenizer())
+    run(
+        monkeypatch,
+        f"--trainer.save_folder={tmp_path}",
+        "--trainer.max_duration.value=1",
+        "--trainer.no_checkpoints=true",
+        "--env.type=addition",
+        "--env.max_operand=9",
+        "--env.chat=true",
+        *TINY,
+    )
+
+
+@pytest.mark.cpu_intensive
+def test_chat_run_derives_turn_stop_tokens(tmp_path, monkeypatch, rambley_like_tokenizer):
+    monkeypatch.setattr("lobotomy.rl.train.build_tokenizer", lambda config: rambley_like_tokenizer)
+    tiny = [a for a in TINY if not a.startswith("--trainer.callbacks.checkpointer.save_interval")]
+    run(
+        monkeypatch,
+        f"--trainer.save_folder={tmp_path}",
+        "--trainer.max_duration.value=1",
+        "--trainer.callbacks.checkpointer.save_interval=1",
+        "--env.type=addition",
+        "--env.max_operand=9",
+        "--env.chat=true",
+        *tiny,
+    )
+    config = json.loads((tmp_path / "step1" / "config.json").read_text())
+    im_end = rambley_like_tokenizer.convert_tokens_to_ids("<|im_end|>")
+    assert config["train_module"]["generation"]["stop_token_ids"] == [im_end]
+
+
+def test_chat_without_template_support_fails(tmp_path, monkeypatch):
+    with pytest.raises(ValueError, match="chat template"):
+        run(
+            monkeypatch,
+            f"--trainer.save_folder={tmp_path}",
+            "--env.chat=true",
+            *TINY,
+        )
+
+
 @pytest.mark.cpu_intensive
 def test_dry_run_allocates_nothing(tmp_path, monkeypatch, capsys):
     run(

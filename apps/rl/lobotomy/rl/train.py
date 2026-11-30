@@ -14,6 +14,7 @@ from .cli import get_parser
 from .config import RLConfig, build_config
 from .envs import Environment
 from .evaluation import attach_eval_prompts
+from .prompts import chat_stop_tokens, tokenize_environment
 from .reporting import report_dry_run
 
 
@@ -45,7 +46,16 @@ def main() -> None:
         prepare_training_environment(backend=None)
         seed_all(config.init_seed)
         tokenizer = build_tokenizer(config.tokenizer)
-        env = config.env.build(tokenizer)
+        if config.env.chat:
+            # Chat templates often end turns with a marker that is not the tokenizer's
+            # EOS; derive it so completions stop at the turn boundary.
+            generation = config.train_module.generation
+            stops = chat_stop_tokens(tokenizer, generation.eos_token_id)
+            if stops:
+                generation.stop_token_ids = list(
+                    dict.fromkeys([*stops, *(generation.stop_token_ids or [])])
+                )
+        env = tokenize_environment(config.env.build(), tokenizer, chat=config.env.chat)
         validate_prompt_budget(config, env)
         device = (
             torch.device(config.trainer.device) if config.trainer.device else get_default_device()
