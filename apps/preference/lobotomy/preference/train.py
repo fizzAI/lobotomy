@@ -58,6 +58,8 @@ from lobotomy.preference.objectives import (
     ObjectiveName,
     ObjectiveSettings,
     build_objective,
+    metric_name,
+    preference_metrics,
 )
 from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.environment import prepare_cli_environment
@@ -154,22 +156,26 @@ class TrainingSetup:
 
 
 def evaluate(setup: TrainingSetup, model: Transformer) -> dict[str, float]:
-    """How often, and by how much, the policy prefers the chosen completion."""
+    """How often, and by how much, the policy prefers the chosen completion.
+
+    The same quantities the training loop reports, averaged over held-out pairs, so a run
+    read per token in training is read per token here rather than on a scale that mixes
+    in the length of the completions. The reference is not scored: none of these
+    quantities is relative to it.
+    """
     rows = sum(batch.size for batch in setup.evaluation)
     if rows == 0:
         return {}
-    correct, margin = 0, 0.0
+    totals: dict[str, float] = {}
     with torch.no_grad():
         for held_out in setup.evaluation:
             batch = held_out.to(setup.device)
-            chosen = response_logprobs(model, batch.chosen)
-            rejected = response_logprobs(model, batch.rejected)
-            correct += int((chosen > rejected).sum())
-            margin += float((chosen - rejected).sum())
-    return {
-        "eval/preference accuracy": correct / rows,
-        "eval/logprob margin": margin / rows,
-    }
+            logprobs = logprobs_for(model, batch, None)
+            if setup.args.average_log_prob:
+                logprobs = logprobs.averaged()
+            for key, value in preference_metrics(logprobs).items():
+                totals[key] = totals.get(key, 0.0) + float(value) * batch.size
+    return {metric_name(key, "eval"): value / rows for key, value in totals.items()}
 
 
 def training_groups(setup: TrainingSetup) -> Iterator[tuple[int, list[PreferenceBatch]]]:

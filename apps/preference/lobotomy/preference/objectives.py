@@ -54,6 +54,7 @@ METRIC_NAMES = {
     "margin": "train/logprob margin",
     "reference margin": "train/reference margin",
     "per-token margin": "train/per-token margin",
+    "per-token accuracy": "train/per-token accuracy",
     "sft loss": "train/SFT loss",
     "odds loss": "train/odds ratio loss",
     "chosen reward": "train/chosen reward",
@@ -130,22 +131,25 @@ class Objective:
 def preference_metrics(logprobs: Logprobs) -> dict[str, torch.Tensor]:
     """How often and by how much the policy prefers the chosen completion.
 
-    ``margin`` sums log probabilities, so it grows with completion length and a
-    microbatch's mean is dominated by its longest pair. ``per-token margin`` divides
-    each completion by its own length first, which is the version that reads as a trend.
+    ``margin`` and ``accuracy`` compare summed log probabilities, so both grow with
+    completion length: a short rejected reply can win in total while losing on every
+    token. ``per-token margin`` and ``per-token accuracy`` divide each completion by its
+    own length first, and are the ones that read as a trend in preference.
     """
-    chosen = logprobs.chosen.float()
-    rejected = logprobs.rejected.float()
+    per_token = mean_logprob(logprobs.chosen.float(), logprobs.chosen_lengths) - mean_logprob(
+        logprobs.rejected.float(), logprobs.rejected_lengths
+    )
     return {
-        "accuracy": (chosen > rejected).float().mean().detach(),
-        "margin": (chosen - rejected).mean().detach(),
-        "per-token margin": (
-            mean_logprob(chosen, logprobs.chosen_lengths)
-            - mean_logprob(rejected, logprobs.rejected_lengths)
-        )
-        .mean()
-        .detach(),
+        "accuracy": (logprobs.chosen > logprobs.rejected).float().mean().detach(),
+        "margin": (logprobs.chosen.float() - logprobs.rejected.float()).mean().detach(),
+        "per-token margin": per_token.mean().detach(),
+        "per-token accuracy": (per_token > 0).float().mean().detach(),
     }
+
+
+def metric_name(key: str, prefix: str = "train") -> str:
+    """The logged name of a raw metric key, as training or as held-out evaluation."""
+    return f"{prefix}/{METRIC_NAMES[key].split('/', 1)[1]}"
 
 
 def mean_logprob(logprobs: torch.Tensor, lengths: torch.Tensor) -> torch.Tensor:

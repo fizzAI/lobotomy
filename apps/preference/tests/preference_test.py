@@ -248,4 +248,9 @@ def test_training_improves_the_margin_and_writes_a_reloadable_checkpoint(
     assert after > before + 1.0, (before, after)
     # Two epochs of ten batches each, scored every five steps.
     assert len(evaluations) == 4
-    assert set(evaluations[0]) == {"eval/preference accuracy", "eval/logprob margin"}
+    assert set(evaluations[0]) == {
+        "eval/preference accuracy",
+        "eval/logprob margin",
+        "eval/per-token margin",
+        "eval/per-token accuracy",
+    }
