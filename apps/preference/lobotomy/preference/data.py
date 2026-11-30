@@ -86,8 +86,19 @@ def parse_pair(row: Mapping[str, Any]) -> PreferencePair:
             raise PreferenceFormatError(f"row has no {field!r} field")
     if row.get("prompt") is not None:
         prompt = message_list(row["prompt"], "prompt", "user")
-        chosen = message_list(row["chosen"], "chosen", "assistant")
-        rejected = message_list(row["rejected"], "rejected", "assistant")
+        chosen_conversation = message_list(row["chosen"], "chosen", "assistant")
+        rejected_conversation = message_list(row["rejected"], "rejected", "assistant")
+        # A row may name the prompt and then repeat it at the start of both
+        # conversations, as the off-policy preference sets do. The repeated turns are
+        # the prompt again, not part of the completion, so they are dropped rather than
+        # rendered twice.
+        repeated = shared_turn_count(prompt, chosen_conversation)
+        chosen = chosen_conversation[repeated:]
+        rejected = rejected_conversation[repeated:]
+        if not chosen or not rejected:
+            raise PreferenceFormatError(
+                "chosen and rejected both need a completion after the prompt"
+            )
     else:
         if isinstance(row["chosen"], str) or isinstance(row["rejected"], str):
             raise PreferenceFormatError(

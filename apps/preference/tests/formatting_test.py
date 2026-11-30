@@ -199,3 +199,17 @@ def test_rows_without_a_usable_completion_are_dropped_and_counted(tokenizer):
     assert dropped == 1
     assert empty.size == 0
     assert empty.chosen.input_ids.shape == (0, 0)
+
+
+def test_a_prompt_repeated_at_the_start_of_both_completions_is_not_rendered_twice():
+    # allenai/tulu-3-sft-reused-off-policy names the prompt and then repeats it as the
+    # first message of chosen and rejected.
+    user = {"role": "user", "content": "How many eyes do spiders have?"}
+    chosen = {"role": "assistant", "content": "Usually eight."}
+    rejected = {"role": "assistant", "content": "It varies."}
+    pair = parse_pair(
+        {"prompt": user["content"], "chosen": [user, chosen], "rejected": [user, rejected]}
+    )
+    assert pair.prompt == (user,)
+    assert pair.chosen == (chosen,)
+    assert pair.rejected == (rejected,)
