@@ -557,8 +557,11 @@ class RLTrainModule(BasicTrainModule):
 
     def eval_rollouts(self, prompt_batch: dict[str, Any]) -> dict[str, float]:
         """Generate held-out completions and return reward/length summaries."""
+        student_entropy = self._student_entropy
         with torch.no_grad():
             rollout = self.collect_rollouts(prompt_batch)
+        # Eval generation must not replace the training diagnostic train_batch logs.
+        self._student_entropy = student_entropy
         return {
             "reward": rollout.rewards.mean().item(),
             "completion length": rollout.lengths.float().mean().item(),
