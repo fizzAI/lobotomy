@@ -1,0 +1,137 @@
+# RL fine-tuning
+
+Single-device outcome-reward RL (GRPO, GSPO, DAPO) on inline environments, built on
+`lobotomy.experiments.rl`. From the repository root:
+
+```bash
+python -m lobotomy.rl.train --help
+python -m lobotomy.rl.train --trainer.save_folder=./rl-run --dry-run
+python -m lobotomy.rl.train --trainer.save_folder=./rl-run \
+    --env.type=addition --trainer.max_duration.value=200
+```
+
+With the package installed, the `lobotomy-rl` entry point is equivalent. The default
+fresh model is a small preset with the byte tokenizer, so the command above runs
+offline on CPU. Real runs warm-start from a pretraining checkpoint (below).
+
+## Configuration
+
+All settings use `--section.field=value`; only `--help` and `--dry-run` are procedural
+flags, as in the pretrain app. Typed `recipe.*` fields select coordinated presets.
+Native `model.*`, `env.*`, `train_module.*`, and `trainer.*` fields tune the constructed
+experiment. Recipe defaults and type selection happen first; native overrides follow;
+dependent values are then derived and validated, and explicit conflicts fail.
+`--dry-run` prints the resolved experiment and parameter counts without loading
+weights, tokenizer files, or prompts (a checkpoint's `config.json` is read when
+`trainer.load_path` is set, to recover its architecture).
+
+| Choice | Configuration |
+| --- | --- |
+| Environment | `--env.type=addition` (default) or `--env.type=echo`; fields like `--env.num_prompts=512`, `--env.seed=1`, `--env.max_operand=999` |
+| Algorithm | `--train_module.algorithm=grpo` (default), `gspo`, or `dapo` |
+| Model shape (fresh runs) | `--recipe.model_shape=toy` (default) or `--recipe.model_shape=10m` |
+| Tokenizer (fresh runs) | `--recipe.tokenizer=auto` (bytes), `bytes`, `dolma2`, or `rambley` |
+| Optimizer | `--train_module.optim.type=adamw` (default), `muon`, ...; `--train_module.optim.lr=1e-4` |
+| Scheduler | `--train_module.scheduler.type=cos_with_warmup`, `--train_module.scheduler.warmup=10` |
+| Group size / microbatch | `--train_module.group_size=8`, `--train_module.microbatch_size=4` |
+| Context / completion budget | `--train_module.max_sequence_length=512`, `--train_module.generation.max_new_tokens=128` |
+| Sampling temperature | `--train_module.generation.temperature=1.0` |
+| KL penalty | `--train_module.kl_coef=0.0` (copies the initial policy as reference when nonzero) |
+| Prompts per rollout / reuse | `--trainer.rollout_prompt_batch_size=8`, `--trainer.updates_per_rollout=1` |
+| Duration | `--trainer.max_duration.value=200` (steps only) |
+| Precision | `--recipe.precision=fp32` (default) or `bf16-mixed`; parameters stay FP32 |
+| Attention backend | `--recipe.attention_backend=torch` (default), `flex`, `flash_2`, ... |
+| Held-out eval | `--trainer.callbacks.rl_eval.eval_interval=50` (0 disables) |
+| Rollout text logging | `--trainer.callbacks.rollout_logger.interval=10`, `.num_samples=2` |
+| Checkpoint interval | `--trainer.callbacks.checkpointer.save_interval=100` |
+| W&B | `--trainer.callbacks.wandb.enabled=true`, `.project=...`, `.name=...` |
+
+DAPO additionally filters zero-variance prompt groups during sampling
+(`--trainer.max_sampling_batches=10` bounds the candidate batches per rollout) and
+enables the overlong length penalty by default.
+
+## Warm starts and resuming
+
+`trainer.load_path` accepts a pretrain or RL checkpoint (or a run folder containing
+step checkpoints). The architecture and tokenizer are recovered from the checkpoint's
+`config.json`, so no model flags are needed:
+
+```bash
+python -m lobotomy.rl.train \
+    --trainer.load_path=./pretrain-run/step8270 \
+    --trainer.save_folder=./rl-run \
+    --recipe.load_mode=continue \
+    --env.type=addition --env.num_prompts=1024 \
+    --train_module.optim.lr=1e-5
+```
+
+`recipe.load_mode` controls loading from `load_path`: `continue` restores weights and
+optimizer but resets progress, `resume` also restores trainer progress and pending
+rollouts, and `weights` restores weights only. Checkpoints in the save folder are
+always resumed with full state, so rerunning the same command after an interruption
+continues the run; raise `trainer.max_duration.value` to train further. Resuming
+requires the same environment settings, rewards, and objective; execution settings
+(batch sizes, attention backend) may change.
+
+Lower the learning rate for large pretrained policies; the `1e-4` default suits the
+small fresh presets.
+
+## Environments
+
+An environment supplies prompt records (`input_ids` plus `metadata`) and weighted
+reward functions that score decoded completions. Built-in choices:
+
+- `addition`: prompts `"A + B ="`; the `correct` reward checks the last integer in the
+  completion against the sum. `--env.max_operand` bounds the operands.
+- `echo`: prompts `"Repeat exactly: WORD"`; the `exact` reward checks stripped equality.
+  `--env.min_word_length` and `--env.max_word_length` bound the generated words.
+
+Both sample deterministically from `--env.seed` and hold out `--env.num_eval_prompts`
+prompts for the eval callback.
+
+### Adding an environment
+
+Create a module in `lobotomy/rl/envs/`, subclass `EnvConfig`, register it, and import
+the module in `lobotomy/rl/envs/__init__.py`. Nothing else in the app changes:
+
+```python
+from dataclasses import dataclass
+
+from lobotomy.experiments.rl import RewardBatch, RewardSpec
+from lobotomy.modeling.tokenizer import TokenizerLike
+
+from .base import EnvConfig, Environment
+
+
+def length_reward(batch: RewardBatch) -> list[float]:
+    return [float(len(c.split()) == int(m["words"])) for c, m in zip(batch.completions, batch.metadata, strict=True)]
+
+
+@EnvConfig.register("word_count")
+@dataclass
+class WordCountConfig(EnvConfig):
+    words: int = 5
+
+    def build(self, tokenizer: TokenizerLike) -> Environment:
+        text = f"Write exactly {self.words} words.\n"
+        record = {
+            "input_ids": tokenizer.encode(text, add_special_tokens=False),
+            "metadata": {"words": self.words},
+        }
+        return Environment(
+            train_prompts=[dict(record) for _ in range(self.num_prompts)],
+            rewards=[RewardSpec("length", length_reward)],
+        )
+```
+
+The new environment is selected with `env.type=word_count` and tuned with
+`env.words=7` (as dotted overrides, like every other setting). Prompt token lengths must fit `train_module.max_sequence_length`
+minus `train_module.generation.max_new_tokens`; every record is validated at startup.
+Reward functions receive a `RewardBatch` with decoded prompts and completions, token
+IDs, metadata, and termination reasons, and return one finite score per completion.
+
+## Scope
+
+Runs are single-process and single-device, like the underlying experiment. On-policy
+distillation (OPD) is a separate objective with a teacher model; use
+`lobotomy.experiments.opd` for it.

@@ -1,0 +1,81 @@
+"""Train a policy on an inline environment from typed recipe and dotted overrides."""
+
+import torch
+
+from lobotomy.cli import prepare_training_environment, teardown_training_environment
+from lobotomy.cli.callbacks import ConfigSaverCallback
+from lobotomy.cli.standalone import build_tokenizer
+from lobotomy.experiments.rl import RLPromptDataLoader
+from lobotomy.runtime.device import get_default_device
+from lobotomy.runtime.environment import prepare_cli_environment
+from lobotomy.runtime.random import seed_all
+
+from .cli import get_parser
+from .config import RLConfig, build_config
+from .envs import Environment
+from .evaluation import attach_eval_prompts
+from .reporting import report_dry_run
+
+
+def validate_prompt_budget(config: RLConfig, env: Environment) -> None:
+    """Every prompt must leave room for the completion budget inside the context."""
+    tm = config.train_module
+    assert tm.generation.max_new_tokens is not None
+    budget = tm.max_sequence_length - tm.generation.max_new_tokens
+    for split, records in (("train", env.train_prompts), ("eval", env.eval_prompts)):
+        for index, record in enumerate(records):
+            length = len(record["input_ids"])
+            if length > budget:
+                raise ValueError(
+                    f"{split} prompt {index} tokenizes to {length} tokens, but the context "
+                    f"budget is {budget} (train_module.max_sequence_length minus "
+                    f"generation.max_new_tokens); shorten the prompts or raise the budget"
+                )
+
+
+def main() -> None:
+    """Resolve configuration, build the environment, and run the standard RL lifecycle."""
+    args = get_parser().parse_args()
+    config = build_config(args)
+    if args.dry_run:
+        prepare_cli_environment()
+        report_dry_run(config)
+        return
+    try:
+        prepare_training_environment(backend=None)
+        seed_all(config.init_seed)
+        tokenizer = build_tokenizer(config.tokenizer)
+        env = config.env.build(tokenizer)
+        validate_prompt_budget(config, env)
+        device = (
+            torch.device(config.trainer.device) if config.trainer.device else get_default_device()
+        )
+        model = config.model.build(init_device="meta")
+        train_module = config.train_module.build(
+            model, device=device, tokenizer=tokenizer, rewards=env.rewards
+        )
+        work_dir = config.trainer.work_dir
+        assert work_dir is not None  # build_config always derives one.
+        data_loader = RLPromptDataLoader(
+            env.train_prompts,
+            work_dir=work_dir,
+            global_batch_size=config.trainer.rollout_prompt_batch_size,
+            seed=config.init_seed,
+        )
+        trainer = config.trainer.build(train_module, data_loader)
+        attach_eval_prompts(trainer.callbacks, env)
+        for callback in trainer.callbacks.values():
+            if isinstance(callback, ConfigSaverCallback):
+                # "model" and "dataset.tokenizer" let later runs recover the architecture
+                # and tokenizer from this run's checkpoints via trainer.load_path.
+                callback.config = {
+                    **config.as_config_dict(),
+                    "dataset": {"tokenizer": config.tokenizer.as_config_dict()},
+                }
+        trainer.fit()
+    finally:
+        teardown_training_environment()
+
+
+if __name__ == "__main__":
+    main()

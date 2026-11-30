@@ -1,0 +1,47 @@
+[project]
+name = "rl"
+version = "0.1.0"
+description = "Single-device outcome-reward RL application for lobotomy, with inline environments."
+authors = []
+dependencies = [
+    "io",
+    "utils",
+    "config",
+    "runtime",
+    "modeling",
+    "data",
+    "train",
+    "cli",
+    "experiments",
+    "torch>=2.6.0",
+    "rich",
+]
+requires-python = ">=3.12"
+
+[project.optional-dependencies]
+hf = ["transformers>=5.21.0", "tokenizers>=0.23.3"]
+wandb = ["wandb"]
+
+[project.scripts]
+lobotomy-rl = "lobotomy.rl.train:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv.sources]
+io = { workspace = true }
+utils = { workspace = true }
+config = { workspace = true }
+runtime = { workspace = true }
+modeling = { workspace = true }
+data = { workspace = true }
+train = { workspace = true }
+cli = { workspace = true }
+experiments = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["lobotomy"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["tests", "tests/**"]
