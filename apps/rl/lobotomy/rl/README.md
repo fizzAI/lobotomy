@@ -27,7 +27,7 @@ weights, tokenizer files, or prompts (a checkpoint's `config.json` is read when
 
 | Choice | Configuration |
 | --- | --- |
-| Environment | `--env.type=addition` (default), `echo`, `instruct`, or `ifrlvr`; fields like `--env.num_prompts=512`, `--env.seed=1`, `--env.max_operand=999` |
+| Environment | `--env.type=addition` (default), `echo`, `instruct`, `ifrlvr`, or `reward_model`; fields like `--env.num_prompts=512`, `--env.seed=1`, `--env.max_operand=999` |
 | Chat formatting | `--env.chat=true` renders prompts through the tokenizer's chat template |
 | Algorithm | `--train_module.algorithm=grpo` (default), `gspo`, or `dapo` |
 | Model shape (fresh runs) | `--recipe.model_shape=toy` (default) or `--recipe.model_shape=10m` |
@@ -127,6 +127,8 @@ choices:
 - `ifrlvr`: the full IF-RLVR recipe (below): 36 verifiable constraint types from the
   IFEval and IFTrain taxonomies, real or synthetic prompts, and the paper's summed
   constraint reward.
+- `reward_model`: prompts from a prompt or chat dataset, scored by a Hugging Face
+  sequence-classification reward model instead of a rule (below).
 
 All sample deterministically from `--env.seed` and hold out `--env.num_eval_prompts`
 prompts for the eval callback.
@@ -183,6 +185,48 @@ prompt; larger constraint combinations generalized better than single constraint
 Resuming requires the same dataset contents: the prompt loader fingerprints the sampled
 records, so a changed dataset revision fails the resume check rather than silently
 training on different prompts.
+
+### Reward-model judging (`reward_model`)
+
+Scores rollouts with a Hugging Face sequence classifier instead of a verifiable rule,
+which is ordinary outcome-reward RL with a learned reward model. Prompts come from a
+dataset in the same two shapes IF-RLVR accepts:
+
+| Source | Configuration |
+| --- | --- |
+| `prompts` (default) | `--env.dataset=HF_ID --env.prompt_column=prompt` (a string or message list) |
+| `sft` | `--env.dataset=HF_ID --env.messages_column=messages`; each conversation is kept up to and including its first user message |
+
+`--env.model=HF_ID` is required and names any repository or local directory that
+`AutoModelForSequenceClassification` can load; the judge's tokenizer is read from the
+same place. The judge loads on the first reward call rather than at startup, so
+`--dry-run` reads no weights. A single-output classifier contributes its logit; a
+multi-output classifier contributes the softmax expectation of the class index, which is
+the positive-class probability when there are two labels. GRPO's within-group
+normalization makes the scale irrelevant.
+
+Each pair renders through the judge tokenizer's chat template when it has one, with the
+dataset messages as the leading turns; otherwise the prompt and completion are joined by
+a newline.
+`--env.use_chat_template=false` forces the plain form. Message records need
+`--env.chat=true` so the policy renders them too. `--env.batch_size` (default 8) and
+`--env.max_length` (default 2048) apply to judge inference only; `--env.device=auto`
+follows the training device. The judge shares the process and device with the policy,
+so size it against the same memory budget.
+
+```bash
+# Score Tülu-style conversations with a small sequence-classification reward model
+python -m lobotomy.rl.train \
+    --trainer.load_path=./sft-run/step4000 --trainer.save_folder=./rm-rl \
+    --env.type=reward_model --env.model=trl-lib/Qwen2-0.5B-Reward \
+    --env.dataset=allenai/tulu-3-sft-mixture --env.source=sft \
+    --env.chat=true --env.num_prompts=4096 \
+    --train_module.optim.lr=5e-7 --train_module.group_size=16
+```
+
+A reward model's scores are not comparable across models, and a judge can reward length
+or style that merely correlates with its labels; evaluate the checkpoint on the
+task you care about rather than on reward alone.
 
 ### Adding an environment
 
