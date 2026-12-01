@@ -153,6 +153,20 @@ class TransformerGenerationModule(GenerationModule):
             assert isinstance(block.attention, Attention)
             cast("Attention", block.attention).kv_cache_manager = None
 
+    def keep_inference_rows(self, keep: torch.Tensor) -> None:
+        """
+        Drop cache rows for sequences that will not be decoded again.
+
+        :param keep: Boolean mask over the current batch rows, where False means the
+            sequence reached a stop token and its cached keys and values are no longer
+            needed.
+        """
+        for block in self.model.blocks.values():
+            assert isinstance(block.attention, Attention)
+            manager = cast("Attention", block.attention).kv_cache_manager
+            if manager is not None:
+                manager.keep_rows(keep)
+
     def forget_model_mode(self) -> None:
         """
         Forget which mode the model was last put in.
@@ -206,10 +220,15 @@ class TransformerGenerationModule(GenerationModule):
 
         :returns: Tuple of ``(generated_ids, logits, logprobs)`` where:
             - ``generated_ids``: Generated token IDs of shape ``(batch_size, output_length)``.
-            - ``logits``: Full logits if ``return_logits=True``, else ``None``. Shape:
-              ``(batch_size, output_length, vocab_size)``.
+            - ``logits``: Logits of the newly generated positions if ``return_logits=True``,
+              else ``None``. Shape: ``(batch_size, new_tokens, vocab_size)``.
             - ``logprobs``: Log probabilities of generated tokens if ``return_logprobs=True``,
-              else ``None``. Shape: ``(batch_size, output_length)``.
+              else ``None``. Shape: ``(batch_size, new_tokens)``.
+
+        Sequences that reach a stop token stop being decoded, so a batch whose sequences
+        finish at different times does not pay for the stragglers. Their remaining
+        positions are the padding token in ``generated_ids`` and zero in ``logits`` and
+        ``logprobs``.
         """
         start_time = time.perf_counter()
 
@@ -220,7 +239,6 @@ class TransformerGenerationModule(GenerationModule):
 
         input_ids = move_to_device(input_ids, self.device)
         batch_size, prompt_len = input_ids.shape
-        finished = torch.zeros(batch_size, dtype=torch.bool, device=self.device)
         stop_tokens = (
             torch.tensor(generation_config.stop_token_ids, device=self.device, dtype=torch.int32)
             if generation_config.stop_token_ids is not None
@@ -276,16 +294,17 @@ class TransformerGenerationModule(GenerationModule):
             colour="blue",
         )
         pos = prompt_len
-        while not ((max_length is not None and pos >= max_length) or finished.all()):
+        active = torch.arange(batch_size, device=self.device)
+        while active.numel() and (max_length is None or pos < max_length):
             step = pos - prompt_len
             generated = _widen(generated, pos + 1, pad)
 
             # Determine model inputs based on if we are prefilling or decoding
             is_first_forward = pos == prompt_len
             input_ids_for_model = (
-                generated[:, :pos]
+                generated.index_select(0, active)[:, :pos]
                 if (is_first_forward or not generation_config.use_cache)
-                else generated[:, pos - 1 : pos]
+                else generated[active, pos - 1 : pos]
             )
             cache_leftpad = (
                 prefill_cache_leftpad if is_first_forward and generation_config.use_cache else None
@@ -313,28 +332,33 @@ class TransformerGenerationModule(GenerationModule):
                         (batch_size, new_token_capacity, next_token_logits.shape[-1])
                     )
                 logits_out = _widen(logits_out, step + 1, 0)
-                logits_out[:, step] = next_token_logits.squeeze(1)
+                logits_out[active, step] = next_token_logits.squeeze(1)
             if return_logprobs:
                 if logprobs_out is None:
                     logprobs_out = input_ids.new_zeros(
                         (batch_size, new_token_capacity), dtype=torch.float32
                     )
                 logprobs_out = _widen(logprobs_out, step + 1, 0)
-                logprobs_out[:, step] = selective_log_softmax(
+                logprobs_out[active, step] = selective_log_softmax(
                     next_token_logits, next_tokens.unsqueeze(-1)
                 ).squeeze(-1)
 
-            # Force EOS for (previously) finished sequences
-            next_tokens = torch.where(finished, torch.full_like(next_tokens, eos), next_tokens)
+            generated[active, pos] = next_tokens
+            pos += 1
 
-            # Handle finished sequences
+            # Retire sequences that reached a stop token so later steps skip them. The
+            # columns they will not generate keep the padding the buffer was filled with.
             stop_hit = next_tokens.eq(eos)
             if stop_tokens is not None:
                 stop_hit |= next_tokens.unsqueeze(-1).eq(stop_tokens).any(dim=-1)
-            finished |= stop_hit
-
-            generated[:, pos] = next_tokens
-            pos += 1
+            done = stop_hit.nonzero(as_tuple=True)[0]
+            if done.numel():
+                if done.numel() == active.numel():
+                    active = active[:0]
+                else:
+                    active = active[~stop_hit]
+                    if generation_config.use_cache:
+                        self.keep_inference_rows(~stop_hit)
 
             if log_timing and tokens_generated == 0:
                 torch.cuda.synchronize()

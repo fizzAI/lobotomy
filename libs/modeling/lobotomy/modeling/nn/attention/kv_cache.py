@@ -1,4 +1,3 @@
-import gc
 import logging
 
 import torch
@@ -118,18 +117,11 @@ class KVCacheManager(nn.Module):
         self,
         batch_size: int,
         max_seq_len: int,
-        _explicitly_free_memory: bool = True,
     ):
         self._batch_size = batch_size
         self._max_seq_len = max_seq_len
         self._position = 0
         self._loop_count = None
-
-        if _explicitly_free_memory and hasattr(self, "cache"):
-            # The cache can be large so we explicitly free it before reallocating
-            del self.cache
-            gc.collect()
-            torch.cuda.empty_cache()
 
         self.kv_cache_shape = (batch_size, max_seq_len, self.num_kv_heads, self.head_dim)
 
@@ -144,10 +136,15 @@ class KVCacheManager(nn.Module):
         self.register_buffer("cache_leftpad", leftpad, persistent=False)
         self.register_buffer("cache_seqlens", seqlens, persistent=False)
         for cache in self._loop_caches:
-            cache.reallocate(batch_size, max_seq_len, _explicitly_free_memory=False)
+            cache.reallocate(batch_size, max_seq_len)
 
     def is_reusable(self, batch_size: int, max_seq_len: int) -> bool:
-        return self._batch_size == batch_size and self._max_seq_len >= max_seq_len
+        return (
+            self._batch_size == batch_size
+            and self._max_seq_len >= max_seq_len
+            # Dropped rows shrink the buffers below the allocated batch size.
+            and self.k_cache.shape[0] == batch_size
+        )
 
     def reset(self, batch_size: int, max_seq_len: int):
         """
@@ -164,3 +161,30 @@ class KVCacheManager(nn.Module):
         else:
             log.debug("Unreusable KV cache, reallocating")
             self.reallocate(batch_size, max_seq_len)
+
+    def keep_rows(self, keep: torch.Tensor) -> None:
+        """
+        Drop the rows where ``keep`` is False, preserving the order of the rest.
+
+        Decoders use this to stop paying for sequences that finished earlier than the
+        batch. Every read of the cache takes its batch size from the buffer shapes, so
+        the surviving rows are exposed as views of the same storage. The allocated
+        capacity is unchanged, and a later call that needs the larger batch reallocates
+        instead of reusing the shrunken buffers.
+
+        :param keep: Boolean mask of shape ``(current_rows,)``.
+        """
+        if bool(keep.all()):
+            return
+        rows = keep.nonzero(as_tuple=True)[0]
+        retained = rows.numel()
+        for buffer in (self.k_cache, self.v_cache, self.cache_leftpad):
+            buffer[:retained].copy_(buffer.index_select(0, rows))
+        self.k_cache = self.k_cache[:retained]
+        self.v_cache = self.v_cache[:retained]
+        self.cache_leftpad = self.cache_leftpad[:retained]
+        history = getattr(self, "dynamic_conv_history", None)
+        if history is not None:
+            self.dynamic_conv_history = tuple(item.index_select(0, rows) for item in history)
+        for cache in self._loop_caches:
+            cache.keep_rows(keep)

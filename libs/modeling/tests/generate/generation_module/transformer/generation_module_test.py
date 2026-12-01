@@ -268,6 +268,57 @@ def test_generation_module_stop_sequences():
     assert torch.equal(output, torch.tensor([[3, 5, 7, 8, 1]], device=device))
 
 
+@pytest.mark.parametrize("use_cache", [True, False], ids=["cached", "uncached"])
+def test_finished_sequences_leave_the_decode_batch(use_cache: bool):
+    device = torch.device("cpu")
+    model = small_transformer_config(n_layers=2).build(init_device="meta")
+    model.init_weights(device=device, max_seq_len=8)
+    generation_config = GenerationConfig(
+        pad_token_id=0, eos_token_id=1, max_new_tokens=3, do_sample=False, use_cache=use_cache
+    )
+    module = TransformerGenerationModule(model, generation_config, device=device)
+    prompt = [3, 5, 7]
+    input_ids = torch.tensor([prompt, prompt], device=device)
+    calls = 0
+
+    def force_eos(_module, _inputs, output):
+        nonlocal calls
+        calls += 1
+        # Only the first row, and only once the prefill has produced its token.
+        if calls > 1 and output.shape[0] == len(input_ids):
+            output[0, :, generation_config.eos_token_id] += 1e4
+        return output
+
+    handle = model.register_forward_hook(force_eos)
+    try:
+        output, logits, logprobs = module.generate_batch(
+            input_ids,
+            completions_only=True,
+            return_logits=True,
+            return_logprobs=True,
+            log_timing=False,
+        )
+    finally:
+        handle.remove()
+
+    # The forced row stops while the other keeps decoding, and its remaining
+    # positions keep the padding and zeros the buffers were allocated with.
+    assert output.shape[0] == len(input_ids)
+    assert output[0, 1].item() == generation_config.eos_token_id
+    assert (output[0, 2:] == generation_config.pad_token_id).all()
+    assert not logits[0, 2:].any()
+    assert not logprobs[0, 2:].any()
+
+    # Dropping the finished row must not disturb the surviving row's state.
+    with torch.inference_mode():
+        alone, alone_logits, _ = module.generate_batch(
+            input_ids[1:], completions_only=True, return_logits=True, log_timing=False
+        )
+    width = min(output.shape[1], alone.shape[1])
+    torch.testing.assert_close(output[1:, :width], alone[:, :width])
+    torch.testing.assert_close(logits[1:, :width], alone_logits[:, :width])
+
+
 @requires_gpu
 @requires_flash_attn_2
 def test_generation_with_attention_mask():
