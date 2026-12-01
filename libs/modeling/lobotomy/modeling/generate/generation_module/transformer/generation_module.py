@@ -49,6 +49,17 @@ from lobotomy.runtime.tensor import move_to_device
 log = logging.getLogger(__name__)
 
 
+def _widen(buffer: torch.Tensor, width: int, fill: int) -> torch.Tensor:
+    """Return ``buffer`` with at least ``width`` columns along the sequence dimension."""
+    if width <= buffer.shape[1]:
+        return buffer
+    grown = buffer.new_full(
+        (buffer.shape[0], max(width, 2 * buffer.shape[1]), *buffer.shape[2:]), fill
+    )
+    grown[:, : buffer.shape[1]] = buffer
+    return grown
+
+
 class TransformerGenerationModule(GenerationModule):
     """Module for autoregressive text generation with transformer models."""
 
@@ -216,23 +227,29 @@ class TransformerGenerationModule(GenerationModule):
             else None
         )
 
-        # Output containers
-        generated = input_ids
-        all_logits: list[torch.Tensor] | None = [] if return_logits else None
-        all_logprobs: list[torch.Tensor] | None = [] if return_logprobs else None
+        if generation_config.max_new_tokens is not None:
+            max_length = prompt_len + generation_config.max_new_tokens
+        elif generation_config.max_length is not None:
+            max_length = generation_config.max_length
+        else:
+            # Generate until EOS or stop tokens or OOM, widening the output as we go.
+            max_length = None
+        new_token_capacity = 1 if max_length is None else max_length - prompt_len
+
+        # Decode writes into preallocated buffers instead of reallocating the whole
+        # prefix every step. Column ``prompt_len + step`` holds the token that step
+        # produced. The logits and log probabilities of that step live in column
+        # ``step`` of their own buffers, which omit the prompt positions.
+        generated = input_ids.new_full((batch_size, prompt_len + new_token_capacity), pad)
+        generated[:, :prompt_len] = input_ids
+        logits_out: torch.Tensor | None = None
+        logprobs_out: torch.Tensor | None = None
 
         # Timing stats
         time_to_first_token = None
         decode_start_time = None
         setup_time = None
         tokens_generated = 0
-
-        if generation_config.max_new_tokens is not None:
-            max_length = prompt_len + generation_config.max_new_tokens
-        elif generation_config.max_length is not None:
-            max_length = generation_config.max_length
-        else:
-            max_length = None  # Generate until EOS or stop tokens or OOM...
 
         prefill_cache_leftpad = None
         if generation_config.use_cache:
@@ -258,13 +275,17 @@ class TransformerGenerationModule(GenerationModule):
             miniters=10,
             colour="blue",
         )
-        while not ((max_length is not None and generated.shape[1] >= max_length) or finished.all()):
+        pos = prompt_len
+        while not ((max_length is not None and pos >= max_length) or finished.all()):
+            step = pos - prompt_len
+            generated = _widen(generated, pos + 1, pad)
+
             # Determine model inputs based on if we are prefilling or decoding
-            is_first_forward = generated.shape[1] == prompt_len
+            is_first_forward = pos == prompt_len
             input_ids_for_model = (
-                generated
+                generated[:, :pos]
                 if (is_first_forward or not generation_config.use_cache)
-                else generated[:, -1:]
+                else generated[:, pos - 1 : pos]
             )
             cache_leftpad = (
                 prefill_cache_leftpad if is_first_forward and generation_config.use_cache else None
@@ -286,12 +307,22 @@ class TransformerGenerationModule(GenerationModule):
                 top_p=generation_config.top_p,
             )
 
-            if all_logits is not None:
-                all_logits.append(next_token_logits)
-            if all_logprobs is not None:
-                all_logprobs.append(
-                    selective_log_softmax(next_token_logits, next_tokens.unsqueeze(-1))
-                )
+            if return_logits:
+                if logits_out is None:
+                    logits_out = next_token_logits.new_zeros(
+                        (batch_size, new_token_capacity, next_token_logits.shape[-1])
+                    )
+                logits_out = _widen(logits_out, step + 1, 0)
+                logits_out[:, step] = next_token_logits.squeeze(1)
+            if return_logprobs:
+                if logprobs_out is None:
+                    logprobs_out = input_ids.new_zeros(
+                        (batch_size, new_token_capacity), dtype=torch.float32
+                    )
+                logprobs_out = _widen(logprobs_out, step + 1, 0)
+                logprobs_out[:, step] = selective_log_softmax(
+                    next_token_logits, next_tokens.unsqueeze(-1)
+                ).squeeze(-1)
 
             # Force EOS for (previously) finished sequences
             next_tokens = torch.where(finished, torch.full_like(next_tokens, eos), next_tokens)
@@ -302,8 +333,8 @@ class TransformerGenerationModule(GenerationModule):
                 stop_hit |= next_tokens.unsqueeze(-1).eq(stop_tokens).any(dim=-1)
             finished |= stop_hit
 
-            # Append next tokens
-            generated = torch.cat([generated, next_tokens.unsqueeze(-1)], dim=1)
+            generated[:, pos] = next_tokens
+            pos += 1
 
             if log_timing and tokens_generated == 0:
                 torch.cuda.synchronize()
@@ -314,11 +345,9 @@ class TransformerGenerationModule(GenerationModule):
             pbar.update(1)
         pbar.close()
 
-        logits = logprobs = None
-        if return_logits and all_logits:
-            logits = torch.cat(all_logits, dim=1)
-        if return_logprobs and all_logprobs:
-            logprobs = torch.cat(all_logprobs, dim=1)
+        generated = generated[:, :pos]
+        logits = None if logits_out is None else logits_out[:, :tokens_generated]
+        logprobs = None if logprobs_out is None else logprobs_out[:, :tokens_generated]
 
         if log_timing:
             torch.cuda.synchronize()
