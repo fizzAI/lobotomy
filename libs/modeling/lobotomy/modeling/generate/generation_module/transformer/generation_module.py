@@ -1,6 +1,7 @@
 import logging
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -24,8 +25,7 @@ from lobotomy.modeling.distributed.checkpoint import (
 from lobotomy.modeling.distributed.parallel import build_world_mesh, get_dp_process_group
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.modeling.generate.generation_module import GenerationConfig, GenerationModule
-from lobotomy.modeling.generate.sampling import select_next_token
-from lobotomy.modeling.generate.utils import selective_log_softmax
+from lobotomy.modeling.generate.sampling import sample_next_token
 from lobotomy.modeling.nn.attention import Attention, AttentionBackendName
 from lobotomy.modeling.nn.transformer import Transformer, TransformerConfig
 from lobotomy.modeling.nn.transformer.legacy import legacy_key_mapping
@@ -58,6 +58,16 @@ def _widen(buffer: torch.Tensor, width: int, fill: int) -> torch.Tensor:
     )
     grown[:, : buffer.shape[1]] = buffer
     return grown
+
+
+@dataclass
+class _GenerationResult:
+    """Generated tokens plus the optional per-step values a caller asked to keep."""
+
+    generated_ids: torch.Tensor
+    logits: torch.Tensor | None
+    logprobs: torch.Tensor | None
+    entropies: torch.Tensor | None
 
 
 class TransformerGenerationModule(GenerationModule):
@@ -230,6 +240,70 @@ class TransformerGenerationModule(GenerationModule):
         positions are the padding token in ``generated_ids`` and zero in ``logits`` and
         ``logprobs``.
         """
+        result = self._generate(
+            input_ids,
+            attention_mask=attention_mask,
+            return_logits=return_logits,
+            return_stats=return_logprobs,
+            completions_only=completions_only,
+            log_timing=log_timing,
+            **generation_kwargs,
+        )
+        return result.generated_ids, result.logits, result.logprobs
+
+    @torch.inference_mode()
+    def generate_batch_with_stats(
+        self,
+        input_ids: torch.Tensor,
+        *,
+        attention_mask: torch.Tensor | None = None,
+        completions_only: bool = False,
+        log_timing: bool = True,
+        **generation_kwargs,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """
+        Generate text and report the distribution each token was drawn from.
+
+        This is :meth:`generate_batch` for callers that need the policy's own log
+        probabilities and entropy for the tokens they just sampled, such as an importance
+        ratio between this rollout and a later update. Computing them here costs one
+        reduction over the vocabulary per step, where re-scoring the sequences afterwards
+        costs a whole forward pass over them.
+
+        :param input_ids: Input token IDs of shape ``(batch_size, seq_len)``.
+        :param attention_mask: Optional left-padding mask of shape ``(batch_size, seq_len)``.
+        :param completions_only: If ``True``, return only the completions, not the entire sequence.
+        :param generation_kwargs: Generation configuration overrides.
+
+        :returns: Tuple of ``(generated_ids, logprobs, entropies)``. The statistics have
+            shape ``(batch_size, new_tokens)`` and describe the tempered distribution for
+            the corresponding step. Positions after a sequence's stop token are zero.
+        """
+        result = self._generate(
+            input_ids,
+            attention_mask=attention_mask,
+            return_logits=False,
+            return_stats=True,
+            completions_only=completions_only,
+            log_timing=log_timing,
+            **generation_kwargs,
+        )
+        assert result.logprobs is not None
+        assert result.entropies is not None
+        return result.generated_ids, result.logprobs, result.entropies
+
+    def _generate(
+        self,
+        input_ids: torch.Tensor,
+        *,
+        attention_mask: torch.Tensor | None,
+        return_logits: bool,
+        return_stats: bool,
+        completions_only: bool,
+        log_timing: bool,
+        **generation_kwargs,
+    ) -> _GenerationResult:
+        """Run the decode loop shared by the public entry points."""
         start_time = time.perf_counter()
 
         # Replace generation config with any overrides.
@@ -261,7 +335,13 @@ class TransformerGenerationModule(GenerationModule):
         generated = input_ids.new_full((batch_size, prompt_len + new_token_capacity), pad)
         generated[:, :prompt_len] = input_ids
         logits_out: torch.Tensor | None = None
-        logprobs_out: torch.Tensor | None = None
+        # Statistics are always accumulated in FP32, so their buffers are sized up front.
+        logprobs_out = (
+            input_ids.new_zeros((batch_size, new_token_capacity), dtype=torch.float32)
+            if return_stats
+            else None
+        )
+        entropies_out = None if logprobs_out is None else torch.zeros_like(logprobs_out)
 
         # Timing stats
         time_to_first_token = None
@@ -318,12 +398,13 @@ class TransformerGenerationModule(GenerationModule):
                 cache_leftpad=cache_leftpad if generation_config.use_cache else None,
             )
 
-            next_tokens = select_next_token(
+            next_tokens, step_logprobs, step_entropies = sample_next_token(
                 next_token_logits.squeeze(1),
                 do_sample=generation_config.do_sample,
                 temperature=generation_config.temperature,
                 top_k=generation_config.top_k,
                 top_p=generation_config.top_p,
+                with_stats=return_stats,
             )
 
             if return_logits:
@@ -333,15 +414,14 @@ class TransformerGenerationModule(GenerationModule):
                     )
                 logits_out = _widen(logits_out, step + 1, 0)
                 logits_out[active, step] = next_token_logits.squeeze(1)
-            if return_logprobs:
-                if logprobs_out is None:
-                    logprobs_out = input_ids.new_zeros(
-                        (batch_size, new_token_capacity), dtype=torch.float32
-                    )
+            if logprobs_out is not None:
+                assert entropies_out is not None
+                assert step_logprobs is not None
+                assert step_entropies is not None
                 logprobs_out = _widen(logprobs_out, step + 1, 0)
-                logprobs_out[active, step] = selective_log_softmax(
-                    next_token_logits, next_tokens.unsqueeze(-1)
-                ).squeeze(-1)
+                entropies_out = _widen(entropies_out, step + 1, 0)
+                logprobs_out[active, step] = step_logprobs
+                entropies_out[active, step] = step_entropies
 
             generated[active, pos] = next_tokens
             pos += 1
@@ -370,8 +450,10 @@ class TransformerGenerationModule(GenerationModule):
         pbar.close()
 
         generated = generated[:, :pos]
-        logits = None if logits_out is None else logits_out[:, :tokens_generated]
-        logprobs = None if logprobs_out is None else logprobs_out[:, :tokens_generated]
+        if completions_only:
+            generated = generated[:, prompt_len:]
+            # NOTE: completions_only does not apply to logits or statistics. They are already
+            # computed only for the generated positions.
 
         if log_timing:
             torch.cuda.synchronize()
@@ -411,11 +493,12 @@ class TransformerGenerationModule(GenerationModule):
             stats_lines.append(f"{'=' * 60}")
             log_or_print(log, "\n".join(stats_lines))
 
-        if completions_only:
-            generated = generated[:, prompt_len:]
-            # NOTE: completions_only does not apply to logits/logprobs. They are already computed
-            # only for completions.
-        return generated, logits, logprobs
+        return _GenerationResult(
+            generated,
+            None if logits_out is None else logits_out[:, :tokens_generated],
+            None if logprobs_out is None else logprobs_out[:, :tokens_generated],
+            None if entropies_out is None else entropies_out[:, :tokens_generated],
+        )
 
     def load_checkpoint(
         self,

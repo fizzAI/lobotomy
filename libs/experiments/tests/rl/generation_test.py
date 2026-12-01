@@ -69,26 +69,26 @@ def test_batched_cached_rollouts_and_backward(request, backend_name, device, dep
     module._trainer = MagicMock()
     forwards = []
     hook = student.register_forward_pre_hook(lambda _, args: forwards.append(tuple(args[0].shape)))
-    original = module._generator.generate_batch
+    original = module._generator.generate_batch_with_stats
     generated = []
 
     def capture(*args, **kwargs):
-        kwargs["return_logits"] = True
         result = original(*args, **kwargs)
         generated.append(result)
         return result
 
-    module._generator.generate_batch = capture
+    module._generator.generate_batch_with_stats = capture
     prompts = [[2, 3, 4], [5], [6, 7]]
     rollout = module.collect_rollouts({"prompts": [{"input_ids": p} for p in prompts]})
     hook.remove()
     assert len(generated) == 1
     assert forwards[0] == (3, 3)
-    tokens, logits, _ = generated[0]
+    tokens, logprobs, _ = generated[0]
     # Each decode step forwards one token per still-running sequence, and the batch
-    # shrinks as sequences reach a stop token rather than padding them out. The
-    # forwards after these come from scoring the rollout.
-    assert all(shape[1] == 1 and 0 < shape[0] <= 3 for shape in forwards[1 : tokens.shape[1]])
+    # shrinks as sequences reach a stop token rather than padding them out. Nothing
+    # else runs the policy during a rollout, so these are all of its forwards.
+    assert len(forwards) == tokens.shape[1]
+    assert all(shape[1] == 1 and 0 < shape[0] <= 3 for shape in forwards[1:])
     assert all(block.attention.kv_cache_manager is None for block in student.blocks.values())
     reference_config = config.copy()
     assert not isinstance(reference_config.block, dict)
@@ -98,20 +98,23 @@ def test_batched_cached_rollouts_and_backward(request, backend_name, device, dep
     reference.load_state_dict(student.state_dict())
     reference.eval()
     eos = module.config.generation.eos_token_id
+    temperature = module.config.generation.temperature
     with torch.no_grad():
         for row, prompt in enumerate(prompts):
             stops = (tokens[row] == eos).nonzero().flatten().tolist()
             # A sequence that stopped is not decoded again, so its later positions keep
-            # the zero the logits buffer was allocated with.
+            # the zero the statistics buffer was allocated with.
             steps = tokens.shape[1] if not stops else stops[0] + 1
-            assert not logits[row, steps:].any()
+            assert not logprobs[row, steps:].any()
             for pos in range(steps):
                 ids = torch.tensor([prompt + tokens[row, :pos].tolist()], device=device)
-                expected = reference(ids)[:, -1]
+                # The reported statistic must be the policy's own tempered distribution
+                # for this position, which is what the importance ratio consumes.
+                expected = (reference(ids)[:, -1].float() / temperature).log_softmax(-1)
                 torch.testing.assert_close(
-                    logits[row : row + 1, pos],
-                    expected,
-                    atol=1e-2 if device == "cuda" else 2e-6,
+                    logprobs[row, pos],
+                    expected[0, tokens[row, pos]],
+                    atol=2e-2 if device == "cuda" else 2e-6,
                     rtol=2e-2 if device == "cuda" else 2e-5,
                 )
     assert all(value >= 0 for value in module.rollout_timings.values())
@@ -172,6 +175,8 @@ def test_heterogeneous_flex_opd_reuses_graphs_across_random_contexts(request):
             rollout = module.collect_rollouts({"prompts": [{"input_ids": p} for p in prompts]})
             module.train_batch({"rollout": rollout})
         counts.append(sum(counter.frame_count for counter in compile_counters))
-    assert len(compile_counters) > 8
+    # One program per compiled kernel and execution context (inference, no-grad scoring,
+    # backward); the point is that both models compiled and then stopped recompiling.
+    assert len(compile_counters) >= 8
     assert all(counter.frame_count <= 4 for counter in compile_counters)
     assert counts[0] == counts[1], "warmed-up contexts must reuse their compiled graphs"

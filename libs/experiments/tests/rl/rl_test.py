@@ -373,10 +373,12 @@ def test_termination_masks_and_cache_cleanup(tmp_path):
 
     def generate(ids, **kwargs):
         rows = [[7, 1, 1, 1], [9, 1, 1, 1], [7, 8, 10, 11], [1, 1, 1, 1]]
-        return torch.tensor(rows[: len(ids)]), None, None
+        tokens = torch.tensor(rows[: len(ids)])
+        stats = torch.zeros(tokens.shape, dtype=torch.float32)
+        return tokens, stats, stats.clone()
 
     module.config.microbatch_size = 4
-    module._generator.generate_batch = MagicMock(side_effect=generate)
+    module._generator.generate_batch_with_stats = MagicMock(side_effect=generate)
     rollout = module.collect_rollouts({"prompts": [{"input_ids": [2, 3]}]})
     assert observed[0].termination_reasons == ["eos", "stop", "length", "eos"]
     assert observed[0].completion_ids == [[7, 1], [9], [7, 8, 10, 11], [1]]
@@ -384,7 +386,9 @@ def test_termination_masks_and_cache_cleanup(tmp_path):
     assert not rollout.completion_mask[:, 0].any()
     assert rollout.completion_mask[0, 2]  # EOS is included.
     assert not rollout.completion_mask[0, 3:].any()
-    module._generator.generate_batch = MagicMock(side_effect=RuntimeError("generation failed"))
+    module._generator.generate_batch_with_stats = MagicMock(
+        side_effect=RuntimeError("generation failed")
+    )
     module._generator.free_inference_cache = MagicMock()
     with pytest.raises(RuntimeError, match="generation failed"):
         module.collect_rollouts({"prompts": [{"input_ids": [2]}]})
@@ -406,7 +410,15 @@ def test_sampling_probabilities_preserved_weights_and_preset_overrides(tmp_path)
         logits = module.model(rollout.input_ids)
         expected = (logits[:, :-1].float() / module.config.generation.temperature).log_softmax(-1)
         expected = expected.gather(-1, rollout.input_ids[:, 1:].unsqueeze(-1)).squeeze(-1)
-    torch.testing.assert_close(rollout.old_log_probs, expected, atol=1e-6, rtol=1e-5)
+    # Generation reports the sampling distribution, so the policy's own scores must match
+    # it wherever the objective reads them.
+    assert rollout.completion_mask.any()
+    torch.testing.assert_close(
+        rollout.old_log_probs[rollout.completion_mask],
+        expected[rollout.completion_mask],
+        atol=1e-6,
+        rtol=1e-5,
+    )
     selected = rollout.select_groups([1])
     combined = type(rollout).concatenate([selected, rollout.select_groups([0])])
     assert combined.num_groups == 2

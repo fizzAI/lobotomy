@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any, Literal, overload
+from typing import Any
 
 import torch
 from torch import nn
@@ -318,43 +318,18 @@ class RLTrainModule(BasicTrainModule):
         self._generator.free_inference_cache()
         self._generator.forget_model_mode()
 
-    @overload
     def _log_probs(
         self,
         model: nn.Module,
         ids: torch.Tensor,
         *,
         temperature: float | None = None,
-        with_entropy: Literal[False] = False,
-    ) -> torch.Tensor: ...
-
-    @overload
-    def _log_probs(
-        self,
-        model: nn.Module,
-        ids: torch.Tensor,
-        *,
-        temperature: float | None = None,
-        with_entropy: Literal[True] = True,
-    ) -> tuple[torch.Tensor, torch.Tensor]: ...
-
-    def _log_probs(
-        self,
-        model: nn.Module,
-        ids: torch.Tensor,
-        *,
-        temperature: float | None = None,
-        with_entropy: bool = False,
-    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+    ) -> torch.Tensor:
         """Score each token under the temperature-scaled policy.
 
         :param temperature: Logit temperature; defaults to ``generation.temperature``.
-        :param with_entropy: Also return the per-position entropy of the scaled
-            policy, computed from the same normalized distribution at no extra
-            forward-pass cost.
 
-        :returns: Log probabilities of shape ``(batch, seq - 1)``, optionally with
-            per-position entropies of the same shape.
+        :returns: Log probabilities of shape ``(batch, seq - 1)``.
         """
         with self._autocast():
             logits = model(ids, compute_mtp=False)
@@ -365,31 +340,7 @@ class RLTrainModule(BasicTrainModule):
         # Normalize before gathering to avoid cancellation when logits have a
         # large common offset, especially for nearly deterministic policies.
         log_probs = F.log_softmax(scaled, dim=-1)
-        gathered = log_probs.gather(-1, targets.unsqueeze(-1)).squeeze(-1)
-        if not with_entropy:
-            return gathered
-        entropy = -(log_probs.exp() * log_probs).sum(dim=-1)
-        return gathered, entropy
-
-    @overload
-    def score(
-        self,
-        model: nn.Module,
-        ids: torch.Tensor,
-        *,
-        temperature: float | None = None,
-        with_entropy: Literal[False] = False,
-    ) -> torch.Tensor: ...
-
-    @overload
-    def score(
-        self,
-        model: nn.Module,
-        ids: torch.Tensor,
-        *,
-        temperature: float | None = None,
-        with_entropy: Literal[True] = True,
-    ) -> tuple[torch.Tensor, torch.Tensor]: ...
+        return log_probs.gather(-1, targets.unsqueeze(-1)).squeeze(-1)
 
     def score(
         self,
@@ -397,29 +348,17 @@ class RLTrainModule(BasicTrainModule):
         ids: torch.Tensor,
         *,
         temperature: float | None = None,
-        with_entropy: bool = False,
-    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
-        """Score full sequences in microbatches, optionally with policy entropy.
+    ) -> torch.Tensor:
+        """Score full sequences in microbatches.
 
-        :returns: CPU log probabilities of shape ``(batch, seq - 1)``, optionally
-            with per-position entropies of the same shape.
+        :returns: CPU log probabilities of shape ``(batch, seq - 1)``.
         """
         results = []
-        entropies = []
         with torch.no_grad():
             for start in range(0, len(ids), self.config.microbatch_size):
                 chunk = ids[start : start + self.config.microbatch_size].to(self.device)
-                if with_entropy:
-                    log_probs, entropy = self._log_probs(
-                        model, chunk, temperature=temperature, with_entropy=True
-                    )
-                    entropies.append(entropy.cpu())
-                else:
-                    log_probs = self._log_probs(model, chunk, temperature=temperature)
-                results.append(log_probs.cpu())
-        if not with_entropy:
-            return torch.cat(results)
-        return torch.cat(results), torch.cat(entropies)
+                results.append(self._log_probs(model, chunk, temperature=temperature).cpu())
+        return torch.cat(results)
 
     def collect_rollouts(self, prompt_batch: dict[str, Any]) -> RolloutBatch:
         """Generate and reward completions without changing policy weights.
@@ -432,6 +371,8 @@ class RLTrainModule(BasicTrainModule):
         generation_start = time.perf_counter()
         prompt_ids: list[list[int]] = []
         completion_ids: list[list[int]] = []
+        completion_logprobs: list[torch.Tensor] = []
+        completion_entropies: list[torch.Tensor] = []
         metadata = []
         reasons = []
         groups = []
@@ -468,13 +409,19 @@ class RLTrainModule(BasicTrainModule):
                         )
                         attention_mask[i, -len(record[1]) :] = True
                     with self._autocast():
-                        tokens, _, _ = self._generator.generate_batch(
-                            generation_ids,
-                            attention_mask=attention_mask if g.use_cache else None,
-                            completions_only=True,
-                            log_timing=False,
+                        tokens, sampled_logprobs, sampled_entropies = (
+                            self._generator.generate_batch_with_stats(
+                                generation_ids,
+                                attention_mask=attention_mask if g.use_cache else None,
+                                completions_only=True,
+                                log_timing=False,
+                            )
                         )
-                    for record, response in zip(chunk, tokens.cpu().tolist(), strict=False):
+                    sampled_logprobs = sampled_logprobs.cpu()
+                    sampled_entropies = sampled_entropies.cpu()
+                    for row, (record, response) in enumerate(
+                        zip(chunk, tokens.cpu().tolist(), strict=False)
+                    ):
                         reason = "length"
                         completion = response
                         for j, token in enumerate(response):
@@ -482,11 +429,23 @@ class RLTrainModule(BasicTrainModule):
                                 reason = "eos" if token == g.eos_token_id else "stop"
                                 completion = response[: j + 1]
                                 break
-                        generated_records.append((record, completion, reason))
+                        # The sampler's statistics cover exactly the tokens kept here.
+                        kept = len(completion)
+                        generated_records.append(
+                            (
+                                record,
+                                completion,
+                                sampled_logprobs[row, :kept],
+                                sampled_entropies[row, :kept],
+                                reason,
+                            )
+                        )
             generated_records.sort(key=lambda r: r[0][0])
-            for (index, ids, meta), response, reason in generated_records:
+            for (index, ids, meta), response, logprobs, entropies, reason in generated_records:
                 prompt_ids.append(ids)
                 completion_ids.append(response)
+                completion_logprobs.append(logprobs)
+                completion_entropies.append(entropies)
                 metadata.append(meta)
                 reasons.append(reason)
                 groups.append(index)
@@ -522,13 +481,20 @@ class RLTrainModule(BasicTrainModule):
         )
         mask = torch.zeros((len(groups), width - 1), dtype=torch.bool, device="cpu")
         truncated = torch.tensor([r == "length" for r in reasons], device="cpu")
+        # The sampler reported the policy's own log probability and entropy for every
+        # token it generated, so re-scoring the policy over these sequences would only
+        # repeat work it already did. Prompt positions stay zero; every objective masks
+        # them out of the importance ratio.
+        old = torch.zeros(mask.shape, dtype=torch.float32)
+        entropy = torch.zeros(mask.shape, dtype=torch.float32)
         for i, ids in enumerate(full_ids):
             ids_tensor[i, : len(ids)] = torch.tensor(ids, device="cpu")
             if not (self.config.mask_truncated_completions and truncated[i]):
                 mask[i, len(prompt_ids[i]) - 1 : len(ids) - 1] = True
-        score_start = time.perf_counter()
-        old, entropy = self.score(self.model, ids_tensor, with_entropy=True)
-        self.rollout_timings["student scoring (s)"] = time.perf_counter() - score_start
+            start = len(prompt_ids[i]) - 1
+            kept = len(completion_logprobs[i])
+            old[i, start : start + kept] = completion_logprobs[i]
+            entropy[i, start : start + kept] = completion_entropies[i]
         # Mean policy entropy over completion positions: falling values warn of
         # the saturation trap long before the divergence metrics move.
         self._student_entropy = entropy[mask].sum() / mask.sum().clamp_min(1)
