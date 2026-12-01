@@ -57,8 +57,14 @@ def score_texts(
     batch_size: int,
     max_length: int,
     device: torch.device,
+    add_special_tokens: bool = True,
 ) -> list[float]:
-    """Judge each text, returning one finite score per text in input order."""
+    """Judge each text, returning one finite score per text in input order.
+
+    Templated pairs pass ``add_special_tokens=False``, matching
+    ``apply_chat_template``: a template that renders BOS must not receive a second
+    one from the tokenizer.
+    """
     scores: list[float] = []
     for start in range(0, len(texts), batch_size):
         encoded = tokenizer(
@@ -67,6 +73,7 @@ def score_texts(
             truncation=True,
             max_length=max_length,
             return_tensors="pt",
+            add_special_tokens=add_special_tokens,
         ).to(device)
         logits = model(**encoded).logits.float()
         if logits.shape[-1] == 1:
@@ -114,6 +121,7 @@ class RewardModelJudge:
 
     def score(self, batch: RewardBatch) -> list[float]:
         tokenizer, model = self.loaded
+        templated = self.use_chat_template and bool(getattr(tokenizer, "chat_template", None))
         texts = [
             render_pair(
                 tokenizer,
@@ -133,6 +141,7 @@ class RewardModelJudge:
             batch_size=self.batch_size,
             max_length=self.max_length,
             device=self.device,
+            add_special_tokens=not templated,
         )
 
 

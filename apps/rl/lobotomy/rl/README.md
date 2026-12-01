@@ -207,7 +207,8 @@ normalization makes the scale irrelevant.
 
 Each pair renders through the judge tokenizer's chat template when it has one, with the
 dataset messages as the leading turns; otherwise the prompt and completion are joined by
-a newline.
+a newline. Templated pairs are tokenized without extra special tokens, matching
+`apply_chat_template`, so a template that renders BOS does not receive a second one.
 `--env.use_chat_template=false` forces the plain form. Message records need
 `--env.chat=true` so the policy renders them too. `--env.batch_size` (default 8) and
 `--env.max_length` (default 2048) apply to judge inference only; `--env.device=auto`

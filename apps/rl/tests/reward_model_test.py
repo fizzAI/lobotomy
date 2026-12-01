@@ -158,9 +158,22 @@ class FakeTokenizer:
     def __init__(self):
         self.calls = []
 
-    def __call__(self, texts, *, padding, truncation, max_length, return_tensors):
-        self.calls.append((list(texts), padding, truncation, max_length, return_tensors))
+    def __call__(
+        self, texts, *, padding, truncation, max_length, return_tensors, add_special_tokens
+    ):
+        self.calls.append(
+            (list(texts), padding, truncation, max_length, return_tensors, add_special_tokens)
+        )
         return FakeBatch(texts=list(texts))
+
+
+class FakeChatTokenizer(FakeTokenizer):
+    chat_template = "probe"
+
+    def apply_chat_template(self, messages, *, tokenize, add_generation_prompt):
+        assert not tokenize
+        assert not add_generation_prompt
+        return "RENDERED"
 
 
 class FakeModel:
@@ -184,7 +197,7 @@ def test_score_texts_batches_and_reads_single_logits():
     )
     assert scores == [0.5, 1.5, 2.5]
     assert [len(call[0]) for call in tokenizer.calls] == [2, 1]
-    assert tokenizer.calls[0] == (["a", "b"], True, True, 64, "pt")
+    assert tokenizer.calls[0] == (["a", "b"], True, True, 64, "pt", True)
 
 
 def test_score_texts_expects_the_class_index():
@@ -218,3 +231,15 @@ def test_judge_renders_scores_and_loads_once(monkeypatch):
     assert judge.score(batch) == [1.0, 2.0, 3.0]
     assert len(loads) == 1
     assert tokenizer.calls[0][0] == ["p\na", "p\nb"]
+    assert tokenizer.calls[0][-1] is True
+
+
+def test_judge_does_not_add_special_tokens_to_templated_pairs(monkeypatch):
+    tokenizer = FakeChatTokenizer()
+    model = FakeModel({"RENDERED": [1.0]})
+    judge = RewardModelJudge("fake/rm", device="cpu")
+    monkeypatch.setattr(judge, "_load", lambda: (tokenizer, model))
+    batch = reward_batch(["a"], [{"prompt": "p"}])
+    assert judge.score(batch) == [1.0]
+    assert tokenizer.calls[0][0] == ["RENDERED"]
+    assert tokenizer.calls[0][-1] is False
