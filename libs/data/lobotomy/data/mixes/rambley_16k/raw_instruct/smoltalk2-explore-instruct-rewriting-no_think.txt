@@ -1,0 +1,4 @@
+smoltalk2-explore-instruct-rewriting-no_think,hf://buckets/glossia/pretokenized-datasets/instruct,train/preprocessed/smoltalk2-explore-instruct-rewriting-no_think/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00000.npy
+smoltalk2-explore-instruct-rewriting-no_think,hf://buckets/glossia/pretokenized-datasets/instruct,train/preprocessed/smoltalk2-explore-instruct-rewriting-no_think/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00000.npy
+smoltalk2-explore-instruct-rewriting-no_think,hf://buckets/glossia/pretokenized-datasets/instruct,train/preprocessed/smoltalk2-explore-instruct-rewriting-no_think/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00000.npy
+smoltalk2-explore-instruct-rewriting-no_think,hf://buckets/glossia/pretokenized-datasets/instruct,train/preprocessed/smoltalk2-explore-instruct-rewriting-no_think/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00000.npy
