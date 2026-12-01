@@ -20,12 +20,13 @@ when the record carries chat messages, so ``env.chat`` renders them inside the t
 import random
 from dataclasses import dataclass
 from functools import partial
-from typing import Any, Literal
+from typing import Literal, cast
 
 from lobotomy.experiments.rl import RewardBatch, RewardSpec
 
 from .base import EnvConfig, Environment
 from .if_constraints import constraint_satisfied, sample_constraints
+from .prompt_datasets import PromptSource, load_prompt_records
 
 _TOPICS = [
     "Write a short greeting.",
@@ -68,62 +69,17 @@ def ifrlvr_reward(batch: RewardBatch, *, loose: bool) -> list[float]:
     return scores
 
 
-def prompt_record(value: Any) -> dict | None:
-    """One prompt-dataset cell to a record; skips empty or unsupported values."""
-    if isinstance(value, str):
-        return {"text": value} if value.strip() else None
-    if (
-        isinstance(value, list)
-        and value
-        and all(isinstance(m, dict) and isinstance(m.get("content"), str) for m in value)
-    ):
-        messages = [{"role": m.get("role", "user"), "content": m["content"]} for m in value]
-        return {"messages": messages, "text": "\n".join(m["content"] for m in messages)}
-    return None
-
-
-def sft_record(messages: Any) -> dict | None:
-    """One SFT conversation truncated up to and including its first user message."""
-    if not isinstance(messages, list):
-        return None
-    kept: list[dict] = []
-    for message in messages:
-        if not isinstance(message, dict) or not isinstance(message.get("content"), str):
-            return None
-        kept.append({"role": message.get("role", "user"), "content": message["content"]})
-        if message.get("role") == "user":
-            break
-    else:
-        return None
-    if not kept[-1]["content"].strip():
-        return None
-    return {"messages": kept, "text": "\n".join(m["content"] for m in kept)}
-
-
 def _load_hf_records(config: "IFRLVRConfig") -> list[dict]:
     """Stream the first pool_size rows of the configured HF dataset into records."""
-    from datasets import load_dataset
-
     assert config.dataset is not None  # __post_init__ requires it for HF sources.
-    stream = load_dataset(
+    return load_prompt_records(
         config.dataset,
-        name=config.dataset_config,
+        kind=cast("PromptSource", config.source),
+        column=config.prompt_column if config.source == "prompts" else config.messages_column,
+        pool_size=config.pool_size,
+        dataset_config=config.dataset_config,
         split=config.split,
-        streaming=True,
     )
-    column = config.prompt_column if config.source == "prompts" else config.messages_column
-    convert = prompt_record if config.source == "prompts" else sft_record
-    records = []
-    for row in stream.take(config.pool_size):
-        record = convert(row.get(column))
-        if record is not None:
-            records.append(record)
-    if not records:
-        raise ValueError(
-            f"no usable rows in the first {config.pool_size} of {config.dataset} "
-            f"(column {column!r}); check the column name and source mode"
-        )
-    return records
 
 
 def _append_constraints(base: dict, pairs: list[tuple[dict, str]]) -> dict:

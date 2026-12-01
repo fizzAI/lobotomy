@@ -1,8 +1,6 @@
 """IF-RLVR environment: verifiers, constraint sampling, prompt sources, and reward."""
 
 import random
-import sys
-import types
 
 import pytest
 
@@ -14,13 +12,10 @@ from lobotomy.rl.envs.if_constraints import (
     loose_variants,
     sample_constraints,
 )
-from lobotomy.rl.envs.ifrlvr import (
-    IFRLVRConfig,
-    _append_constraints,
-    ifrlvr_reward,
-    prompt_record,
-    sft_record,
-)
+from lobotomy.rl.envs.ifrlvr import IFRLVRConfig, _append_constraints, ifrlvr_reward
+from lobotomy.rl.envs.prompt_datasets import prompt_record, sft_record
+
+from .fake_datasets import install_fake_datasets
 
 #: (spec, passing response, failing response) for every constraint type.
 CASES: list[tuple[dict, str, str]] = [
@@ -231,22 +226,6 @@ def test_reward_sums_satisfied_constraints():
     ]
     batch = reward_batch(["clean the end", "clean, the end"], [{"constraints": constraints}] * 2)
     assert ifrlvr_reward(batch, loose=False) == [2.0, 1.0]
-
-
-class FakeStream:
-    def __init__(self, rows):
-        self.rows = rows
-
-    def take(self, n):
-        return iter(self.rows[:n])
-
-
-def install_fake_datasets(monkeypatch, rows, calls):
-    def load_dataset(dataset, *, name, split, streaming):
-        calls.append((dataset, name, split, streaming))
-        return FakeStream(rows)
-
-    monkeypatch.setitem(sys.modules, "datasets", types.SimpleNamespace(load_dataset=load_dataset))
 
 
 def test_hf_prompt_source(monkeypatch):
