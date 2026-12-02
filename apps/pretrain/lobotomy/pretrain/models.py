@@ -84,12 +84,20 @@ MODEL_SHAPES: dict[str, dict[str, Any]] = {
         "n_kv_heads": 2,
         "hidden_size_multiplier": 1.5,  # resolves to FFN width 768
     },
+    # Width 192, 16 layers, 12 virtual query heads and 2 KV heads at head_dim 32, so the
+    # virtual query width (384) is twice the residual stream and the query projection (192)
+    # matches it, the same proportions 350m-v3 uses. 10,335,424 parameters with the tied
+    # Rambley 16k embedding (7,189,696 excluding it); 9,976,448 (6,830,720 excluding it)
+    # with VHA expansion 2 and 4-stream identity hyper-connections, which is the
+    # configuration this preset is sized for and the count to budget against.
     "10m-v3": {
-        "d_model": 128,
-        "n_layers": 15,
+        "d_model": 192,
+        "n_layers": 16,
         "n_heads": 12,
-        "n_kv_heads": 4,
-        "hidden_size_multiplier": 2.5,
+        "n_kv_heads": 2,
+        "head_dim": 32,
+        "hidden_size_multiplier": 0.9375,  # resolves to FFN width 480 (2.5x d_model)
+        "hidden_size_multiple_of": 16,
     },
     "150m-mha": {
         "d_model": 512,

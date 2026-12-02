@@ -1035,6 +1035,34 @@ def test_model_and_data_defaults_preserved(name, width, layers):
     assert cfg.data_loader.global_batch_size == 1048576
 
 
+def test_10m_v3_resolved_dimensions():
+    """The preset resolves to the 50m-v3 head geometry at a tenth of the parameters."""
+    cfg = build_config(
+        options("--recipe.model_shape=10m-v3", "--recipe.data.mix=rambley_16k_pretrain_v2")
+    ).model
+    mixer = cfg.block.sequence_mixer
+    assert (mixer.n_heads, mixer.n_kv_heads, mixer.head_dim) == (12, 2, 32)
+    assert cfg.block.feed_forward.hidden_size == 480
+    assert (cfg.num_params, cfg.num_non_embedding_params) == (10_335_424, 7_189_696)
+
+
+def test_10m_v3_trained_size_with_vha_and_hyper_connections():
+    """The trained VHA expansion 2 and 4-stream hyper-connection model stays under 10M."""
+    cfg = build_config(
+        options(
+            "--recipe.model_shape=10m-v3",
+            "--recipe.data.mix=rambley_16k_pretrain_v2",
+            "--model.block.sequence_mixer.name=virtual",
+            "--model.block.sequence_mixer.virtual_expansion=2",
+            "--model.hyper_connection.preset=identity_hc",
+        )
+    ).model
+    mixer = cfg.block.sequence_mixer
+    assert (mixer.n_heads // mixer.virtual_expansion, mixer.n_kv_heads) == (6, 2)
+    assert (cfg.num_params, cfg.num_non_embedding_params) == (9_976_448, 6_830_720)
+    assert cfg.num_params < 10_000_000
+
+
 def test_50m_v3_resolved_dimensions():
     """The width multiplier and head dimension resolve to the trained 50m-v3 dimensions."""
     cfg = build_config(

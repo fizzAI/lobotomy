@@ -221,6 +221,31 @@ That configuration has **342,618,160 parameters** (325,840,944 excluding the emb
 against when exporting these weights. The dry run's VHA-folded estimate (371,057,200 here)
 is a hypothetical GQA equivalent, not the trained model.
 
+The `10m-v3` preset is the same architecture at its smallest scale: width 192, 16 layers,
+12 virtual query heads and 2 KV heads at head_dim 32, and a SwiGLU hidden size of 480 (2.5x
+the width). The virtual query width is 384, twice the residual stream, and the query
+projection matches the width, the proportions `350m-v3` uses. Without VHA or
+hyper-connections it has 10,335,424 parameters (7,189,696 excluding the embedding). The
+trained configuration with VHA expansion 2 and 4-stream identity hyper-connections has
+**9,976,448 parameters** (6,830,720 excluding the embedding), under the 10M budget:
+
+```bash
+python -m lobotomy.pretrain.pretrain \
+  --recipe.model_shape=10m-v3 \
+  --recipe.data.mix=rambley_16k_pretrain_v2 \
+  --model.block.sequence_mixer.name=virtual \
+  --model.block.sequence_mixer.virtual_expansion=2 \
+  --model.hyper_connection.preset=identity_hc \
+  --trainer.save_folder=./checkpoints/10m-v3 \
+  --recipe.eval.ppl=false \
+  --dry-run
+```
+
+That configuration has 6 physical query heads over 192 query columns. Its VHA-folded
+estimate is 10,532,352, above the 10M budget, so export the unfolded form or recount before
+submitting folded weights. Folding gives every virtual head its own query columns instead
+of mixing from the physical heads, which costs more here than the mixing it replaces.
+
 Other tokenizers or architecture overrides can change the parameter count.
 
 SwiGLU clamping caps the gate before SiLU and clamps the linear branch symmetrically:
