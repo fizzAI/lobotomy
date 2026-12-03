@@ -26,6 +26,21 @@ def test_dyt_matches_formula():
     torch.testing.assert_close(norm(x), expected)
 
 
+def test_dyt_ignores_shared_epsilon():
+    """Model presets set eps on every layer norm, so dyt must tolerate it."""
+    size = 5
+    config = LayerNormConfig(name=LayerNormType.dyt, eps=1e-6, bias=False)
+    norm = config.build(size)
+    assert config.num_params(size) == size + 1
+
+    with torch.no_grad():
+        norm.weight.copy_(torch.randn(size))
+
+    x = torch.randn(3, size)
+    expected = norm.weight * torch.tanh(norm.alpha * x)
+    torch.testing.assert_close(norm(x), expected)
+
+
 @requires_gpu
 @requires_flash_attn_2
 @pytest.mark.parametrize("bias", [pytest.param(True, id="bias"), pytest.param(False, id="no-bias")])

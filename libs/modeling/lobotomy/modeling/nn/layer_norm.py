@@ -105,6 +105,10 @@ class LayerNormConfig(ModuleConfig):
         kwargs.pop("name")
         if (dtype := kwargs.pop("dtype", None)) is not None:
             kwargs.update(dtype=dtype.as_pt())
+        if self.name == LayerNormType.dyt:
+            # DyT has no epsilon, but presets set one on the shared config for the
+            # implementation that does.
+            kwargs.pop("eps", None)
 
         try:
             if self.name == LayerNormType.default:
