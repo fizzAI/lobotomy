@@ -4,9 +4,26 @@ import torch
 from lobotomy.modeling.nn.layer_norm import (
     CuTeRMSNorm,
     FusedRMSNorm,
+    LayerNormConfig,
+    LayerNormType,
     RMSNorm,
 )
 from lobotomy.modeling.testing import requires_flash_attn_2, requires_gpu, requires_quack
+
+
+def test_dyt_matches_formula():
+    size = 5
+    config = LayerNormConfig(name=LayerNormType.dyt, alpha=0.3)
+    norm = config.build(size)
+    assert config.num_params(size) == 2 * size + 1
+
+    with torch.no_grad():
+        norm.weight.copy_(torch.randn(size))
+        norm.bias.copy_(torch.randn(size))
+
+    x = torch.randn(3, size)
+    expected = norm.weight * torch.tanh(0.3 * x) + norm.bias
+    torch.testing.assert_close(norm(x), expected)
 
 
 @requires_gpu
