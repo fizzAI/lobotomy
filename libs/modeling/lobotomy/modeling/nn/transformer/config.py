@@ -671,14 +671,15 @@ class TransformerConfig(ModelConfig):
                     "Hyperconnections, gated residuals and attention residuals are mutually "
                     "exclusive"
                 )
-            if self.name != TransformerType.default or any(
-                value is not None
-                for value in (self.loop, self.engram, self.mtp, self.embedding_norm)
+            if self.name not in (TransformerType.default, TransformerType.looped) or any(
+                value is not None for value in (self.engram, self.mtp, self.embedding_norm)
             ):
                 raise OLMoConfigurationError(
-                    "Hyperconnections require a standard transformer without loop, Engram, MTP, "
-                    "or embedding norm"
+                    "Hyperconnections require a standard or looped transformer without Engram, "
+                    "MTP, or embedding norm"
                 )
+            if self.loop is not None and self.loop.residual_gate is not None:
+                raise OLMoConfigurationError("Hyperconnections do not support a loop residual gate")
             if self.lm_head.name != "default":
                 raise OLMoConfigurationError("Hyperconnections require a standard LM head")
             for block in self.resolved_block_configs:
@@ -831,6 +832,7 @@ class TransformerConfig(ModelConfig):
                 embed_scale=self.embed_scale,
                 tie_word_embeddings=self.tie_word_embeddings,
                 mtp=self.mtp,
+                hyper_connection=self.hyper_connection,
             )
         else:
             raise NotImplementedError(self.name)

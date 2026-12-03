@@ -18,7 +18,12 @@ from lobotomy.modeling.nn.hyper_connection import (
     HyperMixerConfig,
     StreamRead,
 )
-from lobotomy.modeling.nn.transformer import TransformerConfig
+from lobotomy.modeling.nn.transformer import (
+    LoopConfig,
+    SigmoidResidualGateConfig,
+    TransformerConfig,
+    TransformerType,
+)
 
 
 def residual_connection_parameters(model):
@@ -111,6 +116,63 @@ def test_model_training_resume_and_parameter_count(preset):
     restored.init_weights(device=torch.device("cpu"))
     restored.load_state_dict(deepcopy(model.state_dict()))
     torch.testing.assert_close(model(ids), restored(ids))
+
+
+def _looped_hyper_connection_config(preset, *, loop_counts=(1, 2), residual_gate=None):
+    return TransformerConfig.llama_like(
+        d_model=16,
+        vocab_size=32,
+        n_layers=4,
+        n_heads=2,
+        n_kv_heads=1,
+        hidden_size_multiple_of=16,
+        attn_backend=AttentionBackendName.torch,
+        feed_forward=FeedForwardConfig(hidden_size=32, bias=False),
+        name=TransformerType.looped,
+        loop=LoopConfig(
+            loop_counts=list(loop_counts),
+            num_prelude_blocks=1,
+            num_loop_blocks=2,
+            num_coda_blocks=1,
+            residual_gate=residual_gate,
+        ),
+        hyper_connection=HyperConnectionConfig.preset(preset),
+    )
+
+
+@pytest.mark.parametrize("preset", ["hc", "dhc", "identity_hc"])
+def test_looped_transformer_reuses_hyper_connections_across_iterations(preset):
+    """An ungated loop keeps the streams and each unique block's gates across iterations."""
+    config = _looped_hyper_connection_config(preset)
+    model = config.build()
+    model.init_weights(max_seq_len=8)
+    assert config.num_params == sum(p.numel() for p in model.parameters())
+
+    ids = torch.randint(0, 32, (2, 8))
+    model(ids, labels=ids, num_loops=2).loss.backward()
+    assert all(p.grad is not None for p in residual_connection_parameters(model).values())
+
+    # A single loop is structurally identical to a plain transformer over the unique blocks.
+    plain = TransformerConfig.llama_like(
+        d_model=16,
+        vocab_size=32,
+        n_layers=4,
+        n_heads=2,
+        n_kv_heads=1,
+        hidden_size_multiple_of=16,
+        attn_backend=AttentionBackendName.torch,
+        feed_forward=FeedForwardConfig(hidden_size=32, bias=False),
+        hyper_connection=HyperConnectionConfig.preset(preset),
+    ).build()
+    plain.init_weights(max_seq_len=8)
+    plain.load_state_dict(model.state_dict())
+    torch.testing.assert_close(model(ids, num_loops=1), plain(ids))
+
+
+def test_hyper_connections_reject_loop_residual_gate():
+    """The residual gate expects one residual width, so it cannot combine with streams."""
+    with pytest.raises(OLMoConfigurationError, match="loop residual gate"):
+        _looped_hyper_connection_config("hc", residual_gate=SigmoidResidualGateConfig())
 
 
 def _hyper_connection_config(preset: str, feed_forward: FeedForwardConfig):

@@ -7,6 +7,7 @@ import torch
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 
+from ..hyper_connection import HyperConnectionConfig
 from ..layer_norm import LayerNormConfig
 from ..lm_head import LMHeadConfig
 from .config import LoopConfig, MTPConfig, TransformerBlockConfig
@@ -32,6 +33,9 @@ class LoopedTransformer(Transformer):
 
     When ``loop.residual_gate`` is set, each loop iteration's residual update passes through
     the configured :class:`LoopResidualGate` before being written to the residual stream.
+    Hyperconnections are supported only when no residual gate is configured: the parallel
+    streams persist across loop iterations, and each unique block reuses its own read and
+    write gates.
 
     :param loop: The loop configuration, including the training loop counts to sample from
         and the loop counts to evaluate at.
@@ -65,6 +69,7 @@ class LoopedTransformer(Transformer):
         engram: Any | None = None,
         residual_dtype: torch.dtype | None = None,
         mtp: MTPConfig | None = None,
+        hyper_connection: HyperConnectionConfig | None = None,
     ):
         loop.__post_init__()
         num_unique_blocks = loop.num_prelude_blocks + loop.num_loop_blocks + loop.num_coda_blocks
@@ -75,6 +80,8 @@ class LoopedTransformer(Transformer):
             )
         if engram is not None:
             raise OLMoConfigurationError("Engram is not supported with looped transformers")
+        if hyper_connection is not None and loop.residual_gate is not None:
+            raise OLMoConfigurationError("Hyperconnections do not support a loop residual gate")
         super().__init__(
             d_model=d_model,
             vocab_size=vocab_size,
@@ -94,6 +101,7 @@ class LoopedTransformer(Transformer):
             engram=engram,
             residual_dtype=residual_dtype,
             mtp=mtp,
+            hyper_connection=hyper_connection,
         )
         self.loop = loop
         self.loop_residual_gate: LoopResidualGate | None = (
