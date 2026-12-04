@@ -146,3 +146,20 @@ def test_stem_offload_rejects_data_parallel(method: str):
     model = _stem_config(offload=True).build(init_device="cpu")
     with pytest.raises(NotImplementedError, match="inference-only"):
         getattr(model, method)()
+
+
+def test_stem_tables_are_excluded_from_non_embedding_params():
+    seed_all(0)
+    config = _stem_config(mtp=MTPConfig(num_layers=1))
+    model = config.build(init_device="cpu")
+
+    # Two backbone layers and one MTP depth each own a vocab-sized table.
+    table_params = config.vocab_size * 32
+    expected_tables = 3 * table_params
+    assert config.num_stem_embedding_params == expected_tables
+    assert model.num_stem_embedding_params == expected_tables
+
+    expected_non_embedding = config.num_params - 16 * 64 - expected_tables
+    assert config.num_non_embedding_params == expected_non_embedding
+    assert model.num_non_embedding_params == expected_non_embedding
+    assert config.num_active_non_embedding_params == expected_non_embedding

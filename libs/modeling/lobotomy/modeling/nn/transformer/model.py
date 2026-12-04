@@ -277,6 +277,7 @@ class Transformer(nn.Module):
         # later.
         self.__dict__.pop("num_params", None)
         self.__dict__.pop("num_non_embedding_params", None)
+        self.__dict__.pop("num_stem_embedding_params", None)
         _ = self.num_params
         _ = self.num_non_embedding_params
 
@@ -1200,8 +1201,17 @@ class Transformer(nn.Module):
         return sum(p.numel() for p in self.parameters() if p.requires_grad)
 
     @cached_property
+    def num_stem_embedding_params(self) -> int:
+        """The total number of STEM token-table parameters."""
+        return sum(
+            block.feed_forward.table.weight.numel()
+            for block in self._all_blocks()
+            if isinstance(getattr(block, "feed_forward", None), STEMFeedForward)
+        )
+
+    @cached_property
     def num_non_embedding_params(self) -> int:
-        return self.num_params - self.embeddings.weight.numel()
+        return self.num_params - self.embeddings.weight.numel() - self.num_stem_embedding_params
 
     def load_state_dict(
         self, state_dict: dict[str, torch.Tensor], strict: bool = True, assign: bool = False

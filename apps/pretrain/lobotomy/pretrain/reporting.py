@@ -30,9 +30,10 @@ def report_dry_run(config: "FizzConfig") -> None:
     rich.print(f"[b blue]Non-embedding parameters:[/] {model.num_non_embedding_params:,d}")
     if (folded_params := model.num_params_with_vha_folded) is not None:
         rich.print(f"[b blue]Estimated parameters with VHA folded:[/] {folded_params:,d}")
+        folded_non_embedding = model.num_non_embedding_params + folded_params - model.num_params
         rich.print(
             f"[b blue]Estimated non-embedding parameters with VHA folded:[/] "
-            f"{folded_params - model.d_model * model.vocab_size:,d}"
+            f"{folded_non_embedding:,d}"
         )
     if model.mtp is not None:
         rich.print(f"[b blue]MTP parameters:[/] {model.num_mtp_params:,d}")

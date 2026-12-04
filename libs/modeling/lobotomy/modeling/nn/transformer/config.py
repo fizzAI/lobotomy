@@ -1042,18 +1042,39 @@ class TransformerConfig(ModelConfig):
         return count
 
     @property
+    def num_stem_embedding_params(self) -> int:
+        """The total number of STEM token-table parameters.
+
+        STEM tables are token-indexed embeddings, so they are excluded from the
+        non-embedding parameter count like the input embedding.
+        """
+        blocks = self.resolved_block_configs
+        total = sum(
+            self.vocab_size * block.feed_forward.hidden_size
+            for block in blocks
+            if block.feed_forward is not None and block.feed_forward.name == FeedForwardType.stem
+        )
+        if self.mtp is not None:
+            block = self.mtp.block or blocks[-1]
+            if block.feed_forward is not None and block.feed_forward.name == FeedForwardType.stem:
+                total += self.mtp.num_layers * self.vocab_size * block.feed_forward.hidden_size
+        return total
+
+    @property
     def num_non_embedding_params(self) -> int:
         """
         The number of parameters excluding embedding parameters.
         """
-        return self.num_params - self.d_model * self.vocab_size
+        return self.num_params - self.d_model * self.vocab_size - self.num_stem_embedding_params
 
     @property
     def num_active_non_embedding_params(self) -> int:
         """
         The number of active parameters excluding embedding parameters.
         """
-        return self.num_active_params - self.d_model * self.vocab_size
+        return (
+            self.num_active_params - self.d_model * self.vocab_size - self.num_stem_embedding_params
+        )
 
     @classmethod
     def _preset(
