@@ -31,6 +31,7 @@ from ..attention import (
 )
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
 from ..buffer_cache import BufferCache
+from ..feed_forward import STEMFeedForward
 from ..hyper_connection import HyperConnection, HyperConnectionConfig, StreamRead
 from ..layer_norm import LayerNormConfig
 from ..lm_head import (
@@ -208,6 +209,7 @@ class Transformer(nn.Module):
                     d_model=d_model,
                     block_idx=block_idx,
                     n_layers=n_layers,
+                    vocab_size=vocab_size,
                     init_device=init_device,
                     cache=cache,
                     attention_residual=attention_residual,
@@ -239,7 +241,13 @@ class Transformer(nn.Module):
                     dtype=dtype,
                     init_device=init_device,
                     cache=cache,
+                    vocab_size=vocab_size,
                 )
+
+        self._has_stem = any(
+            isinstance(getattr(block, "feed_forward", None), STEMFeedForward)
+            for block in self._all_blocks()
+        )
 
         for module in chain(self.blocks.modules(), self.mtp_modules.modules()):
             if isinstance(module, ResidualStream):
@@ -286,6 +294,15 @@ class Transformer(nn.Module):
 
     def _all_blocks(self):
         return chain(self.blocks.values(), (module.block for module in self.mtp_modules.values()))
+
+    @property
+    def has_offloaded_stem(self) -> bool:
+        """Whether any block keeps its STEM table in CPU memory."""
+        return any(
+            isinstance(getattr(block, "feed_forward", None), STEMFeedForward)
+            and block.feed_forward.offload
+            for block in self._all_blocks()
+        )
 
     def compute_auxiliary_metrics(
         self, reset: bool = True
@@ -552,6 +569,8 @@ class Transformer(nn.Module):
             # Mark sizes as dynamic for torch.compile().
             if self.compile_enabled:
                 mark_dynamic(h, (0, 1), strict=False)
+                if self._has_stem:
+                    mark_dynamic(input_ids, (0, 1), strict=False)
             if self._extras is not None:
                 h = self._extras.add_memory(
                     block_key, input_ids, h, document_ids, shared_latents, self.residual_dtype
@@ -567,6 +586,7 @@ class Transformer(nn.Module):
                         mark_dynamic(residual_sources, (0, 1, 2), strict=False)
                 h, residual_sources, residual_rms = block(
                     None,
+                    input_ids=input_ids,
                     residual_sources=residual_sources,
                     residual_rms=residual_rms,
                     return_rms=True,
@@ -574,7 +594,7 @@ class Transformer(nn.Module):
                     **block_kwargs,
                 )
             else:
-                h = block(h, **all_block_kwargs, **block_kwargs)
+                h = block(h, input_ids=input_ids, **all_block_kwargs, **block_kwargs)
         return h, residual_sources, residual_rms
 
     def _block_segment_context(self, segment_idx: int, block_keys: list[str]):
@@ -651,10 +671,10 @@ class Transformer(nn.Module):
             raise ValueError("'return_hidden_states' cannot be combined with 'labels'")
         raw_patch_ids = None
         if patch_size > 1:
-            if self.mtp is not None or self.engrams:
+            if self.mtp is not None or self.engrams or self._has_stem:
                 raise NotImplementedError(
                     "Patch training requires a dense model with data parallelism only, without "
-                    "MTP or Engram"
+                    "MTP, Engram, or STEM"
                 )
             if input_embeddings is not None:
                 raise NotImplementedError(
@@ -863,7 +883,7 @@ class Transformer(nn.Module):
                 next_embeddings = next_embeddings * self.embed_scale
             if self.embedding_norm is not None:
                 next_embeddings = self.embedding_norm(next_embeddings)
-            h = module(h, next_embeddings, **block_kwargs)
+            h = module(h, next_embeddings, input_ids=next_ids, **block_kwargs)
             depth_output = self.lm_head(h, labels=targets, **depth_kwargs)
             depth_loss = depth_output.loss
             if reduction == "mean":
@@ -1066,6 +1086,11 @@ class Transformer(nn.Module):
             result in more aggressive prefetching.
         :wrapping_strategy: The wrapping strategy.
         """
+        if self.has_offloaded_stem:
+            raise NotImplementedError(
+                "STEM offload keeps its table in CPU memory and is inference-only; "
+                "disable offload before applying FSDP"
+            )
         mp_policy = MixedPrecisionPolicy(
             param_dtype=param_dtype or self.dtype, reduce_dtype=reduce_dtype
         )
@@ -1123,6 +1148,11 @@ class Transformer(nn.Module):
         """
         Apply DDP to the model.
         """
+        if self.has_offloaded_stem:
+            raise NotImplementedError(
+                "STEM offload keeps its table in CPU memory and is inference-only; "
+                "disable offload before applying DDP"
+            )
         from torch.distributed._composable.replicate import replicate
 
         # Cast model explicitly to the specified dtype before applying DDP

@@ -27,6 +27,7 @@ class MTPModule(nn.Module):
         dtype: torch.dtype,
         init_device: str,
         cache: BufferCache,
+        vocab_size: int | None = None,
     ):
         super().__init__()
         self.hidden_norm = RMSNorm(
@@ -40,6 +41,7 @@ class MTPModule(nn.Module):
             d_model=d_model,
             block_idx=block_idx,
             n_layers=n_layers,
+            vocab_size=vocab_size,
             init_device=init_device,
             cache=cache,
         )

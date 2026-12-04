@@ -164,3 +164,107 @@ def test_num_params_matches_built_module(name: FeedForwardType):
 def test_ungated_rejects_swiglu_limit():
     with pytest.raises(OLMoConfigurationError, match="only supported by gated"):
         FeedForwardConfig(hidden_size=4, name=FeedForwardType.ungated, swiglu_limit=10.0).build(4)
+
+
+def _stem(d_model: int = 16, hidden_size: int = 32, vocab_size: int = 11, **kwargs):
+    config = FeedForwardConfig(
+        hidden_size=hidden_size,
+        name=FeedForwardType.stem,
+        bias=False,
+        **kwargs,
+    )
+    return config, config.build(d_model, vocab_size=vocab_size)
+
+
+def test_stem_matches_manual_activation():
+    seed_all(0)
+    d_model, hidden_size, vocab_size = 16, 32, 11
+    _, ff = _stem(d_model, hidden_size, vocab_size, dedup=False)
+
+    x = torch.randn(2, 5, d_model)
+    input_ids = torch.randint(0, vocab_size, (2, 5))
+    expected = torch.nn.functional.silu(ff.w1(x)) * ff.table(input_ids) @ ff.w2.weight.T
+
+    torch.testing.assert_close(ff(x, input_ids=input_ids), expected)
+    assert ff.gated is False
+    assert not hasattr(ff, "w3")
+
+
+def test_stem_dedup_matches_naive_lookup():
+    seed_all(0)
+    d_model, hidden_size, vocab_size = 16, 32, 11
+    _, naive = _stem(d_model, hidden_size, vocab_size, dedup=False)
+    _, dedup = _stem(d_model, hidden_size, vocab_size, dedup=True)
+    dedup.load_state_dict(naive.state_dict())
+
+    # Repeated IDs exercise the inverse-index expansion.
+    input_ids = torch.tensor([[0, 1, 1, 2, 0]])
+    x = torch.randn(1, 5, d_model)
+    torch.testing.assert_close(dedup(x, input_ids=input_ids), naive(x, input_ids=input_ids))
+
+
+def test_stem_offload_matches_naive_lookup():
+    seed_all(0)
+    d_model, hidden_size, vocab_size = 16, 32, 11
+    _, naive = _stem(d_model, hidden_size, vocab_size, dedup=True)
+    _, offloaded = _stem(d_model, hidden_size, vocab_size, offload=True)
+    offloaded.load_state_dict(naive.state_dict())
+
+    x = torch.randn(2, 5, d_model)
+    input_ids = torch.randint(0, vocab_size, (2, 5))
+    with torch.no_grad():
+        torch.testing.assert_close(offloaded(x, input_ids=input_ids), naive(x, input_ids=input_ids))
+    assert offloaded.table.weight.device.type == "cpu"
+
+
+def test_stem_offload_requires_no_grad():
+    _, ff = _stem(offload=True)
+    with pytest.raises(RuntimeError, match="does not support gradients"):
+        ff(torch.randn(1, 3, 16), input_ids=torch.zeros(1, 3, dtype=torch.long))
+
+
+def test_stem_config_num_params():
+    config, ff = _stem()
+    assert config.num_params(16, vocab_size=11) == sum(p.numel() for p in ff.parameters())
+
+
+def test_stem_requires_vocab_size():
+    with pytest.raises(OLMoConfigurationError, match="requires vocab_size"):
+        FeedForwardConfig(hidden_size=32, name=FeedForwardType.stem).build(16)
+
+
+def test_stem_requires_input_ids():
+    _, ff = _stem()
+    with pytest.raises(ValueError, match="requires input_ids"):
+        ff(torch.randn(1, 3, 16))
+
+
+def test_stem_rejects_swiglu_limit():
+    with pytest.raises(OLMoConfigurationError, match="not supported by STEM"):
+        FeedForwardConfig(hidden_size=32, name=FeedForwardType.stem, swiglu_limit=10.0).build(
+            16, vocab_size=11
+        )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"offload": True}, {"dedup": False}],
+)
+def test_stem_options_rejected_for_dense_feed_forward(options: dict):
+    with pytest.raises(OLMoConfigurationError, match="only supported by STEM"):
+        FeedForwardConfig(hidden_size=32, **options).build(16)
+
+
+def test_stem_dedup_matches_naive_gradients():
+    seed_all(0)
+    d_model, hidden_size, vocab_size = 16, 32, 11
+    _, naive = _stem(d_model, hidden_size, vocab_size, dedup=False)
+    _, dedup = _stem(d_model, hidden_size, vocab_size, dedup=True)
+    dedup.load_state_dict(naive.state_dict())
+
+    # Duplicate IDs must accumulate into the same table rows in both paths.
+    input_ids = torch.tensor([[0, 1, 1, 2, 0]])
+    x = torch.randn(1, 5, d_model)
+    naive(x, input_ids=input_ids).sum().backward()
+    dedup(x, input_ids=input_ids).sum().backward()
+    torch.testing.assert_close(dedup.table.weight.grad, naive.table.weight.grad)

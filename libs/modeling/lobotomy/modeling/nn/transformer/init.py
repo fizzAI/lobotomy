@@ -7,7 +7,7 @@ from torch.distributed.tensor import DTensor
 from lobotomy.config import StrEnum
 from lobotomy.runtime.distributed import distribute_like, get_local_tensor
 
-from ..feed_forward import FeedForward
+from ..feed_forward import FeedForward, STEMFeedForward, STEMTable
 
 if TYPE_CHECKING:
     from ..attention import SequenceMixer
@@ -74,7 +74,7 @@ class InitMethod(StrEnum):
 
     def init_embeddings(
         self,
-        m: nn.Embedding,
+        m: nn.Embedding | STEMTable,
         *,
         d_model: int,
         embed_scale: float | None = None,
@@ -137,7 +137,7 @@ class InitMethod(StrEnum):
 
     def init_feed_forward(
         self,
-        m: "FeedForward | UngatedFeedForward",
+        m: "FeedForward | UngatedFeedForward | STEMFeedForward",
         *,
         d_model: int,
         block_idx: int,
@@ -145,8 +145,6 @@ class InitMethod(StrEnum):
         std: float = 0.02,
         generator: torch.Generator | None = None,
     ):
-        del d_model  # Every projection here scales by its own fan-in.
-
         # Compute std for w1 initialization
         if self == InitMethod.fan_in:
             # For fan_in, w1 uses 1/√d_in where d_in = d_model (ignores base std parameter)
@@ -174,3 +172,8 @@ class InitMethod(StrEnum):
             std = m.w2.in_features**-0.5
 
         init_linear(m.w2, std=std, generator=generator)
+
+        if isinstance(m, STEMFeedForward):
+            # The table replaces the w3 branch output, so its rows are initialized on the
+            # scale of an activation rather than a projection weight.
+            self.init_embeddings(m.table, d_model=d_model, std=1.0, generator=generator)

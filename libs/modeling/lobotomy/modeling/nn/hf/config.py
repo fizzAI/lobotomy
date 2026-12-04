@@ -9,6 +9,7 @@ from lobotomy.modeling.nn.attention.recurrent import GatedDeltaNet
 from lobotomy.modeling.nn.feed_forward import (
     ActivationFunction,
     FeedForward,
+    STEMFeedForward,
     UngatedFeedForward,
 )
 from lobotomy.modeling.nn.layer_norm import RMSNorm
@@ -269,6 +270,11 @@ def get_hf_config(model: Transformer, *, vha_export: str = "unfolded") -> Pretra
         raise ValueError("vha_export must be unfolded, folded, fold-premix, or fold-postmix")
 
     blocks = list(model.blocks.values())
+    if any(isinstance(block.feed_forward, STEMFeedForward) for block in blocks):
+        raise NotImplementedError(
+            "HF export does not support STEM feed-forward; the checkpoint has no w3 "
+            "projection and adds a per-layer token table"
+        )
     first_block = blocks[0]
     if (
         type(first_block) is TransformerBlock

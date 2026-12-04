@@ -19,6 +19,7 @@ __all__ = [
     "FeedForward",
     "FeedForwardConfig",
     "FeedForwardType",
+    "STEMFeedForward",
     "UngatedFeedForward",
 ]
 
@@ -74,8 +75,13 @@ class FeedForwardType(StrEnum):
     ➡️ :class:`UngatedFeedForward`
     """
 
+    stem = "stem"
+    """
+    ➡️ :class:`STEMFeedForward`
+    """
 
-_UNGATED_TYPES = frozenset({FeedForwardType.ungated})
+
+_NO_W3_TYPES = frozenset({FeedForwardType.ungated, FeedForwardType.stem})
 """Feed-forward implementations without a ``w3`` gate branch."""
 
 
@@ -102,35 +108,61 @@ class FeedForwardConfig(ModuleConfig):
     value and clamp the linear branch to its negative and positive values. ``None``
     disables clamping. Only supported with :attr:`ActivationFunction.silu`.
     """
+    offload: bool = False
+    """
+    Keep the STEM token table in CPU memory and copy the rows used by each batch to the
+    compute device. Only supported by :attr:`FeedForwardType.stem`, and only for
+    inference: the offloaded table is a parameter without a gradient path in this mode.
+    """
+    dedup: bool = True
+    """
+    Look up each distinct token once per forward and expand the result. Only supported by
+    :attr:`FeedForwardType.stem`.
+    """
 
-    def num_params(self, d_model: int) -> int:
+    def num_params(self, d_model: int, *, vocab_size: int | None = None) -> int:
         """
         The number of params that the module will have once built.
 
         :param d_model: The model dimensionality.
+        :param vocab_size: The vocabulary size. Required by STEM, which stores a table
+            with one row per token.
         """
         bias = self.bias if self.bias is not None else True
-        num_projections = 2 if self.name in _UNGATED_TYPES else 3
+        num_projections = 2 if self.name in _NO_W3_TYPES else 3
 
         params = 0
 
         params += num_projections * d_model * self.hidden_size
         if bias:
             params += (num_projections - 1) * self.hidden_size + d_model
+        if self.name == FeedForwardType.stem:
+            if vocab_size is None:
+                raise OLMoConfigurationError("STEM feed-forward requires vocab_size")
+            params += vocab_size * self.hidden_size
 
         return params
 
     def build(
-        self, d_model: int, *, dtype: torch.dtype | None = None, init_device: str = "cpu"
-    ) -> "FeedForward | UngatedFeedForward":
+        self,
+        d_model: int,
+        *,
+        dtype: torch.dtype | None = None,
+        init_device: str = "cpu",
+        vocab_size: int | None = None,
+    ) -> "FeedForward | UngatedFeedForward | STEMFeedForward":
         """
         Build the corresponding feed-forward module.
 
         :param d_model: The model dimensionality.
         :param init_device: The device initialize the parameters on, e.g. "cpu", "meta".
+        :param vocab_size: The vocabulary size. Required by STEM. The transformer passes
+            its own vocabulary size when it builds a block.
         """
         kwargs = self.as_dict(exclude_none=True)
         kwargs.pop("name")
+        offload = kwargs.pop("offload", False)
+        dedup = kwargs.pop("dedup", True)
         kwargs.update(d_model=d_model, init_device=init_device)
         if self.dtype is not None:
             kwargs["dtype"] = self.dtype.as_pt()
@@ -138,6 +170,21 @@ class FeedForwardConfig(ModuleConfig):
             kwargs["dtype"] = dtype
 
         try:
+            if self.name == FeedForwardType.stem:
+                if vocab_size is None:
+                    raise OLMoConfigurationError(
+                        "STEM feed-forward requires vocab_size, which the transformer "
+                        "supplies when it builds a block"
+                    )
+                if self.swiglu_limit is not None:
+                    raise OLMoConfigurationError("swiglu_limit is not supported by STEM")
+                return STEMFeedForward(
+                    vocab_size=vocab_size, offload=offload, dedup=dedup, **kwargs
+                )
+            if offload or not dedup:
+                raise OLMoConfigurationError(
+                    "The 'offload' and 'dedup' options are only supported by STEM feed-forward"
+                )
             if self.name == FeedForwardType.default:
                 return FeedForward(**kwargs)
             if self.name == FeedForwardType.ungated:
@@ -180,17 +227,21 @@ class _DenseFeedForward(nn.Module):
         self.w1 = nn.Linear(d_model, hidden_size, bias=bias, dtype=dtype, device=init_device)
         self.w2 = nn.Linear(hidden_size, d_model, bias=bias, dtype=dtype, device=init_device)
 
-    def hidden_activation(self, x: torch.Tensor) -> torch.Tensor:
+    def hidden_activation(
+        self, x: torch.Tensor, *, input_ids: torch.Tensor | None = None
+    ) -> torch.Tensor:
         """Map the module input to the hidden state consumed by ``w2``."""
         raise NotImplementedError
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, *, input_ids: torch.Tensor | None = None) -> torch.Tensor:
         """
         Run the feed-forward on the input ``x``.
 
         :param x: The input of shape ``(*, d_model)``.
+        :param input_ids: Token IDs matching the leading dimensions of ``x``. STEM uses
+            them to select table rows; other implementations ignore them.
         """
-        return self.w2(self.hidden_activation(x))
+        return self.w2(self.hidden_activation(x, input_ids=input_ids))
 
     def num_flops_per_token(self, seq_len: int) -> int:
         del seq_len
@@ -235,7 +286,10 @@ class FeedForward(_DenseFeedForward):
         self.swiglu_limit = swiglu_limit
         self.w3 = nn.Linear(d_model, hidden_size, bias=bias, dtype=dtype, device=init_device)
 
-    def hidden_activation(self, x: torch.Tensor) -> torch.Tensor:
+    def hidden_activation(
+        self, x: torch.Tensor, *, input_ids: torch.Tensor | None = None
+    ) -> torch.Tensor:
+        del input_ids
         return self._gated_activation(self.w1(x), self.w3(x))
 
     def _gated_activation(self, gate: torch.Tensor, linear: torch.Tensor) -> torch.Tensor:
@@ -282,5 +336,211 @@ class UngatedFeedForward(_DenseFeedForward):
             activation=activation,
         )
 
-    def hidden_activation(self, x: torch.Tensor) -> torch.Tensor:
+    def hidden_activation(
+        self, x: torch.Tensor, *, input_ids: torch.Tensor | None = None
+    ) -> torch.Tensor:
+        del input_ids
         return self.activation_fn(self.w1(x))
+
+
+@dataclass
+class _STEMLookup:
+    """Rows staged on the compute device and the indices that expand them."""
+
+    rows: torch.Tensor
+    inverse: torch.Tensor | None
+    event: "torch.cuda.Event"
+    shape: torch.Size
+
+
+class STEMTable(nn.Module):
+    """Per-layer token table for :class:`STEMFeedForward`.
+
+    The table holds one ``hidden_size`` row per vocabulary token. With ``offload`` the
+    parameter stays in CPU memory, and :meth:`prepare` copies only the distinct rows a
+    batch needs to the compute device. The copy uses a separate CUDA stream so it can run
+    while the gate projection of the same layer is computed.
+    """
+
+    def __init__(
+        self,
+        vocab_size: int,
+        hidden_size: int,
+        *,
+        offload: bool = False,
+        dedup: bool = True,
+        dtype: torch.dtype = torch.float32,
+        init_device: str = "cpu",
+    ):
+        super().__init__()
+        self.vocab_size = vocab_size
+        self.hidden_size = hidden_size
+        self.offload = offload
+        self.dedup = dedup
+        # An offloaded table is allocated in CPU memory even when the rest of the model
+        # initializes on the meta device or directly on an accelerator.
+        device = "cpu" if offload else init_device
+        self.weight = nn.Parameter(torch.empty(vocab_size, hidden_size, dtype=dtype, device=device))
+        # Match `nn.Embedding`: leave a usable table when the module is constructed
+        # directly. Transformer.init_weights re-initializes it with its own generator.
+        nn.init.normal_(self.weight, std=1.0)
+        self._staging: torch.Tensor | None = None
+        self._copy_stream: torch.cuda.Stream | None = None
+
+    def _apply(self, fn, recurse: bool = True):
+        if self.offload:
+            # Keep the table where it is. `to_empty`, `.to(device)`, and dtype casts must
+            # not move an offloaded table onto the accelerator.
+            return self
+        return super()._apply(fn, recurse)
+
+    def _gather(self, input_ids: torch.Tensor) -> torch.Tensor:
+        if not self.dedup:
+            return F.embedding(input_ids, self.weight)
+        unique_ids, inverse = torch.unique(input_ids.reshape(-1), return_inverse=True)
+        rows = F.embedding(unique_ids, self.weight)
+        return rows.index_select(0, inverse).view(*input_ids.shape, self.hidden_size)
+
+    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+        if not self.offload:
+            return self._gather(input_ids)
+        return self.resolve(self.prepare(input_ids))
+
+    @torch.compiler.disable
+    def prepare(self, input_ids: torch.Tensor):
+        """Stage the rows for ``input_ids`` on the compute device.
+
+        Returns a handle for :meth:`resolve`, or the gathered tensor directly when the
+        input is not on CUDA and there is nothing to overlap.
+        """
+        if torch.is_grad_enabled():
+            raise RuntimeError(
+                "The STEM offload path does not support gradients; disable offload to train"
+            )
+        if input_ids.device.type != "cuda" or self.weight.device.type != "cpu":
+            return self._gather(input_ids)
+
+        if self.dedup:
+            unique_ids, inverse = torch.unique(input_ids.reshape(-1), return_inverse=True)
+        else:
+            unique_ids, inverse = input_ids.reshape(-1), None
+        count = unique_ids.numel()
+
+        # The CPU table can only be indexed by CPU indices.
+        rows_cpu = self.weight.detach().index_select(0, unique_ids.to("cpu"))
+        staging = self._staging_buffer(count, rows_cpu.dtype)
+        staging.copy_(rows_cpu)
+
+        rows = torch.empty((count, self.hidden_size), dtype=rows_cpu.dtype, device=input_ids.device)
+        event = torch.cuda.Event()
+        stream = self._stream(input_ids.device)
+        with torch.cuda.stream(stream):
+            rows.record_stream(stream)
+            rows.copy_(staging, non_blocking=True)
+            event.record()
+        return _STEMLookup(rows=rows, inverse=inverse, event=event, shape=input_ids.shape)
+
+    @torch.compiler.disable
+    def resolve(self, handle) -> torch.Tensor:
+        """Wait for a staged lookup and expand it to the shape of the input IDs."""
+        if isinstance(handle, torch.Tensor):
+            return handle
+        torch.cuda.current_stream(handle.rows.device).wait_event(handle.event)
+        rows = handle.rows
+        if handle.inverse is not None:
+            rows = rows.index_select(0, handle.inverse)
+        return rows.view(*handle.shape, self.hidden_size)
+
+    def _staging_buffer(self, count: int, dtype: torch.dtype) -> torch.Tensor:
+        buffer = self._staging
+        if buffer is None or buffer.shape[0] < count or buffer.dtype != dtype:
+            buffer = torch.empty((count, self.hidden_size), dtype=dtype, pin_memory=True)
+            self._staging = buffer
+        return buffer[:count]
+
+    def _stream(self, device: torch.device) -> torch.cuda.Stream:
+        if self._copy_stream is None:
+            self._copy_stream = torch.cuda.Stream(device=device)
+        return self._copy_stream
+
+
+@beta_feature
+class STEMFeedForward(_DenseFeedForward):
+    """Dense feed-forward that replaces the up-projection with a token table.
+
+    For token ``t`` at layer ``l`` this computes
+    ``w2(silu(w1(x)) * U_l[t])``. The table row plays the role of the ``w3`` projection
+    output, so the module has two matrix projections instead of three and one table with
+    a row per vocabulary token.
+
+    :param vocab_size: The vocabulary size, one table row per token.
+    :param offload: Keep the table in CPU memory and copy the rows a batch needs to the
+        compute device. This path is inference-only.
+    :param dedup: Look up each distinct token in the batch once.
+    """
+
+    gated = False
+    """STEM stores its multiplicative branch in a token table, not a ``w3`` projection."""
+
+    def __init__(
+        self,
+        *,
+        d_model: int,
+        hidden_size: int,
+        vocab_size: int,
+        bias: bool = True,
+        dtype: torch.dtype = torch.float32,
+        init_device: str = "cpu",
+        activation: ActivationFunction = ActivationFunction.silu,
+        offload: bool = False,
+        dedup: bool = True,
+    ):
+        if activation != ActivationFunction.silu:
+            raise OLMoConfigurationError("STEM feed-forward only supports 'silu' activation")
+        super().__init__(
+            d_model=d_model,
+            hidden_size=hidden_size,
+            bias=bias,
+            dtype=dtype,
+            init_device=init_device,
+            activation=activation,
+        )
+        self.vocab_size = vocab_size
+        self.offload = offload
+        self.dedup = dedup
+        self.table = STEMTable(
+            vocab_size,
+            hidden_size,
+            offload=offload,
+            dedup=dedup,
+            dtype=dtype,
+            init_device=init_device,
+        )
+
+    def hidden_activation(
+        self, x: torch.Tensor, *, input_ids: torch.Tensor | None = None
+    ) -> torch.Tensor:
+        if input_ids is None:
+            raise ValueError("STEM feed-forward requires input_ids")
+        gate = self.w1(x)
+        latent = self.table(input_ids)
+        return self.activation_fn(gate) * latent.to(gate.dtype)
+
+    def forward(self, x: torch.Tensor, *, input_ids: torch.Tensor | None = None) -> torch.Tensor:
+        if input_ids is None:
+            raise ValueError("STEM feed-forward requires input_ids")
+        if not self.offload:
+            return self.w2(self.hidden_activation(x, input_ids=input_ids))
+        # Stage the lookup before the gate projection so the copy overlaps `w1`.
+        handle = self.table.prepare(input_ids)
+        gate = self.activation_fn(self.w1(x))
+        latent = self.table.resolve(handle)
+        return self.w2(gate * latent.to(gate.dtype))
+
+    def num_flops_per_token(self, seq_len: int) -> int:
+        del seq_len
+        # A lookup is memory traffic, not matmul FLOPs, so only the projections count.
+        return 6 * (
+            sum(p.numel() for p in self.w1.parameters())
+            + sum(p.numel() for p in self.w2.parameters())
+        )

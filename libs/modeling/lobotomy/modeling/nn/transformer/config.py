@@ -44,6 +44,7 @@ log = logging.getLogger(__name__)
 _HYPER_CONNECTION_FEED_FORWARD_TYPES = (
     FeedForwardType.default,
     FeedForwardType.ungated,
+    FeedForwardType.stem,
 )
 
 
@@ -183,6 +184,7 @@ class TransformerBlockConfig(ModuleConfig):
         d_model: int,
         block_idx: int,
         n_layers: int,
+        vocab_size: int | None = None,
         init_device: str = "cpu",
         cache: BufferCache | None = None,
         attention_residual: AttentionResidualConfig | None = None,
@@ -202,6 +204,7 @@ class TransformerBlockConfig(ModuleConfig):
             d_model=d_model,
             block_idx=block_idx,
             n_layers=n_layers,
+            vocab_size=vocab_size,
             init_device=init_device,
             cache=cache,
         )
@@ -264,7 +267,7 @@ class TransformerBlockConfig(ModuleConfig):
                 f"invalid options for '{self.name}' {self.__class__.__name__}, {e}"
             ) from e
 
-    def num_params(self, d_model: int) -> int:
+    def num_params(self, d_model: int, *, vocab_size: int | None = None) -> int:
         block_params = 0
 
         # Block attention params.
@@ -274,7 +277,7 @@ class TransformerBlockConfig(ModuleConfig):
 
         # Block feed forward (dense and/or sparse).
         if self.feed_forward is not None:
-            block_params += self.feed_forward.num_params(d_model)
+            block_params += self.feed_forward.num_params(d_model, vocab_size=vocab_size)
             if self.layer_norm is not None:
                 block_params += self.layer_norm.num_params(d_model)
         # Two extra norms for Peri-LN block type.
@@ -893,7 +896,9 @@ class TransformerConfig(ModelConfig):
             return 0
         block = self.mtp.block or self.resolved_block_configs[-1]
         return self.mtp.num_layers * (
-            block.num_params(self.d_model) + 2 * self.d_model + 2 * self.d_model**2
+            block.num_params(self.d_model, vocab_size=self.vocab_size)
+            + 2 * self.d_model
+            + 2 * self.d_model**2
         )
 
     @property
@@ -910,7 +915,7 @@ class TransformerConfig(ModelConfig):
 
         # All block params.
         for block_config in self.resolved_block_configs:
-            num_params += block_config.num_params(self.d_model)
+            num_params += block_config.num_params(self.d_model, vocab_size=self.vocab_size)
 
         # LM head.
         num_params += self.lm_head.num_params(self.d_model, self.vocab_size)
@@ -986,7 +991,7 @@ class TransformerConfig(ModelConfig):
 
         # All block active params.
         for block_config in self.resolved_block_configs:
-            num_active_params += block_config.num_params(self.d_model)
+            num_active_params += block_config.num_params(self.d_model, vocab_size=self.vocab_size)
 
         # LM head.
         num_active_params += self.lm_head.num_params(self.d_model, self.vocab_size)
@@ -1010,7 +1015,9 @@ class TransformerConfig(ModelConfig):
         if self.mtp is not None:
             block = self.mtp.block or self.resolved_block_configs[-1]
             num_active_params += self.mtp.num_layers * (
-                block.num_params(self.d_model) + 2 * self.d_model + 2 * self.d_model**2
+                block.num_params(self.d_model, vocab_size=self.vocab_size)
+                + 2 * self.d_model
+                + 2 * self.d_model**2
             )
         if self.loop is not None and self.loop.residual_gate is not None:
             num_active_params += self.loop.residual_gate.num_params(self.d_model)

@@ -151,6 +151,7 @@ class TransformerBlock(TransformerBlockBase):
         init_device: str = "cpu",
         cache: BufferCache | None = None,
         hyper_connection: HyperConnectionConfig | None = None,
+        vocab_size: int | None = None,
     ):
         super().__init__(n_layers=n_layers)
         self.d_model = d_model
@@ -163,7 +164,9 @@ class TransformerBlock(TransformerBlockBase):
         self.attention = sequence_mixer.build(
             d_model, layer_idx=block_idx, n_layers=n_layers, init_device=init_device, cache=cache
         )
-        self.feed_forward = feed_forward.build(d_model=d_model, init_device=init_device)
+        self.feed_forward = feed_forward.build(
+            d_model=d_model, init_device=init_device, vocab_size=vocab_size
+        )
         self.attention_norm = build_branch_norm(layer_norm, d_model, init_device, hyper_connection)
         self.feed_forward_norm = build_branch_norm(
             layer_norm, d_model, init_device, hyper_connection
@@ -200,6 +203,8 @@ class TransformerBlock(TransformerBlockBase):
     def forward(
         self,
         x: torch.Tensor,
+        *,
+        input_ids: torch.Tensor | None = None,
         **kwargs,
     ) -> torch.Tensor:
         h = self._branch(
@@ -216,7 +221,8 @@ class TransformerBlock(TransformerBlockBase):
             lambda branch_input: self.feed_forward(
                 self.branch_input(
                     branch_input, self.feed_forward_norm, self.feed_forward_input_dropout
-                )
+                ),
+                input_ids=input_ids,
             ),
         )
 
@@ -304,19 +310,21 @@ class AttentionResidualTransformerBlock(TransformerBlock):
             **kwargs,
         )
 
-    def _feed_forward_branch(self, h, *, normalized=False):
+    def _feed_forward_branch(self, h, *, normalized=False, input_ids=None):
         return self._residual_branch(
             h,
             self.feed_forward,
             self.feed_forward_norm,
             self.feed_forward_residual_stream,
             normalized=normalized,
+            input_ids=input_ids,
         )
 
     def forward(
         self,
         x,
         *,
+        input_ids=None,
         residual_sources=None,
         residual_rms=None,
         return_rms=False,
@@ -357,7 +365,7 @@ class AttentionResidualTransformerBlock(TransformerBlock):
             output = (
                 self._attention_branch(h, normalized=normalized, **kwargs)
                 if offset == 0
-                else self._feed_forward_branch(h, normalized=normalized)
+                else self._feed_forward_branch(h, normalized=normalized, input_ids=input_ids)
             )
             source_dtype = sources[0].dtype
             if isinstance(sources, tuple):
@@ -417,6 +425,7 @@ class LayerNormScaledTransformerBlock(TransformerBlock):
         feed_forward_residual_alpha: float = 1.0,
         init_device: str = "cpu",
         cache: BufferCache | None = None,
+        vocab_size: int | None = None,
     ):
         super().__init__(
             d_model=d_model,
@@ -431,6 +440,7 @@ class LayerNormScaledTransformerBlock(TransformerBlock):
             feed_forward_residual_alpha=feed_forward_residual_alpha,
             init_device=init_device,
             cache=cache,
+            vocab_size=vocab_size,
         )
 
         # LayerNorm scaling factor 1/sqrt(layer_id), where layer_id is 1-based.
@@ -440,6 +450,8 @@ class LayerNormScaledTransformerBlock(TransformerBlock):
     def forward(
         self,
         x: torch.Tensor,
+        *,
+        input_ids: torch.Tensor | None = None,
         **kwargs,
     ) -> torch.Tensor:
         scale = self.ln_scale.to(dtype=x.dtype, device=x.device)
@@ -459,7 +471,8 @@ class LayerNormScaledTransformerBlock(TransformerBlock):
                 self.branch_input(
                     branch_input, self.feed_forward_norm, self.feed_forward_input_dropout
                 )
-                * scale
+                * scale,
+                input_ids=input_ids,
             ),
         )
 
@@ -474,6 +487,8 @@ class ReorderedNormTransformerBlock(TransformerBlock):
     def forward(
         self,
         x: torch.Tensor,
+        *,
+        input_ids: torch.Tensor | None = None,
         **kwargs,
     ) -> torch.Tensor:
         h = self._branch(
@@ -484,7 +499,9 @@ class ReorderedNormTransformerBlock(TransformerBlock):
         return self._branch(
             h,
             self.feed_forward_residual_stream,
-            lambda branch_input: self.feed_forward_norm(self.feed_forward(branch_input)),
+            lambda branch_input: self.feed_forward_norm(
+                self.feed_forward(branch_input, input_ids=input_ids)
+            ),
         )
 
 
@@ -507,6 +524,7 @@ class PeriNormTransformerBlock(TransformerBlock):
         feed_forward_residual_alpha: float = 1.0,
         init_device: str = "cpu",
         cache: BufferCache | None = None,
+        vocab_size: int | None = None,
     ):
         super().__init__(
             d_model=d_model,
@@ -520,6 +538,7 @@ class PeriNormTransformerBlock(TransformerBlock):
             feed_forward_residual_alpha=feed_forward_residual_alpha,
             init_device=init_device,
             cache=cache,
+            vocab_size=vocab_size,
         )
         self.post_attention_norm = layer_norm.build(d_model, init_device=init_device)
         self.post_feed_forward_norm = layer_norm.build(d_model, init_device=init_device)
@@ -527,6 +546,8 @@ class PeriNormTransformerBlock(TransformerBlock):
     def forward(
         self,
         x: torch.Tensor,
+        *,
+        input_ids: torch.Tensor | None = None,
         **kwargs,
     ) -> torch.Tensor:
         h = self._branch(
@@ -540,6 +561,6 @@ class PeriNormTransformerBlock(TransformerBlock):
             h,
             self.feed_forward_residual_stream,
             lambda branch_input: self.post_feed_forward_norm(
-                self.feed_forward(self.feed_forward_norm(branch_input))
+                self.feed_forward(self.feed_forward_norm(branch_input), input_ids=input_ids)
             ),
         )

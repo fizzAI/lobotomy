@@ -47,6 +47,7 @@ reported folded VHA parameter count is a hypothetical estimate for this combinat
 | Block normalization | `model.block.name=reordered_norm` or `default` |
 | SwiGLU clamping | `model.block.feed_forward.swiglu_limit=10` (`null` disables) |
 | Ungated MLP | `model.block.feed_forward.name=ungated` with `model.block.feed_forward.activation=relu2` |
+| STEM feed-forward | `model.block.feed_forward.name=stem` (see [STEM feed-forward](#stem-feed-forward)) |
 | Dropout | `recipe.regularization.dropout=none`, `pre_norm` (masks branch outputs), `pre_linear` (masks normalized branch inputs), or `vpad` (pre-linear, variance preserving); `recipe.regularization.p` sets the rate |
 | Position encoding | `recipe.positional_encoding=hope` or `rope` |
 | Data mix/root | `recipe.data.mix=rambley_16k_pretrain_v2`, `recipe.data.root=...` |
@@ -262,6 +263,20 @@ comparison, set `model.block.feed_forward.hidden_size` to 1.5x the width you wou
 SwiGLU. `swiglu_limit` applies only to gated variants and is rejected otherwise.
 Hugging Face export represents ungated blocks with `gate_proj` as the only input projection
 and no `up_proj`, and records `gated` and `activation` for every block in the config.
+
+### STEM feed-forward
+
+A STEM block replaces the `w3` up-projection with a per-layer token table:
+`w2(silu(w1(x)) * U[t])`. The table has one row per vocabulary token, using the model's
+`vocab_size`, and the forward pass receives the token IDs alongside the hidden states.
+Select it with `model.block.feed_forward.name=stem`. `dedup=true` (the default) looks up
+each distinct token in the batch once and expands the result.
+
+`model.block.feed_forward.offload=true` keeps the table in CPU memory and copies only the
+distinct rows a batch needs, on a separate CUDA stream that overlaps the `w1` projection.
+This path is inference-only: it raises when gradients are enabled, and it is rejected by
+`apply_ddp` and `apply_fsdp`. The GPU-resident table is trainable. Hugging Face export
+does not support STEM, because the checkpoint has no `w3` projection and adds a table.
 
 Supported Fizz optimizers are `skip_step_adamw`, `muon`, `mousse`, `mechanic_adamw`,
 `mechanic_muon`, `schedule_free_adamw`, and `schedule_free_plus_adamw`. Schedule-free optimizers
