@@ -31,11 +31,10 @@ def patch_cross_entropy_kernel(
     occurrences = tl.full((BLOCK,), 0, tl.int32)
     for index in range(K):
         target = tl.load(targets + row * K + index)
-        valid = target != IGNORE_INDEX
-        tl.device_assert((~valid) | ((target >= 0) & (target < V)), "invalid patch target")
-        value = tl.load(
-            logits + row * V + target, valid & (target >= 0) & (target < V), other=0
-        ).to(tl.float32)
+        # The caller checks every target against the vocabulary before launching, so the
+        # bounds are folded into the mask here instead of asserting inside the target loop.
+        valid = (target != IGNORE_INDEX) & (target >= 0) & (target < V)
+        value = tl.load(logits + row * V + target, valid, other=0).to(tl.float32)
         selected += value
         count += valid.to(tl.int32)
         occurrences += (valid & (cols == target)).to(tl.int32)

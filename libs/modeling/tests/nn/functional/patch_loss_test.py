@@ -42,7 +42,8 @@ def test_patch_kernel_identical_logits(dtype, vocab, reduction, patch_size, z_mu
 
     torch.manual_seed(4)
     logits = torch.randn(37, vocab, device="cuda", dtype=dtype)
-    reference = logits.float().detach().requires_grad_()
+    # Clone so the in-place gradient write below cannot overwrite the reference values.
+    reference = logits.detach().float().clone().requires_grad_()
     targets = torch.randint(0, vocab, (37, patch_size), device="cuda")
     targets[:3] = -100
     targets[3:10] = 5
