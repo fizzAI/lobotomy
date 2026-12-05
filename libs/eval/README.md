@@ -2,7 +2,7 @@
 
 In-loop evaluation tasks, metrics, and bundled task data for lobotomy.
 
-Imported from [fizz/olmo-in-loop-evals](https://code.allura.moe/fizz/olmo-in-loop-evals)
+Imported from [fizz/olmo-in-loop-evals](https://cgit.allura.moe/git/fizz/olmo-in-loop-evals)
 at commit `fb5b984df83a56d13c4890f9d440e6ad04e4f771`.
 The upstream Apache-2.0 license and changelog are retained.
 Python imports use `lobotomy.eval` instead of `olmo_eval`.

@@ -14,7 +14,7 @@ dependencies = [
     "cli",
     "experiments",
     "torch>=2.6.0",
-    "prejac @ git+https://code.allura.moe/fizz/prejac.git@0abaead908680ba34e28dc3262ab71b225dda949",
+    "prejac @ git+https://cgit.allura.moe/git/fizz/prejac.git@0abaead908680ba34e28dc3262ab71b225dda949",
     "rich",
 ]
 requires-python = ">=3.12"
