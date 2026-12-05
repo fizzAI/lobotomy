@@ -775,7 +775,7 @@ class _IdentityMix(torch.autograd.Function):
             max(16, triton.next_power_of_2(o)),
             eps,
             low_precision,
-            num_warps=4,
+            num_warps=1,
         )
         ctx.save_for_backward(
             residual,
@@ -863,7 +863,7 @@ class _IdentityMix(torch.autograd.Function):
             max(16, triton.next_power_of_2(o)),
             triton.next_power_of_2(n),
             ctx.low_precision,
-            num_warps=4,
+            num_warps=8,
         )
         grad_weights = grad_projections.t() @ normalized.view(rows, n * d)
         reduced = partial.sum(0).to(read_base.dtype)
@@ -1007,7 +1007,16 @@ class _ExpandQueries(torch.autograd.Function):
                 bd,
                 num_stages=stages,
             )
-        grad_premix = torch.einsum("btid,btgie->gde", q, grad).to(premix.dtype)
+        # The bare einsum contracts over the whole sequence, which PyTorch lowers to a
+        # broadcasted elementwise reduction. Flattening the token/head axes instead turns
+        # it into one GEMM per expansion row pair, which is several times faster at the
+        # real sequence length.
+        grad_premix = (
+            (q.reshape(-1, d).T @ grad.permute(0, 1, 3, 2, 4).reshape(-1, g * d))
+            .reshape(d, g, d)
+            .permute(1, 0, 2)
+            .to(premix.dtype)
+        )
         return grad_q, grad_premix
 
 
