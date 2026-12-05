@@ -407,8 +407,14 @@ def _get_flex_program(cached: bool, program_signature: tuple):
     )
 
 
-@torch.compiler.disable()
 def _dispatch_flex_attention(*args, cached: bool, program_signature: tuple):
+    if torch.compiler.is_compiling():
+        # The enclosing region is already compiled. Trace flex inline so Inductor fuses the
+        # attention output gate/sink epilogue into the flex backward template instead of
+        # leaving it in a separate graph. Eager callers keep the isolated compiled program
+        # below, which owns its own recompile budget.
+        fn = _flex_cached_attention_forward if cached else _flex_attention_forward
+        return fn(*args)
     q, k, v = args[:3]
     sink = args[7] if cached else args[5]
     mask = None if cached else args[3]
