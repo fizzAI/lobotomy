@@ -28,19 +28,6 @@ from .defaults import DEFAULT_SEQUENCE_LENGTH
 from .recipe import LoopRecipe, Recipe, RegularizationRecipe
 
 MODEL_SHAPES: dict[str, dict[str, Any]] = {
-    # 49,438,944 parameters with the tied Rambley 16k embedding (43,147,488 excluding it).
-    "50m": {"d_model": 384, "n_layers": 13, "n_heads": 12, "n_kv_heads": 3},
-    "50m-v2": {
-        "d_model": 384,
-        "n_layers": 18,
-        "n_heads": 8,
-        "n_kv_heads": 2,
-        "hidden_size_multiplier": 2.46875,
-        "hidden_size_multiple_of": 16,
-    },
-    # Width 448, 18 layers, 16 query heads and 2 KV heads at head_dim 64, so the query
-    # projection (1024) is wider than the residual stream. 53,051,840 parameters with the
-    # tied Rambley 16k embedding (45,711,808 excluding it); 49,718,600 with virtual attention.
     "50m-v3": {
         "d_model": 448,
         "n_layers": 18,
@@ -50,12 +37,6 @@ MODEL_SHAPES: dict[str, dict[str, Any]] = {
         "hidden_size_multiplier": 0.9375,  # resolves to FFN width 1120 (2.5x d_model)
         "hidden_size_multiple_of": 16,
     },
-    # Width 1024, 28 layers, 16 virtual query heads and 2 KV heads at head_dim 128, so the
-    # virtual query width (2048) is twice the residual stream and the KV width (256) matches
-    # 4 KV heads at head_dim 64. 369,221,632 parameters with the tied Rambley 16k embedding
-    # (352,444,416 excluding it); 342,618,160 (325,840,944 excluding it) with VHA expansion 2
-    # and 4-stream identity hyper-connections, which is the configuration this preset is
-    # sized for. The VHA-folded estimate is not the trained model and is not a budget.
     "350m-v3": {
         "d_model": 1024,
         "n_layers": 28,
@@ -65,31 +46,6 @@ MODEL_SHAPES: dict[str, dict[str, Any]] = {
         "hidden_size_multiplier": 0.9375,  # resolves to FFN width 2560 (2.5x d_model)
         "hidden_size_multiple_of": 16,
     },
-    # 348,131,392 parameters with the tied Rambley 16k embedding (333,451,328 excluding it).
-    "350m": {"d_model": 896, "n_layers": 18, "n_heads": 28, "n_kv_heads": 7},
-    # 493,946,880 parameters with the tied Rambley 16k embedding (477,169,664 excluding it).
-    "500m": {"d_model": 1024, "n_layers": 20, "n_heads": 32, "n_kv_heads": 8},
-    "baseline": {"d_model": 512, "n_layers": 16, "n_heads": 16, "n_kv_heads": 4},  # ~150m
-    "monad_like": {"d_model": 256, "n_layers": 64, "n_heads": 4, "n_kv_heads": 4},  # ~50m
-    "10m": {
-        "d_model": 192,
-        "n_layers": 8,
-        "n_heads": 6,
-        "n_kv_heads": 2,
-    },
-    "10m-v2": {
-        "d_model": 192,
-        "n_layers": 12,
-        "n_heads": 6,
-        "n_kv_heads": 2,
-        "hidden_size_multiplier": 1.5,  # resolves to FFN width 768
-    },
-    # Width 192, 16 layers, 12 virtual query heads and 2 KV heads at head_dim 32, so the
-    # virtual query width (384) is twice the residual stream and the query projection (192)
-    # matches it, the same proportions 350m-v3 uses. 10,335,424 parameters with the tied
-    # Rambley 16k embedding (7,189,696 excluding it); 9,976,448 (6,830,720 excluding it)
-    # with VHA expansion 2 and 4-stream identity hyper-connections, which is the
-    # configuration this preset is sized for and the count to budget against.
     "10m-v3": {
         "d_model": 192,
         "n_layers": 16,
@@ -99,12 +55,15 @@ MODEL_SHAPES: dict[str, dict[str, Any]] = {
         "hidden_size_multiplier": 0.9375,  # resolves to FFN width 480 (2.5x d_model)
         "hidden_size_multiple_of": 16,
     },
-    "150m-mha": {
-        "d_model": 512,
-        "n_layers": 20,
+    "150m-v3.1": {
+        "d_model": 768,
+        "n_layers": 23,
         "n_heads": 16,
-        "n_kv_heads": 16,
-    },
+        "n_kv_heads": 2,
+        "head_dim": 64,
+        "hidden_size_multiplier": 0.9375,  # resolves to FFN width 2560 (2.5x d_model)
+        "hidden_size_multiple_of": 16,
+    }
 }
 
 
