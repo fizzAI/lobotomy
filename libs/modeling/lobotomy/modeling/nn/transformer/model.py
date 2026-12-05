@@ -563,19 +563,24 @@ class Transformer(nn.Module):
         residual_sources: torch.Tensor | tuple[torch.Tensor, ...] | None,
         residual_rms: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor | tuple[torch.Tensor, ...] | None, torch.Tensor | None]:
+        # Mark the segment inputs once instead of on every block. Marking each new residual
+        # tensor forced every block to compile dynamic-shape kernels; leaving later tensors
+        # unmarked lets torch.compile specialize them to the shapes it observes, which are
+        # fixed for the duration of a training run.
+        if self.compile_enabled:
+            mark_dynamic(h, (0, 1), strict=False)
+            if self._has_stem:
+                mark_dynamic(input_ids, (0, 1), strict=False)
         for block_key in block_keys:
             block = self.blocks[block_key]
             block_idx = int(block_key)
             block_kwargs = per_block_kwargs.get(block_idx, {})
-            # Mark sizes as dynamic for torch.compile().
-            if self.compile_enabled:
-                mark_dynamic(h, (0, 1), strict=False)
-                if self._has_stem:
-                    mark_dynamic(input_ids, (0, 1), strict=False)
             if self._extras is not None:
                 h = self._extras.add_memory(
                     block_key, input_ids, h, document_ids, shared_latents, self.residual_dtype
                 )
+                if self.compile_enabled:
+                    mark_dynamic(h, (0, 1), strict=False)
             if self.final_attention_residual is not None:
                 assert residual_sources is not None
                 if self.compile_enabled:

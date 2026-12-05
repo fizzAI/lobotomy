@@ -340,6 +340,10 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         # Set model to train mode if it isn't already.
         self._set_model_mode("train")
 
+        # Move before building labels and metrics so the token-sized work happens on
+        # the accelerator instead of on the host.
+        batch = move_to_device(batch, self.device)
+
         patch_size = (
             self.patch.size
             if self.patch is not None
