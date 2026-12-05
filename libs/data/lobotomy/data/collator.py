@@ -136,8 +136,11 @@ class DataCollator:
 
         if self.vocab_size is not None:
             input_ids_batch = out["input_ids"]
-            invalid = (input_ids_batch < 0) | (input_ids_batch >= self.vocab_size)
-            if invalid.any():
+            # A single paired reduction replaces the two full-size comparison tensors;
+            # the detailed mask is only built when something is actually out of range.
+            lowest, highest = torch.aminmax(input_ids_batch)
+            if lowest < 0 or highest >= self.vocab_size:
+                invalid = (input_ids_batch < 0) | (input_ids_batch >= self.vocab_size)
                 bad_ids = input_ids_batch[invalid].unique().tolist()
                 positions = invalid.nonzero(as_tuple=False).tolist()
                 raise ValueError(

@@ -384,6 +384,12 @@ def get_document_indices(
     return list(iter_document_indices(data_path, local_cache=local_cache))
 
 
+@ft.lru_cache(maxsize=256)
+def _local_array(path: str, dtype: np.dtype) -> np.ndarray:
+    """Memory-map a local array once per process so repeated slices reuse one open file."""
+    return np.memmap(path, mode="r", dtype=dtype)
+
+
 def load_array_slice(
     path: PathOrStr,
     start_idx: int,
@@ -393,11 +399,23 @@ def load_array_slice(
     """
     Load a slice from a numpy array on disk.
 
+    Local files are memory-mapped and the mapping is reused across calls. Remote
+    files fall back to a ranged read because they have no memory-map support.
+
     :param path: The path/URL to the array.
     :param start_idx: The start index (0-based) of the slice within the array.
     :param end_idx: The end index (0-based, exclusive) of the slice within the array.
     :param dtype: The numpy datatype of the array.
     """
+    if not is_url(path):
+        try:
+            array = _local_array(str(path), np.dtype(dtype))
+        except (OSError, ValueError):
+            # Empty or malformed files cannot be mapped; the ranged read below still works
+            # for the non-empty cases where the caller only touches valid bytes.
+            pass
+        else:
+            return array[start_idx:end_idx]
     item_size = dtype(0).itemsize
     bytes_start = start_idx * item_size
     num_bytes = (end_idx - start_idx) * item_size
@@ -769,13 +787,21 @@ def get_patch_labels(
     if (mask := batch.get("instance_mask")) is not None:
         labels.masked_fill_(~mask.to(device=labels.device).unsqueeze(-1), label_ignore_index)
     if (doc_lens := batch.get("doc_lens")) is not None:
-        for row, lengths in enumerate(doc_lens.tolist()):
-            offset = 0
-            for length in lengths:
-                if length % patch_size:
-                    raise ValueError("Document lengths must be aligned to patch_size")
-                labels[row, offset : offset + patch_size] = label_ignore_index
-                offset += length
+        doc_lens = doc_lens.to(device=labels.device)
+        if (doc_lens % patch_size != 0).any():
+            raise ValueError("Document lengths must be aligned to patch_size")
+        # Mask the first patch of each document. Working at patch granularity keeps this
+        # vectorized instead of looping over every row and document on the host.
+        patches = labels.view(labels.shape[0], -1, patch_size)
+        num_patches = patches.shape[1]
+        starts = (doc_lens.cumsum(-1) - doc_lens) // patch_size
+        valid = (doc_lens > 0) & (starts < num_patches)
+        rows = torch.arange(labels.shape[0], device=labels.device, dtype=starts.dtype)
+        boundaries = torch.zeros(
+            (labels.shape[0], num_patches), dtype=torch.bool, device=labels.device
+        )
+        boundaries[rows.unsqueeze(-1).expand_as(starts)[valid], starts[valid]] = True
+        patches.masked_fill_(boundaries.unsqueeze(-1), label_ignore_index)
     labels = labels.reshape(ids.shape[0], -1, patch_size)
     return torch.cat((labels[:, 1:], torch.full_like(labels[:, :1], label_ignore_index)), dim=1)
 
@@ -842,18 +868,30 @@ def find_periodic_sequences(
     if (arr == mask_value).sum() > 0:
         raise ValueError("`mask_value` is in the array")
 
+    length = len(arr)
     # no since we can only detect sequences that repeat at least 3 times,
     # there is no point in checking for periods greater than 1/3 of the length
-    max_period = min(max_period, len(arr) // 3)
+    max_period = min(max_period, length // 3)
 
     for period in range(min_period, max_period + 1):
-        # pad the array so that it can be reshaped into a matrix matching the period
-        padded_arr = np.pad(arr, (0, period - (len(arr) % period)), constant_values=mask_value)
-        shaped_arr = padded_arr.reshape(-1, period)
-
-        # find rows that are equal to the previous  row; these are the possibly-periodic sequences
-        is_equal_to_prev_row = shaped_arr == np.roll(shaped_arr, shift=1, axis=0)
-        rows_with_period, *_ = np.where(is_equal_to_prev_row.all(axis=1))
+        # Instead of padding and reshaping the whole array, compare it with itself shifted
+        # by ``period``. That gives every column match for all full rows at once; the
+        # partial trailing row is compared only over the positions that still hold tokens.
+        rows = length // period + 1
+        equal_at_lag = arr[period:] == arr[:-period]
+        # ``equal_at_lag[t]`` compares positions ``t`` and ``t + period``. The same value
+        # is the per-column match between row ``r`` and row ``r - 1`` at column ``c`` when
+        # ``t = (r - 1) * period + c``. Positions past ``length - period`` compare a token
+        # against padding, which never matches.
+        row_matches = np.zeros((rows, period), dtype=np.bool_)
+        flat_matches = row_matches[1:].reshape(-1)
+        flat_matches[: length - period] = equal_at_lag
+        # Row 0 is compared with the last row to match the cyclic comparison the previous
+        # implementation got from ``np.roll``.
+        last_row_start = (rows - 1) * period
+        wrap_len = length - last_row_start
+        row_matches[0, :wrap_len] = arr[:wrap_len] == arr[last_row_start:length]
+        rows_with_period = np.flatnonzero(row_matches.all(axis=1))
 
         # no sequences found with this period
         if len(rows_with_period) == 0:
@@ -871,13 +909,15 @@ def find_periodic_sequences(
             #      [True, True, True, True]]
             # (in the case above, start offset is 2). If so, we subtract that from the
             # period to get the actual start offset.
-            start_offset = find_start_last_consecutive_true(is_equal_to_prev_row[start_row - 1])
+            start_offset = find_start_last_consecutive_true(row_matches[start_row - 1])
             start_offset = period - start_offset if start_offset > 0 else 0
 
             # same idea as above, we want to compute offset. Only difference is that
             # `find_end_first_consecutive_true` already returns the offset, so we don't
             # need to subtract from the period.
-            end_offset = find_end_first_consecutive_true(is_equal_to_prev_row[end_row + 1])
+            end_offset = find_end_first_consecutive_true(
+                row_matches[end_row + 1] if end_row + 1 < rows else np.zeros(period, dtype=np.bool_)
+            )
 
             # because we are always comparing with preceding row in
             # `is_equal_to_prev_row`, we need to subtract 1 from the row number

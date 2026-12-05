@@ -131,7 +131,7 @@ class PatchDataLoader(TextDataLoaderBase):
                 batch = next(iterator)
             except StopIteration:
                 return
-            if "attention_mask" not in batch:
+            if "attention_mask" not in batch and self.source.dataset.pads_instances:
                 batch["attention_mask"] = batch["input_ids"] != self.source.dataset.pad_token_id
             if self.steps < self.patch_steps:
                 self.steps += 1

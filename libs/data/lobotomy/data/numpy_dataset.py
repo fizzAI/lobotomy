@@ -7,9 +7,11 @@ import math
 import random
 import tempfile
 from abc import ABC, abstractmethod
+from bisect import bisect_right
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import partial
+from operator import itemgetter
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -86,6 +88,18 @@ log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 
+def _find_array_index(offsets: tuple[tuple[int, int], ...], pos_index: int) -> int | None:
+    """Find the source array holding a global instance index.
+
+    The number of source arrays is small, but the lookup runs once per instance, so a
+    binary search replaces the linear scan over every shard.
+    """
+    array_index = bisect_right(offsets, pos_index, key=itemgetter(0)) - 1
+    if array_index >= 0 and pos_index < offsets[array_index][1]:
+        return array_index
+    return None
+
+
 @dataclass
 class InstanceFilterConfig(Config):
     repetition_max_period: int = 13
@@ -111,6 +125,10 @@ class NumpyDatasetBase(ABC):
         Use the dataset config helpers (e.g. :class:`NumpyFSLDatasetConfig`) to configure and
         construct datasets instead of constructing them directly.
     """
+
+    #: Whether instances are padded out to a fixed length. Loaders use this to decide
+    #: whether an attention mask carries information or is redundant.
+    pads_instances: bool = False
 
     def __init__(
         self,
@@ -568,17 +586,11 @@ class NumpyFSLDataset(NumpyFSLDatasetBase):
         pos_index = index if index >= 0 else len(self) + index
 
         # The index of the array within 'self.paths'.
-        array_index: int | None = None
-        # The index within the corresponding array.
-        array_local_index: int | None = None
-        for i, (offset_start, offset_end) in enumerate(self.offsets):
-            if offset_start <= pos_index < offset_end:
-                array_index = i
-                array_local_index = pos_index - offset_start
-                break
-
-        if array_index is None or array_local_index is None:
+        offsets = self.offsets
+        array_index = _find_array_index(offsets, pos_index)
+        if array_index is None:
             raise IndexError(f"{index} is out of bounds for dataset of size {len(self)}")
+        array_local_index = pos_index - offsets[array_index][0]
 
         # Read the data from file.
         input_ids = self._read_chunk_from_array(self.paths[array_index], array_local_index)
@@ -679,6 +691,8 @@ class NumpyPaddedFSLDataset(NumpyFSLDataset):
     :param max_instances: Optional limit on the number of documents in the dataset. When set, the
         first documents from the configured paths are kept.
     """
+
+    pads_instances = True
 
     def __init__(
         self,
@@ -860,6 +874,8 @@ class NumpyPackedFSLDataset(NumpyFSLDatasetBase):
         caches, offsets, and item materialisation logic. Subclassing :class:`NumpyFSLDataset` would
         require overriding nearly every behavior defined there.
     """
+
+    pads_instances = True
 
     def __init__(
         self,
@@ -1975,17 +1991,11 @@ class NumpyVSLDataset(NumpyDatasetBase, Dataset[dict[str, Any]]):
         pos_index = index if index >= 0 else len(self) + index
 
         # The index of the array within 'self.paths'.
-        array_index: int | None = None
-        # The index within the corresponding array.
-        array_local_index: int | None = None
-        for i, (offset_start, offset_end) in enumerate(self.offsets):
-            if offset_start <= pos_index < offset_end:
-                array_index = i
-                array_local_index = pos_index - offset_start
-                break
-
-        if array_index is None or array_local_index is None:
+        offsets = self.offsets
+        array_index = _find_array_index(offsets, pos_index)
+        if array_index is None:
             raise IndexError(f"{index} is out of bounds for dataset of size {len(self)}")
+        array_local_index = pos_index - offsets[array_index][0]
 
         # Read the data from file.
         input_ids = self._read_chunk_from_array(self.paths[array_index], array_local_index)

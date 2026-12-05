@@ -9,6 +9,7 @@ from lobotomy.data.utils import (
     SegmentTree,
     attention_mask_to_cache_leftpad,
     bucket_documents,
+    find_periodic_sequences,
     get_cumulative_document_lengths,
     get_document_lengths,
     get_labels,
@@ -19,6 +20,23 @@ from lobotomy.data.utils import (
     segment_documents_into_instances,
     write_document_indices,
 )
+
+
+def test_find_periodic_sequences():
+    # Three copies of a two-token block are one periodic sequence.
+    sequences = list(find_periodic_sequences(np.array([1, 2, 1, 2, 1, 2]), max_period=4))
+    assert [(s.start, s.end, s.period, s.times) for s in sequences] == [(0, 6, 2, 3)]
+
+    # Two copies are below the threshold.
+    assert list(find_periodic_sequences(np.array([1, 2, 1, 2]), max_period=4)) == []
+
+    # A run of identical tokens is a period-one sequence.
+    sequences = list(find_periodic_sequences(np.array([0, 7, 7, 7, 7, 0]), max_period=3))
+    assert any((s.start, s.end, s.period, s.times) == (1, 5, 1, 4) for s in sequences)
+
+    # A sequence that reaches the end of the array is still reported in full.
+    sequences = list(find_periodic_sequences(np.array([9, 3, 4, 3, 4, 3, 4]), max_period=3))
+    assert any((s.start, s.end, s.period, s.times) == (1, 7, 2, 3) for s in sequences)
 
 
 @pytest.mark.limit_memory("265 KB")
