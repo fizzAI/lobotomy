@@ -16,6 +16,7 @@ _RAMBLEY_TOKENIZER_MIXES = frozenset(
         "rambley_16k/pretrain_v12",
         "rambley_16k/hq_pretrain_v1",
         "rambley_16k/pretrain_v2",
+        "rambley_16k/pretrain_v3",
         "rambley_16k/decay_v1",
         "rambley_16k/synth_decay_v1",
         "rambley_16k/instruct_v1",
@@ -61,6 +62,7 @@ class DataMix(DataMixBase):
     rambley_16k_pretrain_v1_2 = "rambley_16k/pretrain_v12"
     rambley_16k_hq_pretrain_v1 = "rambley_16k/hq_pretrain_v1"
     rambley_16k_pretrain_v2 = "rambley_16k/pretrain_v2"
+    rambley_16k_pretrain_v3 = "rambley_16k/pretrain_v3"
 
     rambley_16k_decay_v1 = "rambley_16k/decay_v1"
     rambley_16k_synth_decay_v1 = "rambley_16k/synth_decay_v1"
