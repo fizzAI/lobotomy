@@ -183,6 +183,97 @@ def test_identity_mix(dtype, width, streams):
         torch.testing.assert_close(got, want, atol=tol, rtol=tol)
 
 
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+@pytest.mark.parametrize(("width", "streams"), [(384, 4), (896, 3)])
+def test_identity_mix_passthrough(dtype, width, streams):
+    """The third output must alias the residual and forward its gradient into ``DX``."""
+    import torch.nn.functional as F
+
+    from lobotomy.modeling.kernels.hyper_mix import identity_mix
+
+    torch.manual_seed(24)
+    x = torch.randn(2, 7, streams * width, device="cuda", dtype=dtype, requires_grad=True)
+    weights = (
+        torch.randn(2 * streams, streams * width, device="cuda", dtype=dtype, requires_grad=True)
+        * 0.02
+    )
+    rb = torch.randn(streams, device="cuda", dtype=dtype, requires_grad=True)
+    wb = torch.randn(streams, device="cuda", dtype=dtype, requires_grad=True)
+    rs = torch.full((1,), 0.3, device="cuda", dtype=dtype, requires_grad=True)
+    ws = torch.full((1,), 0.2, device="cuda", dtype=dtype, requires_grad=True)
+    eps = 1e-6
+    inputs = (x, weights, rb, wb, rs, ws, eps)
+    mixed, write, passthrough = identity_mix(*inputs, passthrough=True)
+    assert passthrough.data_ptr() == x.data_ptr()
+    assert passthrough.shape == x.shape
+
+    normalized = F.rms_norm(x.float(), (x.shape[-1],), eps=eps).to(dtype)
+    projections = F.linear(normalized, weights)
+    read_proj, write_proj = projections.split(streams, dim=-1)
+    gate = (read_proj * rs + rb).sigmoid()
+    expected_write = (2 * (write_proj * ws + wb).sigmoid()).unsqueeze(-1)
+    expected_mixed = (x.unflatten(-1, (streams, width)) * gate.unsqueeze(-1)).sum(-2)
+
+    # The residual gradient here is the sum of the read's own gradient and the incoming
+    # gradient the stream update would have produced for the same tensor.
+    grad_mixed = torch.randn_like(mixed)
+    grad_write = torch.randn_like(write)
+    grad_residual = torch.randn_like(x)
+    actual = identity_mix(*inputs, passthrough=True)
+    actual_grads = torch.autograd.grad(actual, inputs[:-1], (grad_mixed, grad_write, grad_residual))
+    expected_grads = torch.autograd.grad(
+        (expected_mixed, expected_write, x),
+        inputs[:-1],
+        (grad_mixed, grad_write, grad_residual),
+    )
+    tol = 0.04 if dtype == torch.bfloat16 else 2e-5
+    for got, want in zip(
+        (mixed, write, passthrough, *actual_grads),
+        (expected_mixed, expected_write, x, *expected_grads),
+        strict=False,
+    ):
+        torch.testing.assert_close(got, want, atol=tol, rtol=tol)
+
+
+def test_identity_mix_passthrough_higher_order_gradients():
+    import torch.nn.functional as F
+
+    from lobotomy.modeling.kernels.hyper_mix import identity_mix
+
+    torch.manual_seed(25)
+    n, d = 3, 32
+    x = torch.randn(2, 4, n * d, device="cuda", requires_grad=True)
+    weights = torch.randn(2 * n, n * d, device="cuda", requires_grad=True) * 0.02
+    rb = torch.randn(n, device="cuda", requires_grad=True)
+    wb = torch.randn(n, device="cuda", requires_grad=True)
+    rs = torch.randn(1, device="cuda", requires_grad=True)
+    ws = torch.randn(1, device="cuda", requires_grad=True)
+    eps = 1e-6
+    inputs = (x, weights, rb, wb, rs, ws, eps)
+
+    def reference(x, weights, rb, wb, rs, ws):
+        normalized = F.rms_norm(x.float(), (x.shape[-1],), eps=eps).to(weights.dtype)
+        projections = F.linear(normalized, weights)
+        read_proj, write_proj = projections.split(n, dim=-1)
+        gate = (read_proj * rs + rb).sigmoid()
+        write = 2 * (write_proj * ws + wb).sigmoid()
+        mixed = (x.unflatten(-1, (n, d)) * gate.unsqueeze(-1)).sum(-2)
+        return mixed, write, x
+
+    # Both outputs reach the residual, so the replay has to keep the passthrough term in
+    # the graph for the second derivative to include it.
+    mixed, write, passthrough = identity_mix(*inputs, passthrough=True)
+    loss = sum(t.float().square().sum() for t in (mixed, write, passthrough))
+    actual_first = torch.autograd.grad(loss, inputs[:-1], create_graph=True)
+    actual_second = torch.autograd.grad(sum(t.sum() for t in actual_first), inputs[:-1])
+
+    expected_loss = sum(t.float().square().sum() for t in reference(*inputs[:-1]))
+    expected_first = torch.autograd.grad(expected_loss, inputs[:-1], create_graph=True)
+    expected_second = torch.autograd.grad(sum(t.sum() for t in expected_first), inputs[:-1])
+    for got, want in zip(actual_second, expected_second, strict=False):
+        torch.testing.assert_close(got, want, atol=5e-4, rtol=5e-4)
+
+
 @pytest.mark.parametrize("native", [False, True])
 def test_identity_hyperconnection_training_gradients(native, monkeypatch):
     import contextlib
@@ -250,6 +341,149 @@ def test_identity_hyperconnection_training_gradients(native, monkeypatch):
         (mixed, updated, *actual), (ref_mixed, ref_updated, *expected), strict=False
     ):
         torch.testing.assert_close(got, want, atol=0.04, rtol=0.04)
+
+
+def _identity_hc_reference(module, residual, branch):
+    """Read and update through plain PyTorch ops using ``module``'s parameters."""
+    import torch.nn.functional as F
+
+    streams = module.config.streams
+    width = residual.shape[-1] // streams
+    read, write = module.read_gate, module.write_gate
+    weights = torch.cat((read.projection.weight, write.projection.weight), dim=0)
+    normalized = F.rms_norm(residual.float(), (residual.shape[-1],), eps=module.config.eps).to(
+        weights.dtype
+    )
+    read_proj, write_proj = F.linear(normalized, weights).split(streams, dim=-1)
+    read_gate = (read_proj.unflatten(-1, (streams, 1)) * read.scale + read.base).sigmoid()
+    write_gate = 2 * (write_proj.unflatten(-1, (streams, 1)) * write.scale + write.base).sigmoid()
+    state = residual.unflatten(-1, (streams, width))
+    mixed = (state * read_gate).sum(-2)
+    updated = (state + (write_gate * branch.unsqueeze(-2)).to(state.dtype)).flatten(-2)
+    return mixed, updated
+
+
+def _identity_hc_module(native, seed):
+    from lobotomy.modeling.nn.hyper_connection import HyperConnection, HyperConnectionConfig
+
+    torch.manual_seed(seed)
+    dtype = torch.bfloat16 if native else torch.float32
+    module = HyperConnection(
+        384, HyperConnectionConfig.preset("identity_hc"), init_device="cuda", dtype=dtype
+    )
+    with torch.no_grad():
+        module.read_gate.base.normal_(std=0.2)
+        module.write_gate.base.normal_(std=0.2)
+        module.read_gate.scale.fill_(0.2)
+        module.write_gate.scale.fill_(0.2)
+    return module, dtype
+
+
+def _assert_matching_grads(actual, expected, tolerance):
+    """Compare gradient tuples, treating an absent gradient as a zero one."""
+    assert len(actual) == len(expected)
+    for index, (got, want) in enumerate(zip(actual, expected, strict=True)):
+        if got is None or want is None:
+            other = want if got is None else got
+            if other is not None:
+                (
+                    torch.testing.assert_close(
+                        other, torch.zeros_like(other), atol=tolerance, rtol=tolerance
+                    ),
+                    index,
+                )
+            continue
+        torch.testing.assert_close(got, want, atol=tolerance, rtol=tolerance)
+
+
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("used", ["both", "read", "update"])
+def test_identity_hyperconnection_fused_gradients(native, used):
+    """The fused read must hand the update a residual alias and keep every gradient."""
+    module, dtype = _identity_hc_module(native, 33)
+    residual = torch.randn(2, 7, 1536, device="cuda", dtype=dtype, requires_grad=True)
+    output = torch.randn(2, 7, 384, device="cuda", dtype=dtype, requires_grad=True)
+    ref_residual = residual.detach().clone().requires_grad_()
+    ref_output = output.detach().clone().requires_grad_()
+
+    mixed, handle = module.read(residual)
+    updated = module.update(residual, output, handle)
+    assert handle.residual is not None, "the fused read should hand back a residual alias"
+    assert handle.residual.data_ptr() == residual.data_ptr()
+
+    expected = _identity_hc_reference(module, ref_residual, ref_output)
+    tolerance = 0.04 if native else 1e-5
+    if used == "both":
+        grads = (torch.randn_like(mixed), torch.randn_like(updated))
+        actual = torch.autograd.grad(
+            (mixed, updated), (residual, output, *module.parameters()), grads
+        )
+        want = torch.autograd.grad(
+            expected, (ref_residual, ref_output, *module.parameters()), grads
+        )
+    elif used == "read":
+        actual = torch.autograd.grad(
+            mixed.float().square().mean(),
+            (residual, *module.parameters()),
+            allow_unused=True,
+        )
+        want = torch.autograd.grad(
+            expected[0].float().square().mean(),
+            (ref_residual, *module.parameters()),
+            allow_unused=True,
+        )
+    else:
+        actual = torch.autograd.grad(
+            updated.float().square().mean(),
+            (residual, output, *module.parameters()),
+            allow_unused=True,
+        )
+        want = torch.autograd.grad(
+            expected[1].float().square().mean(),
+            (ref_residual, ref_output, *module.parameters()),
+            allow_unused=True,
+        )
+    _assert_matching_grads(actual, want, tolerance)
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_identity_hyperconnection_gradient_accumulation(native):
+    """Two microbatches accumulated into the same gradients must match their sum."""
+    module, dtype = _identity_hc_module(native, 34)
+    residuals = [
+        torch.randn(2, 7, 1536, device="cuda", dtype=dtype, requires_grad=True) for _ in range(2)
+    ]
+    branches = [torch.randn(2, 7, 384, device="cuda", dtype=dtype) for _ in range(2)]
+
+    def microbatch(residual, branch):
+        mixed, handle = module.read(residual)
+        updated = module.update(residual, branch, handle)
+        return mixed.float().square().sum() + updated.float().square().sum()
+
+    separate = []
+    for residual, branch in zip(residuals, branches, strict=True):
+        module.zero_grad(set_to_none=True)
+        microbatch(residual, branch).backward()
+        separate.append(
+            (residual.grad.float().clone(), *(p.grad.float().clone() for p in module.parameters()))
+        )
+
+    module.zero_grad(set_to_none=True)
+    for residual in residuals:
+        residual.grad = None
+    for residual, branch in zip(residuals, branches, strict=True):
+        microbatch(residual, branch).backward()
+
+    # The two microbatches read from different residuals, so each keeps its own gradient,
+    # while the shared parameters receive the sum of both.
+    # Accumulated gradients round to the gradient dtype at every add, so the comparison is
+    # held to that dtype's precision rather than to the fp32 values it came from.
+    tolerance = 0.01 if native else 1e-4
+    for entry, residual in zip(separate, residuals, strict=True):
+        _assert_matching_grads([residual.grad.float()], [entry[0]], tolerance)
+    accumulated = [parameter.grad.float() for parameter in module.parameters()]
+    summed = [sum(grads) for grads in zip(*(entry[1:] for entry in separate), strict=True)]
+    _assert_matching_grads(accumulated, summed, tolerance)
 
 
 @pytest.mark.parametrize(("heads", "expansion"), [(4, 2), (4, 7), (20, 2)])

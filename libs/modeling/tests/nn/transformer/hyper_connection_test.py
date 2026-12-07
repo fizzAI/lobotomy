@@ -456,6 +456,31 @@ def test_parameter_names_are_stable(preset, expected, expected_without_write):
     assert read_only_names == expected_without_write
 
 
+def test_fused_read_alias_only_replaces_the_state_it_read():
+    """A handle from one state must not rewrite an update against a different one."""
+    torch.manual_seed(17)
+    module = HyperConnection(
+        8,
+        HyperConnectionConfig.preset("identity_hc"),
+        init_device="cuda",
+        dtype=torch.bfloat16,
+    )
+    read_from = torch.randn(2, 5, 32, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+    other = torch.randn(2, 5, 32, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+    output = torch.randn(2, 5, 8, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+    _, handle = module.read(read_from)
+    assert handle.residual is not None
+    assert handle.residual.data_ptr() == read_from.data_ptr()
+
+    updated = module.update(other, output, handle)
+    expected = (
+        other.unflatten(-1, (4, 8)) + (handle.gate * output.unsqueeze(-2)).to(other.dtype)
+    ).flatten(-2)
+    torch.testing.assert_close(updated, expected)
+    updated.sum().backward()
+    assert other.grad is not None
+
+
 def test_legacy_key_translation():
     from lobotomy.modeling.nn.transformer.legacy import current_key, legacy_key
 

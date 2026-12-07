@@ -9,10 +9,12 @@ def _higher_order_backward(function, inputs, grad_outputs):
         outputs = function(*inputs)
         outputs = outputs if isinstance(outputs, tuple) else (outputs,)
         grad_outputs = grad_outputs if isinstance(grad_outputs, tuple) else (grad_outputs,)
+        # An output with no incoming gradient contributes nothing to the derivative of
+        # the replayed forward, so it is left out rather than treated as an error.
         active = [
             (output, grad)
             for output, grad in zip(outputs, grad_outputs, strict=False)
-            if output.requires_grad
+            if output.requires_grad and grad is not None
         ]
         required = [tensor for tensor in inputs if tensor.requires_grad]
         grads = iter(
@@ -647,6 +649,7 @@ def _identity_mix_backward(
     R,
     DY,
     DG,
+    DRES,
     DX,
     DP,
     NORM,
@@ -657,6 +660,7 @@ def _identity_mix_backward(
     BD: tl.constexpr,
     BO: tl.constexpr,
     BN: tl.constexpr,
+    HAS_DRES: tl.constexpr,
     LOW_PRECISION: tl.constexpr,
 ):
     row = tl.program_id(0)
@@ -733,6 +737,13 @@ def _identity_mix_backward(
             identity.to(X.dtype.element_ty).to(tl.float32)
             + projected.to(X.dtype.element_ty).to(tl.float32)
         ).to(X.dtype.element_ty)
+        if HAS_DRES:
+            # The residual also passes straight through the stream update that writes this
+            # read output back, so that update's gradient for it arrives here as another
+            # output gradient. Folding it in here replaces a separate elementwise add over
+            # the full residual with one extra load.
+            incoming = tl.load(DRES + row * N * D + i * D + d, d < D, 0).to(tl.float32)
+            dx = (dx.to(tl.float32) + incoming).to(X.dtype.element_ty)
         tl.store(DX + row * N * D + i * D + d, dx, d < D)
 
 
@@ -747,6 +758,7 @@ class _IdentityMix(torch.autograd.Function):
         read_scale,
         write_scale,
         eps,
+        passthrough=False,
     ):
         n = read_base.numel()
         o = weights.shape[0]
@@ -789,10 +801,20 @@ class _IdentityMix(torch.autograd.Function):
         )
         ctx.low_precision = low_precision
         ctx.eps = eps
+        ctx.passthrough = passthrough
+        # With ``passthrough`` the residual reaches this function twice, so either output
+        # gradient can be absent. Leave absent gradients absent rather than materialising
+        # full-size zeros for them.
+        ctx.set_materialize_grads(False)
+        if passthrough:
+            # This zero-copy alias is what the caller passes on as the matching stream
+            # update's residual. That update's gradient for the residual then arrives here
+            # as a third output gradient, which the backward kernel folds into ``DX``.
+            return output, write, residual.view_as(residual)
         return output, write
 
     @staticmethod
-    def backward(ctx, grad_output, grad_write):
+    def backward(ctx, *grad_outputs):
         (
             residual,
             weights,
@@ -803,11 +825,17 @@ class _IdentityMix(torch.autograd.Function):
             write_scale,
             inv_rms,
         ) = ctx.saved_tensors
+        grad_output, grad_write = grad_outputs[0], grad_outputs[1]
+        grad_incoming = grad_outputs[2] if ctx.passthrough else None
         if torch.is_grad_enabled():
 
             def reference(residual, weights, rb, wb, rs, ws):
                 n = rb.numel()
                 d = residual.shape[-1] // n
+                # The gate bases are indexed as one scalar per stream by the kernel, so
+                # flattening them here keeps ``(streams,)`` and ``(streams, 1)`` layouts
+                # both broadcasting against the per-stream gate logits.
+                rb, wb = rb.reshape(n, 1), wb.reshape(n, 1)
                 normalized = F.rms_norm(residual.float(), (residual.shape[-1],), eps=ctx.eps).to(
                     weights.dtype
                 )
@@ -815,19 +843,26 @@ class _IdentityMix(torch.autograd.Function):
                 read, write = projections.split(n, -1)
                 read_gate = (read.unflatten(-1, (n, 1)) * rs + rb).sigmoid()
                 write_gate = 2 * (write.unflatten(-1, (n, 1)) * ws + wb).sigmoid()
-                return (residual.unflatten(-1, (n, d)) * read_gate).sum(-2), write_gate
+                mixed = (residual.unflatten(-1, (n, d)) * read_gate).sum(-2)
+                if ctx.passthrough:
+                    return mixed, write_gate, residual.view_as(residual)
+                return mixed, write_gate
 
-            return _higher_order_backward(
-                reference,
-                (
-                    residual,
-                    weights,
-                    read_base,
-                    write_base,
-                    read_scale,
-                    write_scale,
+            return (
+                *_higher_order_backward(
+                    reference,
+                    (
+                        residual,
+                        weights,
+                        read_base,
+                        write_base,
+                        read_scale,
+                        write_scale,
+                    ),
+                    grad_outputs,
                 ),
-                (grad_output, grad_write),
+                None,
+                None,
             )
         n = read_base.numel()
         o = weights.shape[0]
@@ -841,6 +876,7 @@ class _IdentityMix(torch.autograd.Function):
         grad_projections = torch.empty((rows, o), device=residual.device, dtype=residual.dtype)
         normalized = torch.empty_like(residual)
         partial = torch.empty((rows, 2 * n + 2), dtype=torch.float32, device=residual.device)
+        has_incoming = grad_incoming is not None
         _identity_mix_backward[(rows,)](
             residual,
             weights,
@@ -852,6 +888,7 @@ class _IdentityMix(torch.autograd.Function):
             inv_rms,
             grad_output.contiguous(),
             grad_write.contiguous(),
+            grad_incoming.contiguous() if has_incoming else residual,
             grad_residual,
             grad_projections,
             normalized,
@@ -862,6 +899,7 @@ class _IdentityMix(torch.autograd.Function):
             triton.next_power_of_2(d),
             max(16, triton.next_power_of_2(o)),
             triton.next_power_of_2(n),
+            has_incoming,
             ctx.low_precision,
             num_warps=8,
         )
@@ -875,12 +913,30 @@ class _IdentityMix(torch.autograd.Function):
             reduced[2 * n : 2 * n + 1],
             reduced[2 * n + 1 : 2 * n + 2],
             None,
+            None,
         )
 
 
-def identity_mix(residual, weights, read_base, write_base, read_scale, write_scale, eps):
+def identity_mix(
+    residual, weights, read_base, write_base, read_scale, write_scale, eps, *, passthrough=False
+):
+    """Fused identity hyperconnection read.
+
+    Returns ``(mixed, write)``. With ``passthrough`` it returns
+    ``(mixed, write, residual)``, where the third element is a zero-copy alias of the
+    ``residual`` argument: pass it as the residual of the stream update that writes
+    ``mixed`` back, and the update's gradient for the residual arrives here instead of
+    being added to ``DX`` by a separate pass.
+    """
     return _IdentityMix.apply(
-        residual, weights, read_base, write_base, read_scale, write_scale, eps
+        residual,
+        weights,
+        read_base,
+        write_base,
+        read_scale,
+        write_scale,
+        eps,
+        passthrough,
     )
 
 

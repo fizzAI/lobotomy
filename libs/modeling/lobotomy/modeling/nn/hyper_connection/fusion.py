@@ -73,7 +73,10 @@ def identity_ready(connection, residual) -> bool:
 def run_identity_mix(connection, residual):
     """Read, and return the write gate, in a single launch.
 
-    Returns ``(mixed, write)`` or ``None`` when the fused path does not apply.
+    Returns ``(mixed, write, passthrough)`` or ``None`` when the fused path does not
+    apply. ``passthrough`` is a zero-copy alias of ``residual``: the caller must pass it
+    as the residual of the stream update that writes ``mixed`` back, so that update's
+    residual gradient reaches the read backward and is folded into its ``DX`` write.
     """
     if not identity_ready(connection, residual):
         return None
@@ -86,7 +89,7 @@ def run_identity_mix(connection, residual):
     except ImportError:
         return None
     weights = torch.cat((read_projection.weight, write_gate.projection.weight), dim=0)
-    mixed, write = identity_mix(
+    return identity_mix(
         residual,
         weights,
         read.base,
@@ -94,8 +97,8 @@ def run_identity_mix(connection, residual):
         read.scale,
         write_gate.scale,
         connection.config.eps,
+        passthrough=True,
     )
-    return mixed, write
 
 
 def run_identity_read(connection, residual, projections):

@@ -131,3 +131,45 @@ New logs on the remote:
 - The current best synthetic configuration is BF16 native,
   `max-autotune-no-cudagraphs`, 64 sequences per microbatch, 4 accumulation
   steps, and the fused identity-HC kernels.
+
+## Residual gradient folded into the read backward
+
+The fused read wrote a full residual-gradient tensor and the matching stream
+update returned the incoming residual gradient unchanged, so autograd added the
+two in a separate pass over the whole stream state, once per hyperconnection.
+`identity_mix(..., passthrough=True)` now also returns a zero-copy alias of the
+residual. `HyperConnection.read` puts that alias in the `HyperWrite` handle, and
+`HyperConnection.update` uses it as its residual input when it is handed the same
+state that `read` saw. The update's residual gradient then arrives at
+`_IdentityMix.backward` as a third output gradient, and `_identity_mix_backward`
+adds it while writing `DX`.
+
+Measured on an A40 (PyTorch 2.15.0+cu132, Triton 3.9.0,
+`max-autotune-no-cudagraphs`, BF16 native, width 1024, four streams, 2048
+positions). The production RTX PRO 6000 numbers above are not repeated here.
+
+| Workload | Before | After | Peak allocated |
+| --- | ---: | ---: | ---: |
+| Identity-HC read+update branch, 16x2048 tokens | 9.200 ms | 8.537 ms | 1.319 GiB both |
+| One transformer block, 16x2048 tokens | 49.389 ms | 47.930 ms | 2.831 GiB both |
+| 12 layers, two microbatches of 16x2048 | 1347.5 ms | 1311.0 ms | 29.25 GiB both |
+
+Median of 20 to 30 unprofiled iterations after warmup; run-to-run standard
+deviation was 0.10 ms to 0.32 ms for the small workloads and 2.5 ms for the
+12-layer model.
+
+At this shape the separate add cost 1.33 ms (compiled, inside one graph) and
+1.42 ms (eager, across the FlexAttention graph break), and the extra load inside
+`_identity_mix_backward` cost about 0.57 ms, so roughly half of the add time is
+recovered. `_identity_mix_backward` itself grew from 1768 us to 2340 us at 16x2048.
+
+A trace of the compiled block shows both adds are gone and no copy replaced
+them. Gradients match the previous code: 34 of 35 gradient tensors are
+bit-identical on the compiled block, and the remaining one differs by one BF16
+ULP, which is also the block's own run-to-run variation.
+
+`max-autotune` with CUDA graphs could not be exercised on the A40 for either
+version of the code: it fails with the overwritten-CUDAGraph-tensor error for a
+plain residual-stream block as well. The alias is a view of a tensor the caller
+already holds, but that mode should still be checked once on hardware where it
+runs.

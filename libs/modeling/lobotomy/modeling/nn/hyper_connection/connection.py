@@ -16,10 +16,16 @@ class HyperWrite(NamedTuple):
 
     The handle type for :class:`HyperConnection`. A caller only ever passes it
     back to :meth:`HyperConnection.update`.
+
+    ``residual`` is set when :meth:`read` fused the stream read and left the residual
+    gradient to be completed by the matching update. :meth:`update` must then use it as
+    the residual, which is why it carries ``source``, the state the caller read from.
     """
 
     gate: torch.Tensor
     matrix: torch.Tensor | None
+    residual: torch.Tensor | None = None
+    source: torch.Tensor | None = None
 
 
 class StreamRead(ResidualConnection):
@@ -189,8 +195,8 @@ class HyperConnection(ResidualConnection):
 
         fused = fusion.run_identity_mix(self, residual)
         if fused is not None:
-            mixed, write = fused
-            return mixed, HyperWrite(write, None)
+            mixed, write, passthrough = fused
+            return mixed, HyperWrite(write, None, passthrough, residual)
 
         normalized, values = gate_features(
             state,
@@ -215,6 +221,8 @@ class HyperConnection(ResidualConnection):
 
     def update(self, residual, output, handle: HyperWrite):
         """Write a branch ``output`` back into every stream."""
+        if handle.residual is not None and residual is handle.source:
+            residual = handle.residual
         return fusion.update_streams(
             residual,
             self.dropout(output) * self.alpha,
