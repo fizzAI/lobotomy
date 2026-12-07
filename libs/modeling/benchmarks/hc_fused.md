@@ -132,7 +132,24 @@ New logs on the remote:
   `max-autotune-no-cudagraphs`, 64 sequences per microbatch, 4 accumulation
   steps, and the fused identity-HC kernels.
 
-## Residual gradient folded into the read backward
+## Identity-HC backward: three changes
+
+Measured on an A40 (PyTorch 2.15.0+cu132, Triton 3.9.0,
+`max-autotune-no-cudagraphs`, BF16 native, width 1024, four streams, 2048
+positions). The production RTX PRO 6000 numbers above are not repeated here.
+
+| Workload | Original | Read backward fused | No temporary | One stream read |
+| --- | ---: | ---: | ---: | ---: |
+| HC read+update branch, 16x2048 | 9.200 ms | 8.537 ms | 7.843 ms | 7.509 ms |
+| One transformer block, 16x2048 | 49.389 ms | 47.930 ms | 46.691 ms | 46.338 ms |
+| 12 layers, two microbatches of 16x2048 | 1347.5 ms | 1311.0 ms | 1283.7 ms | 1265.4 ms |
+| Branch peak allocation | 1.319 GiB | 1.319 GiB | 1.069 GiB | 1.069 GiB |
+
+Median of 20 to 30 unprofiled iterations after warmup; run-to-run standard
+deviation was 0.1 ms to 0.3 ms for the small workloads and 2.2 ms for the
+12-layer model.
+
+### 1. Residual gradient folded into the read backward
 
 The fused read wrote a full residual-gradient tensor and the matching stream
 update returned the incoming residual gradient unchanged, so autograd added the
@@ -142,70 +159,59 @@ residual. `HyperConnection.read` puts that alias in the `HyperWrite` handle, and
 `HyperConnection.update` uses it as its residual input when it is handed the same
 state that `read` saw. The update's residual gradient then arrives at
 `_IdentityMix.backward` as a third output gradient, and `_identity_mix_backward`
-adds it while writing `DX`.
-
-Measured on an A40 (PyTorch 2.15.0+cu132, Triton 3.9.0,
-`max-autotune-no-cudagraphs`, BF16 native, width 1024, four streams, 2048
-positions). The production RTX PRO 6000 numbers above are not repeated here.
-
-| Workload | Before | After | Peak allocated |
-| --- | ---: | ---: | ---: |
-| Identity-HC read+update branch, 16x2048 tokens | 9.200 ms | 8.537 ms | 1.319 GiB both |
-| One transformer block, 16x2048 tokens | 49.389 ms | 47.930 ms | 2.831 GiB both |
-| 12 layers, two microbatches of 16x2048 | 1347.5 ms | 1311.0 ms | 29.25 GiB both |
-
-Median of 20 to 30 unprofiled iterations after warmup; run-to-run standard
-deviation was 0.10 ms to 0.32 ms for the small workloads and 2.5 ms for the
-12-layer model.
+adds it while writing `DX`. The alias only replaces the residual when `update`
+receives the exact tensor `read` was given, so a caller passing a different state
+keeps the previous behaviour.
 
 At this shape the separate add cost 1.33 ms (compiled, inside one graph) and
 1.42 ms (eager, across the FlexAttention graph break), and the extra load inside
-`_identity_mix_backward` cost about 0.57 ms, so roughly half of the add time is
-recovered. `_identity_mix_backward` itself grew from 1768 us to 2340 us at 16x2048.
+the kernel cost about 0.57 ms. A trace of the compiled block shows both adds are
+gone and no copy replaced them.
 
-A trace of the compiled block shows both adds are gone and no copy replaced
-them. Gradients match the previous code: 34 of 35 gradient tensors are
-bit-identical on the compiled block, and the remaining one differs by one BF16
-ULP, which is also the block's own run-to-run variation.
-
-`max-autotune` with CUDA graphs could not be exercised on the A40 for either
-version of the code: it fails with the overwritten-CUDAGraph-tensor error for a
-plain residual-stream block as well. The alias is a view of a tensor the caller
-already holds, but that mode should still be checked once on hardware where it
-runs.
-
-### Removing the normalized-residual temporary
+### 2. No normalized-residual temporary
 
 `_identity_mix_backward` used to write the normalized residual for the gate
 projection weight gradient, which then read it back in one GEMM. The
 normalization is just the residual scaled by one reciprocal RMS per row, so
 scaling the much smaller projection gradient by that factor instead contracts the
-raw residual and drops the full-size temporary (and its allocation).
-
-Same A40 setup as above:
-
-| Workload | Before both changes | Read backward fused | Plus no temporary |
-| --- | ---: | ---: | ---: |
-| HC read+update branch, 16x2048 | 9.200 ms | 8.537 ms | 7.843 ms |
-| One transformer block, 16x2048 | 49.389 ms | 47.930 ms | 46.691 ms |
-| 12 layers, two microbatches of 16x2048 | 1347.5 ms | 1311.0 ms | 1283.7 ms |
-| Branch peak allocation | 1.319 GiB | 1.319 GiB | 1.069 GiB |
-
-Per call, `_identity_mix_backward` drops from 2340 us to 1743 us and a 4 us
-scaling kernel appears; the GEMM is unchanged at about 453 us because it still
-reads one full-size tensor, just the residual instead of a normalized copy.
+raw residual and drops the full-size temporary and its allocation.
 
 Rounding the projection gradient rather than the normalized residual changes the
 weight gradient's last bits. Evaluated against the same contraction in fp64, the
 old path's relative RMS error is 2.1e-3 and the new path's 2.2e-3, so the
-quantization is unchanged rather than worse. Every other gradient is produced by
+quantization is unchanged rather than worse. Every other gradient comes from
 unchanged arithmetic. `test_identity_mix` and
 `test_identity_hyperconnection_fused_gradients` therefore compare the projection
 weight gradient by relative RMS instead of element-wise: entries that cancel to
 near zero carry the whole contraction's absolute rounding error, so an
 element-wise relative bound on them measures nothing.
 
-Note that `max-autotune` makes cross-process gradient comparison useless at this
-scale: two runs of the *unmodified* code differed on 23 of 35 gradient tensors
-because the FlexAttention backward autotuned differently. Compare gradients
-within one process, or fix the autotune cache.
+### 3. Reading each stream once
+
+The backward revisited the residual twice: once to build the gate gradients and
+`dp`, and once for the projection term that needs the completed `dp`. The stream
+values are now loaded once and kept in registers, which is bit-identical and
+saves a second pass over 256 MiB. `_identity_mix_backward` went from 1743 us to
+1508 us at 16x2048, about 73% of the A40's 696 GB/s for the 768 MiB it streams.
+
+Sixteen warps beat the current eight when the residual is read twice (3.40 vs
+3.50 ms for read plus backward); with the registers held it is slower (3.46 vs
+3.23), so the launch configuration is left at eight.
+
+## What did not work in the identity-HC backward
+
+- **Eliding the `d < D` masks** on loads and stores when `D` is a power of two.
+  Timing was unchanged within noise (3.25 to 3.28 ms), so Triton already folds
+  them, and eliding every mask in the file was consistently slower.
+- **Row blocking**, processing several rows per program, for `update_kernel` and
+  `update_backward_kernel`. Two, four and eight rows per program all landed
+  within noise of one (1.82 to 1.84 ms for update forward plus backward). Both
+  kernels are already at 70% to 80% of the A40's memory bandwidth.
+- **`max-autotune` cross-process gradient comparison.** Two runs of the
+  *unmodified* code differed on 23 of 35 gradient tensors, because the
+  FlexAttention backward autotuned differently in each process. Compare gradients
+  within one process, or fix the autotune cache, before drawing conclusions from
+  a multi-process A/B.
+- **`max-autotune` with CUDA graphs** could not be exercised on this node for
+  either version: it fails with the overwritten-CUDAGraph-tensor error for a
+  plain residual-stream block as well.

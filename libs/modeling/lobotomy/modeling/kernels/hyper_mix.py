@@ -674,8 +674,16 @@ def _identity_mix_backward(
     read_gates = tl.zeros((BN,), tl.float32)
     read_scale_grad = tl.zeros((), tl.float32)
     write_scale_grad = tl.zeros((), tl.float32)
+    # Each stream is read once. The gate pass needs it, and so does the projection pass that
+    # runs after ``dp`` is complete; keeping it in registers avoids streaming the whole
+    # residual a second time.
+    streams = ()
     for i in tl.static_range(N):
-        xi = tl.load(X + row * N * D + i * D + d, d < D, 0).to(tl.float32)
+        # Triton rebinds compiler-visible values and does not accept starred unpacking
+        # here, so the tuple grows by concatenation.
+        stream = tl.load(X + row * N * D + i * D + d, d < D, 0)
+        streams = streams + (stream,)  # noqa: RUF005
+        xi = streams[i].to(tl.float32)
         rp = tl.load(P + row * OUT + i).to(tl.float32)
         wp = tl.load(P + row * OUT + N + i).to(tl.float32)
         read_logits = rp * read_scale
@@ -718,7 +726,7 @@ def _identity_mix_backward(
     p = tl.load(P + row * OUT + o, o < OUT, 0).to(tl.float32)
     dnorm_scale = inv * inv * tl.sum(dp * p, 0) / (N * D)
     for i in tl.static_range(N):
-        xi = tl.load(X + row * N * D + i * D + d, d < D, 0).to(tl.float32)
+        xi = streams[i].to(tl.float32)
         dnorm = tl.zeros((BD,), tl.float32)
         for j in tl.static_range(OUT):
             dp_j = tl.sum(tl.where(o == j, dp, 0.0), 0)
