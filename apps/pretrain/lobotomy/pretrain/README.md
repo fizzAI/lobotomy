@@ -819,6 +819,18 @@ inside hyperconnections are never converted. Parameters must be BF16, so MXFP8 p
 failing inside a cast kernel. FSDP skips its float8 all-gather scale precompute for this
 path, and MXFP8 under FSDP2 has not been validated.
 
+To mix precisions, `train_module.float8_config.modules_to_convert` limits conversion to
+linear layers whose fully-qualified names match `fnmatch` patterns. For example, this
+converts the feed-forward projections and leaves attention in its original precision:
+
+```bash
+--train_module.float8_config.modules_to_convert='[blocks.*.feed_forward.*]'
+```
+
+A pattern that matches no linear layer is rejected, as is an ignored name that does not
+exist. Ignored names take precedence over selected ones. Both lists also apply to the `ao`
+and `ao_recipe` float8 conversions.
+
 ## Checkpoints and data
 
 Use `trainer.load_path=...` with `recipe.load_mode`:

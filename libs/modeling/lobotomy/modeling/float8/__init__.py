@@ -2,6 +2,7 @@
 Utilities for training in Float8 via `torchao <https://github.com/pytorch/ao>`_.
 """
 
+import fnmatch
 import importlib.util
 import logging
 from collections.abc import Callable
@@ -53,6 +54,13 @@ class Float8Config(Config):
     modules_to_ignore: list[str] | None = None
     """A set of fully-qualified module names to ignore for Float8 conversion."""
 
+    modules_to_convert: list[str] | None = None
+    """
+    When set, only linear layers whose fully-qualified name matches one of these
+    :mod:`fnmatch` patterns are converted, such as ``blocks.*.feed_forward.*``. Patterns
+    that match no layer are rejected.
+    """
+
     enabled: bool = True
 
     def __post_init__(self):
@@ -94,12 +102,23 @@ class Float8Config(Config):
         self.validate()
 
         ignored_modules_found: set[str] = set()
+        matched_patterns: set[str] = set()
 
         def is_ignored(fqn: str) -> bool:
             if modules_to_ignore is not None and fqn in modules_to_ignore:
                 ignored_modules_found.add(fqn)
                 return True
             return False
+
+        def is_selected(fqn: str) -> bool:
+            if self.modules_to_convert is None:
+                return True
+            matches = [p for p in self.modules_to_convert if fnmatch.fnmatchcase(fqn, p)]
+            matched_patterns.update(matches)
+            return bool(matches)
+
+        def should_convert(fqn: str) -> bool:
+            return not is_ignored(fqn) and is_selected(fqn)
 
         if self.ao_mxfp8 is not None:
             if self.ao_mxfp8.kernel_preference is not AOKernelPreference.emulated:
@@ -110,7 +129,7 @@ class Float8Config(Config):
                         + "; ".join(reasons)
                         + ". Set 'ao_mxfp8.kernel_preference=emulated' to run without them."
                     )
-            skipped = _replace_with_mxfp8_linear(model, self.ao_mxfp8, is_ignored)
+            skipped = _replace_with_mxfp8_linear(model, self.ao_mxfp8, should_convert)
             if skipped:
                 log.info(
                     "Left linear modules in their original precision for MXFP8: %s",
@@ -123,9 +142,9 @@ class Float8Config(Config):
                 if is_ignored(fqn):
                     return False
 
-                # Linear layers must have all dimensions divisible by 16.
                 if isinstance(m, nn.Linear):
-                    return all(d % 16 == 0 for d in m.weight.shape)
+                    # Linear layers must have all dimensions divisible by 16.
+                    return is_selected(fqn) and all(d % 16 == 0 for d in m.weight.shape)
 
                 return True
 
@@ -160,6 +179,15 @@ class Float8Config(Config):
                 f"invalid module name(s) in 'modules_to_ignore': {ignored}"
             )
 
+        if self.modules_to_convert is not None:
+            unmatched = [
+                pattern for pattern in self.modules_to_convert if pattern not in matched_patterns
+            ]
+            if unmatched:
+                raise OLMoConfigurationError(
+                    f"'modules_to_convert' patterns matched no linear layer: {unmatched}"
+                )
+
         if ignored_modules_found:
             log.info("Ignored modules for Float8 conversion: %s", sorted(ignored_modules_found))
 
@@ -188,12 +216,13 @@ def _mxfp8_unavailable_reasons() -> list[str]:
 
 
 def _replace_with_mxfp8_linear(
-    model: nn.Module, config: AOMXFP8LinearConfig, is_ignored: Callable[[str], bool]
+    model: nn.Module, config: AOMXFP8LinearConfig, should_convert: Callable[[str], bool]
 ) -> list[str]:
     """Swap eligible ``nn.Linear`` modules for torchao's ``MXFP8Linear`` in place.
 
-    Returns the names of linear modules left in their original precision because their
-    dimensions are not divisible by the MX block size.
+    ``should_convert`` decides which module names are candidates. The return value names
+    the candidates left in their original precision because their dimensions are not
+    divisible by the MX block size.
     """
     from torchao.prototype.moe_training.mxfp8_linear import MXFP8Linear
 
@@ -206,7 +235,7 @@ def _replace_with_mxfp8_linear(
             if not isinstance(module, nn.Linear) or isinstance(module, MXFP8Linear):
                 convert(module, fqn)
                 continue
-            if is_ignored(fqn):
+            if not should_convert(fqn):
                 continue
             if any(d % MXFP8_BLOCK_SIZE for d in module.weight.shape):
                 skipped.append(fqn)

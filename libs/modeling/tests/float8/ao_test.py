@@ -133,6 +133,63 @@ def test_mxfp8_linear_conversion(blackwell):
 
 
 @requires_torchao
+def test_float8_modules_to_convert_selects_only_matching_layers():
+    from torchao.float8.float8_linear import Float8Linear
+
+    class Model(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.keep = nn.Linear(64, 64)
+            self.other = nn.Linear(64, 64)
+
+    model = Model()
+    Float8Config(
+        ao=AOFloat8LinearConfig(emulate=True), modules_to_convert=["keep"]
+    ).apply_float8_linear(model)
+
+    assert isinstance(model.keep, Float8Linear)
+    assert not isinstance(model.other, Float8Linear)
+
+
+@requires_torchao
+def test_mxfp8_modules_to_convert_selects_only_matching_layers(blackwell):
+    from torchao.prototype.moe_training.mxfp8_linear import MXFP8Linear
+
+    def block() -> nn.ModuleDict:
+        return nn.ModuleDict(
+            {
+                "feed_forward": nn.ModuleDict({"w1": nn.Linear(64, 128), "w2": nn.Linear(128, 64)}),
+                "sequence_mixer": nn.ModuleDict({"q_proj": nn.Linear(64, 64)}),
+            }
+        )
+
+    model = nn.ModuleDict({"blocks": nn.ModuleDict({"0": block(), "1": block()})})
+    model = model.to(torch.bfloat16)
+
+    Float8Config(
+        ao_mxfp8=AOMXFP8LinearConfig(),
+        modules_to_convert=["blocks.*.feed_forward.*"],
+    ).apply_float8_linear(model)
+
+    for index in ("0", "1"):
+        layers = model["blocks"][index]
+        assert isinstance(layers["feed_forward"]["w1"], MXFP8Linear)
+        assert isinstance(layers["feed_forward"]["w2"], MXFP8Linear)
+        assert not isinstance(layers["sequence_mixer"]["q_proj"], MXFP8Linear)
+
+
+@requires_torchao
+def test_mxfp8_rejects_patterns_that_match_nothing(blackwell):
+    model = nn.Sequential(nn.Linear(64, 64)).to(torch.bfloat16)
+
+    with pytest.raises(OLMoConfigurationError, match="matched no linear layer"):
+        Float8Config(
+            ao_mxfp8=AOMXFP8LinearConfig(),
+            modules_to_convert=["blocks.*.feed_forward.*"],
+        ).apply_float8_linear(model)
+
+
+@requires_torchao
 def test_mxfp8_linear_rejects_float32_parameters(blackwell):
     from torchao.quantization.quantize_.common import KernelPreference
 
