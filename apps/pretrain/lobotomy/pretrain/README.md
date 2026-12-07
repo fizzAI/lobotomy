@@ -792,15 +792,25 @@ python -m lobotomy.pretrain.pretrain \
 ```
 
 The MXFP8 settings are `scale_calculation_mode` (`rceil`, the default, or `floor`),
-`kernel_preference` (`auto`, the default, `torch`, or `emulated`), and `wgrad_with_hp`
+`kernel_preference` (`auto`, the default, or `emulated`), and `wgrad_with_hp`
 (`false` by default) to compute the weight gradient in high precision. The configuration
 is a single YAML mapping because `ao_mxfp8` has no default value to override field by
 field. `ao_mxfp8` is mutually exclusive with `ao` and `ao_recipe`.
 
-`kernel_preference=emulated` uses PyTorch casts and FP32 matrix multiplies instead of the
-Blackwell kernels. It runs on any device, which makes it usable for numerical checks and
-for testing the configuration without an SM100 GPU. It requires the batch dimension of
-those GEMMs to be a multiple of 32 as well.
+`kernel_preference=auto` sends the GEMM to block-scaled `torch._scaled_mm`, the activation
+cast to a triton kernel, and the weight cast to torchao's compiled CUDA op. That path has
+no fallback: each of those raises when it cannot run, so a completed step used the
+Blackwell kernels. Conversion checks the prerequisites first and refuses to start without
+all of them, naming each missing one: an SM100 or newer GPU, a torchao build with its
+MXFP8 CUDA kernels, and triton. Use a `torchao` wheel for the platform you train on, since
+the pure-Python wheel lacks the CUDA op.
+
+`kernel_preference=emulated` uses PyTorch casts and FP32 matrix multiplies instead. It runs
+on any device, which makes it usable for numerical checks and for testing the configuration
+without an SM100 GPU. It requires the batch dimension of those GEMMs to be a multiple of 32
+as well. To confirm which path ran, a profiler trace shows the block-scaled GEMM and
+`torchao::mxfp8_quantize` for `auto`, and elementwise dequantization followed by an ordinary
+BF16 GEMM for `emulated`.
 
 Linear modules whose input or output size is not a multiple of 32 stay in their original
 precision, and the conversion logs them. The LM output projection and the gate linears

@@ -24,9 +24,9 @@ requires_torchao = pytest.mark.skipif(not has_torchao(), reason="Requires torcha
 
 
 @pytest.fixture
-def sm100(monkeypatch):
-    """Pretend an SM100 GPU is present so conversions can run without CUDA kernels."""
-    monkeypatch.setattr("lobotomy.modeling.float8.has_compute_capability", lambda *args: True)
+def blackwell(monkeypatch):
+    """Pretend the Blackwell MXFP8 kernels are present so conversions run without them."""
+    monkeypatch.setattr("lobotomy.modeling.float8._mxfp8_unavailable_reasons", list)
 
 
 @requires_torchao
@@ -73,16 +73,17 @@ def test_disabled_float8_config_is_a_no_op():
 
 
 @requires_torchao
-def test_mxfp8_requires_sm100():
-    from lobotomy.runtime.device import has_compute_capability
+def test_mxfp8_rejects_unavailable_kernels():
+    from lobotomy.modeling import float8
 
-    if has_compute_capability(10, 0):
-        pytest.skip("MXFP8 kernels are available on this device")
+    if not float8._mxfp8_unavailable_reasons():
+        pytest.skip("the Blackwell MXFP8 kernels are available in this environment")
 
-    with pytest.raises(RuntimeError, match="SM100 or later"):
+    with pytest.raises(RuntimeError, match="emulated") as error:
         Float8Config(ao_mxfp8=AOMXFP8LinearConfig()).apply_float8_linear(
             nn.Sequential(nn.Linear(64, 64).to(torch.bfloat16))
         )
+    assert "cannot use the Blackwell kernels" in str(error.value)
 
 
 @requires_torchao
@@ -101,7 +102,7 @@ def test_mxfp8_emulated_forward_and_backward():
 
 
 @requires_torchao
-def test_mxfp8_linear_conversion(sm100):
+def test_mxfp8_linear_conversion(blackwell):
     from torchao.prototype.moe_training.mxfp8_linear import MXFP8Linear
 
     class Model(nn.Module):
@@ -132,7 +133,7 @@ def test_mxfp8_linear_conversion(sm100):
 
 
 @requires_torchao
-def test_mxfp8_linear_rejects_float32_parameters(sm100):
+def test_mxfp8_linear_rejects_float32_parameters(blackwell):
     from torchao.quantization.quantize_.common import KernelPreference
 
     model = nn.Sequential(nn.Linear(64, 64))

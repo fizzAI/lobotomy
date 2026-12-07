@@ -109,7 +109,6 @@ class AOFloat8LinearRecipe(_AOTypePlaceholder["Float8LinearRecipeName"], StrEnum
 class AOKernelPreference(_AOTypePlaceholder["KernelPreference"], StrEnum):
     emulated = "emulated"
     auto = "auto"
-    torch = "torch"
 
     @property
     def ao_type(self) -> type["KernelPreference"]:
@@ -183,7 +182,10 @@ class AOMXFP8LinearConfig(Config):
     """
 
     kernel_preference: AOKernelPreference = AOKernelPreference.auto
-    """kernel family for the MXFP8 casts and matrix multiplies"""
+    """
+    ``auto`` uses the Blackwell kernels; ``emulated`` casts and multiplies in PyTorch,
+    which runs anywhere but is much slower. ``MXFP8Linear`` implements no other choice.
+    """
     scale_calculation_mode: AOScaleCalculationMode = AOScaleCalculationMode.rceil
     """
     MX block scaling. ``rceil`` is the NVIDIA recipe; ``floor`` is prone to overflow and

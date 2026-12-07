@@ -2,6 +2,7 @@
 Utilities for training in Float8 via `torchao <https://github.com/pytorch/ao>`_.
 """
 
+import importlib.util
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -101,14 +102,14 @@ class Float8Config(Config):
             return False
 
         if self.ao_mxfp8 is not None:
-            if (
-                self.ao_mxfp8.kernel_preference is not AOKernelPreference.emulated
-                and not has_compute_capability(10, 0)
-            ):
-                raise RuntimeError(
-                    "MXFP8 training requires SM100 or later; set "
-                    "'ao_mxfp8.kernel_preference=emulated' to run elsewhere"
-                )
+            if self.ao_mxfp8.kernel_preference is not AOKernelPreference.emulated:
+                reasons = _mxfp8_unavailable_reasons()
+                if reasons:
+                    raise RuntimeError(
+                        "MXFP8 training cannot use the Blackwell kernels: "
+                        + "; ".join(reasons)
+                        + ". Set 'ao_mxfp8.kernel_preference=emulated' to run without them."
+                    )
             skipped = _replace_with_mxfp8_linear(model, self.ao_mxfp8, is_ignored)
             if skipped:
                 log.info(
@@ -161,6 +162,29 @@ class Float8Config(Config):
 
         if ignored_modules_found:
             log.info("Ignored modules for Float8 conversion: %s", sorted(ignored_modules_found))
+
+
+def _mxfp8_unavailable_reasons() -> list[str]:
+    """Why torchao's Blackwell MXFP8 kernels cannot run in this process, if they cannot.
+
+    ``MXFP8Linear`` has no fallback: it sends the GEMM to block-scaled ``torch._scaled_mm``
+    and the activation cast to a triton kernel, and the weight cast to a compiled CUDA op.
+    Each raises when unavailable, so a completed step used those kernels. Checking here
+    turns the first failure into a message that names every missing prerequisite.
+    """
+    reasons = []
+    if not has_compute_capability(10, 0):
+        reasons.append("it requires an SM100 or newer GPU")
+
+    # torchao registers this op only when it was built with its MXFP8 CUDA kernels for a
+    # machine that reports SM100 and CUDA 12.8 or newer.
+    from torchao.prototype.mx_formats import kernels  # noqa: F401
+
+    if not hasattr(torch.ops.torchao, "mxfp8_quantize"):
+        reasons.append("torchao lacks its MXFP8 CUDA kernels")
+    if importlib.util.find_spec("triton") is None:
+        reasons.append("the activation cast requires triton")
+    return reasons
 
 
 def _replace_with_mxfp8_linear(
