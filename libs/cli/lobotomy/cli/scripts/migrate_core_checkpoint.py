@@ -115,6 +115,9 @@ def migrate_config(config: dict[str, Any]) -> dict[str, Any]:
                     },
                 )
             value.pop("force_recompute_fp8_weight_in_bwd", None)
+            if path and path[-1] == "float8_config":
+                # MX settings moved to 'ao_mxfp8'; the old per-tensor options are gone.
+                value.pop("ao_mx", None)
             if "model" in path and "vocab_size" in value:
                 for old in ("compile", "dp_config", "tp_config", "float8_config"):
                     value.pop(old, None)

@@ -3,19 +3,34 @@ Utilities for training in Float8 via `torchao <https://github.com/pytorch/ao>`_.
 """
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
+import torch
 from torch import nn
 
 from lobotomy.config import Config
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.runtime.device import has_compute_capability
 
-from .ao import AOFloat8LinearConfig, AOFloat8LinearRecipe, AOMXLinearConfig
+from .ao import (
+    AOFloat8LinearConfig,
+    AOFloat8LinearRecipe,
+    AOKernelPreference,
+    AOMXFP8LinearConfig,
+)
 
-__all__ = ["AOFloat8LinearConfig", "AOFloat8LinearRecipe", "AOMXLinearConfig", "Float8Config"]
+__all__ = [
+    "AOFloat8LinearConfig",
+    "AOFloat8LinearRecipe",
+    "AOMXFP8LinearConfig",
+    "Float8Config",
+]
 
 log = logging.getLogger(__name__)
+
+MXFP8_BLOCK_SIZE = 32
+"""MXFP8 scales activations, weights, and gradients in fixed 32-element blocks."""
 
 
 @dataclass
@@ -25,13 +40,14 @@ class Float8Config(Config):
 
     :param ao: A torchao ``Float8Linear`` linear configuration.
     :param ao_recipe: Alternatively you can specify a recipe name from torchao.
-    :param ao_mx: A torchao ``MXLinearConfig`` configuration for MX formats (MXFP8/MXFP4).
+    :param ao_mxfp8: Settings for torchao's ``MXFP8Linear``, which replaces eligible
+        ``nn.Linear`` modules for MXFP8 training.
     :param enabled: If ``False`` this will be a no-op.
     """
 
     ao: AOFloat8LinearConfig | None = None
     ao_recipe: AOFloat8LinearRecipe | None = None
-    ao_mx: AOMXLinearConfig | None = None
+    ao_mxfp8: AOMXFP8LinearConfig | None = None
 
     modules_to_ignore: list[str] | None = None
     """A set of fully-qualified module names to ignore for Float8 conversion."""
@@ -43,16 +59,16 @@ class Float8Config(Config):
 
     def validate(self):
         config_count = sum(
-            [self.ao is not None, self.ao_recipe is not None, self.ao_mx is not None]
+            [self.ao is not None, self.ao_recipe is not None, self.ao_mxfp8 is not None]
         )
         if config_count > 1:
             raise OLMoConfigurationError(
-                "'ao', 'ao_recipe', and 'ao_mx' configs are mutually exclusive"
+                "'ao', 'ao_recipe', and 'ao_mxfp8' configs are mutually exclusive"
             )
 
     @property
     def should_precompute_float8_dynamic_scale_for_fsdp(self):
-        if self.ao_recipe is not None or self.ao_mx is not None:
+        if self.ao_recipe is not None or self.ao_mxfp8 is not None:
             return False
 
         float8_linear_config = (
@@ -62,7 +78,7 @@ class Float8Config(Config):
 
     def apply_float8_linear(self, model: nn.Module, *, modules_to_ignore: set[str] | None = None):
         """
-        This method converts the linear layers of ``model`` to ``Float8Linear`` or ``MXLinear``.
+        This method converts the linear layers of ``model`` to ``Float8Linear`` or ``MXFP8Linear``.
 
         .. warning::
             This will mutate the model in place.
@@ -74,59 +90,48 @@ class Float8Config(Config):
         if not self.enabled:
             return
 
-        from torchao.utils import torch
-
         self.validate()
 
-        ignored_modules_found = set()
+        ignored_modules_found: set[str] = set()
 
-        def module_filter_fn(m: nn.Module, fqn: str) -> bool:
-            nonlocal ignored_modules_found
+        def is_ignored(fqn: str) -> bool:
             if modules_to_ignore is not None and fqn in modules_to_ignore:
                 ignored_modules_found.add(fqn)
-                return False
+                return True
+            return False
 
-            # Linear layers must have all dimensions divisible by 16.
-            if isinstance(m, nn.Linear):
-                for d in m.weight.shape:
-                    if d % 16 != 0:
-                        return False
-
-            return True
-
-        def quantize_filter_fn(m: nn.Module, fqn: str) -> bool:
-            nonlocal ignored_modules_found
-            if modules_to_ignore is not None and fqn in modules_to_ignore:
-                ignored_modules_found.add(fqn)
-                return False
-            return bool(isinstance(m, torch.nn.Linear) and hasattr(m, "weight"))
-
-        # NOTE: there's a bug with `Float8Linear.from_float()` where it will override
-        # `requires_grad=False` when `enable_fsdp_float8_all_gather=True`. So we have to reset
-        # frozen params after the fact. https://github.com/pytorch/ao/issues/1871
-        frozen_params: set[str] = set()
-        for n, p in model.named_parameters():
-            if not p.requires_grad:
-                frozen_params.add(n)
-
-        # Handle MX format conversion
-        if self.ao_mx is not None:
-            if not has_compute_capability(10, 0):
-                raise RuntimeError("MX format training is only supported on SM100 or later")
-
-            from torchao.quantization import quantize_ as ao_quantize_
-
-            mx_linear_config = self.ao_mx.to_ao_type()
-
-            ao_quantize_(
-                model,
-                config=mx_linear_config,
-                # NOTE: this has the opposite semantics of the module_filter_fn below.
-                filter_fn=quantize_filter_fn,
-            )
-
+        if self.ao_mxfp8 is not None:
+            if (
+                self.ao_mxfp8.kernel_preference is not AOKernelPreference.emulated
+                and not has_compute_capability(10, 0)
+            ):
+                raise RuntimeError(
+                    "MXFP8 training requires SM100 or later; set "
+                    "'ao_mxfp8.kernel_preference=emulated' to run elsewhere"
+                )
+            skipped = _replace_with_mxfp8_linear(model, self.ao_mxfp8, is_ignored)
+            if skipped:
+                log.info(
+                    "Left linear modules in their original precision for MXFP8: %s",
+                    skipped,
+                )
         else:
             from torchao.float8 import Float8LinearConfig, convert_to_float8_training
+
+            def module_filter_fn(m: nn.Module, fqn: str) -> bool:
+                if is_ignored(fqn):
+                    return False
+
+                # Linear layers must have all dimensions divisible by 16.
+                if isinstance(m, nn.Linear):
+                    return all(d % 16 == 0 for d in m.weight.shape)
+
+                return True
+
+            # NOTE: there's a bug with `Float8Linear.from_float()` where it will override
+            # `requires_grad=False` when `enable_fsdp_float8_all_gather=True`. So we have to
+            # reset frozen params after the fact. https://github.com/pytorch/ao/issues/1871
+            frozen_params = {n for n, p in model.named_parameters() if not p.requires_grad}
 
             # Mutates the model in place, replacing instances of nn.Linear with Float8Linear.
             float8_linear_config: Float8LinearConfig
@@ -145,6 +150,9 @@ class Float8Config(Config):
                 module_filter_fn=module_filter_fn,
             )
 
+            for n in frozen_params:
+                model.get_parameter(n).requires_grad = False
+
         if modules_to_ignore is not None and modules_to_ignore != ignored_modules_found:
             ignored = list(modules_to_ignore - ignored_modules_found)
             raise OLMoConfigurationError(
@@ -154,6 +162,53 @@ class Float8Config(Config):
         if ignored_modules_found:
             log.info("Ignored modules for Float8 conversion: %s", sorted(ignored_modules_found))
 
-        for n in frozen_params:
-            p = model.get_parameter(n)
-            p.requires_grad = False
+
+def _replace_with_mxfp8_linear(
+    model: nn.Module, config: AOMXFP8LinearConfig, is_ignored: Callable[[str], bool]
+) -> list[str]:
+    """Swap eligible ``nn.Linear`` modules for torchao's ``MXFP8Linear`` in place.
+
+    Returns the names of linear modules left in their original precision because their
+    dimensions are not divisible by the MX block size.
+    """
+    from torchao.prototype.moe_training.mxfp8_linear import MXFP8Linear
+
+    kwargs = config.mx_linear_kwargs()
+    skipped: list[str] = []
+
+    def convert(parent: nn.Module, prefix: str) -> None:
+        for name, module in list(parent.named_children()):
+            fqn = f"{prefix}.{name}" if prefix else name
+            if not isinstance(module, nn.Linear) or isinstance(module, MXFP8Linear):
+                convert(module, fqn)
+                continue
+            if is_ignored(fqn):
+                continue
+            if any(d % MXFP8_BLOCK_SIZE for d in module.weight.shape):
+                skipped.append(fqn)
+                continue
+            if (
+                module.weight.dtype is not torch.bfloat16
+                and config.kernel_preference is not AOKernelPreference.emulated
+            ):
+                raise OLMoConfigurationError(
+                    f"MXFP8 needs BF16 parameters for module '{fqn}', found "
+                    f"{module.weight.dtype}; use recipe.precision=bf16-native, or set "
+                    "'train_module.float8_config.ao_mxfp8.kernel_preference=emulated'"
+                )
+
+            # The layer's parameters are replaced by the existing ones, so build the
+            # replacement without allocating a second copy of the weights.
+            replacement = MXFP8Linear(
+                module.in_features,
+                module.out_features,
+                bias=module.bias is not None,
+                device="meta",
+                **kwargs,
+            )
+            replacement.weight = module.weight
+            replacement.bias = module.bias
+            setattr(parent, name, replacement)
+
+    convert(model, "")
+    return skipped

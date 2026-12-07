@@ -66,6 +66,7 @@ reported folded VHA parameter count is a hypothetical estimate for this combinat
 | Compilation | `train_module.compile_model=false`, `train_module.compile_mode=default` |
 | Activation budget | `train_module.ac_config.activation_memory_budget=0.75` |
 | Float8 | `train_module.float8_config.enabled=true` (requires the torchao extra) |
+| MXFP8 | `train_module.float8_config.ao_mxfp8='{...}'` (see [MXFP8 training](#mxfp8-training)) |
 | Z loss | `train_module.z_loss_multiplier=0.0` |
 | W&B | `trainer.callbacks.wandb.name`, `.project`, `.enabled` |
 
@@ -770,6 +771,43 @@ pinned `prejac` version. Mousse, KL-SOAP, and SkipStep KL-SOAP require single-de
 and are rejected during FSDP configuration validation. FSDP retains the existing evaluation and
 checkpoint lifecycle, including MTP's shared embedding/output head. Compilation, Flex attention,
 and the fused-linear loss remain native model/train-module settings.
+
+### MXFP8 training
+
+MXFP8 replaces the backbone's `nn.Linear` modules with torchao's `MXFP8Linear`, which
+quantizes activations, weights, and gradients in 32-element blocks of `float8_e4m3fn` for
+both the forward and backward matrix multiplies. It requires the `torchao` extra and an
+SM100 GPU, and it stores BF16 parameters:
+
+```bash
+uv sync --package modeling --extra torchao
+
+python -m lobotomy.pretrain.pretrain \
+  --recipe.precision=bf16-native \
+  --recipe.model_shape=350m-v3 \
+  --trainer.save_folder=./checkpoints/mxfp8 \
+  --train_module.float8_config.enabled=true \
+  --train_module.float8_config.ao_mxfp8='{scale_calculation_mode: rceil}' \
+  --dry-run
+```
+
+The MXFP8 settings are `scale_calculation_mode` (`rceil`, the default, or `floor`),
+`kernel_preference` (`auto`, the default, `torch`, or `emulated`), and `wgrad_with_hp`
+(`false` by default) to compute the weight gradient in high precision. The configuration
+is a single YAML mapping because `ao_mxfp8` has no default value to override field by
+field. `ao_mxfp8` is mutually exclusive with `ao` and `ao_recipe`.
+
+`kernel_preference=emulated` uses PyTorch casts and FP32 matrix multiplies instead of the
+Blackwell kernels. It runs on any device, which makes it usable for numerical checks and
+for testing the configuration without an SM100 GPU. It requires the batch dimension of
+those GEMMs to be a multiple of 32 as well.
+
+Linear modules whose input or output size is not a multiple of 32 stay in their original
+precision, and the conversion logs them. The LM output projection and the gate linears
+inside hyperconnections are never converted. Parameters must be BF16, so MXFP8 pairs with
+`recipe.precision=bf16-native`; other precision recipes fail at conversion instead of
+failing inside a cast kernel. FSDP skips its float8 all-gather scale precompute for this
+path, and MXFP8 under FSDP2 has not been validated.
 
 ## Checkpoints and data
 

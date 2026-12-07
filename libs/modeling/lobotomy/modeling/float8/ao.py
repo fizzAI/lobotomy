@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from lobotomy.config import Config, StrEnum
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.runtime.dtypes import DType
 
 if TYPE_CHECKING:
@@ -14,11 +15,7 @@ if TYPE_CHECKING:
         ScalingGranularity,
         ScalingType,
     )
-    from torchao.prototype.mx_formats.config import (
-        MXFP8Dim1CastKernelChoice,
-        MXLinearConfig,
-        ScaleCalculationMode,
-    )
+    from torchao.prototype.mx_formats.config import ScaleCalculationMode
     from torchao.quantization.quantize_.common.kernel_preference import KernelPreference
 
 
@@ -112,7 +109,6 @@ class AOFloat8LinearRecipe(_AOTypePlaceholder["Float8LinearRecipeName"], StrEnum
 class AOKernelPreference(_AOTypePlaceholder["KernelPreference"], StrEnum):
     emulated = "emulated"
     auto = "auto"
-    cuda = "cuda"
     torch = "torch"
 
     @property
@@ -122,18 +118,6 @@ class AOKernelPreference(_AOTypePlaceholder["KernelPreference"], StrEnum):
         )
 
         return KernelPreference
-
-
-class AOMXFP8Dim1CastKernelChoice(_AOTypePlaceholder["MXFP8Dim1CastKernelChoice"], StrEnum):
-    torch = "torch"
-    cuda = "cuda"
-    triton = "triton"
-
-    @property
-    def ao_type(self) -> type["MXFP8Dim1CastKernelChoice"]:
-        from torchao.prototype.mx_formats.config import MXFP8Dim1CastKernelChoice
-
-        return MXFP8Dim1CastKernelChoice
 
 
 class AOScaleCalculationMode(_AOTypePlaceholder["ScaleCalculationMode"], StrEnum):
@@ -185,58 +169,47 @@ class AOFloat8LinearConfig(Config, _AOTypePlaceholder["Float8LinearConfig"]):
 
 
 @dataclass
-class AOMXLinearConfig(Config, _AOTypePlaceholder["MXLinearConfig"]):
+class AOMXFP8LinearConfig(Config):
     """
-    This matches the config from torchao.
-    Applies to MXFP8 and MXFP4 formats.
-    https://github.com/pytorch/ao/blob/main/torchao/prototype/mx_formats/config.py#L106
+    Settings for torchao's ``MXFP8Linear``, which replaces eligible ``nn.Linear`` modules.
 
-    Useful reference for MXFP8 training:
-    https://docs.nvidia.com/deeplearning/transformer-engine/user-guide/examples/fp8_primer.html
-    """
+    torchao 0.17 removed ``MXLinearConfig``, so this no longer mirrors a torchao config.
+    MXFP8 training is a module swap with fixed ``float8_e4m3fn`` elements in 32-element
+    blocks; ``torchao.prototype.moe_training.mxfp8_linear`` provides the layer.
 
-    block_size: int | None = None
-    """block size, defaults to 32 if not specified"""
-    elem_dtype: DType | None = None
-    """element dtype for activations, weights and gradients; defaults to e4m3fn"""
-    elem_dtype_weight_override: DType | None = None
-    """optional element dtype override for weights"""
-    elem_dtype_grad_output_override: DType | None = None
-    """
-    optional element dtype override for gradients.
-    note that e4m3 is thought to be fine here because of the block-wise nature of MXFP8.
-    """
-    kernel_preference: AOKernelPreference | None = None
-    """if the preferred kernel is not supported on the hardware, an exception is thrown"""
-    mxfp8_cast_kernel_choice: AOMXFP8Dim1CastKernelChoice | None = None
-    """
-    which kernel to use for the mx fp8 cast along dim1 (dim0 is always torch).
-    torch is slow. cuda is fastest. triton only supports "floor" scale calculation mode.
-    """
-    scale_calculation_mode: AOScaleCalculationMode | None = None
-    """
-    how to calculate the mx block scaling factors.
-
-    * floor [default]: straightforward method, but most prone to overflow and bad for gradient
-      calculation (don't use).
-    * rceil (ratio ceil): computes the tightest valid ceiling. has good support from nvidia.
-    * ceil: similar to floor but avoids overflow; prone to underflow / precision loss / quant to
-      zero.
-    * even: best choice from a mathematical standpoint, unbiased error distribution, but does not
-      yet work with torch.compile.
+    The layer quantizes activations, weights, and gradients dynamically in both the
+    forward and backward GEMMs. Activations and, unless kernels are emulated, parameters
+    must be BF16.
     """
 
-    @classmethod
-    def mxfp8_cublas_rceil(cls, **kwargs: Any) -> "AOMXLinearConfig":
-        """standard mxfp8 recipe predefined in torchao"""
-        return AOMXLinearConfig(
-            mxfp8_cast_kernel_choice=AOMXFP8Dim1CastKernelChoice.cuda,
-            scale_calculation_mode=AOScaleCalculationMode.rceil,
-            **kwargs,
-        )
+    kernel_preference: AOKernelPreference = AOKernelPreference.auto
+    """kernel family for the MXFP8 casts and matrix multiplies"""
+    scale_calculation_mode: AOScaleCalculationMode = AOScaleCalculationMode.rceil
+    """
+    MX block scaling. ``rceil`` is the NVIDIA recipe; ``floor`` is prone to overflow and
+    poor for gradient quantization.
+    """
+    wgrad_with_hp: bool = False
+    """compute the weight gradient in high precision instead of MXFP8"""
 
-    @property
-    def ao_type(self) -> type["MXLinearConfig"]:
-        from torchao.prototype.mx_formats import MXLinearConfig
+    def __post_init__(self):
+        self.validate()
 
-        return MXLinearConfig
+    def validate(self):
+        # Only the floor and rceil MXFP8 cast kernels exist.
+        if self.scale_calculation_mode not in (
+            AOScaleCalculationMode.floor,
+            AOScaleCalculationMode.rceil,
+        ):
+            raise OLMoConfigurationError(
+                "MXFP8 supports 'floor' or 'rceil' scale calculation, not "
+                f"'{self.scale_calculation_mode}'"
+            )
+
+    def mx_linear_kwargs(self) -> dict[str, Any]:
+        """Keyword arguments for constructing a torchao ``MXFP8Linear``."""
+        return {
+            "kernel_preference": self.kernel_preference.to_ao_type(),
+            "scale_calculation_mode": self.scale_calculation_mode.to_ao_type(),
+            "wgrad_with_hp": self.wgrad_with_hp,
+        }

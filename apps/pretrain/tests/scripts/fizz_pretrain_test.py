@@ -1711,6 +1711,7 @@ def test_rambley_command_preserves_effective_configuration():
     expected["model"]["block"]["sequence_mixer"]["postmix_rank"] = None
     expected["model"]["block"]["sequence_mixer"]["virtual_expansion"] = None
     expected["model"]["block"]["sequence_mixer"]["virtual_kernel_backend"] = "auto"
+    expected["train_module"]["float8_config"]["ao_mxfp8"] = None
     # Rambley uses EOS-only documents in both training and downstream evaluation, and the
     # tokenizer has since moved namespaces on the Hub.
     expected["dataset"]["tokenizer"]["bos_token_id"] = None

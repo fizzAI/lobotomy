@@ -19,11 +19,12 @@ def test_config_migrations_are_contextual_and_idempotent():
             },
         },
         "train_module": {
+            "float8_config": {"ao_mx": None, "enabled": False},
             "scheduler": {
                 "type": "sequential",
                 "schedulers_max_steps": [10],
                 "schedulers": [{"type": "wsd", "warmup_steps": 2, "decay_steps": 3}],
-            }
+            },
         },
         "trainer": {
             "callbacks": {
@@ -47,6 +48,7 @@ def test_config_migrations_are_contextual_and_idempotent():
     assert "launch" not in new
     assert new["trainer"]["callbacks"] == {"sequence_length": {"warmup_steps": 100}}
     assert new["float8"] == {}
+    assert new["train_module"]["float8_config"] == {"enabled": False}
     scheduler = new["train_module"]["scheduler"]
     assert scheduler["schedulers_max"] == [10]
     assert scheduler["schedulers"][0] == {"type": "wsd", "warmup": 2, "decay": 3}
