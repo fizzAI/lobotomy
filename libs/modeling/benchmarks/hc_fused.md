@@ -173,3 +173,39 @@ version of the code: it fails with the overwritten-CUDAGraph-tensor error for a
 plain residual-stream block as well. The alias is a view of a tensor the caller
 already holds, but that mode should still be checked once on hardware where it
 runs.
+
+### Removing the normalized-residual temporary
+
+`_identity_mix_backward` used to write the normalized residual for the gate
+projection weight gradient, which then read it back in one GEMM. The
+normalization is just the residual scaled by one reciprocal RMS per row, so
+scaling the much smaller projection gradient by that factor instead contracts the
+raw residual and drops the full-size temporary (and its allocation).
+
+Same A40 setup as above:
+
+| Workload | Before both changes | Read backward fused | Plus no temporary |
+| --- | ---: | ---: | ---: |
+| HC read+update branch, 16x2048 | 9.200 ms | 8.537 ms | 7.843 ms |
+| One transformer block, 16x2048 | 49.389 ms | 47.930 ms | 46.691 ms |
+| 12 layers, two microbatches of 16x2048 | 1347.5 ms | 1311.0 ms | 1283.7 ms |
+| Branch peak allocation | 1.319 GiB | 1.319 GiB | 1.069 GiB |
+
+Per call, `_identity_mix_backward` drops from 2340 us to 1743 us and a 4 us
+scaling kernel appears; the GEMM is unchanged at about 453 us because it still
+reads one full-size tensor, just the residual instead of a normalized copy.
+
+Rounding the projection gradient rather than the normalized residual changes the
+weight gradient's last bits. Evaluated against the same contraction in fp64, the
+old path's relative RMS error is 2.1e-3 and the new path's 2.2e-3, so the
+quantization is unchanged rather than worse. Every other gradient is produced by
+unchanged arithmetic. `test_identity_mix` and
+`test_identity_hyperconnection_fused_gradients` therefore compare the projection
+weight gradient by relative RMS instead of element-wise: entries that cancel to
+near zero carry the whole contraction's absolute rounding error, so an
+element-wise relative bound on them measures nothing.
+
+Note that `max-autotune` makes cross-process gradient comparison useless at this
+scale: two runs of the *unmodified* code differed on 23 of 35 gradient tensors
+because the FlexAttention backward autotuned differently. Compare gradients
+within one process, or fix the autotune cache.

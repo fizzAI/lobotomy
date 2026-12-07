@@ -652,7 +652,6 @@ def _identity_mix_backward(
     DRES,
     DX,
     DP,
-    NORM,
     PARTIAL,
     D: tl.constexpr,
     N: tl.constexpr,
@@ -720,11 +719,6 @@ def _identity_mix_backward(
     dnorm_scale = inv * inv * tl.sum(dp * p, 0) / (N * D)
     for i in tl.static_range(N):
         xi = tl.load(X + row * N * D + i * D + d, d < D, 0).to(tl.float32)
-        tl.store(
-            NORM + row * N * D + i * D + d,
-            (xi * inv).to(X.dtype.element_ty),
-            d < D,
-        )
         dnorm = tl.zeros((BD,), tl.float32)
         for j in tl.static_range(OUT):
             dp_j = tl.sum(tl.where(o == j, dp, 0.0), 0)
@@ -874,7 +868,6 @@ class _IdentityMix(torch.autograd.Function):
             grad_write = torch.zeros((rows, n), device=residual.device, dtype=residual.dtype)
         grad_residual = torch.empty_like(residual)
         grad_projections = torch.empty((rows, o), device=residual.device, dtype=residual.dtype)
-        normalized = torch.empty_like(residual)
         partial = torch.empty((rows, 2 * n + 2), dtype=torch.float32, device=residual.device)
         has_incoming = grad_incoming is not None
         _identity_mix_backward[(rows,)](
@@ -891,7 +884,6 @@ class _IdentityMix(torch.autograd.Function):
             grad_incoming.contiguous() if has_incoming else residual,
             grad_residual,
             grad_projections,
-            normalized,
             partial,
             d,
             n,
@@ -903,7 +895,12 @@ class _IdentityMix(torch.autograd.Function):
             ctx.low_precision,
             num_warps=8,
         )
-        grad_weights = grad_projections.t() @ normalized.view(rows, n * d)
+        # The weight gradient contracts the normalized residual, which is the residual scaled
+        # by one reciprocal RMS per row. Scaling the much smaller projection gradient by that
+        # factor instead avoids writing a full-size normalized copy in the kernel and reading
+        # it back here.
+        scaled_projections = (grad_projections.float() * inv_rms.unsqueeze(1)).to(residual.dtype)
+        grad_weights = scaled_projections.t() @ residual.view(rows, n * d)
         reduced = partial.sum(0).to(read_base.dtype)
         return (
             grad_residual,
