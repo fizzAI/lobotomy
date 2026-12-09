@@ -129,6 +129,41 @@ harness that distributed tests in every package share. `modeling` depends on all
 depends on `cli` (experimental architectures and trainers, plus benchmarks and debug
 scripts); `pretrain` is the application that brings everything together.
 
+### Adding an accelerator
+
+`lobotomy.runtime.accelerator` is the one place the workspace asks what a device can do.
+Code above it queries capabilities instead of comparing `torch.device.type`, so a device
+type that nothing has registered still resolves to an `Accelerator`, still runs eager
+PyTorch, and reports every optional feature as unavailable.
+
+A device Torch already knows, meaning `torch.get_device_module("<type>")` returns a
+module, runs without any new code. Registering an `Accelerator` adds the knowledge that
+cannot be probed:
+
+| Member | What it answers |
+| --- | --- |
+| `device_type` | The `torch.device.type` string this implementation serves, which is the registry key |
+| `dist_backend` | The default `torch.distributed` backend |
+| `supports_compile`, `supports_graph_capture`, `supports_streams`, `supports_sync_debug`, `supports_triton_kernels`, `supports_reduced_precision`, `supports_compiled_attention_lse` | Which optional paths may run here |
+| `is_available`, `default_device`, `device_count` | What exists and what to use |
+| `memory_stats`, `allocation_counters`, `reset_peak_memory_stats` | Memory reporting |
+| `compute_capability`, `has_compute_capability`, `shared_memory_per_block`, `device_name`, `peak_flops_per_second` | Device properties |
+| `get_rng_state`, `set_rng_state`, `rng_version`, `manual_seed_all`, `fork_rng_devices` | Random state |
+| `create_stream`, `current_stream`, `stream_context`, `create_event`, `device_guard`, `synchronize`, `empty_cache`, `set_device`, `sync_debug_mode` | Execution control |
+
+The base class implements every one of those generically, so an implementation overrides
+only what differs. `CPUAccelerator`, `MPSAccelerator` and `CUDAAccelerator` are short for
+that reason, and the CUDA one is the reference for a device that has kernels.
+
+An attention backend is the other half. Name it in `AttentionBackendName`, which is the
+configuration schema, and register the class next to its definition with
+`register_backend`; its `assert_supported` is where it states what it needs.
+
+Registering an accelerator is not the same as supporting one. The Triton kernels under
+`lobotomy.modeling.kernels` and the flash-attention backends are CUDA implementations,
+and porting them is separate work that the accelerator layer makes visible rather than
+performs.
+
 ## Import path changes
 
 In-loop evaluation now lives in `libs/eval`. Replace `olmo_eval` imports with
