@@ -51,9 +51,8 @@ def pytest_addoption(parser):
         action="store_true",
         default=False,
         help=(
-            "After each test, return cached device memory to the driver with "
-            "torch.cuda.empty_cache()/torch.mps.empty_cache(). Slower, but it is the only "
-            "way to keep peak device use bounded across a long suite."
+            "After each test, return cached device memory to the driver. Slower, but it is "
+            "the only way to keep peak device use bounded across a long suite."
         ),
     )
 
@@ -77,16 +76,12 @@ def _release_test_memory(request):
 
 
 def _empty_device_caches():
-    import torch
+    from lobotomy.runtime.accelerator import resolve
 
-    for backend in (torch.cuda, getattr(torch, "mps", None)):
-        if backend is None:
-            continue
-        # A failure to release caches is not a test failure; leave the memory to the
-        # next collection pass rather than reporting an unrelated error.
-        with contextlib.suppress(Exception):
-            if backend.is_available():
-                backend.empty_cache()
+    # A failure to release caches is not a test failure; leave the memory to the next
+    # collection pass rather than reporting an unrelated error.
+    with contextlib.suppress(Exception):
+        resolve().empty_cache()
 
 
 # Cloud test locations. The cleanup after each fixture needs ``lobotomy.io``, so the

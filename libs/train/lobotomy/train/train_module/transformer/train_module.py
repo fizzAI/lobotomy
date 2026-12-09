@@ -29,6 +29,7 @@ from lobotomy.modeling.nn.transformer.parallel import (
     TransformerDataParallelConfig,
     parallelize_model,
 )
+from lobotomy.runtime.accelerator import resolve
 from lobotomy.runtime.device import (
     get_default_device,
     release_memory,
@@ -202,7 +203,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         self._use_stable_grad_buffers = (
             compile_model
             and compile_mode in ("reduce-overhead", "max-autotune")
-            and self.device.type == "cuda"
+            and resolve(self.device).supports_graph_capture
             and get_world_size() == 1
             and dp_config is None
         )
@@ -653,11 +654,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             return None
         # Preserve RNG and all module modes, and never swap optimizer x/y states.
         modes = [(module, module.training) for module in self.model.modules()]
-        devices = (
-            [self.device.index if self.device.index is not None else torch.cuda.current_device()]
-            if self.device.type == "cuda"
-            else []
-        )
+        devices = resolve(self.device).fork_rng_devices(self.device)
         try:
             with torch.random.fork_rng(devices=devices):
                 self.model.eval()

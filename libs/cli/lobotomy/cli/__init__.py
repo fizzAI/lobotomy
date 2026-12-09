@@ -51,7 +51,11 @@ import torch.multiprocessing as mp
 
 from lobotomy.io import add_cached_path_clients
 from lobotomy.runtime.device import get_default_device
-from lobotomy.runtime.distributed import init_distributed, is_distributed
+from lobotomy.runtime.distributed import (
+    default_distributed_backend,
+    init_distributed,
+    is_distributed,
+)
 from lobotomy.runtime.environment import prepare_cli_environment
 from lobotomy.runtime.logging import LogFilterType
 from lobotomy.runtime.random import seed_all
@@ -86,11 +90,14 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
+#: The ``backend`` value that derives the backends from the current accelerator.
+AUTO_BACKEND = "auto"
+
 
 def prepare_training_environment(
     *,
     seed: int | None = None,
-    backend: str | None = "cpu:gloo,cuda:nccl",
+    backend: str | None = AUTO_BACKEND,
     timeout: timedelta = timedelta(minutes=15),
     log_filter_type: LogFilterType | None = None,
     shared_filesystem: bool | None = None,
@@ -102,9 +109,9 @@ def prepare_training_environment(
     .. tip::
         Internally this calls:
 
-        - :func:`~lobotomy.runtime.distributed.init_distributed()`, which also calls
-          :func:`torch.cuda.set_device()`
-          for backends that support CUDA, otherwise :func:`torch.set_default_device()`.
+        - :func:`~lobotomy.runtime.distributed.init_distributed()`, which also sets the
+          current device of the backend that was chosen, otherwise
+          :func:`torch.set_default_device()`.
         - :func:`~lobotomy.runtime.environment.prepare_cli_environment()`
 
         So there's no need to call those separately.
@@ -115,10 +122,10 @@ def prepare_training_environment(
 
     :param seed: The seed to initialize RNG states with.
     :param backend: The distributed backend to use, if any. Set to ``None`` for non-distributed
-        training.
-        When using NCCL, ideally you should also include a CPU-only backend (the default) like GLOO,
-        which allows the trainer to run async checkpointing and bookkeeping collectives on the CPU
-        backend without blocking training operations.
+        training. The default derives it from the current accelerator, which pairs the
+        accelerator's backend with a CPU-only one so the trainer can run async
+        checkpointing and bookkeeping collectives on the CPU backend without blocking
+        training operations.
     :param timeout: The timeout for initializing the distributed process group.
     :param log_filter_type: Determines which ranks are allowed to emit log messages below the
         ``WARNING`` level. You can also configure this through the env var ``LOG_FILTER_TYPE``.
@@ -134,6 +141,8 @@ def prepare_training_environment(
         mp.set_start_method("spawn", force=True)
 
     # Initialize process group.
+    if backend == AUTO_BACKEND:
+        backend = default_distributed_backend()
     if backend is not None:
         init_distributed(backend=backend, timeout=timeout, shared_filesytem=shared_filesystem)
     else:

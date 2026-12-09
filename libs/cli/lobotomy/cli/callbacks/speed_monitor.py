@@ -5,6 +5,7 @@ from typing import Any, ClassVar
 
 import torch
 
+from lobotomy.runtime.accelerator import resolve
 from lobotomy.runtime.distributed import get_world_size
 from lobotomy.runtime.dtypes import DType
 from lobotomy.train.train_module import TransformerTrainModule
@@ -87,61 +88,30 @@ class SpeedMonitorCallback(Callback):
 
         if (
             self.device_peak_flops_per_second is None
-            and self.trainer.device.type == "cuda"
             and isinstance(self.trainer.train_module, TransformerTrainModule)
         ):
-            device_name = torch.cuda.get_device_name(self.trainer.device)
-
+            accelerator = resolve(self.trainer.device)
             tm = self.trainer.train_module
             using_half_precision = torch.bfloat16 in (tm.autocast_precision, tm.model.dtype) or (
                 tm.dp_config is not None and tm.dp_config.param_dtype == DType.bfloat16
             )
             using_fp8 = getattr(tm.model, "fp8_enabled", False)
+            self.device_peak_flops_per_second = accelerator.peak_flops_per_second(
+                self.trainer.device,
+                reduced_precision=using_half_precision,
+                fp8=using_fp8,
+            )
 
-            if using_half_precision:
-                dense_correction = 0.5  # listed specs are one-half lower without sparsity
-                name = device_name.upper()
-                if "H100" in name or "H200" in name:  # same flops
-                    # data from https://www.nvidia.com/en-us/data-center/h100/
-                    if "NVL" in name:
-                        peak = 1671e12 * dense_correction
-                    elif "PCIe" in name:
-                        peak = 1513e12 * dense_correction
-                    else:  # for SXM and other variants
-                        peak = 1979e12 * dense_correction
-                elif "B200" in name:
-                    # data from https://www.nvidia.com/en-us/data-center/hgx/
-                    peak = 4.5e15 * dense_correction
-                elif "RTX PRO 6000" in name:
-                    if "MAX-Q" in name:
-                        peak = 438.9e12
-                    elif "SERVER" in name:
-                        peak = 500e12
-                    else:
-                        peak = 503.8e12
-                elif "RTX 5090" in name:
-                    # Blackwell (GB202): ~209.6 TFLOPS BF16 dense.
-                    peak = 209.6e12
-                else:  # for other GPU types, assume A100
-                    # data from https://www.nvidia.com/en-us/data-center/a100/
-                    peak = 624e12 * dense_correction
-                    log.warning(
-                        "Unrecognized GPU type %r; assuming A100 peak of %.0f TFLOPS, so the "
-                        "MFU metric will be inaccurate. Set 'device_peak_flops_per_second' on "
-                        "the speed monitor to override.",
-                        device_name,
-                        peak / 1e12,
-                    )
-
-                if using_fp8:
-                    # FP8 tensor cores run at 2x the BF16 dense rate on Hopper/Blackwell.
-                    peak *= 2
-
-                self.device_peak_flops_per_second = int(peak)
+            if self.device_peak_flops_per_second is None and accelerator.supports_reduced_precision:
+                log.warning(
+                    "Unrecognized device %r; the MFU metric will be unavailable. Set "
+                    "'device_peak_flops_per_second' on the speed monitor to override.",
+                    accelerator.device_name(self.trainer.device),
+                )
 
             log.info(
                 "Device: %s, Device peak Flops/s: %s, FP8: %s",
-                device_name,
+                accelerator.device_name(self.trainer.device),
                 self.device_peak_flops_per_second,
                 using_fp8,
             )

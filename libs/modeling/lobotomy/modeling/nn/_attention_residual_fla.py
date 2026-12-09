@@ -9,6 +9,8 @@ FLA is imported only when a real CUDA operator runs.
 
 import torch
 
+from lobotomy.runtime.accelerator import resolve
+
 
 def _aligned_sources(values) -> tuple[torch.Tensor, ...]:
     # A contiguous depth slice can still have an unaligned storage offset, e.g.
@@ -32,7 +34,7 @@ def _forward_impl(sources, query, key_scale, eps, checkpoint_level):
             "install OLMo-core with the 'fla' extra."
         ) from exc
 
-    with torch.cuda.device(sources[0].device):
+    with resolve(sources[0].device).device_guard(sources[0].device):
         sources = _aligned_sources(sources)
         pointers = _build_ptr_table(sources)
         depth, width = len(sources), sources[0].shape[-1]
@@ -121,7 +123,7 @@ def _backward_impl(
         attnres_bwd_kernel_dv,
     )
 
-    with torch.cuda.device(sources[0].device):
+    with resolve(sources[0].device).device_guard(sources[0].device):
         sources = _aligned_sources(sources)
         depth, width = len(sources), sources[0].shape[-1]
         num_tokens = sources[0].numel() // width
@@ -395,7 +397,7 @@ def _optimized_forward(
 
     from lobotomy.modeling.kernels.attention_residual import attnres_fused_norm_fwd_kernel
 
-    with torch.cuda.device(values[0].device):
+    with resolve(values[0].device).device_guard(values[0].device):
         sources = _aligned_sources(values)
         first = sources[0]
         depth, width = len(sources), first.shape[-1]
@@ -498,7 +500,7 @@ def _optimized_backward(
         attnres_fused_norm_reduce_kernel,
     )
 
-    with torch.cuda.device(values[0].device):
+    with resolve(values[0].device).device_guard(values[0].device):
         sources = _aligned_sources(values)
         first = sources[0]
         width = first.shape[-1]

@@ -4,6 +4,7 @@ from typing import Literal
 import torch
 from torch import nn
 
+from lobotomy.runtime.accelerator import resolve
 from lobotomy.runtime.distributed import get_local_tensor
 
 from .functional import cross_entropy_loss
@@ -79,12 +80,15 @@ class CrossEntropyLoss(nn.Module):
 
         self._compile_enabled = False
         if compile_loss:
-            if torch.cuda.is_available():
+            if resolve().supports_compile:
                 log.info("Compiling loss function...")
                 self.compile()
                 self._compile_enabled = True
             else:
-                log.warning("Skipping loss compilation since CUDA is not available")
+                log.warning(
+                    "Skipping loss compilation: %s is not worth compiling",
+                    resolve().device_type,
+                )
 
     @property
     def compile_enabled(self) -> bool:

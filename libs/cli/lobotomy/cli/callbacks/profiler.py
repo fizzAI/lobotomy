@@ -122,8 +122,9 @@ class ProfilerCallback(Callback):
             skip_first=self.skip_first,
         )
         activities = [ProfilerActivity.CPU]
-        if self.trainer.device.type == "cuda":
-            activities.append(ProfilerActivity.CUDA)
+        device_activity = getattr(ProfilerActivity, self.trainer.device.type.upper(), None)
+        if device_activity is not None:
+            activities.append(device_activity)
 
         experimental_config = None
         if self.enable_cuda_sync_events:
@@ -155,8 +156,10 @@ class ProfilerCallback(Callback):
 
     def _on_trace_ready(self, prof):
         assert self._profiler is not None
-        output = self._profiler.key_averages().table(sort_by="self_cuda_time_total", row_limit=32)
-        log.info("Profile by total GPU time at step %d:\n%s", self._profiler.step_num, output)
+        output = self._profiler.key_averages().table(
+            sort_by="self_device_time_total", row_limit=32
+        )
+        log.info("Profile by total device time at step %d:\n%s", self._profiler.step_num, output)
         output = self._profiler.key_averages().table(sort_by="self_cpu_time_total", row_limit=32)
         log.info("Profile by total CPU time at step %d:\n%s", self._profiler.step_num, output)
 

@@ -2,12 +2,11 @@
 
 from copy import deepcopy
 
-import torch
-
 from lobotomy.cli import prepare_training_environment, teardown_training_environment
 from lobotomy.cli.callbacks import ConfigSaverCallback
 from lobotomy.data.patch_data_loader import PatchDataLoader
 from lobotomy.io import is_url
+from lobotomy.runtime.distributed import default_distributed_backend
 from lobotomy.runtime.environment import prepare_cli_environment
 from lobotomy.runtime.random import seed_all
 
@@ -30,10 +29,10 @@ def main() -> None:
         report_dry_run(config)
         return
     prepare_data(config)
-    backend = "cpu:gloo,cuda:nccl" if torch.cuda.is_available() else None
     try:
         prepare_training_environment(
-            shared_filesystem=not is_url(config.trainer.save_folder), backend=backend
+            shared_filesystem=not is_url(config.trainer.save_folder),
+            backend=default_distributed_backend(),
         )
         seed_all(config.init_seed)
         model = config.model.build(init_device="meta")

@@ -115,7 +115,6 @@ class RLTrainer(Trainer):
             "max_sampling_batches": self.max_sampling_batches,
             "module_config": self.rl_module.config.as_dict(),
             "rewards": [(r.name, r.weight) for r in self.rl_module.rewards],
-            "mps_rng": torch.mps.get_rng_state() if self.device.type == "mps" else None,
         }
         return state
 
@@ -152,8 +151,6 @@ class RLTrainer(Trainer):
             if actual != wanted:
                 raise OLMoConfigurationError(f"RL {key} changed since checkpoint")
         super().load_state_dict(state_dict)
-        if self.device.type == "mps" and rl.get("mps_rng") is not None:
-            torch.mps.set_rng_state(rl["mps_rng"])
         self._pending_rollout = None if rl["pending"] is None else RolloutBatch(**rl["pending"])
         self._next_update = rl["next_update"]
         self._rollout_stats = rl["rollout_stats"]
@@ -222,7 +219,6 @@ class RLTrainer(Trainer):
     def _dry_run_batch(self):
         # Synthetic targets avoid rewards and stochastic generation entirely.
         rng = EnvRngStates.current_state()
-        mps_rng = torch.mps.get_rng_state() if self.device.type == "mps" else None
         was_training = self.rl_module.model.training
         try:
             self.rl_module.model.eval()
@@ -262,8 +258,6 @@ class RLTrainer(Trainer):
             self.rl_module.zero_grads()
             self.rl_module.model.train(was_training)
             rng.restore()
-            if mps_rng is not None:
-                torch.mps.set_rng_state(mps_rng)
 
     def _fit_epoch(self):
         self.data_loader.reshuffle(self.epoch)

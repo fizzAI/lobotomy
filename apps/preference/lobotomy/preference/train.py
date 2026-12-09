@@ -31,7 +31,7 @@ from lobotomy.cli.standalone import (
     TrainingPhase,
     apply_memory_options,
     copy_for_reference,
-    cuda_memory_metrics,
+    device_memory_metrics,
     estimated_steps,
     grad_norm,
     load_model_from_checkpoint,
@@ -61,6 +61,7 @@ from lobotomy.preference.objectives import (
     metric_name,
     preference_metrics,
 )
+from lobotomy.runtime.accelerator import resolve
 from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.environment import prepare_cli_environment
 
@@ -229,8 +230,7 @@ def train(setup: TrainingSetup) -> None:
     metrics.start()
     phase = TrainingPhase()
     batch_shapes = None
-    if device.type == "cuda":
-        torch.cuda.reset_peak_memory_stats(device)
+    resolve(device).reset_peak_memory_stats(device)
     try:
         groups = training_groups(setup)
         if args.steps is not None:
@@ -280,12 +280,11 @@ def train(setup: TrainingSetup) -> None:
                         setup.config,
                     )
             if evaluation or args.wandb or completed == 1 or completed % args.log_interval == 0:
-                memory = cuda_memory_metrics(device)
+                memory = device_memory_metrics(device)
                 metrics.log(
                     completed, step_metrics, optimizer.param_groups[0]["lr"], memory, evaluation
                 )
-                if device.type == "cuda":
-                    torch.cuda.reset_peak_memory_stats(device)
+                resolve(device).reset_peak_memory_stats(device)
             phase.current = "loading data"
         require_progress(completed, dropped_message(setup))
         save_checkpoint(args.output, model, setup.config)
@@ -300,14 +299,14 @@ def train(setup: TrainingSetup) -> None:
             )
     except BaseException as exc:
         log.exception("Preference training failed at optimizer step %d", completed + 1)
-        if isinstance(exc, torch.cuda.OutOfMemoryError):
+        if isinstance(exc, torch.OutOfMemoryError):
             log.exception(
-                "CUDA out of memory after %d completed optimizer steps during %s; "
+                "Device out of memory after %d completed optimizer steps during %s; "
                 "batch shapes=%s; memory=%s",
                 completed,
                 phase.current,
                 batch_shapes,
-                cuda_memory_metrics(device),
+                device_memory_metrics(device),
             )
         metrics.close(exc)
         raise

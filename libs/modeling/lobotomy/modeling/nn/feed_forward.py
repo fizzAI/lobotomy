@@ -2,6 +2,7 @@ import functools
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import torch
 import torch.nn.functional as F
@@ -9,6 +10,7 @@ from torch import nn
 
 from lobotomy.config import StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.runtime.accelerator import resolve
 from lobotomy.runtime.dtypes import DType
 
 from ..doc_utils import beta_feature
@@ -349,7 +351,7 @@ class _STEMLookup:
 
     rows: torch.Tensor
     inverse: torch.Tensor | None
-    event: "torch.cuda.Event"
+    event: Any
     shape: torch.Size
 
 
@@ -358,7 +360,7 @@ class STEMTable(nn.Module):
 
     The table holds one ``hidden_size`` row per vocabulary token. With ``offload`` the
     parameter stays in CPU memory, and :meth:`prepare` copies only the distinct rows a
-    batch needs to the compute device. The copy uses a separate CUDA stream so it can run
+    batch needs to the compute device. The copy uses a separate stream so it can run
     while the gate projection of the same layer is computed.
     """
 
@@ -385,7 +387,7 @@ class STEMTable(nn.Module):
         # directly. Transformer.init_weights re-initializes it with its own generator.
         nn.init.normal_(self.weight, std=1.0)
         self._staging: torch.Tensor | None = None
-        self._copy_stream: torch.cuda.Stream | None = None
+        self._copy_stream: Any | None = None
 
     def _apply(self, fn, recurse: bool = True):
         if self.offload:
@@ -411,13 +413,14 @@ class STEMTable(nn.Module):
         """Stage the rows for ``input_ids`` on the compute device.
 
         Returns a handle for :meth:`resolve`, or the gathered tensor directly when the
-        input is not on CUDA and there is nothing to overlap.
+        input is not on a device that can overlap the copy, and there is nothing to gain.
         """
         if torch.is_grad_enabled():
             raise RuntimeError(
                 "The STEM offload path does not support gradients; disable offload to train"
             )
-        if input_ids.device.type != "cuda" or self.weight.device.type != "cpu":
+        accelerator = resolve(input_ids.device)
+        if not accelerator.supports_streams or self.weight.device.type != "cpu":
             return self._gather(input_ids)
 
         if self.dedup:
@@ -432,9 +435,9 @@ class STEMTable(nn.Module):
         staging.copy_(rows_cpu)
 
         rows = torch.empty((count, self.hidden_size), dtype=rows_cpu.dtype, device=input_ids.device)
-        event = torch.cuda.Event()
-        stream = self._stream(input_ids.device)
-        with torch.cuda.stream(stream):
+        event = accelerator.create_event()
+        stream = self._stream(accelerator, input_ids.device)
+        with accelerator.stream_context(stream):
             rows.record_stream(stream)
             rows.copy_(staging, non_blocking=True)
             event.record()
@@ -445,7 +448,8 @@ class STEMTable(nn.Module):
         """Wait for a staged lookup and expand it to the shape of the input IDs."""
         if isinstance(handle, torch.Tensor):
             return handle
-        torch.cuda.current_stream(handle.rows.device).wait_event(handle.event)
+        device = handle.rows.device
+        resolve(device).current_stream(device).wait_event(handle.event)
         rows = handle.rows
         if handle.inverse is not None:
             rows = rows.index_select(0, handle.inverse)
@@ -458,9 +462,9 @@ class STEMTable(nn.Module):
             self._staging = buffer
         return buffer[:count]
 
-    def _stream(self, device: torch.device) -> torch.cuda.Stream:
+    def _stream(self, accelerator, device: torch.device):
         if self._copy_stream is None:
-            self._copy_stream = torch.cuda.Stream(device=device)
+            self._copy_stream = accelerator.create_stream(device)
         return self._copy_stream
 
 

@@ -20,6 +20,7 @@ from lobotomy.modeling.nn.transformer import (
     TransformerActivationCheckpointingMode,
     TransformerDataParallelWrappingStrategy,
 )
+from lobotomy.runtime.accelerator import resolve
 
 log = logging.getLogger(__name__)
 
@@ -152,11 +153,14 @@ def parallelize_model(
 
     # Maybe compile.
     if compile_model:
-        if torch.cuda.is_available():
+        if resolve(device).supports_compile:
             model.apply_compile(mode=compile_mode)
             log.info("Applied torch.compile(mode=%r) to the model", compile_mode)
         else:
-            log.warning("Skipping model compilation since CUDA is not available")
+            log.warning(
+                "Skipping model compilation: %s is not worth compiling",
+                resolve(device).device_type,
+            )
 
     # Maybe shard/replicate according to data parallel config.
     if dp_config is not None:

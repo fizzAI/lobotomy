@@ -379,10 +379,10 @@ def test_mean_cosine_similarity_measures_anisotropy():
     )
 
 
-def test_cuda_memory_metrics_distinguishes_live_and_reserved(monkeypatch):
+def test_device_memory_metrics_distinguishes_live_and_reserved(monkeypatch):
     import torch
 
-    from lobotomy.embedding.train import cuda_memory_metrics
+    from lobotomy.embedding.train import device_memory_metrics
 
     gib = 1024**3
     monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 2 * gib)
@@ -398,14 +398,14 @@ def test_cuda_memory_metrics_distinguishes_live_and_reserved(monkeypatch):
             "num_ooms": 1,
         },
     )
-    assert cuda_memory_metrics(torch.device("cpu")) == {}
-    metrics = cuda_memory_metrics(torch.device("cuda:0"))
-    assert metrics["gpu_memory/allocated (GiB)"] == 2
-    assert metrics["gpu_memory/reserved (GiB)"] == 4
-    assert metrics["gpu_memory/peak allocated (GiB)"] == 3
-    assert metrics["gpu_memory/inactive split (GiB)"] == 1
-    assert metrics["gpu_memory/allocation retries"] == 2
-    assert metrics["gpu_memory/OOMs"] == 1
+    assert device_memory_metrics(torch.device("cpu")) == {}
+    metrics = device_memory_metrics(torch.device("cuda:0"))
+    assert metrics["device_memory/allocated (GiB)"] == 2
+    assert metrics["device_memory/reserved (GiB)"] == 4
+    assert metrics["device_memory/peak allocated (GiB)"] == 3
+    assert metrics["device_memory/inactive split (GiB)"] == 1
+    assert metrics["device_memory/allocation retries"] == 2
+    assert metrics["device_memory/OOMs"] == 1
 
 
 def test_failure_traceback_is_logged_before_wandb_closes(monkeypatch, tmp_path, caplog):

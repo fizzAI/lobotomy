@@ -13,7 +13,6 @@ Example usage:
         --output ./merged_checkpoint
 """
 
-import gc
 import logging
 from pathlib import Path
 
@@ -21,6 +20,7 @@ import click
 import torch
 from transformers import AutoConfig, AutoModelForCausalLM
 
+from lobotomy.runtime.device import release_memory
 from lobotomy.runtime.environment import prepare_cli_environment
 
 log = logging.getLogger(__name__)
@@ -109,9 +109,7 @@ def merge_checkpoints(
 
             # Free memory
             del state_dict
-            gc.collect()
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            release_memory()
 
         # Average and convert back to original dtypes
         log.info("Averaging weights and converting back to original dtypes...")

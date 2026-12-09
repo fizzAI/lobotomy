@@ -33,7 +33,7 @@ from lobotomy.io import (
 )
 from lobotomy.io.aliases import PathOrStr
 from lobotomy.runtime.concurrency import get_default_thread_count
-from lobotomy.runtime.device import release_memory, sync_debug_mode
+from lobotomy.runtime.device import release_memory, set_sync_debug_mode, sync_debug_mode
 from lobotomy.runtime.distributed import (
     all_reduce_value,
     backend_supports_cpu,
@@ -1535,8 +1535,7 @@ class Trainer:
 
             if first_batch or self.global_step % self.metrics_collect_interval == 0:
                 self._log_metrics()
-                if torch.cuda.is_available():
-                    torch.cuda.set_sync_debug_mode("warn")
+                set_sync_debug_mode("warn")
 
             first_batch = False
 

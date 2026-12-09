@@ -41,6 +41,7 @@ from lobotomy.modeling.distributed.checkpoint import (
 from lobotomy.modeling.nn.transformer import Transformer, TransformerActivationCheckpointingMode
 from lobotomy.modeling.nn.transformer.config import TransformerConfig
 from lobotomy.modeling.tokenizer import TokenizerConfig
+from lobotomy.runtime.accelerator import resolve
 
 log = logging.getLogger(__name__)
 
@@ -56,21 +57,20 @@ def default_cache_dir(*parts: str) -> Path:
     return Path(cache_home) / "lobotomy" / Path(*parts)
 
 
-def cuda_memory_metrics(device: torch.device) -> dict[str, float]:
+def device_memory_metrics(device: torch.device) -> dict[str, float]:
     """Current and peak device memory, and the counters that explain allocation failures."""
-    if device.type != "cuda":
-        return {}
-    gib = 1024**3
-    stats = torch.cuda.memory_stats(device)
-    return {
-        "gpu_memory/allocated (GiB)": torch.cuda.memory_allocated(device) / gib,
-        "gpu_memory/reserved (GiB)": torch.cuda.memory_reserved(device) / gib,
-        "gpu_memory/peak allocated (GiB)": torch.cuda.max_memory_allocated(device) / gib,
-        "gpu_memory/peak reserved (GiB)": torch.cuda.max_memory_reserved(device) / gib,
-        "gpu_memory/inactive split (GiB)": stats.get("inactive_split_bytes.all.current", 0) / gib,
-        "gpu_memory/allocation retries": stats.get("num_alloc_retries", 0),
-        "gpu_memory/OOMs": stats.get("num_ooms", 0),
+    accelerator = resolve(device)
+    metrics = {
+        f"device_memory/{name.replace('_', ' ')} (GiB)": value
+        for name, value in accelerator.memory_stats(device).as_gib().items()
     }
+    metrics.update(
+        {
+            f"device_memory/{name}": value
+            for name, value in accelerator.allocation_counters(device).items()
+        }
+    )
+    return metrics
 
 
 def grad_norm(parameters: Iterable[torch.nn.Parameter]) -> torch.Tensor:
@@ -181,7 +181,7 @@ class MetricsLogger:
         )
         self.console = ConsoleLoggerCallback(
             metrics_log_interval=args.log_interval,
-            metrics=["train/*", "optim/*", "eval/*", "gpu_memory/*"],
+            metrics=["train/*", "optim/*", "eval/*", "device_memory/*"],
         )
         self.console.trainer = self.trainer
         self.wandb = WandBCallback(

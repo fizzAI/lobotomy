@@ -68,6 +68,8 @@ from lobotomy.modeling.generate import GenerationConfig, TransformerGenerationMo
 from lobotomy.modeling.nn.attention import AttentionBackendName
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
 from lobotomy.modeling.nn.transformer import Transformer, TransformerConfig
+from lobotomy.runtime.accelerator import resolve
+from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.dtypes import DType
 from lobotomy.train.optim import MuonConfig, OptimConfig
 
@@ -299,16 +301,17 @@ def main(argv: list[str] | None = None):
     ):
         parser.error("steps, batch sizes, and save-every must be positive")
 
-    device = torch.device(
-        ("cpu" if args.smoke_test or not torch.cuda.is_available() else "cuda")
-        if args.device == "auto"
-        else args.device
-    )
-    dtype = DType(
-        ("bfloat16" if device.type == "cuda" and torch.cuda.is_bf16_supported() else "float32")
-        if args.dtype == "auto"
-        else args.dtype
-    )
+    if args.device == "auto":
+        # A smoke test is small enough to want the CPU, and running it there keeps it
+        # usable on a machine that has no accelerator at all.
+        device = torch.device("cpu") if args.smoke_test else get_default_device()
+    else:
+        device = torch.device(args.device)
+
+    dtype_name = args.dtype
+    if dtype_name == "auto":
+        dtype_name = "bfloat16" if resolve(device).supports_reduced_precision else "float32"
+    dtype = DType(dtype_name)
     prepare_training_environment(backend=None, seed=args.seed)
     log.info("OPD optimizer: %s", optim_config.as_config_dict())
     torch.set_default_device(device)

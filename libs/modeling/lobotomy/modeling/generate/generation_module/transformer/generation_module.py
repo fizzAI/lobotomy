@@ -34,7 +34,7 @@ from lobotomy.modeling.nn.transformer.parallel import (
     parallelize_model,
 )
 from lobotomy.modeling.tokenizer import TokenizerConfig
-from lobotomy.runtime.device import get_default_device, release_memory
+from lobotomy.runtime.device import get_default_device, release_memory, synchronize
 from lobotomy.runtime.distributed import (
     broadcast_object,
     get_fs_local_rank,
@@ -441,7 +441,7 @@ class TransformerGenerationModule(GenerationModule):
                         self.keep_inference_rows(~stop_hit)
 
             if log_timing and tokens_generated == 0:
-                torch.cuda.synchronize()
+                synchronize()
                 decode_start_time = time.perf_counter()
                 time_to_first_token = decode_start_time - forward_start_time
                 setup_time = forward_start_time - start_time
@@ -456,7 +456,7 @@ class TransformerGenerationModule(GenerationModule):
             # computed only for the generated positions.
 
         if log_timing:
-            torch.cuda.synchronize()
+            synchronize()
             end_time = time.perf_counter()
             total_time = end_time - start_time
             total_tokens = generated.numel()

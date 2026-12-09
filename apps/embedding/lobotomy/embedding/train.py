@@ -17,8 +17,8 @@ from lobotomy.cli.standalone import (
     MetricsLogger,
     TrainingPhase,
     apply_memory_options,
-    cuda_memory_metrics,
     default_cache_dir,
+    device_memory_metrics,
     estimated_steps,
     grad_norm,
     load_model_from_checkpoint,
@@ -42,6 +42,7 @@ from lobotomy.embedding.evaluation import (
     sts_spearman,
 )
 from lobotomy.io import is_url, join_path
+from lobotomy.runtime.accelerator import resolve
 from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.environment import prepare_cli_environment
 from lobotomy.runtime.tensor import move_to_device
@@ -653,8 +654,7 @@ def train(setup: TrainingSetup):
     metrics.start()
     phase = TrainingPhase()
     batch_shapes = None
-    if device.type == "cuda":
-        torch.cuda.reset_peak_memory_stats(device)
+    resolve(device).reset_peak_memory_stats(device)
     try:
         groups = source_groups(
             setup.dataset,
@@ -731,12 +731,11 @@ def train(setup: TrainingSetup):
                         checkpoint.config,
                     )
             if evaluation or args.wandb or completed == 1 or completed % args.log_interval == 0:
-                memory = cuda_memory_metrics(device)
+                memory = device_memory_metrics(device)
                 metrics.log(
                     completed, step_metrics, optimizer.param_groups[0]["lr"], memory, evaluation
                 )
-                if device.type == "cuda":
-                    torch.cuda.reset_peak_memory_stats(device)
+                resolve(device).reset_peak_memory_stats(device)
             phase.current = "loading data"
         require_progress(completed, "Dataset did not provide a full batch")
         save_checkpoint(args.output, model, checkpoint.config)
@@ -744,14 +743,14 @@ def train(setup: TrainingSetup):
             log.info("Dataset exhausted after %d steps", completed)
     except BaseException as exc:
         log.exception("Embedding training failed at optimizer step %d", completed + 1)
-        if isinstance(exc, torch.cuda.OutOfMemoryError):
+        if isinstance(exc, torch.OutOfMemoryError):
             log.exception(
-                "CUDA out of memory after %d completed optimizer steps during %s; "
+                "Device out of memory after %d completed optimizer steps during %s; "
                 "batch shapes=%s; memory=%s",
                 completed,
                 phase.current,
                 batch_shapes,
-                cuda_memory_metrics(device),
+                device_memory_metrics(device),
             )
         metrics.close(exc)
         raise

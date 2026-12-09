@@ -35,6 +35,7 @@ from lobotomy.modeling.distributed.checkpoint import (
 )
 from lobotomy.modeling.version import VERSION
 from lobotomy.runtime.concurrency import wait_for
+from lobotomy.runtime.device import synchronize
 from lobotomy.runtime.distributed import (
     barrier,
     broadcast_object,
@@ -127,8 +128,7 @@ class Checkpointer:
         """
         Save model, optim, and other training state to a local or remote directory.
         """
-        if torch.cuda.is_available():
-            torch.cuda.synchronize()
+        synchronize()
         directory = normalize_path(directory)
         with self._temporary_wd(directory) as wd:
             # Save trainer state.
@@ -167,8 +167,7 @@ class Checkpointer:
                 "a checkpointer process group is required for async checkpointing!"
             )
 
-        if torch.cuda.is_available():
-            torch.cuda.synchronize()
+        synchronize()
         directory = normalize_path(directory)
 
         with self._temporary_wd(directory) as wd:

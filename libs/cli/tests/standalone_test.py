@@ -75,11 +75,11 @@ def test_metrics_include_held_out_and_memory_values(monkeypatch, tmp_path, caplo
             1,
             {"loss": 2.0, "grad_norm": 1.5},
             1e-5,
-            {"gpu_memory/allocated (GiB)": 3.5},
+            {"device_memory/allocated (GiB)": 3.5},
             {"eval/preference accuracy": 0.71},
         )
     assert "eval/preference accuracy=0.7100" in caplog.text
-    assert "gpu_memory/allocated (GiB)=3.500" in caplog.text
+    assert "device_memory/allocated (GiB)=3.500" in caplog.text
 
 
 def test_estimated_steps_uses_metadata_and_caps(monkeypatch):

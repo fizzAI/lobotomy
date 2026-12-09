@@ -3,6 +3,8 @@ import torch.nn.functional as F
 import triton
 import triton.language as tl
 
+from lobotomy.runtime.accelerator import resolve
+
 
 def _higher_order_backward(function, inputs, grad_outputs):
     with torch.enable_grad():
@@ -1050,11 +1052,8 @@ class _ExpandQueries(torch.autograd.Function):
             grad_q = torch.empty_like(q)
             bd = triton.next_power_of_2(d)
             stages = 3
-            if grad.device.type == "cuda":
-                props = torch.cuda.get_device_properties(grad.device)
-                limit = getattr(
-                    props, "shared_memory_per_block_optin", props.shared_memory_per_block
-                )
+            limit = resolve(grad.device).shared_memory_per_block(grad.device)
+            if limit is not None:
                 stages = _expand_backward_num_stages(limit, grad.element_size(), 32, bd)
             expand_queries_backward_q_kernel[(triton.cdiv(b * t * p, 32),)](
                 grad,
