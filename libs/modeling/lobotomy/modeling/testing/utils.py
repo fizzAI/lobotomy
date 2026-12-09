@@ -5,6 +5,8 @@ import pytest
 import torch
 
 from lobotomy.modeling.nn.attention import flash_attn_api, flash_linear_attn_api
+from lobotomy.runtime import accelerator as accelerator_module
+from lobotomy.runtime.accelerator import resolve
 
 log = logging.getLogger(__name__)
 
@@ -14,10 +16,17 @@ BF16_ATOL = 5e-3
 
 HF_TOKEN = os.environ.get("HF_TOKEN")
 
-has_cuda = torch.cuda.is_available()
-has_multiple_gpus = has_cuda and torch.cuda.device_count() > 1
-has_mps = torch.mps.is_available()
-compute_capability = torch.cuda.get_device_capability()[0] if has_cuda else None
+# Device facts come from the accelerator layer, which is the one place that knows how to
+# ask a given device type anything. ``has_cuda`` is deliberately narrow: the kernel
+# packages most device tests exercise are CUDA-only, so an accelerator that cannot run
+# them must skip rather than fail.
+_cuda = resolve("cuda")
+_mps = resolve("mps")
+
+has_cuda = _cuda.is_available()
+has_multiple_gpus = has_cuda and _cuda.device_count() > 1
+has_mps = _mps.is_available()
+compute_capability = _cuda.compute_capability()[0] if has_cuda else None
 has_flash_attn_2 = flash_attn_api.has_flash_attn_2()
 has_flash_attn_3 = flash_attn_api.has_flash_attn_3()
 has_flash_attn_4 = flash_attn_api.has_flash_attn_4()
@@ -62,6 +71,7 @@ except ImportError:
     pass
 
 
+#: Marks for a test that needs CUDA specifically, not merely some accelerator.
 GPU_MARKS = (pytest.mark.gpu, pytest.mark.skipif(not has_cuda, reason="Requires a GPU"))
 
 
@@ -192,31 +202,42 @@ def requires_mps(func):
     return func
 
 
+def _device_parametrization(device_type: str):
+    """Parametrize over one registered accelerator, skipped when it is not present.
+
+    Built from the accelerator registry rather than a fixed list, so a device type that
+    gets registered later is exercised by every test parametrized this way. Any device
+    other than the CPU is device work, so it carries the ``gpu`` marker and stays out of
+    the CPU-only lane.
+    """
+    if device_type == "cpu":
+        return pytest.param(torch.device("cpu"), id="device=CPU")
+    accelerator = resolve(device_type)
+    return pytest.param(
+        accelerator.default_device(),
+        id=f"device={device_type.upper()}",
+        marks=(
+            pytest.mark.gpu,
+            pytest.mark.skipif(
+                not accelerator.is_available(),
+                reason=f"Requires {device_type.upper()}",
+            ),
+        ),
+    )
+
+
 requires_hf_token = pytest.mark.skipif(
     HF_TOKEN is None,
     reason="HF_TOKEN environment variable not set - required for accessing gated models",
 )
 
 
-INIT_DEVICES = [
-    pytest.param(torch.device("meta"), id="device=meta"),
-    pytest.param(torch.device("cpu"), id="device=CPU"),
-    pytest.param(torch.device("mps"), id="device=MPS", marks=MPS_MARKS),
-    pytest.param(
-        torch.device("cuda"),
-        id="device=CUDA",
-        marks=GPU_MARKS,
-    ),
+INIT_DEVICES = [pytest.param(torch.device("meta"), id="device=meta")] + [
+    _device_parametrization(device_type) for device_type in sorted(accelerator_module.registered())
 ]
 
 DEVICES = [
-    pytest.param(torch.device("cpu"), id="device=CPU"),
-    pytest.param(torch.device("mps"), id="device=MPS", marks=MPS_MARKS),
-    pytest.param(
-        torch.device("cuda"),
-        id="device=CUDA",
-        marks=GPU_MARKS,
-    ),
+    _device_parametrization(device_type) for device_type in sorted(accelerator_module.registered())
 ]
 
 
