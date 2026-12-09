@@ -64,7 +64,6 @@ def filter_warnings():
         action="ignore",
         category=UserWarning,
         message="Synchronization debug mode is a prototype feature.*",
-        module="torch.cuda",
     )
     warnings.filterwarnings(
         action="ignore",

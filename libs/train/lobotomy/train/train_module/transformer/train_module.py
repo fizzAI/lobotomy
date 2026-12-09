@@ -30,8 +30,8 @@ from lobotomy.modeling.nn.transformer.parallel import (
     parallelize_model,
 )
 from lobotomy.runtime.device import (
-    gc_cuda,
     get_default_device,
+    release_memory,
 )
 from lobotomy.runtime.distributed import (
     get_local_tensor,
@@ -317,7 +317,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             state_dict["model"],
             options=self.state_dict_load_opts,
         )
-        gc_cuda()
+        release_memory()
         if load_optim:
             dist_cp_sd.set_optimizer_state_dict(
                 self.model,
@@ -325,7 +325,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
                 state_dict["optim"],
                 options=self.state_dict_load_opts,
             )
-            gc_cuda()
+            release_memory()
 
     def train_batch(self, batch: dict[str, Any], dry_run: bool = False):
         if self._use_stable_grad_buffers:

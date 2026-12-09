@@ -1,4 +1,5 @@
 from . import (
+    accelerator,
     concurrency,
     device,
     distributed,
@@ -11,6 +12,7 @@ from . import (
 )
 
 __all__ = [
+    "accelerator",
     "concurrency",
     "device",
     "distributed",

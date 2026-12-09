@@ -34,7 +34,7 @@ from lobotomy.modeling.nn.transformer.parallel import (
     parallelize_model,
 )
 from lobotomy.modeling.tokenizer import TokenizerConfig
-from lobotomy.runtime.device import gc_cuda, get_default_device
+from lobotomy.runtime.device import get_default_device, release_memory
 from lobotomy.runtime.distributed import (
     broadcast_object,
     get_fs_local_rank,
@@ -716,7 +716,7 @@ class TransformerGenerationModule(GenerationModule):
 
         # Free the first module since we have its state dict
         del first_generation_module
-        gc_cuda()
+        release_memory()
 
         # Average weights from all checkpoints
         for i, checkpoint_dir in enumerate(checkpoint_dirs[1:], start=2):
@@ -740,7 +740,7 @@ class TransformerGenerationModule(GenerationModule):
 
             # Free memory from the temporary module and run garbage collection
             del next_state_dict
-            gc_cuda()
+            release_memory()
 
         # Now load the final model on the target device with the correct dtype
         if dtype == DType.float32:
@@ -773,6 +773,6 @@ class TransformerGenerationModule(GenerationModule):
 
         final_generation_module.load_state_dict(merged_state_dict)
 
-        gc_cuda()
+        release_memory()
 
         return final_generation_module

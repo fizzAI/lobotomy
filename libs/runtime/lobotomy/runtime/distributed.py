@@ -8,13 +8,14 @@ import os
 import socket
 from collections.abc import Callable
 from datetime import timedelta
-from typing import TYPE_CHECKING, TypeVar, cast
+from typing import TYPE_CHECKING, Final, TypeVar, cast
 
 import numpy as np
 import torch
 import torch.distributed as dist
 from torch.distributed.tensor import DTensor, distribute_tensor
 
+from lobotomy.runtime.accelerator import resolve
 from lobotomy.runtime.environment import set_env_var
 from lobotomy.runtime.logging import log_or_print
 from lobotomy.runtime.tensor import move_to_device
@@ -32,6 +33,17 @@ TORCH_RANK_ENV_VAR = "RANK"
 TORCH_WORLD_SIZE_ENV_VAR = "WORLD_SIZE"
 TORCH_MASTER_ADDR_ENV_VAR = "MASTER_ADDR"
 TORCH_MASTER_PORT_ENV_VAR = "MASTER_PORT"
+
+#: The device type each distributed backend exchanges tensors over.
+BACKEND_DEVICE_TYPES: Final[dict[str, str]] = {
+    "nccl": "cuda",
+    "hccl": "npu",
+    "ccl": "xpu",
+    "gloo": "cpu",
+    "mpi": "cpu",
+    "ucc": "cpu",
+    "xccl": "cpu",
+}
 
 
 log = logging.getLogger(__name__)
@@ -115,8 +127,74 @@ def _bootstrap_single_process_distributed_env() -> None:
         set_env_var(TORCH_MASTER_PORT_ENV_VAR, str(_find_free_local_port()))
 
 
+def _backend_components(backend: str) -> list[tuple[str | None, str]]:
+    """Split a backend string into ``(device type, backend name)`` pairs.
+
+    A single backend is its name alone. A multi-backend string names the device in front
+    of each backend, as in ``"cuda:nccl,cpu:gloo"``.
+    """
+    components: list[tuple[str | None, str]] = []
+    for raw in backend.split(","):
+        component = raw.strip()
+        if not component:
+            continue
+        device_type, separator, name = component.partition(":")
+        components.append((device_type, name) if separator else (None, component))
+    return components
+
+
+def backend_device_types(backend: str | None = None) -> list[str]:
+    """The device types a backend exchanges tensors over, in the order declared.
+
+    Empty when nothing is initialized and no backend was given. A backend that is not in
+    :data:`BACKEND_DEVICE_TYPES` contributes no device type, which callers treat as
+    "unknown" rather than guessing.
+    """
+    if backend is None:
+        if not is_distributed():
+            return []
+        backend = dist.get_backend()
+    device_types: list[str] = []
+    for declared, name in _backend_components(backend):
+        device_type = declared or BACKEND_DEVICE_TYPES.get(name)
+        if device_type is not None and device_type not in device_types:
+            device_types.append(device_type)
+    return device_types
+
+
+def dist_backend_device_type(backend: str | None = None) -> str | None:
+    """The device type a backend prefers, or ``None`` when nothing is known about it.
+
+    An accelerator outranks the CPU, so ``"cuda:nccl,cpu:gloo"`` reports ``cuda``.
+    """
+    device_types = backend_device_types(backend)
+    for device_type in device_types:
+        if device_type != "cpu":
+            return device_type
+    return "cpu" if device_types else None
+
+
+def default_distributed_backend() -> str:
+    """The backends to initialize for the current accelerator.
+
+    A CPU backend is included next to the accelerator one whenever they differ, so that
+    CPU-side collectives (checkpoint bookkeeping, metric reduction) can run without a
+    second process group. A device whose only usable backend is itself CPU-only, such as
+    MPS, gets the CPU backend alone.
+    """
+    accelerator = resolve()
+    if accelerator.dist_backend is None:
+        raise OLMoEnvironmentError(
+            f"The accelerator {accelerator.device_type!r} has no distributed backend; "
+            "pass backend= explicitly"
+        )
+    if accelerator.device_type == "cpu" or accelerator.dist_backend == "gloo":
+        return accelerator.dist_backend
+    return f"cpu:gloo,{accelerator.device_type}:{accelerator.dist_backend}"
+
+
 def init_distributed(
-    backend: str = "nccl",
+    backend: str | None = None,
     timeout: timedelta = timedelta(minutes=30),
     shared_filesytem: bool | None = True,
     **kwargs,
@@ -124,16 +202,23 @@ def init_distributed(
     """
     Initialize the distributed process group with the given backend(s) and check/set the
     relevant environment variables.
-    This also calls :func:`torch.cuda.set_device()` for backends that support CUDA.
+    This also sets the current device of whatever the backend exchanges tensors over.
 
     If the process group is already initialized, this function will skip the initialization
-    but still set the environment variables and CUDA device. This allows callers to
+    but still set the environment variables and device. This allows callers to
     pre-initialize torch.distributed (e.g., without device_id to avoid NCCL hangs when
     multiple process groups exist) before calling this function.
+
+    :param backend: The distributed backend. Defaults to the one
+        :func:`default_distributed_backend` derives from the current accelerator, which is
+        ``nccl`` on CUDA, ``hccl`` on an Ascend NPU, and ``gloo`` on a CPU.
     """
-    # To mitigate the memory issue that collectives using async_op=True hold memory longer
-    # than they should such as those in tensor parallelism.
-    set_env_var("TORCH_NCCL_AVOID_RECORD_STREAMS", "1")
+    backend = backend or default_distributed_backend()
+
+    if any(name == "nccl" for _, name in _backend_components(backend)):
+        # To mitigate the memory issue that collectives using async_op=True hold memory
+        # longer than they should such as those in tensor parallelism.
+        set_env_var("TORCH_NCCL_AVOID_RECORD_STREAMS", "1")
 
     # Force processes to synchronize at init process group.
     set_env_var("TORCH_DIST_INIT_BARRIER", "1")
@@ -143,12 +228,13 @@ def init_distributed(
     if shared_filesytem:
         set_env_var(OLMO_SHARED_FS_ENV_VAR, "1")
 
-    if backend_supports_cuda(backend):
-        # Set CUDA device.
+    device_type = dist_backend_device_type(backend)
+    if device_type is not None and device_type != "cpu":
+        # Set the device.
         # NOTE: important to do this *before* initializing the process group to avoid
-        # other ranks initializing CUDA on GPU 0.
-        device = torch.device(f"cuda:{int(os.environ[OLMO_LOCAL_RANK_ENV_VAR])}")
-        torch.cuda.set_device(device)
+        # other ranks initializing it on device 0.
+        local_rank = int(os.environ[OLMO_LOCAL_RANK_ENV_VAR])
+        resolve(device_type).set_device(torch.device(device_type, local_rank))
 
     if dist.is_initialized():
         existing_backend = dist.get_backend()
@@ -433,10 +519,8 @@ def backend_supports_cuda(backend: str | None = None) -> bool:
     Check if a distributed backend supports CUDA tensors.
     """
     if backend is None and not is_distributed():
-        return torch.cuda.is_available()
-
-    backend = backend or dist.get_backend()
-    return "nccl" in backend
+        return resolve("cuda").is_available()
+    return "cuda" in backend_device_types(backend)
 
 
 def backend_supports_cpu(backend: str | None = None) -> bool:
@@ -445,9 +529,7 @@ def backend_supports_cpu(backend: str | None = None) -> bool:
     """
     if backend is None and not is_distributed():
         return True
-
-    backend = backend or dist.get_backend()
-    return bool("gloo" in backend or "mpi" in backend)
+    return "cpu" in backend_device_types(backend)
 
 
 def get_reduce_divide_factor(world_size: int) -> float:

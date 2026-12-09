@@ -49,3 +49,33 @@ def test_do_n_at_a_time(n: int, world_size: int):
 
     assert times_called == world_size
     assert calling_ranks == set(range(world_size))
+
+
+@pytest.mark.parametrize(
+    ("backend", "expected"),
+    [
+        ("nccl", ["cuda"]),
+        ("gloo", ["cpu"]),
+        ("hccl", ["npu"]),
+        ("cuda:nccl,cpu:gloo", ["cuda", "cpu"]),
+        ("mystery", []),
+    ],
+)
+def test_backend_device_types_reads_the_declared_tensors(backend, expected):
+    assert dist_utils.backend_device_types(backend) == expected
+
+
+@pytest.mark.parametrize(
+    ("backend", "expected"),
+    [("nccl", "cuda"), ("gloo", "cpu"), ("hccl", "npu"), ("mystery", None)],
+)
+def test_dist_backend_device_type_prefers_the_accelerator(backend, expected):
+    assert dist_utils.dist_backend_device_type(backend) == expected
+
+
+def test_backend_support_questions_follow_the_device_types():
+    assert dist_utils.backend_supports_cuda("cuda:nccl,cpu:gloo") is True
+    assert dist_utils.backend_supports_cpu("cuda:nccl,cpu:gloo") is True
+    assert dist_utils.backend_supports_cuda("nccl") is True
+    assert dist_utils.backend_supports_cpu("nccl") is False
+    assert dist_utils.backend_supports_cpu("gloo") is True

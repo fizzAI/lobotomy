@@ -49,7 +49,7 @@ from lobotomy.io import (
     normalize_path,
 )
 from lobotomy.runtime.concurrency import wait_for
-from lobotomy.runtime.device import gc_cuda
+from lobotomy.runtime.device import release_memory
 from lobotomy.runtime.distributed import barrier, get_fs_local_rank, is_distributed
 from lobotomy.runtime.tensor import get_element_size
 
@@ -409,7 +409,7 @@ def load_model_and_optim_state(
     dist_cp_sd.set_model_state_dict(
         model, state_dict["model"], options=dist_cp_sd.StateDictOptions(strict=strict)
     )
-    gc_cuda()
+    release_memory()
 
     if optim is not None:
         dist_cp_sd.set_optimizer_state_dict(
@@ -420,7 +420,7 @@ def load_model_and_optim_state(
                 strict=strict, flatten_optimizer_state_dict=flatten_optimizer_state
             ),
         )
-        gc_cuda()
+        release_memory()
 
 
 class UnshardStrategyType(StrEnum):
@@ -634,7 +634,7 @@ def unshard_checkpoint(
 
         save(state_dict[prefix], path)
         del state_dict
-        gc_cuda()
+        release_memory()
 
     model_path, model_chunks = get_chunks("model")
     for chunk_path, chunk_keys in track(

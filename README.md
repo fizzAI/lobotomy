@@ -108,7 +108,7 @@ for a complete example. Both commands are also available as Python modules:
 | [`libs/utils`](libs/utils) | `lobotomy.utils` | Dependency-free shared primitives: base exceptions and environment errors |
 | [`libs/io`](libs/io) | `lobotomy.io` | Local and remote file operations, storage backends, and filesystem caching |
 | [`libs/config`](libs/config) | `lobotomy.config` | Configuration dataclasses, enums, registries, errors, and dotted command-line overrides |
-| [`libs/runtime`](libs/runtime) | `lobotomy.runtime` | Devices, tensors, distributed helpers, RNG state, logging, and environment setup |
+| [`libs/runtime`](libs/runtime) | `lobotomy.runtime` | Accelerator capabilities, devices, tensors, distributed helpers, RNG state, logging, and environment setup |
 | [`libs/modeling`](libs/modeling) | `lobotomy.modeling` | Model layers, attention backends, generation, distributed primitives, and tokenizers |
 | [`libs/data`](libs/data) | `lobotomy.data` | Datasets, data loaders, packing, and data mixtures |
 | [`libs/eval`](libs/eval) | `lobotomy.eval` | In-loop evaluation tasks, metrics, tokenizers, and bundled datasets |
@@ -151,7 +151,9 @@ be updated. Mapping for the moved APIs:
 | `lobotomy.modeling.exceptions.OLMoThreadError` | `lobotomy.runtime.exceptions.OLMoThreadError` |
 | `lobotomy.modeling.distributed.utils.*` | `lobotomy.runtime.distributed.*` |
 | `lobotomy.modeling.utils.apply_to_tensors`, `move_to_device`, `mark_dynamic`, `get_element_size` | `lobotomy.runtime.tensor.*` |
-| `lobotomy.modeling.utils.get_default_device`, `has_compute_capability`, `gc_cuda`, `cuda_sync_debug_mode`, `get_or_init_stream` | `lobotomy.runtime.device.*` |
+| `lobotomy.modeling.utils.get_default_device`, `has_compute_capability` | `lobotomy.runtime.device.*` |
+| `lobotomy.modeling.utils.gc_cuda` | `lobotomy.runtime.device.release_memory` |
+| `lobotomy.modeling.utils.cuda_sync_debug_mode` | `lobotomy.runtime.device.sync_debug_mode` |
 | `lobotomy.modeling.utils.get_default_thread_count`, `wait_for`, `threaded_generator` | `lobotomy.runtime.concurrency.*` |
 | `lobotomy.modeling.utils.set_env_var`, `set_env_variables`, `filter_warnings`, `prepare_cli_environment` | `lobotomy.runtime.environment.*` |
 | `lobotomy.modeling.utils.LogFilterType`, `setup_logging`, `log_extra_field`, `excepthook`, `install_excepthook`, `log_or_print`, `log_once`, `warn_once`, `format_float`, `format_int`, `format_timedelta` | `lobotomy.runtime.logging.*` |

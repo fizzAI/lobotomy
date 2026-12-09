@@ -23,9 +23,9 @@ from lobotomy.data import (
 from lobotomy.data.utils import get_labels
 from lobotomy.modeling.nn.lm_head import LMOutputWithLoss
 from lobotomy.runtime.device import (
-    cuda_sync_debug_mode,
-    gc_cuda,
     get_default_device,
+    release_memory,
+    sync_debug_mode,
 )
 from lobotomy.runtime.distributed import get_rank, get_world_size, is_distributed
 from lobotomy.runtime.logging import (
@@ -188,7 +188,7 @@ class EvaluatorCallback(Callback):
                         logits, _, ce_loss, _ = output
 
                         # NOTE: might have host-device syncs here but that's okay.
-                        with cuda_sync_debug_mode(0):
+                        with sync_debug_mode(0):
                             evaluator.update_metrics(batch, ce_loss, logits)
 
                     if self.eval_duration.due(step=eval_step, tokens=eval_tokens, epoch=1):
@@ -201,7 +201,7 @@ class EvaluatorCallback(Callback):
                 # NOTE: going to have a host-device sync here but that's okay. It's only once
                 # per eval pass.
                 metrics_str = []
-                with cuda_sync_debug_mode(0):
+                with sync_debug_mode(0):
                     metrics = evaluator.compute_metrics()
                     for name, value in metrics.items():
                         label_name = name if num_loops is None else f"{name} ({num_loops} loops)"
@@ -212,7 +212,7 @@ class EvaluatorCallback(Callback):
                 pass_times.append(time.monotonic() - start_time)
                 pass_bs.append(eval_step)
 
-                gc_cuda()
+                release_memory()
                 log.info(
                     "Finished %s evals in %.1f seconds. Metrics:\n%s",
                     label,

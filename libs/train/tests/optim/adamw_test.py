@@ -11,7 +11,7 @@ from lobotomy.modeling.distributed.checkpoint import (
     save_model_and_optim_state,
 )
 from lobotomy.modeling.testing import DEVICES
-from lobotomy.runtime.device import cuda_sync_debug_mode
+from lobotomy.runtime.device import sync_debug_mode
 from lobotomy.runtime.dtypes import DType
 from lobotomy.train.optim import AdamWConfig, OptimGroupOverride, SkipStepAdamWConfig
 
@@ -139,7 +139,7 @@ def test_adamw_equivalence(
     for step_idx in range(5):
         inp = torch.randint(0, 128, (4, 8), device=device)
 
-        with cuda_sync_debug_mode(debug_mode="error"):
+        with sync_debug_mode(debug_mode="error"):
             for optim, model in [(optim1, model1), (optim2, model2)]:
                 optim.zero_grad(set_to_none=True)
                 loss = model(inp).sum()

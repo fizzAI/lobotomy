@@ -6,7 +6,7 @@ from typing import Any
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data import NumpyFSLDataLoader, NumpyFSLDataset
 from lobotomy.data.utils import melt_batch, truncate_batch
-from lobotomy.runtime.device import gc_cuda
+from lobotomy.runtime.device import release_memory
 from lobotomy.train.train_module import TransformerTrainModule
 
 from .callback import Callback
@@ -130,7 +130,7 @@ class SequenceLengthSchedulerCallback(Callback):
             log.info("Changing sequence length to %d per warm-up schedule", new_seq_len)
             self._last_seq_len = new_seq_len
             # Empty CUDA cache since shapes have now changed.
-            gc_cuda()
+            release_memory()
 
     def post_train_batch(self):
         if not self.enabled or self.step > self.warmup_steps + 1:

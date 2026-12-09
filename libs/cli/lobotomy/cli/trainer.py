@@ -33,7 +33,7 @@ from lobotomy.io import (
 )
 from lobotomy.io.aliases import PathOrStr
 from lobotomy.runtime.concurrency import get_default_thread_count
-from lobotomy.runtime.device import cuda_sync_debug_mode, gc_cuda
+from lobotomy.runtime.device import release_memory, sync_debug_mode
 from lobotomy.runtime.distributed import (
     all_reduce_value,
     backend_supports_cpu,
@@ -795,7 +795,7 @@ class Trainer:
         if gracefully:
             barrier()
 
-        gc_cuda()
+        release_memory()
 
     def state_dict(self) -> TrainerStateDict:
         """
@@ -1387,7 +1387,7 @@ class Trainer:
 
         canceling_rank = self._canceling_rank if self._canceling_rank is not None else -1
         # NOTE: this is a known host-device sync (potentially) so we don't need the warning
-        with cuda_sync_debug_mode(0):
+        with sync_debug_mode(0):
             canceling_rank = all_reduce_value(
                 canceling_rank,
                 self.bookkeeping_device,

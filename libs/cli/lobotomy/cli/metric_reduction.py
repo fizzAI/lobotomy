@@ -9,7 +9,7 @@ import torch
 import torch.distributed as dist
 import torch.nn.functional as F
 
-from lobotomy.runtime.device import cuda_sync_debug_mode
+from lobotomy.runtime.device import sync_debug_mode
 from lobotomy.runtime.distributed import (
     all_gather_object,
     get_local_tensor,
@@ -41,7 +41,7 @@ def move_metrics(
     metrics_to_move: torch.Tensor | None = None
     if metrics_to_move_list:
         # NOTE: this is a known host-device sync (potentially) so we don't need the warning
-        with cuda_sync_debug_mode(0):
+        with sync_debug_mode(0):
             metrics_to_move = move_to_device(torch.stack(metrics_to_move_list), device)
 
     # Collect output with moved tensors.

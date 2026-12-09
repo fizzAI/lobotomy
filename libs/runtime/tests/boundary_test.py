@@ -7,6 +7,7 @@ def test_runtime_imports_without_modeling_data_train_or_cli():
 import sys
 
 import lobotomy.runtime
+import lobotomy.runtime.accelerator
 import lobotomy.runtime.concurrency
 import lobotomy.runtime.device
 import lobotomy.runtime.distributed
