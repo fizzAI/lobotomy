@@ -2,7 +2,7 @@ from abc import abstractmethod
 from functools import lru_cache, partial
 from inspect import signature
 from types import FunctionType
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 import torch
 import torch.nn.functional as F
@@ -12,6 +12,7 @@ from torch import nn
 from lobotomy.config import StrEnum
 from lobotomy.modeling.nn.attention.kv_cache import KVCacheManager
 from lobotomy.modeling.nn.buffer_cache import BufferCache
+from lobotomy.runtime.accelerator import resolve
 
 from .flash_attn_api import (
     dispatch_flash_attn,
@@ -26,6 +27,9 @@ from .flash_attn_api import (
     has_flash_attn_4,
 )
 from .te_attn_api import TEDotProductAttention, has_te_attn
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 try:
     from torch.nn.attention.flex_attention import create_block_mask, flex_attention
@@ -88,21 +92,13 @@ class AttentionBackendName(StrEnum):
     """
 
     def get_class(self) -> type["AttentionBackend"]:
-        if self == self.torch:
-            return TorchAttentionBackend
-        if self == self.flex:
-            return FlexAttentionBackend
-        if self == self.flex_flash:
-            return FlexFlashAttentionBackend
-        if self == self.flash_2:
-            return FlashAttention2Backend
-        if self == self.flash_3:
-            return FlashAttention3Backend
-        if self == self.flash_4:
-            return FlashAttention4Backend
-        if self == self.te:
-            return TEAttentionBackend
-        raise NotImplementedError(self)
+        try:
+            return _BACKENDS[str(self)]
+        except KeyError:
+            raise NotImplementedError(
+                f"no attention backend is registered as {str(self)!r}; "
+                f"registered: {sorted(_BACKENDS)}"
+            ) from None
 
     def build(
         self,
@@ -128,6 +124,9 @@ class AttentionBackendName(StrEnum):
     def assert_supported(self):
         self.get_class().assert_supported()
 
+    def assert_device_supported(self, *, use_attention_sink: bool = False):
+        self.get_class().assert_device_supported(use_attention_sink=use_attention_sink)
+
     def assert_supports_packed_qkv(self):
         self.get_class().assert_supports_packed_qkv()
 
@@ -137,6 +136,26 @@ class AttentionBackendName(StrEnum):
     def assert_supports_attention_sink(self):
         """Validate support for learned attention sink biases."""
         self.get_class().assert_supports_attention_sink()
+
+
+_BACKENDS: dict[str, type["AttentionBackend"]] = {}
+
+
+def register_backend(
+    name: AttentionBackendName,
+) -> "Callable[[type[AttentionBackend]], type[AttentionBackend]]":
+    """Record a class as the implementation of ``name``.
+
+    Registration sits next to the class it names, so adding a backend means adding the
+    class rather than threading another branch through the enum. The enum itself stays a
+    closed set: it is the configuration schema, and a typo there should fail loudly.
+    """
+
+    def register(cls: type["AttentionBackend"]) -> type["AttentionBackend"]:
+        _BACKENDS[str(name)] = cls
+        return cls
+
+    return register
 
 
 class AttentionBackend(nn.Module):
@@ -195,6 +214,18 @@ class AttentionBackend(nn.Module):
         raise NotImplementedError
 
     @classmethod
+    def assert_device_supported(cls, *, use_attention_sink: bool = False) -> None:
+        """Validate that this device can run this backend in this configuration.
+
+        A failure here means the local device cannot serve the requested backend, which is
+        worth falling back from with a warning. A backend that does not implement a feature
+        at all is a configuration error instead, and is checked by the
+        ``assert_supports_*`` methods.
+        """
+        del use_attention_sink
+        cls.assert_supported()
+
+    @classmethod
     def assert_capability(cls, capability: str) -> None:
         """
         Validate that this backend supports ``capability``, naming what it would enable.
@@ -215,8 +246,6 @@ class AttentionBackend(nn.Module):
         """
         cls.assert_capability("swa")
 
-    @classmethod
-    @classmethod
     @classmethod
     def assert_supports_packed_qkv(cls):
         """
@@ -272,10 +301,11 @@ class AttentionBackend(nn.Module):
 
 @lru_cache(maxsize=16)
 def _use_small_flex_mask_blocks(device: torch.device) -> bool:
+    capability = resolve(device).compute_capability(device)
     return (
-        device.type == "cuda"
+        capability is not None
+        and capability[0] == 12
         and Version(torch.__version__.split("+")[0]) >= Version("2.14")
-        and torch.cuda.get_device_capability(device)[0] == 12
     )
 
 
@@ -483,6 +513,7 @@ def _get_compiled_flex_cached_attention(program_signature: tuple = ()):
     return partial(_dispatch_flex_attention, cached=True, program_signature=program_signature)
 
 
+@register_backend(AttentionBackendName.flex)
 class FlexAttentionBackend(AttentionBackend):
     """Compiled FlexAttention with causal/document masks, optional windows, and sinks.
 
@@ -522,6 +553,19 @@ class FlexAttentionBackend(AttentionBackend):
         """Require FlexAttention with differentiable log-sum-exp support."""
         if flex_attention is None or Version(torch.__version__.split("+")[0]) < Version("2.7"):
             raise RuntimeError("FlexAttentionBackend requires PyTorch >= 2.7")
+
+    @classmethod
+    def assert_device_supported(cls, *, use_attention_sink: bool = False) -> None:
+        super().assert_device_supported(use_attention_sink=use_attention_sink)
+        # Sinks are implemented by asking the compiled kernel for its log-sum-exp. A
+        # compiler that lowers flex attention without that output runs attention fine and
+        # cannot train sinks, which is why this is a device check rather than a capability
+        # flag.
+        if use_attention_sink and not resolve().supports_compiled_attention_lse:
+            raise RuntimeError(
+                "FlexAttentionBackend needs a device whose compiler returns attention "
+                "log-sum-exp to train with attention sinks"
+            )
 
     def warmup_cache(self, max_seq_len: int, device: torch.device):
         """Build and cache the static causal/window mask before training."""
@@ -641,15 +685,19 @@ class FlexAttentionBackend(AttentionBackend):
 
 
 def _assert_flex_flash_device(device: torch.device | None = None):
-    if torch.cuda.is_available():
-        major, minor = torch.cuda.get_device_capability(device)
-        if major not in (9, 10, 11):
-            raise RuntimeError(
-                f"flex_flash requires FA4 custom-mask/backward support on SM90 or SM100/SM110; "
-                f"SM{major}{minor} is unsupported. Use backend=flex for the Triton kernels."
-            )
+    accelerator = resolve(device or "cuda")
+    capability = accelerator.compute_capability(device) if accelerator.is_available() else None
+    if capability is None:
+        return
+    major, minor = capability
+    if major not in (9, 10, 11):
+        raise RuntimeError(
+            f"flex_flash requires FA4 custom-mask/backward support on SM90 or SM100/SM110; "
+            f"SM{major}{minor} is unsupported. Use backend=flex for the Triton kernels."
+        )
 
 
+@register_backend(AttentionBackendName.flex_flash)
 class FlexFlashAttentionBackend(FlexAttentionBackend):
     """FlexAttention using PyTorch's experimental FlashAttention 4 integration.
 
@@ -671,11 +719,13 @@ class FlexFlashAttentionBackend(FlexAttentionBackend):
         _assert_flex_flash_device()
 
     def _mask_block_size(self, device: torch.device) -> tuple[int, int]:
-        if device.type == "cuda" and torch.cuda.get_device_capability(device)[0] in (10, 11):
+        capability = resolve(device).compute_capability(device)
+        if capability is not None and capability[0] in (10, 11):
             return (256, 128)
         return (128, 128)
 
 
+@register_backend(AttentionBackendName.torch)
 class TorchAttentionBackend(AttentionBackend):
     """
     PyTorch's built-in scaled dot-product attention (SDPA) backend.
@@ -864,6 +914,7 @@ class TorchAttentionBackend(AttentionBackend):
         return attn_mask
 
 
+@register_backend(AttentionBackendName.flash_2)
 class FlashAttention2Backend(AttentionBackend):
     """
     SDPA from the flash-attn package.
@@ -956,6 +1007,7 @@ class FlashAttention2Backend(AttentionBackend):
         )
 
 
+@register_backend(AttentionBackendName.flash_3)
 class FlashAttention3Backend(AttentionBackend):
     """
     SDPA from the flash-attn 3 package.
@@ -1069,6 +1121,7 @@ class FlashAttention3Backend(AttentionBackend):
         )
 
 
+@register_backend(AttentionBackendName.flash_4)
 class FlashAttention4Backend(AttentionBackend):
     """
     SDPA from flash-attn 4 (CUTE implementation).
@@ -1171,6 +1224,7 @@ class FlashAttention4Backend(AttentionBackend):
         )
 
 
+@register_backend(AttentionBackendName.te)
 class TEAttentionBackend(AttentionBackend):
     def __init__(
         self,

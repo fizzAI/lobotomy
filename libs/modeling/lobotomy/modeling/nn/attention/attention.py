@@ -10,6 +10,7 @@ from torch import nn
 from torch.distributed.tensor import DTensor
 
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.runtime.accelerator import resolve
 
 from ..buffer_cache import BufferCache
 from ..layer_norm import LayerNorm, LayerNormConfig
@@ -202,14 +203,21 @@ class Attention(SequenceMixer):
         if backend is None:
             backend = AttentionBackendName.torch
 
-        if not torch.cuda.is_available() and backend != AttentionBackendName.torch:
-            warnings.warn(
-                f"Backend is set to {backend}, but GPUs are not available. Defaulting to torch.",
-                stacklevel=2,
-            )
-            backend = AttentionBackendName.torch
+        # A backend this device cannot run at all falls back to the portable one, naming
+        # the reason. This covers a configuration written for a GPU being run on a CPU, a
+        # missing kernel package, and a feature this device cannot compute; the
+        # alternative is a failure much later, at the first forward pass.
+        if backend != AttentionBackendName.torch:
+            try:
+                backend.assert_device_supported(use_attention_sink=use_attention_sink)
+            except RuntimeError as err:
+                warnings.warn(
+                    f"Backend is set to {backend}, but it cannot run here ({err}). "
+                    "Defaulting to torch.",
+                    stacklevel=2,
+                )
+                backend = AttentionBackendName.torch
 
-        backend.assert_supported()
         if use_attention_sink:
             backend.assert_supports_attention_sink()
         self.register_parameter(
@@ -637,18 +645,19 @@ class VirtualHeadAttention(Attention):
 
     def _expand_queries(self, q: torch.Tensor, batch_size: int, seq_len: int) -> torch.Tensor:
         q = q.reshape(batch_size, seq_len, self.n_physical_heads, self.head_dim)
+        device_type = q.device.type
         if (
             self.virtual_kernel_backend == "auto"
-            and q.is_cuda
+            and resolve(q.device).supports_triton_kernels
             and q.is_contiguous()
             and q.dtype in (torch.bfloat16, torch.float16)
             and self.premix.is_contiguous()
             and 16 <= self.head_dim <= 128
             and (
-                (not torch.is_autocast_enabled("cuda") and q.dtype == self.premix.dtype)
+                (not torch.is_autocast_enabled(device_type) and q.dtype == self.premix.dtype)
                 or (
-                    torch.is_autocast_enabled("cuda")
-                    and q.dtype == torch.get_autocast_dtype("cuda")
+                    torch.is_autocast_enabled(device_type)
+                    and q.dtype == torch.get_autocast_dtype(device_type)
                 )
             )
         ):
@@ -661,9 +670,10 @@ class VirtualHeadAttention(Attention):
         return torch.einsum("btid,gde->btgie", q, self.premix).reshape(batch_size, seq_len, -1)
 
     def _mix_attention(self, att: torch.Tensor) -> torch.Tensor:
+        device_type = att.device.type
         if (
             self.virtual_kernel_backend == "auto"
-            and att.is_cuda
+            and resolve(att.device).supports_triton_kernels
             and att.ndim == 4
             and att.dtype in (torch.float32, torch.bfloat16, torch.float16)
             and att.shape[-2] * att.shape[-1] <= 4096
@@ -671,10 +681,10 @@ class VirtualHeadAttention(Attention):
             and self.postmix_b.is_contiguous()
             and self.postmix_a.dtype == self.postmix_b.dtype
             and (
-                (not torch.is_autocast_enabled("cuda") and att.dtype == self.postmix_a.dtype)
+                (not torch.is_autocast_enabled(device_type) and att.dtype == self.postmix_a.dtype)
                 or (
-                    torch.is_autocast_enabled("cuda")
-                    and att.dtype == torch.get_autocast_dtype("cuda")
+                    torch.is_autocast_enabled(device_type)
+                    and att.dtype == torch.get_autocast_dtype(device_type)
                 )
             )
             and self.postmix_rank <= 8

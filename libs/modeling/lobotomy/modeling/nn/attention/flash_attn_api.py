@@ -5,6 +5,8 @@ from importlib.metadata import PackageNotFoundError, version
 import torch
 from packaging.version import Version
 
+from lobotomy.runtime.accelerator import resolve
+
 try:
     import flash_attn as flash_attn_2
 except ImportError:
@@ -34,12 +36,12 @@ def has_flash_attn_2() -> bool:
 
 
 def has_flash_attn_3() -> bool:
-    if flash_attn_3 is not None:
-        if torch.cuda.is_available():
-            compute_capability = torch.cuda.get_device_capability()
-            return (9, 0) <= compute_capability < (10, 0)  # H100 / H800
-        return True
-    return False
+    """FlashAttention 3 supports Hopper (SM 9.0) GPUs and nothing else."""
+    if flash_attn_3 is None:
+        return False
+    accelerator = resolve("cuda")
+    capability = accelerator.compute_capability() if accelerator.is_available() else None
+    return capability is not None and (9, 0) <= capability < (10, 0)  # H100 / H800
 
 
 def has_flash_attn_4() -> bool:
@@ -62,8 +64,10 @@ def assert_flash_attn_4_supports_attention_sink(device: torch.device | None = No
     """Require native sink gradients for the installed version and selected GPU."""
     _assert_flash_attn_4_sink_version()
     # Do not cache this check: ranks can select their GPU after model configuration.
-    if torch.cuda.is_available():
-        major, minor = torch.cuda.get_device_capability(device)
+    accelerator = resolve(device or "cuda")
+    capability = accelerator.compute_capability(device) if accelerator.is_available() else None
+    if capability is not None:
+        major, minor = capability
         if major not in (9, 10, 11):
             raise RuntimeError(
                 f"FlashAttention 4 native sinks require SM90 or SM100/SM110; got SM{major}{minor}. "
