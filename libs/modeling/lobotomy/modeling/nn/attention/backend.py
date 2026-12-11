@@ -1389,6 +1389,28 @@ def causal_attention_mask(
     return excluded
 
 
+_NPU_WINDOW_BLOCK = 128
+
+
+def _window_block_mask(batch_size: int, blocks: int, device: torch.device) -> torch.Tensor:
+    """Keep a 128-token causal window inside each overlapped key block."""
+    width = _NPU_WINDOW_BLOCK
+    query = width + torch.arange(width, device=device)[:, None]
+    key = torch.arange(2 * width, device=device)[None, :]
+    excluded = (key > query) | (query - key >= width)
+    excluded = excluded.expand(batch_size, blocks, width, 2 * width).contiguous()
+    # Each sequence starts with a padding block instead of an earlier key block.
+    excluded[:, 0, :, :width] = True
+    return excluded.reshape(-1, 1, width, 2 * width)
+
+
+def _overlap_window_blocks(tensor: torch.Tensor) -> torch.Tensor:
+    blocks = tensor.unflatten(1, (-1, _NPU_WINDOW_BLOCK))
+    previous = torch.cat((torch.zeros_like(blocks[:, :1]), blocks[:, :-1]), dim=1)
+    # Autograd accumulates gradients from a block's use as current and previous keys.
+    return torch.cat((previous, blocks), dim=2).flatten(0, 1)
+
+
 @dataclass(frozen=True, eq=False)
 class NPUPackedDocuments:
     """Host endpoints without a leading zero, read only by the uncompiled Ascend call.
@@ -1412,6 +1434,8 @@ class NPUFusionAttentionBackend(AttentionBackend):
     2048x2048 causal mask and the window as token bounds. At the measured BF16 shape
     (2048 tokens, head width 128), BSND avoids layout copies and the same compressed
     mask also speeds up full causal attention when the left bound covers the sequence.
+    On the 910C, the tested 128-token causal window is faster in backward when each
+    128-query block attends over just its current and preceding key blocks.
     The other sparse modes (2/3, and 4 on the variable-length kernel) returned unmasked
     attention or errored on torch_npu 2.14 / CANN 9.2. Packed attention and other
     full-attention shapes use an explicit mask with mode 0.
@@ -1475,6 +1499,29 @@ class NPUFusionAttentionBackend(AttentionBackend):
         if self.cache is not None:
             self.cache[key] = mask
         return mask
+
+    def _blocked_window_attention(
+        self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, scale: float
+    ) -> torch.Tensor:
+        batch, seq_len, heads, head_dim = q.shape
+        width = _NPU_WINDOW_BLOCK
+        key = f"ascend_window_blocks_128:n={batch}:s={seq_len}"
+        mask = self.cache.get_for_device(key, q.device) if self.cache is not None else None
+        if mask is None:
+            mask = _window_block_mask(batch, seq_len // width, q.device)
+            if self.cache is not None:
+                self.cache[key] = mask
+        output = _torch_npu().npu_fusion_attention(
+            q.reshape(-1, width, heads, head_dim),
+            _overlap_window_blocks(k),
+            _overlap_window_blocks(v),
+            heads,
+            "BSND",
+            scale=scale,
+            atten_mask=mask,
+            sparse_mode=0,
+        )[0]
+        return output.reshape_as(q).contiguous()
 
     @staticmethod
     def _document_ends(
@@ -1595,6 +1642,15 @@ class NPUFusionAttentionBackend(AttentionBackend):
             and q.dtype == torch.bfloat16
             and right <= 0
         )
+        if (
+            use_bsnd
+            and self.window_size == (_NPU_WINDOW_BLOCK - 1, 0)
+            and self.dropout_p == 0.0
+            and self.n_heads == 16
+            and k.shape[2] == 2
+            and resolve(q.device).device_name(q.device) == "Ascend910_9382"
+        ):
+            return self._blocked_window_attention(q, k, v, scale)
         if (left >= 0 or use_bsnd) and right <= 0 and max(seq_q, seq_kv) <= 2048:
             # The compressed mask describes causality only. For full attention the
             # left bound must include every earlier key; for a window it stays as set.

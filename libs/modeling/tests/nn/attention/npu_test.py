@@ -11,6 +11,8 @@ from lobotomy.modeling.nn.attention.backend import (
     NPUFusionAttentionBackend,
     NPUPackedDocuments,
     TorchAttentionBackend,
+    _overlap_window_blocks,
+    _window_block_mask,
     causal_attention_mask,
 )
 from lobotomy.modeling.nn.attention.kv_cache import KVCacheManager
@@ -46,6 +48,25 @@ def test_causal_attention_mask_applies_the_window():
         [True, False, False, False, True],
         [True, True, False, False, False],
     ]
+
+
+def test_window_blocks_keep_the_same_keys_and_accumulate_overlap_gradients():
+    # Give each sequence distinct positive token IDs, so padding cannot look like a key.
+    tokens = torch.arange(1.0, 769).reshape(2, 384, 1, 1).requires_grad_()
+    blocks = _overlap_window_blocks(tokens)
+    excluded = _window_block_mask(2, 3, tokens.device).squeeze(1)
+    for batch in range(2):
+        for block in range(3):
+            group = batch * 3 + block
+            # Check both sides of each block boundary and a query inside the block.
+            for offset in (0, 63, 127):
+                position = block * 128 + offset
+                expected = tokens[batch, max(0, position - 127) : position + 1, 0, 0]
+                torch.testing.assert_close(blocks[group, ~excluded[group, offset], 0, 0], expected)
+    blocks.sum().backward()
+    assert tokens.grad is not None
+    torch.testing.assert_close(tokens.grad[:, :256], torch.full_like(tokens[:, :256], 2))
+    torch.testing.assert_close(tokens.grad[:, 256:], torch.ones_like(tokens[:, 256:]))
 
 
 def test_fused_backends_share_masks_with_an_initially_empty_cache(monkeypatch):
@@ -156,7 +177,7 @@ def test_fused_backend_handles_a_sliding_window(window_size):
 
 
 @requires_npu
-@pytest.mark.parametrize("window_size", [(-1, -1), (128, 0)])
+@pytest.mark.parametrize("window_size", [(-1, -1), (128, 0), (127, 0)])
 @pytest.mark.parametrize(
     ("seq", "head_dim", "n_heads", "layout"), [(512, 32, 4, "BNSD"), (2048, 128, 16, "BSND")]
 )
@@ -178,7 +199,12 @@ def test_fixed_length_attention_matches_the_portable_one(
         return output, torch.autograd.grad(output, inputs, grad)
 
     torch.testing.assert_close(run(fused), run(portable), rtol=2e-2, atol=2e-2)
-    sparse_mode = 4 if layout == "BSND" or window_size[0] >= 0 else 0
+    blocked_window = (
+        layout == "BSND"
+        and window_size == (127, 0)
+        and resolve().device_name(qkv[0].device) == "Ascend910_9382"
+    )
+    sparse_mode = 4 if (layout == "BSND" or window_size[0] >= 0) and not blocked_window else 0
     assert fused_layouts == [(layout, sparse_mode)]
 
 
