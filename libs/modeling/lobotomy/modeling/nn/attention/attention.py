@@ -723,6 +723,20 @@ class VirtualHeadAttention(Attention):
                 expand_queries = None
             if expand_queries is not None:
                 return expand_queries(q, self.premix).reshape(batch_size, seq_len, -1)
+        if (
+            self.virtual_kernel_backend == "auto"
+            and device_type == "npu"
+            and self.virtual_expansion == 2
+            and self.head_dim == 128
+            and q.dtype == self.premix.dtype == torch.bfloat16
+            and not torch.is_autocast_enabled(device_type)
+        ):
+            # Build the GQA head groups in their final order. The Ascend einsum path
+            # instead transposes the expanded query tensor and its gradient.
+            flat = q.flatten(0, 2)
+            first = (flat @ self.premix[0]).reshape_as(q)
+            second = (flat @ self.premix[1]).reshape_as(q)
+            return torch.stack((first, second), dim=2).reshape(batch_size, seq_len, -1)
         return torch.einsum("btid,gde->btgie", q, self.premix).reshape(batch_size, seq_len, -1)
 
     def _mix_attention(self, att: torch.Tensor) -> torch.Tensor:

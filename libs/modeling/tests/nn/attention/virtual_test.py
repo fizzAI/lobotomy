@@ -76,6 +76,34 @@ def test_cpu_virtual_postmix_does_not_build_dense_operators(monkeypatch, kernel_
 
 
 @requires_npu
+def test_npu_virtual_query_groups_match_torch():
+    torch.manual_seed(42)
+    module = VirtualHeadAttention(
+        d_model=1024,
+        n_heads=16,
+        n_kv_heads=2,
+        head_dim=128,
+        virtual_expansion=2,
+    ).to(device="npu", dtype=torch.bfloat16)
+    q = torch.randn(2, 512, 1024, device="npu", dtype=torch.bfloat16, requires_grad=True)
+    grad = torch.randn(2, 512, 2048, device=q.device, dtype=q.dtype)
+    inputs = (q, module.premix)
+    actual = module._expand_queries(q, 2, 512)
+    actual_grads = torch.autograd.grad(actual, inputs, grad)
+
+    module.virtual_kernel_backend = "torch"
+    expected = module._expand_queries(q, 2, 512)
+    expected_grads = torch.autograd.grad(expected, inputs, grad)
+
+    torch.testing.assert_close(actual, expected, rtol=8e-3, atol=8e-3)
+    # Separate matmuls round each group's query gradient before adding the two.
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=True):
+        reference = expected_grad.float()
+        relative_error = (actual_grad.float() - reference).norm() / reference.norm()
+        assert relative_error.item() < 0.01
+
+
+@requires_npu
 def test_npu_virtual_postmix_matches_torch_and_counts_dense_flops():
     torch.manual_seed(0)
     module = VirtualHeadAttention(d_model=64, n_heads=4, postmix_rank=3).to("npu")
