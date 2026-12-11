@@ -1446,6 +1446,10 @@ class NPUFusionAttentionBackend(AttentionBackend):
             self.cache[key] = mask
         return mask
 
+    @torch.compiler.disable(
+        reason="npu_fusion_attention mutates its kwargs under fake-tensor tracing, so Dynamo "
+        "cannot trace it; the surrounding block still compiles"
+    )
     def forward(
         self,
         qkv: torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor],
