@@ -214,9 +214,15 @@ class Attention(SequenceMixer):
             try:
                 backend.assert_device_supported(use_attention_sink=use_attention_sink)
             except RuntimeError as err:
-                fallback = AttentionBackendName.preferred()
-                if fallback != AttentionBackendName.torch:
-                    fallback.assert_device_supported(use_attention_sink=use_attention_sink)
+                preferred = AttentionBackendName.preferred()
+                fallback = AttentionBackendName.torch
+                if preferred not in (backend, fallback):
+                    try:
+                        preferred.assert_device_supported(use_attention_sink=use_attention_sink)
+                    except RuntimeError:
+                        pass
+                    else:
+                        fallback = preferred
                 warnings.warn(
                     f"Backend is set to {backend}, but it cannot run here ({err}). "
                     f"Defaulting to {fallback}.",

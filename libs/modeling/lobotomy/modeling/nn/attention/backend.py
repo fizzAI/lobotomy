@@ -1426,7 +1426,8 @@ class NPUFusionAttentionBackend(AttentionBackend):
 
     KV caching and learned sinks are not part of the fused call. Those paths are handed to
     a portable backend instance with the same configuration, so a model can be trained with
-    the fused kernel and then generate from the same configuration.
+    the fused kernel and then generate from the same configuration. With packed documents and
+    learned sinks, the portable backend runs separately within each document.
     """
 
     supports_swa = True
@@ -1446,10 +1447,8 @@ class NPUFusionAttentionBackend(AttentionBackend):
                 "NPUFusionAttentionBackend requires a torch_npu build with npu_fusion_attention"
             )
 
-    def warmup_cache(self, max_seq_len: int, device: torch.device):
-        """Build the causal mask before training so the first step is not slower."""
-        self._mask(max_seq_len, max_seq_len, device)
-
+    # Build masks on demand: the configured sequence length doesn't tell us the longest
+    # document in a batch or whether the kernel will use a compressed window mask.
     def _mask(self, seq_len_q: int, seq_len_kv: int, device: torch.device) -> torch.Tensor:
         key = f"q={seq_len_q},kv={seq_len_kv},window={self.window_size}"
         if self.cache is not None:
@@ -1478,6 +1477,34 @@ class NPUFusionAttentionBackend(AttentionBackend):
             self.cache[key] = mask
         return mask
 
+    @staticmethod
+    def _document_ends(
+        cu_doc_lens: torch.Tensor, packed_documents: NPUPackedDocuments | None
+    ) -> list[int]:
+        if packed_documents is not None:
+            return packed_documents.ends
+        ends = cu_doc_lens.tolist()
+        # torch_npu takes cumulative lengths without the leading zero.
+        return ends[1:] if ends and ends[0] == 0 else ends
+
+    def _packed_sink_attention(
+        self,
+        qkv: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+        lengths: list[int],
+        sink_bias: torch.Tensor,
+    ) -> torch.Tensor:
+        q, _, _ = qkv
+        q_docs, k_docs, v_docs = (
+            tensor.reshape(1, -1, *tensor.shape[-2:]).split(lengths, dim=1) for tensor in qkv
+        )
+        return torch.cat(
+            [
+                self._portable(doc, sink_bias=sink_bias)
+                for doc in zip(q_docs, k_docs, v_docs, strict=True)
+            ],
+            dim=1,
+        ).reshape(q.shape)
+
     @torch.compiler.disable(
         reason="npu_fusion_attention mutates its kwargs under fake-tensor tracing, so Dynamo "
         "cannot trace it; the surrounding block still compiles"
@@ -1496,13 +1523,25 @@ class NPUFusionAttentionBackend(AttentionBackend):
         sink_bias: torch.Tensor | None = None,
         packed_documents: NPUPackedDocuments | None = None,
     ) -> torch.Tensor:
-        # The backend is chosen when the model is built, which can happen before anything
-        # is on an NPU: a model built on the CPU on a machine that has one still asks for
-        # the preferred backend. The fused call has no CPU kernel, and it has no caching or
-        # learned-sink path either, so all of those go to the portable implementation with
-        # the same configuration rather than failing at the first forward.
-        unavailable = isinstance(qkv, torch.Tensor) or qkv[0].device.type != "npu"
-        if unavailable or kv_cache_manager is not None or sink_bias is not None:
+        if cu_doc_lens_q is not None or cu_doc_lens_k is not None:
+            raise RuntimeError(
+                f"'{self.__class__.__name__}' requires shared Q/K document boundaries"
+            )
+        if cu_doc_lens is not None and kv_cache_manager is not None:
+            raise RuntimeError("Document packing is not supported with KV caching")
+        if cu_doc_lens is not None and sink_bias is not None and isinstance(qkv, tuple):
+            ends = self._document_ends(cu_doc_lens, packed_documents)
+            lengths = [end - start for start, end in pairwise([0, *ends])]
+            return self._packed_sink_attention(qkv, lengths, sink_bias)
+
+        # The preferred backend can be selected before moving the model to the NPU.
+        # The fused call has no CPU, KV cache, or learned-sink implementation.
+        if (
+            isinstance(qkv, torch.Tensor)
+            or qkv[0].device.type != "npu"
+            or kv_cache_manager is not None
+            or sink_bias is not None
+        ):
             return self._portable(
                 qkv,
                 cu_doc_lens=cu_doc_lens,
@@ -1516,12 +1555,6 @@ class NPUFusionAttentionBackend(AttentionBackend):
                 sink_bias=sink_bias,
             )
 
-        del local_k_slice, max_doc_len_q, max_doc_len_k
-        if cu_doc_lens_q is not None or cu_doc_lens_k is not None:
-            raise RuntimeError(
-                f"'{self.__class__.__name__}' requires shared Q/K document boundaries"
-            )
-
         q, k, v = qkv
         fused = _torch_npu().npu_fusion_attention
         scale = self.scale if self.scale is not None else self.head_dim**-0.5
@@ -1533,18 +1566,12 @@ class NPUFusionAttentionBackend(AttentionBackend):
             q_flat = q.reshape(-1, q.shape[-2], q.shape[-1])
             k_flat = k.reshape(-1, k.shape[-2], k.shape[-1])
             v_flat = v.reshape(-1, v.shape[-2], v.shape[-1])
-            # The cumulative lengths carry a leading zero that the kernel does not take,
-            # and the mask describes one document rather than the whole packed batch: the
+            # The mask describes one document rather than the whole packed batch: the
             # backward pass rejects a mask of the packed length.
-            if packed_documents is None:
-                lengths = cu_doc_lens.tolist()
-                if lengths and lengths[0] == 0:
-                    lengths = lengths[1:]
-            else:
-                lengths = packed_documents.ends
+            ends = self._document_ends(cu_doc_lens, packed_documents)
             doc_len = max_doc_len
             if doc_len is None:
-                doc_len = max(end - start for start, end in pairwise([0, *lengths]))
+                doc_len = max(end - start for start, end in pairwise([0, *ends]))
             mask = self._mask(doc_len, doc_len, q.device)
             output = fused(
                 q_flat,
@@ -1556,8 +1583,8 @@ class NPUFusionAttentionBackend(AttentionBackend):
                 keep_prob=keep_prob,
                 atten_mask=mask,
                 sparse_mode=0,
-                actual_seq_qlen=lengths,
-                actual_seq_kvlen=lengths,
+                actual_seq_qlen=ends,
+                actual_seq_kvlen=ends,
             )[0]
             return output.reshape(q.shape)
 

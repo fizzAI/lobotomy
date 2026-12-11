@@ -211,8 +211,8 @@ What runs: the device is selected automatically (`get_default_device()` returns 
 backend `npu_fusion` is the default there. It is the backend that attends within a packed
 batch of documents, which the portable one refuses; those two are checked against each
 other in the test above. Learned sinks and KV caching are handled by the portable backend
-inside the fused one, so a configuration that trains with the fused kernel can also
-generate.
+inside the fused one. With packed documents and learned sinks, it runs separately on each
+document rather than using the fused kernel.
 
 What does not run: `torch.compile` is reported as unsupported because the Ascend Inductor
 backend rejects reductions that this Torch release lowers to; hand-written Triton kernels

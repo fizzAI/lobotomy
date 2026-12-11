@@ -1,14 +1,12 @@
-"""Ascend fused attention.
+"""Ascend fused attention and its portable paths."""
 
-The mask test runs everywhere because it only needs Torch. Everything else needs an NPU,
-because it is checked against the portable backend on a real device rather than against a
-hand-written expectation.
-"""
+from types import SimpleNamespace
 
 import pytest
 import torch
 
 from lobotomy.modeling.nn.attention import Attention, AttentionBackendName
+from lobotomy.modeling.nn.attention import backend as backend_mod
 from lobotomy.modeling.nn.attention.backend import (
     NPUFusionAttentionBackend,
     NPUPackedDocuments,
@@ -64,6 +62,38 @@ def test_fused_backends_share_masks_with_an_initially_empty_cache(monkeypatch):
     assert second._mask(7, 7, device) is not mask
 
 
+def test_fused_backend_does_not_allocate_a_mask_at_warmup(monkeypatch):
+    monkeypatch.setattr(
+        NPUFusionAttentionBackend, "assert_supported", classmethod(lambda cls: None)
+    )
+    cache = BufferCache()
+    fused = NPUFusionAttentionBackend(head_dim=16, n_heads=4, cache=cache)
+    fused.warmup_cache(65_536, torch.device("meta"))
+    assert not cache
+
+
+@pytest.mark.parametrize(
+    "requested", [None, AttentionBackendName.npu_fusion, AttentionBackendName.flash_4]
+)
+def test_missing_npu_fusion_operator_falls_back_to_torch(monkeypatch, requested):
+    npu = SimpleNamespace(supports_fused_attention=True, is_available=lambda: True)
+    monkeypatch.setattr(backend_mod, "resolve", lambda *args: npu)
+    monkeypatch.setattr(backend_mod, "_torch_npu", SimpleNamespace)
+    if requested == AttentionBackendName.flash_4:
+
+        def unavailable(cls, **kwargs):
+            raise RuntimeError("Flash attention is unavailable")
+
+        monkeypatch.setattr(
+            requested.get_class(), "assert_device_supported", classmethod(unavailable)
+        )
+
+    with pytest.warns(UserWarning, match="Defaulting to torch"):
+        attention = Attention(d_model=64, n_heads=4, head_dim=16, backend=requested)
+    assert isinstance(attention.backend, TorchAttentionBackend)
+    assert attention(torch.randn(2, 16, 64)).shape == (2, 16, 64)
+
+
 def _backends(head_dim=16, n_heads=4, n_kv_heads=2, window_size=(-1, -1)):
     kwargs = {
         "head_dim": head_dim,
@@ -91,10 +121,25 @@ def _assert_matches_portable(dtype, n_heads=4, n_kv_heads=2, window_size=(-1, -1
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
 
 
+@pytest.fixture
+def fused_layouts(monkeypatch):
+    torch_npu = backend_mod._torch_npu()
+    fused = torch_npu.npu_fusion_attention
+    layouts = []
+
+    def record(q, k, v, heads, layout, **kwargs):
+        layouts.append((layout, kwargs["sparse_mode"]))
+        return fused(q, k, v, heads, layout, **kwargs)
+
+    monkeypatch.setattr(torch_npu, "npu_fusion_attention", record)
+    return layouts
+
+
 @requires_npu
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16, torch.float32])
-def test_fused_backend_matches_the_portable_one(dtype):
+def test_fused_backend_matches_the_portable_one(dtype, fused_layouts):
     _assert_matches_portable(dtype)
+    assert fused_layouts == [("BNSD", 0)]
 
 
 @requires_npu
@@ -110,15 +155,14 @@ def test_fused_backend_handles_a_sliding_window(window_size):
 
 
 @requires_npu
-def test_windowed_fixed_length_attention_backpropagates_like_the_portable_one():
-    """The causal sliding-window path uses kernel sparse_mode 4; check its gradients.
-
-    At the model's sequence length and head dim the windowed kernel scores only the
-    window, so this exercises the fast path rather than the small-shape one above.
-    """
+@pytest.mark.parametrize(("window_size", "sparse_mode"), [((-1, -1), 0), ((128, 0), 4)])
+def test_fixed_length_attention_backpropagates_like_the_portable_one(
+    window_size, sparse_mode, fused_layouts
+):
+    """Check BNSD backward with both the full mask and the compressed window mask."""
     torch.manual_seed(0)
     head_dim, n_heads, n_kv_heads, batch, seq = 32, 4, 2, 2, 512
-    portable, fused = _backends(head_dim, n_heads, n_kv_heads, window_size=(128, 0))
+    portable, fused = _backends(head_dim, n_heads, n_kv_heads, window_size=window_size)
     qkv = tuple(
         torch.randn(batch, seq, heads, head_dim, dtype=torch.bfloat16, device=NPU)
         for heads in (n_heads, n_kv_heads, n_kv_heads)
@@ -126,11 +170,11 @@ def test_windowed_fixed_length_attention_backpropagates_like_the_portable_one():
     grad = torch.randn(batch, seq, n_heads, head_dim, dtype=torch.bfloat16, device=NPU)
 
     def run(backend):
-        inputs = tuple(t.detach().clone().requires_grad_(True) for t in qkv)
-        backend(inputs).backward(grad)
-        return inputs[0].grad.clone()
+        inputs = tuple(t.detach().requires_grad_() for t in qkv)
+        return torch.autograd.grad(backend(inputs), inputs, grad)
 
     torch.testing.assert_close(run(fused), run(portable), rtol=2e-2, atol=2e-2)
+    assert fused_layouts == [("BNSD", sparse_mode)]
 
 
 def _packed_reference(q, k, v, lengths):
@@ -189,6 +233,53 @@ def test_fused_backend_packs_documents_and_backpropagates(prepare_endpoints):
         torch.testing.assert_close(actual, expected, rtol=1e-2, atol=1e-2)
 
 
+def _assert_packed_sink_attention(device, prepare_endpoints):
+    torch.manual_seed(0)
+    portable, fused = _backends(window_size=(2, 0))
+    # Include a document that crosses the original batch rows after flattening.
+    lengths = [2, 5, 4, 1]
+    qkv = tuple(torch.randn(2, 6, heads, 16, device=device) for heads in (4, 2, 2))
+    sink = torch.randn(4, device=device)
+    grad = torch.randn_like(qkv[0])
+    ends = [2, 7, 11, 12]
+    boundaries = torch.tensor([0, *ends], device=device)
+    packed_documents = NPUPackedDocuments(ends) if prepare_endpoints else None
+
+    inputs = tuple(t.detach().requires_grad_() for t in qkv)
+    sink_actual = sink.detach().requires_grad_()
+    actual = fused(
+        inputs, cu_doc_lens=boundaries, packed_documents=packed_documents, sink_bias=sink_actual
+    )
+    actual_grads = torch.autograd.grad(actual, (*inputs, sink_actual), grad)
+
+    reference_inputs = tuple(t.detach().requires_grad_() for t in qkv)
+    sink_reference = sink.detach().requires_grad_()
+    doc_outputs = []
+    start = 0
+    for length in lengths:
+        doc_qkv = tuple(t.flatten(0, 1)[None, start : start + length] for t in reference_inputs)
+        doc_outputs.append(portable(doc_qkv, sink_bias=sink_reference))
+        start += length
+    expected = torch.cat(doc_outputs, dim=1).reshape_as(actual)
+    expected_grads = torch.autograd.grad(expected, (*reference_inputs, sink_reference), grad)
+
+    torch.testing.assert_close(actual, expected)
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=True):
+        torch.testing.assert_close(actual_grad, expected_grad)
+
+
+def test_packed_sink_attention_uses_document_boundaries(monkeypatch):
+    monkeypatch.setattr(
+        NPUFusionAttentionBackend, "assert_supported", classmethod(lambda cls: None)
+    )
+    _assert_packed_sink_attention("cpu", prepare_endpoints=False)
+
+
+@requires_npu
+def test_packed_sink_attention_backpropagates_on_npu():
+    _assert_packed_sink_attention(NPU, prepare_endpoints=True)
+
+
 @requires_npu
 def test_transformer_shares_packed_inputs_across_layers(monkeypatch):
     config = TransformerConfig.llama_like(
@@ -242,15 +333,12 @@ def test_fused_backend_hands_the_cached_and_sink_paths_to_the_portable_one():
     torch.manual_seed(0)
     portable, fused = _backends()
     qkv = tuple(
-        torch.randn(2, 8, heads, 16, dtype=torch.bfloat16, device=NPU)
-        for heads in (4, 2, 2)
+        torch.randn(2, 8, heads, 16, dtype=torch.bfloat16, device=NPU) for heads in (4, 2, 2)
     )
     sink = torch.zeros(4, device=NPU)
 
     def cache():
-        return KVCacheManager(
-            batch_size=2, max_seq_len=32, num_kv_heads=2, head_dim=16, device=NPU
-        )
+        return KVCacheManager(batch_size=2, max_seq_len=32, num_kv_heads=2, head_dim=16, device=NPU)
 
     with torch.no_grad():
         torch.testing.assert_close(
@@ -265,7 +353,10 @@ def test_fused_backend_hands_the_cached_and_sink_paths_to_the_portable_one():
 
 
 @requires_npu
-def test_attention_prefers_the_fused_backend_and_matches_the_portable_one():
+@pytest.mark.parametrize("use_attention_sink", [False, True])
+def test_attention_prefers_the_fused_backend_and_matches_the_portable_one(
+    use_attention_sink, fused_layouts
+):
     assert AttentionBackendName.preferred() is AttentionBackendName.npu_fusion
 
     kwargs = {
@@ -273,15 +364,17 @@ def test_attention_prefers_the_fused_backend_and_matches_the_portable_one():
         "n_heads": 4,
         "n_kv_heads": 2,
         "head_dim": 16,
-        "use_attention_sink": True,
+        "use_attention_sink": use_attention_sink,
     }
     fused = Attention(**kwargs).to(NPU)
+    assert isinstance(fused.backend, NPUFusionAttentionBackend)
     portable = Attention(**kwargs, backend=AttentionBackendName.torch).to(NPU)
     portable.load_state_dict(fused.state_dict())
 
     tokens = torch.randn(2, 16, 64, device=NPU)
     with torch.no_grad():
         torch.testing.assert_close(fused(tokens), portable(tokens), rtol=0, atol=0)
+    assert fused_layouts == ([] if use_attention_sink else [("BNSD", 0)])
 
 
 @requires_npu
