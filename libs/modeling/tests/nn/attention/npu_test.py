@@ -155,13 +155,15 @@ def test_fused_backend_handles_a_sliding_window(window_size):
 
 
 @requires_npu
-@pytest.mark.parametrize(("window_size", "sparse_mode"), [((-1, -1), 0), ((128, 0), 4)])
-def test_fixed_length_attention_backpropagates_like_the_portable_one(
-    window_size, sparse_mode, fused_layouts
+@pytest.mark.parametrize("window_size", [(-1, -1), (128, 0)])
+@pytest.mark.parametrize(
+    ("seq", "head_dim", "n_heads", "layout"), [(512, 32, 4, "BNSD"), (2048, 128, 16, "BSND")]
+)
+def test_fixed_length_attention_matches_the_portable_one(
+    window_size, seq, head_dim, n_heads, layout, fused_layouts
 ):
-    """Check BNSD backward with both the full mask and the compressed window mask."""
     torch.manual_seed(0)
-    head_dim, n_heads, n_kv_heads, batch, seq = 32, 4, 2, 2, 512
+    n_kv_heads, batch = 2, 2
     portable, fused = _backends(head_dim, n_heads, n_kv_heads, window_size=window_size)
     qkv = tuple(
         torch.randn(batch, seq, heads, head_dim, dtype=torch.bfloat16, device=NPU)
@@ -171,10 +173,12 @@ def test_fixed_length_attention_backpropagates_like_the_portable_one(
 
     def run(backend):
         inputs = tuple(t.detach().requires_grad_() for t in qkv)
-        return torch.autograd.grad(backend(inputs), inputs, grad)
+        output = backend(inputs)
+        return output, torch.autograd.grad(output, inputs, grad)
 
     torch.testing.assert_close(run(fused), run(portable), rtol=2e-2, atol=2e-2)
-    assert fused_layouts == [("BNSD", sparse_mode)]
+    sparse_mode = 4 if layout == "BSND" or window_size[0] >= 0 else 0
+    assert fused_layouts == [(layout, sparse_mode)]
 
 
 def _packed_reference(q, k, v, lengths):

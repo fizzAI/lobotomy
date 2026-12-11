@@ -1411,11 +1411,13 @@ class NPUFusionAttentionBackend(AttentionBackend):
     builds, inverted: Ascend marks the keys to exclude, PyTorch marks the ones to keep.
     It is built once per shape and window and then cached.
 
-    For fixed-length sliding-window attention the kernel's ``sparse_mode=4`` is used: it
-    scores only the window rather than the whole sequence, given a compressed 2048x2048
-    causal mask and the window as token bounds. The other sparse modes (2/3, and 4 on the
-    variable-length kernel) returned unmasked attention or errored on torch_npu 2.14 /
-    CANN 9.2, so the packed and full-attention paths pass an explicit mask with mode 0.
+    Fixed-length sliding-window attention uses ``sparse_mode=4`` with a compressed
+    2048x2048 causal mask and the window as token bounds. At the measured BF16 shape
+    (2048 tokens, head width 128), BSND avoids layout copies and the same compressed
+    mask also speeds up full causal attention when the left bound covers the sequence.
+    The other sparse modes (2/3, and 4 on the variable-length kernel) returned unmasked
+    attention or errored on torch_npu 2.14 / CANN 9.2. Packed attention and other
+    full-attention shapes use an explicit mask with mode 0.
 
     Document packing uses the kernel's variable-length layout, which takes the cumulative
     document lengths as Python lists. The kernel applies the mask inside each document, so
@@ -1589,47 +1591,43 @@ class NPUFusionAttentionBackend(AttentionBackend):
             return output.reshape(q.shape)
 
         seq_q, seq_kv = q.shape[1], k.shape[1]
-        if (
-            self.window_size[0] >= 0
-            and self.window_size[1] <= 0
-            and seq_q <= 2048
-            and seq_kv <= 2048
-        ):
-            # sparse_mode 4 computes only the sliding window inside the kernel instead of
-            # scoring the whole sequence and masking the window away. It takes a compressed
-            # 2048x2048 causal mask, not a window mask: the window comes from the token
-            # bounds. Verified bit-identical forward and gradients to the explicit-mask path
-            # on CANN 9.2.0. It is causal only (a positive right window mismatches), and the
-            # variable-length (packed) kernel rejects it, so this is the fixed-length causal
-            # window path only.
-            output = fused(
-                q.transpose(1, 2),
-                k.transpose(1, 2),
-                v.transpose(1, 2),
-                self.n_heads,
-                "BNSD",
-                scale=scale,
-                keep_prob=keep_prob,
-                atten_mask=self._compressed_causal_mask(q.device),
-                sparse_mode=4,
-                pre_tockens=self.window_size[0],
-                next_tockens=max(0, self.window_size[1]),
-            )[0]
-            return output.transpose(1, 2).contiguous()
+        left, right = self.window_size
+        use_bsnd = (
+            seq_q == seq_kv == 2048
+            and self.head_dim == 128
+            and q.dtype == torch.bfloat16
+            and right <= 0
+        )
+        if (left >= 0 or use_bsnd) and right <= 0 and max(seq_q, seq_kv) <= 2048:
+            # The compressed mask describes causality only. For full attention the
+            # left bound must include every earlier key; for a window it stays as set.
+            mask = self._compressed_causal_mask(q.device)
+            sparse_args = {
+                "sparse_mode": 4,
+                "pre_tockens": left if left >= 0 else seq_kv - 1,
+                "next_tockens": 0,
+            }
+        else:
+            mask = self._mask(seq_q, seq_kv, q.device)
+            sparse_args = {"sparse_mode": 0}
 
-        mask = self._mask(seq_q, seq_kv, q.device)
+        layout = "BSND" if use_bsnd else "BNSD"
+        if not use_bsnd:
+            q, k, v = (tensor.transpose(1, 2) for tensor in (q, k, v))
         output = fused(
-            q.transpose(1, 2),
-            k.transpose(1, 2),
-            v.transpose(1, 2),
+            q,
+            k,
+            v,
             self.n_heads,
-            "BNSD",
+            layout,
             scale=scale,
             keep_prob=keep_prob,
             atten_mask=mask,
-            sparse_mode=0,
+            **sparse_args,
         )[0]
-        return output.transpose(1, 2).contiguous()
+        if not use_bsnd:
+            output = output.transpose(1, 2)
+        return output.contiguous()
 
 
 def _repeat_kv(x: torch.Tensor, n_rep: int) -> torch.Tensor:
