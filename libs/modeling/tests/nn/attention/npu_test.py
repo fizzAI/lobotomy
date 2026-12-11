@@ -211,3 +211,18 @@ def test_a_backend_that_cannot_run_falls_back_to_the_one_the_device_prefers():
         )
 
     assert isinstance(attention.backend, NPUFusionAttentionBackend)
+
+
+@requires_npu
+def test_a_compiled_backend_falls_back_where_the_device_cannot_compile():
+    """FlexAttention runs as an Inductor program, and this device reports no compiler."""
+    with pytest.warns(UserWarning, match="Defaulting to npu_fusion"):
+        attention = Attention(
+            d_model=64,
+            n_heads=4,
+            n_kv_heads=2,
+            head_dim=16,
+            backend=AttentionBackendName.flex,
+        )
+
+    assert isinstance(attention.backend, NPUFusionAttentionBackend)

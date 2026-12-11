@@ -576,6 +576,15 @@ class FlexAttentionBackend(AttentionBackend):
     @classmethod
     def assert_device_supported(cls, *, use_attention_sink: bool = False) -> None:
         super().assert_device_supported(use_attention_sink=use_attention_sink)
+        # Every flex call runs as a compiled program, so a device without a compiler
+        # backend cannot run this backend at all, with or without sinks. Without this
+        # check the failure surfaces from inside Inductor, which reports the missing piece
+        # of the compiler rather than the missing capability.
+        if not resolve().supports_compile:
+            raise RuntimeError(
+                "FlexAttentionBackend runs through torch.compile, which this device does "
+                "not support"
+            )
         # Sinks are implemented by asking the compiled kernel for its log-sum-exp. A
         # compiler that lowers flex attention without that output runs attention fine and
         # cannot train sinks, which is why this is a device check rather than a capability

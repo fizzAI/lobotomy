@@ -223,6 +223,30 @@ def test_npu_reads_the_counters_its_module_exposes(monkeypatch):
     assert npu.get_rng_state() is None
 
 
+def test_a_device_getter_that_answers_none_reports_no_capability(monkeypatch):
+    """``torch_npu`` exposes the getter and answers ``None`` on an unconfigured device."""
+
+    class _Module:
+        def get_device_capability(self, device=None):
+            return None
+
+    generic = resolve("meta")
+    monkeypatch.setattr(type(generic), "module", property(lambda self: _Module()))
+
+    assert generic.compute_capability() is None
+
+
+def test_npu_reports_no_compute_capability(monkeypatch):
+    """The number torch_npu returns comes from an environment variable, not the device."""
+    fake = _FakeNPUModule()
+    fake.get_device_capability = lambda device=None: (12, 0)
+    monkeypatch.setattr(
+        accelerator_module.NPUAccelerator, "module", property(lambda self: fake)
+    )
+
+    assert resolve("npu").compute_capability() is None
+
+
 def test_npu_is_discovered_when_torch_reports_no_accelerator(monkeypatch):
     """Torch older than 2.14 does not autoload contributed backends."""
     fake = _FakeNPUModule()

@@ -226,12 +226,20 @@ class Accelerator(ABC):
     # Device properties
 
     def compute_capability(self, device: torch.device | None = None) -> tuple[int, int] | None:
-        """The device's architecture version, for devices that have one."""
+        """The device's architecture version, for devices that have one.
+
+        A device module may expose a getter that answers ``None``, which is how
+        ``torch_npu`` reports that the device has no such version; the caller sees the same
+        ``None`` it would see if the getter did not exist at all.
+        """
         del device
         capability = getattr(self.module, "get_device_capability", None)
         if capability is None:
             return None
-        major, minor = capability()
+        version = capability()
+        if version is None:
+            return None
+        major, minor = version
         return int(major), int(minor)
 
     def has_compute_capability(
@@ -521,6 +529,17 @@ class NPUAccelerator(Accelerator):
     def is_available(self) -> bool:
         is_available = getattr(self.module, "is_available", None)
         return bool(is_available()) if is_available is not None else False
+
+    def compute_capability(self, device: torch.device | None = None) -> tuple[int, int] | None:
+        """Always ``None``: an Ascend device has no architecture version of this kind.
+
+        ``torch.npu`` does expose ``get_device_capability``, but it is a compatibility shim
+        that returns whatever ``TORCH_NPU_DEVICE_CAPABILITY`` says, and ``torch_npu``
+        documents that the value does not describe the device. Reporting it would let a
+        CUDA-specific kernel choose its tiling from a number about a different architecture.
+        """
+        del device
+        return None
 
     def default_device(self) -> torch.device:
         # Torch parses a device string only for the device types it has been told about,
