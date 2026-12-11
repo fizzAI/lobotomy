@@ -6,6 +6,8 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from lobotomy.runtime.accelerator import resolve
+
 from ..residual_stream import ResidualConnection
 from . import fusion
 from .gate import HyperGate
@@ -304,9 +306,33 @@ def _normalize_state(state, config, layer_norm):
     if config.gate_norm == "per_stream_rms":
         return _per_stream_rms(state, config.eps)
     streams, width = state.shape[-2], state.shape[-1]
+    fused = _fused_full_state_rms(state, streams * width, config.eps)
+    if fused is not None:
+        return fused.unflatten(-1, (streams, width))
     return F.rms_norm(state.flatten(-2).float(), (streams * width,), eps=config.eps).unflatten(
         -1, (streams, width)
     )
+
+
+def _fused_full_state_rms(state, width, eps):
+    """The gate RMS norm in the residual dtype, when the device prefers the fused kernel.
+
+    Returns ``None`` to keep the native fp32 path. The fused kernel accumulates in fp32
+    and rounds to the residual dtype, which is what the gate projection consumes anyway
+    (it casts the normalized state to the weight dtype), so the fp32 materialisation and
+    its slow backward on some devices are skipped without a meaningful numerical change.
+    """
+    if (
+        torch.compiler.is_compiling()
+        or state.dtype not in (torch.float32, torch.bfloat16)
+        or not resolve(state.device).prefers_fused_rms_norm
+    ):
+        return None
+    try:
+        from ...kernels.rms_norm import fused_rms_norm
+    except ImportError:
+        return None
+    return fused_rms_norm(state.flatten(-2), (width,), eps)
 
 
 def _per_stream_rms(state, eps):

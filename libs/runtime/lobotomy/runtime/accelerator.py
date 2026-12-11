@@ -121,6 +121,12 @@ class Accelerator(ABC):
     #: kernels in :mod:`lobotomy.modeling.kernels` can run on it.
     supports_triton_kernels: ClassVar[bool] = False
 
+    #: Whether the native RMS-norm reduction is slow enough on this device that the fused
+    #: Triton kernel in :mod:`lobotomy.modeling.kernels.rms_norm` should replace it. This is
+    #: separate from ``supports_triton_kernels``: it turns on one measured kernel, not every
+    #: hand-written kernel, some of which are tuned for a different architecture.
+    prefers_fused_rms_norm: ClassVar[bool] = False
+
     #: Whether the device's reduced-precision matrix units are fast enough that 16-bit
     #: training is the sensible default over full precision.
     supports_reduced_precision: ClassVar[bool] = False
@@ -382,6 +388,7 @@ class CPUAccelerator(Accelerator):
     device_type: ClassVar[str] = "cpu"
     dist_backend: ClassVar[str | None] = "gloo"
     supports_compile: ClassVar[bool] = False
+
     def is_available(self) -> bool:
         return True
 
@@ -512,6 +519,10 @@ class NPUAccelerator(Accelerator):
     supports_sync_debug: ClassVar[bool] = True
     supports_reduced_precision: ClassVar[bool] = True
     supports_fused_attention: ClassVar[bool] = True
+    # The native rms_norm backward over a wide row runs at a small fraction of this
+    # device's bandwidth; the fused Triton kernel is several times faster. The kernel
+    # import still falls back to the native path when triton-ascend is absent.
+    prefers_fused_rms_norm: ClassVar[bool] = True
     # ``torch.compile`` does not work against this pairing of Torch and torch_npu: the
     # Ascend Inductor backend rejects reductions that Torch 2.14 lowers to. Reporting it
     # as supported would turn ``compile_model`` into a crash instead of a skipped
