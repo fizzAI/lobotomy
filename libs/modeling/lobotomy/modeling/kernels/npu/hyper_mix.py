@@ -59,16 +59,28 @@ def _update_forward(X, V, G, Y, ROWS, WIDTH: tl.constexpr, BT: tl.constexpr, BC:
 
 @triton.jit
 def _update_backward(
-    V, G, DY, DV, DG, ROWS, WIDTH: tl.constexpr, BT: tl.constexpr, BC: tl.constexpr
+    V,
+    G,
+    DY,
+    DV,
+    DG,
+    ROWS,
+    WIDTH: tl.constexpr,
+    BT: tl.constexpr,
+    BC: tl.constexpr,
+    ROUND_PRODUCTS: tl.constexpr,
 ):
     xs, xm, vs, vm, gs, gm = _offsets(ROWS, WIDTH, BT, BC)
     dy = tl.load(DY + xs, xm, 0).to(tl.float32)
     v = tl.load(V + vs, vm, 0).to(tl.float32)
     gate = tl.load(G + gs, gm, 0).to(tl.float32)
-    # A BF16 gate is only used with a BF16 branch. In that case the products
-    # in both gradients round to BF16 before their respective reductions.
-    dgate_product = (v[:, None, :] * dy).to(G.dtype.element_ty).to(tl.float32)
-    dv_product = (gate[:, :, None] * dy).to(G.dtype.element_ty).to(tl.float32)
+    dgate_product = v[:, None, :] * dy
+    dv_product = gate[:, :, None] * dy
+    # Eager BF16 rounds each product. DVM keeps the fused multiply and
+    # reduction in FP32 and only rounds the result.
+    if ROUND_PRODUCTS:
+        dgate_product = dgate_product.to(G.dtype.element_ty).to(tl.float32)
+        dv_product = dv_product.to(G.dtype.element_ty).to(tl.float32)
     dgate = tl.sum(dgate_product, 2)
     dv = tl.sum(dv_product, 1)
     tl.store(DG + gs, dgate, gm)
@@ -114,9 +126,33 @@ def scalar_read(x, gate):
     return _ScalarRead.apply(x, gate)
 
 
+@torch.library.custom_op("lobotomy::stream_update_backward", mutates_args=())
+def _stream_update_backward(
+    output: torch.Tensor, gate: torch.Tensor, dy: torch.Tensor, round_products: bool
+) -> tuple[torch.Tensor, torch.Tensor]:
+    width = output.shape[-1]
+    rows = output.numel() // width
+    bt, bc = _tile_sizes(width)
+    doutput, dgate = torch.empty_like(output), torch.empty_like(gate)
+    _update_backward[(triton.cdiv(rows, bt),)](
+        output, gate, dy.contiguous(), doutput, dgate, rows, width, bt, bc, round_products
+    )
+    return doutput, dgate
+
+
+@_stream_update_backward.register_fake
+def _(output, gate, dy, round_products):
+    return torch.empty_like(output), torch.empty_like(gate)
+
+
 class _StreamUpdate(torch.autograd.Function):
     @staticmethod
     def forward(ctx, x, output, gate):
+        ctx.save_for_backward(output, gate)
+        # DVM already fuses the forward. Only backward needs a custom op to
+        # avoid reading the full incoming gradient once for each reduction.
+        if torch.compiler.is_compiling():
+            return (x.unflatten(-1, (4, -1)) + gate * output.unsqueeze(-2)).flatten(-2)
         width = output.shape[-1]
         rows = output.numel() // width
         bt, bc = _tile_sizes(width)
@@ -124,7 +160,6 @@ class _StreamUpdate(torch.autograd.Function):
         _update_forward[(triton.cdiv(rows, bt),)](
             x, output, gate, updated, rows, width, bt, bc, enable_fp_fusion=False
         )
-        ctx.save_for_backward(output, gate)
         return updated
 
     @staticmethod
@@ -135,14 +170,7 @@ class _StreamUpdate(torch.autograd.Function):
             doutput = (dstate * gate).sum(-2).to(output.dtype)
             dgate = (dstate * output.unsqueeze(-2)).sum(-1, keepdim=True)
             return dy, doutput, dgate
-        width = output.shape[-1]
-        rows = output.numel() // width
-        bt, bc = _tile_sizes(width)
-        doutput, dgate = torch.empty_like(output), torch.empty_like(gate)
-        _update_backward[(triton.cdiv(rows, bt),)](
-            output, gate, dy.contiguous(), doutput, dgate, rows, width, bt, bc
-        )
-        return dy, doutput, dgate
+        return dy, *_stream_update_backward(output, gate, dy, not torch.compiler.is_compiling())
 
 
 def stream_update(x, output, gate):

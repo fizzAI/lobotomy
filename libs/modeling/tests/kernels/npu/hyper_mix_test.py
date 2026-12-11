@@ -4,6 +4,7 @@ import torch
 from lobotomy.modeling.kernels._triton import has_npu_triton
 from lobotomy.modeling.nn.hyper_connection import fusion
 from lobotomy.modeling.testing import requires_npu
+from lobotomy.runtime.accelerator import resolve
 
 pytestmark = pytest.mark.skipif(not has_npu_triton(), reason="Requires Ascend Triton")
 _DTYPES = [
@@ -115,6 +116,26 @@ def test_stream_update_matches_torch(monkeypatch, residual_dtype, gate_dtype, wi
     torch.testing.assert_close(dv, dv_ref, atol=1e-5, rtol=8e-3)
     dgate_rtol = 8e-3 if gate_dtype == torch.bfloat16 else 1e-5
     torch.testing.assert_close(dg, dg_ref, atol=5e-5, rtol=dgate_rtol)
+
+
+@requires_npu
+def test_compiled_stream_update_matches_dvm():
+    torch.manual_seed(42)
+    x = torch.randn(3, 27, 4096, device="npu", dtype=torch.bfloat16, requires_grad=True)
+    output = torch.randn(3, 27, 1024, device=x.device, dtype=x.dtype, requires_grad=True)
+    gate = torch.randn(3, 27, 4, 1, device=x.device, dtype=x.dtype, requires_grad=True)
+    grad = torch.randn(27, 3, 4096, device=x.device, dtype=x.dtype).transpose(0, 1)
+    inputs = (x, output, gate)
+    resolve(x.device).configure_compile()
+
+    def run(backend):
+        def update(x, output, gate):
+            return fusion.update_streams(x, output, gate, None, streams=4, kernel_backend=backend)
+
+        result = torch.compile(update, fullgraph=True)(*inputs)
+        return result, *torch.autograd.grad(result, inputs, grad)
+
+    torch.testing.assert_close(run("auto"), run("torch"), atol=0, rtol=0)
 
 
 @requires_npu

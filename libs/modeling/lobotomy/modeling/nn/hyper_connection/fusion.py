@@ -205,7 +205,14 @@ def update_streams(residual, output, write, matrix, *, streams, kernel_backend):
         kernel_backend == "auto"
         and matrix is None
         and residual.device.type == "npu"
-        and not torch.compiler.is_compiling()
+        and (
+            not torch.compiler.is_compiling()
+            or (
+                state.shape[-1] == 1024
+                and residual.dtype == output.dtype == write.dtype == torch.bfloat16
+                and not torch.is_autocast_enabled("npu")
+            )
+        )
         and residual.device == output.device == write.device
         and residual.is_contiguous()
         and output.is_contiguous()
