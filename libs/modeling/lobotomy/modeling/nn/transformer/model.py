@@ -22,6 +22,7 @@ from lobotomy.modeling.batch import (
     get_document_relative_positions,
 )
 from lobotomy.modeling.float8 import Float8Config
+from lobotomy.runtime.accelerator import resolve
 from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.distributed import hide_from_torch, unhide_from_torch
 from lobotomy.runtime.tensor import mark_dynamic, move_to_device
@@ -1074,17 +1075,21 @@ class Transformer(nn.Module):
 
                 owner.register_module(key, block)
 
-    def apply_compile(self, *, mode: str = "default"):
+    def apply_compile(self, *, mode: str = "default", device: torch.device | None = None):
         """
         Apply ``torch.compile()`` to transformer blocks, extra memory, and the output head.
         Compiling blocks separately makes compilation efficient due to repeated structure.
 
         :param mode: Mode passed to :func:`torch.compile` for all model regions.
+        :param device: Target device if weights have not yet been materialized there.
 
         .. warning::
             This must be called after :meth:`apply_activation_checkpointing()` but
             before :meth:`apply_fsdp()` or :meth:`apply_ddp()`.
         """
+        if device is None and (parameter := next(self.parameters(), None)) is not None:
+            device = parameter.device
+        resolve(device).configure_compile()
         if self._extras is not None:
             self._extras.apply_compile(mode=mode)
 

@@ -80,14 +80,16 @@ class CrossEntropyLoss(nn.Module):
 
         self._compile_enabled = False
         if compile_loss:
-            if resolve().supports_compile:
+            accelerator = resolve()
+            if accelerator.supports_compile:
+                accelerator.configure_compile()
                 log.info("Compiling loss function...")
                 self.compile()
                 self._compile_enabled = True
             else:
                 log.warning(
                     "Skipping loss compilation: %s is not worth compiling",
-                    resolve().device_type,
+                    accelerator.device_type,
                 )
 
     @property

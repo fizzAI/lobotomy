@@ -17,6 +17,7 @@ from lobotomy.modeling.nn.attention.kv_cache import KVCacheManager
 from lobotomy.modeling.nn.buffer_cache import BufferCache
 from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.modeling.testing import requires_npu
+from lobotomy.runtime.accelerator import resolve
 
 # A string, so this module still imports on a machine where Torch cannot name the device.
 NPU = "npu"
@@ -401,8 +402,8 @@ def test_a_backend_that_cannot_run_falls_back_to_the_one_the_device_prefers():
 
 
 @requires_npu
-def test_a_compiled_backend_falls_back_where_the_device_cannot_compile():
-    """FlexAttention runs as an Inductor program, and this device reports no compiler."""
+def test_flex_attention_falls_back_even_when_npu_model_compilation_is_supported():
+    assert resolve().supports_compile
     with pytest.warns(UserWarning, match="Defaulting to npu_fusion"):
         attention = Attention(
             d_model=64,

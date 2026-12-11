@@ -1,4 +1,5 @@
 import importlib.util
+import os
 
 import pytest
 import torch
@@ -178,9 +179,7 @@ class _FakeNPUModule:
 def _disable_other_accelerators(monkeypatch):
     """Make discovery deterministic on a machine that has one of the built-in devices."""
     for device_type in ("cuda", "mps"):
-        monkeypatch.setattr(
-            type(resolve(device_type)), "is_available", lambda self: False
-        )
+        monkeypatch.setattr(type(resolve(device_type)), "is_available", lambda self: False)
 
 
 def test_npu_reports_unavailable_when_the_package_is_not_installed():
@@ -198,11 +197,32 @@ def test_npu_reports_unavailable_when_the_package_is_not_installed():
     assert npu.memory_stats().as_gib() == {}
 
 
+@pytest.mark.parametrize(("backend", "threads"), [(None, None), ("ascendc", "4")])
+def test_npu_compile_defaults_preserve_explicit_settings(monkeypatch, backend, threads):
+    settings = (
+        ("TORCHINDUCTOR_NPU_BACKEND", backend, "dvm"),
+        ("TORCHNPU_PRECOMPILE_THREADS", threads, "1"),
+    )
+    for key, value, _ in settings:
+        monkeypatch.setenv(key, value or "")
+        if value is None:
+            # Track the initial value even if configure_compile adds a previously unset key.
+            monkeypatch.delenv(key)
+
+    npu = resolve("npu")
+    assert npu.supports_compile
+    resolve("cpu").configure_compile()
+    for key, value, _ in settings:
+        assert os.environ.get(key) == value
+
+    npu.configure_compile()
+    for key, value, default in settings:
+        assert os.environ[key] == (default if value is None else value)
+
+
 def test_npu_reads_the_counters_its_module_exposes(monkeypatch):
     fake = _FakeNPUModule()
-    monkeypatch.setattr(
-        accelerator_module.NPUAccelerator, "module", property(lambda self: fake)
-    )
+    monkeypatch.setattr(accelerator_module.NPUAccelerator, "module", property(lambda self: fake))
     npu = resolve("npu")
 
     assert npu.is_available() is True
@@ -240,9 +260,7 @@ def test_npu_reports_no_compute_capability(monkeypatch):
     """The number torch_npu returns comes from an environment variable, not the device."""
     fake = _FakeNPUModule()
     fake.get_device_capability = lambda device=None: (12, 0)
-    monkeypatch.setattr(
-        accelerator_module.NPUAccelerator, "module", property(lambda self: fake)
-    )
+    monkeypatch.setattr(accelerator_module.NPUAccelerator, "module", property(lambda self: fake))
 
     assert resolve("npu").compute_capability() is None
 
@@ -250,9 +268,7 @@ def test_npu_reports_no_compute_capability(monkeypatch):
 def test_npu_is_discovered_when_torch_reports_no_accelerator(monkeypatch):
     """Torch older than 2.14 does not autoload contributed backends."""
     fake = _FakeNPUModule()
-    monkeypatch.setattr(
-        accelerator_module.NPUAccelerator, "module", property(lambda self: fake)
-    )
+    monkeypatch.setattr(accelerator_module.NPUAccelerator, "module", property(lambda self: fake))
     monkeypatch.setattr(torch.accelerator, "is_available", lambda: False)
     monkeypatch.setattr(torch, "npu", fake, raising=False)
     _disable_other_accelerators(monkeypatch)
@@ -284,7 +300,4 @@ def test_a_private_use_device_resolves_to_the_accelerator_that_owns_it():
 
 def test_npu_peak_flops_is_left_to_the_operator():
     """A virtual partition shares a chip, so the chip's figure would be wrong."""
-    assert (
-        resolve("npu").peak_flops_per_second(reduced_precision=True)
-        is None
-    )
+    assert resolve("npu").peak_flops_per_second(reduced_precision=True) is None

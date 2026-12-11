@@ -578,20 +578,17 @@ class FlexAttentionBackend(AttentionBackend):
     @classmethod
     def assert_device_supported(cls, *, use_attention_sink: bool = False) -> None:
         super().assert_device_supported(use_attention_sink=use_attention_sink)
-        # Every flex call runs as a compiled program, so a device without a compiler
-        # backend cannot run this backend at all, with or without sinks. Without this
-        # check the failure surfaces from inside Inductor, which reports the missing piece
-        # of the compiler rather than the missing capability.
-        if not resolve().supports_compile:
+        # Compiling transformer blocks does not imply the compiler can lower FlexAttention.
+        accelerator = resolve()
+        if not accelerator.supports_flex_attention:
             raise RuntimeError(
-                "FlexAttentionBackend runs through torch.compile, which this device does "
-                "not support"
+                f"FlexAttentionBackend is not supported on {accelerator.device_type}"
             )
         # Sinks are implemented by asking the compiled kernel for its log-sum-exp. A
         # compiler that lowers flex attention without that output runs attention fine and
         # cannot train sinks, which is why this is a device check rather than a capability
         # flag.
-        if use_attention_sink and not resolve().supports_compiled_attention_lse:
+        if use_attention_sink and not accelerator.supports_compiled_attention_lse:
             raise RuntimeError(
                 "FlexAttentionBackend needs a device whose compiler returns attention "
                 "log-sum-exp to train with attention sinks"

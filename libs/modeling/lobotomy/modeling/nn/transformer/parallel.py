@@ -154,7 +154,7 @@ def parallelize_model(
     # Maybe compile.
     if compile_model:
         if resolve(device).supports_compile:
-            model.apply_compile(mode=compile_mode)
+            model.apply_compile(mode=compile_mode, device=device)
             log.info("Applied torch.compile(mode=%r) to the model", compile_mode)
         else:
             log.warning(

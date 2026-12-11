@@ -144,7 +144,7 @@ cannot be probed:
 | --- | --- |
 | `device_type` | The `torch.device.type` string this implementation serves, which is the registry key |
 | `dist_backend` | The default `torch.distributed` backend |
-| `supports_compile`, `supports_graph_capture`, `supports_streams`, `supports_sync_debug`, `supports_triton_kernels`, `supports_reduced_precision`, `supports_compiled_attention_lse` | Which optional paths may run here |
+| `supports_compile`, `supports_graph_capture`, `supports_streams`, `supports_sync_debug`, `supports_triton_kernels`, `supports_reduced_precision`, `supports_flex_attention`, `supports_compiled_attention_lse` | Which optional paths may run here |
 | `is_available`, `default_device`, `device_count` | What exists and what to use |
 | `memory_stats`, `allocation_counters`, `reset_peak_memory_stats` | Memory reporting |
 | `compute_capability`, `has_compute_capability`, `shared_memory_per_block`, `device_name`, `peak_flops_per_second` | Device properties |
@@ -214,11 +214,18 @@ other in the test above. Learned sinks and KV caching are handled by the portabl
 inside the fused one. With packed documents and learned sinks, it runs separately on each
 document rather than using the fused kernel.
 
-What does not run: `torch.compile` is reported as unsupported because the Ascend Inductor
-backend rejects reductions that this Torch release lowers to; hand-written Triton kernels
-need a Triton built for Ascend, which is not assumed; and graph capture stays off because
-the trainer's capture path is CUDA-specific. The speed monitor reports no peak FLOPS for
-an NPU: published figures describe a whole chip, and a virtual partition shares it.
+Model compilation uses Ascend Inductor's DVM backend by default (tested with Torch and
+`torch-npu` 2.14 on an Ascend 910B3). When compilation is requested, `NPUAccelerator`
+sets two process-wide environment defaults: `TORCHINDUCTOR_NPU_BACKEND=dvm` and
+`TORCHNPU_PRECOMPILE_THREADS=1`. It leaves existing values alone. Use
+`--train_module.compile_mode=default` or set `--train_module.compile_model=false` for
+eager training. Compilation keeps the `npu_fusion` attention call eager; requesting
+FlexAttention still falls back to `npu_fusion`.
+
+Hand-written Triton kernels need a Triton built for Ascend, which is not assumed. Graph
+capture stays off because the trainer's capture path is CUDA-specific. The speed monitor
+reports no peak FLOPS for an NPU: published figures describe a whole chip, and a virtual
+partition shares it.
 
 #### Pretraining on an NPU
 

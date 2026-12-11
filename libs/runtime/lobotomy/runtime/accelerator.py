@@ -30,6 +30,7 @@ and the concrete accelerators in this module are short because of that.
 
 from __future__ import annotations
 
+import os
 from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
@@ -104,6 +105,9 @@ class Accelerator(ABC):
 
     #: Whether ``torch.compile`` works here and pays for itself.
     supports_compile: ClassVar[bool] = False
+
+    #: Whether the device can run FlexAttention, independently of model compilation.
+    supports_flex_attention: ClassVar[bool] = False
 
     #: Whether the device's compiler can lower a compiled attention kernel that also
     #: returns its log-sum-exp, which is what the learned-sink path needs.
@@ -195,6 +199,10 @@ class Accelerator(ABC):
     def device_name(self, device: torch.device | None = None) -> str:
         """A human-readable name for the device, for logs and lookup tables."""
         return torch.device(self.device_type if device is None else device).type
+
+    def configure_compile(self) -> None:
+        """Set any device-specific defaults before calling ``torch.compile``."""
+        return
 
     def set_device(self, device: torch.device | str) -> None:
         """Make ``device`` the current one for this process."""
@@ -439,6 +447,7 @@ class CUDAAccelerator(Accelerator):
     device_type: ClassVar[str] = "cuda"
     dist_backend: ClassVar[str | None] = "nccl"
     supports_compile: ClassVar[bool] = True
+    supports_flex_attention: ClassVar[bool] = True
     supports_compiled_attention_lse: ClassVar[bool] = True
     supports_graph_capture: ClassVar[bool] = True
     supports_streams: ClassVar[bool] = True
@@ -542,11 +551,15 @@ class NPUAccelerator(Accelerator):
     prefers_fused_ce_loss: ClassVar[bool] = True
     # The full fp32 logits upcast is what OOMs at large microbatches here; chunk the loss.
     prefers_chunked_loss: ClassVar[bool] = True
-    # ``torch.compile`` does not work against this pairing of Torch and torch_npu: the
-    # Ascend Inductor backend rejects reductions that Torch 2.14 lowers to. Reporting it
-    # as supported would turn ``compile_model`` into a crash instead of a skipped
-    # optimisation.
-    supports_compile: ClassVar[bool] = False
+    supports_compile: ClassVar[bool] = True
+
+    def configure_compile(self) -> None:
+        """Set process-wide torch-npu compiler defaults without replacing user settings."""
+        # DVM avoids the default backend's expensive Triton tuning and uses its own
+        # reduction lowering. Serial Triton precompilation avoids worker pool stalls.
+        # torch-npu itself sets Inductor's compile thread count when DVM loads.
+        os.environ.setdefault("TORCHINDUCTOR_NPU_BACKEND", "dvm")
+        os.environ.setdefault("TORCHNPU_PRECOMPILE_THREADS", "1")
 
     @property
     def module(self) -> Any:
