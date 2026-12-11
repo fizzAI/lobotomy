@@ -126,13 +126,13 @@ class Accelerator(ABC):
     supports_triton_kernels: ClassVar[bool] = False
 
     #: Whether the native RMS-norm reduction is slow enough on this device that the fused
-    #: Triton kernel in :mod:`lobotomy.modeling.kernels.rms_norm` should replace it. This is
+    #: Triton kernel in :mod:`lobotomy.modeling.kernels.npu.rms_norm` should replace it. This is
     #: separate from ``supports_triton_kernels``: it turns on one measured kernel, not every
     #: hand-written kernel, some of which are tuned for a different architecture.
     prefers_fused_rms_norm: ClassVar[bool] = False
 
     #: Whether the native cross-entropy chain is slow enough on this device that the fused
-    #: Triton kernel in :mod:`lobotomy.modeling.kernels.cross_entropy` should replace it.
+    #: Triton kernel in :mod:`lobotomy.modeling.kernels.npu.cross_entropy` should replace it.
     #: The native ops make several passes over the full ``(tokens, vocab)`` logits in each
     #: direction (log softmax, NLL, and a separate log-sum-exp for z-loss). Like
     #: ``prefers_fused_rms_norm``, this turns on one measured kernel, not every hand-written

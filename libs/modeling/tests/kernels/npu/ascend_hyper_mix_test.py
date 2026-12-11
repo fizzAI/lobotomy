@@ -17,7 +17,7 @@ _DTYPES = [
 @pytest.mark.parametrize(("dtype", "gate_dtype"), _DTYPES)
 @pytest.mark.parametrize("width", [128, 768, 896, 1024, 2048])
 def test_scalar_read_matches_torch(monkeypatch, dtype, gate_dtype, width):
-    from lobotomy.modeling.kernels import ascend_hyper_mix
+    from lobotomy.modeling.kernels.npu import ascend_hyper_mix
 
     torch.manual_seed(0)
     x = torch.randn(3, 29, 4, width, device="npu", dtype=dtype, requires_grad=True)
@@ -48,7 +48,7 @@ def test_scalar_read_matches_torch(monkeypatch, dtype, gate_dtype, width):
 @requires_npu
 @pytest.mark.parametrize("fallback", ["backend", "dtype", "layout", "shape", "triton", "autocast"])
 def test_scalar_read_falls_back(monkeypatch, fallback):
-    from lobotomy.modeling.kernels import ascend_hyper_mix
+    from lobotomy.modeling.kernels.npu import ascend_hyper_mix
 
     def unexpected(*args):
         pytest.fail("The Ascend kernel should not run")
@@ -86,7 +86,7 @@ def test_scalar_read_higher_order_gradients(dtype):
 @pytest.mark.parametrize(("residual_dtype", "gate_dtype"), _DTYPES)
 @pytest.mark.parametrize("width", [128, 768, 1024, 2048])
 def test_stream_update_matches_torch(monkeypatch, residual_dtype, gate_dtype, width):
-    from lobotomy.modeling.kernels import ascend_hyper_mix
+    from lobotomy.modeling.kernels.npu import ascend_hyper_mix
 
     torch.manual_seed(16)
     x = torch.randn(3, 27, 4 * width, device="npu", dtype=residual_dtype, requires_grad=True)
@@ -120,7 +120,7 @@ def test_stream_update_matches_torch(monkeypatch, residual_dtype, gate_dtype, wi
 @requires_npu
 @pytest.mark.parametrize("fallback", ["broadcast", "layout", "matrix"])
 def test_stream_update_falls_back(monkeypatch, fallback):
-    from lobotomy.modeling.kernels import ascend_hyper_mix
+    from lobotomy.modeling.kernels.npu import ascend_hyper_mix
 
     def unexpected(*args):
         pytest.fail("The Ascend kernel should not run")

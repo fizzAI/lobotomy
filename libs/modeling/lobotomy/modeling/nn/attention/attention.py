@@ -730,7 +730,7 @@ class VirtualHeadAttention(Attention):
             )
         ):
             try:
-                from ...kernels.hyper_mix import expand_queries
+                from ...kernels.cuda.hyper_mix import expand_queries
             except ImportError:
                 expand_queries = None
             if expand_queries is not None:
@@ -772,7 +772,7 @@ class VirtualHeadAttention(Attention):
             and self.postmix_rank <= 8
         ):
             try:
-                from ...kernels.hyper_mix import postmix
+                from ...kernels.cuda.hyper_mix import postmix
             except ImportError:
                 postmix = None
             if postmix is not None:

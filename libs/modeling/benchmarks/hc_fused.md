@@ -58,7 +58,7 @@ Raw logs are on the remote at
 The direct kernel test and the HyperConnection tests pass:
 
 ```sh
-python -m pytest -q libs/modeling/tests/kernels/hyper_mix_test.py \
+python -m pytest -q libs/modeling/tests/kernels/cuda/hyper_mix_test.py \
   libs/modeling/tests/nn/transformer/hyper_connection_test.py
 # 90 passed
 ```

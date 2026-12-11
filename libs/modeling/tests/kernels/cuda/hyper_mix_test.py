@@ -11,7 +11,7 @@ pytestmark = [
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 @pytest.mark.parametrize(("width", "streams"), [(48, 4), (896, 3)])
 def test_scalar_read(dtype, width, streams):
-    from lobotomy.modeling.kernels.hyper_mix import scalar_read
+    from lobotomy.modeling.kernels.cuda.hyper_mix import scalar_read
 
     x = torch.randn(2, 7, streams, width, device="cuda", dtype=dtype, requires_grad=True)
     gate = torch.randn(2, 7, streams, 1, device="cuda", dtype=dtype, requires_grad=True)
@@ -30,7 +30,7 @@ def test_scalar_read(dtype, width, streams):
 @pytest.mark.parametrize(("heads", "width", "rank"), [(8, 48, 2), (28, 32, 2)])
 @pytest.mark.parametrize("strided", [False, True])
 def test_postmix(dtype, heads, width, rank, strided):
-    from lobotomy.modeling.kernels.hyper_mix import postmix
+    from lobotomy.modeling.kernels.cuda.hyper_mix import postmix
 
     x = torch.randn(2, 7, heads, width, device="cuda", dtype=dtype, requires_grad=True)
     if strided:
@@ -53,7 +53,7 @@ def test_postmix(dtype, heads, width, rank, strided):
 @pytest.mark.parametrize("write_dtype", [torch.float32, torch.bfloat16])
 @pytest.mark.parametrize("elementwise", [False, True])
 def test_stream_update(residual_dtype, output_dtype, write_dtype, elementwise):
-    from lobotomy.modeling.kernels.hyper_mix import stream_update
+    from lobotomy.modeling.kernels.cuda.hyper_mix import stream_update
 
     x = torch.randn(2, 7, 4 * 384, device="cuda", dtype=residual_dtype, requires_grad=True)
     output = torch.randn(2, 7, 384, device="cuda", dtype=output_dtype, requires_grad=True)
@@ -117,7 +117,7 @@ def test_virtual_postmix_module_mixed_precision(dtype, autocast):
 )
 @pytest.mark.parametrize(("width", "streams"), [(384, 4), (896, 3)])
 def test_identity_read(state_dtype, projection_dtype, width, streams):
-    from lobotomy.modeling.kernels.hyper_mix import identity_read
+    from lobotomy.modeling.kernels.cuda.hyper_mix import identity_read
 
     torch.manual_seed(19)
     x = torch.randn(2, 7, streams * width, device="cuda", dtype=state_dtype, requires_grad=True)
@@ -157,7 +157,7 @@ def _assert_weight_grad_matches(actual, expected, tolerance):
 def test_identity_mix(dtype, width, streams):
     import torch.nn.functional as F
 
-    from lobotomy.modeling.kernels.hyper_mix import identity_mix
+    from lobotomy.modeling.kernels.cuda.hyper_mix import identity_mix
 
     torch.manual_seed(23)
     x = torch.randn(2, 7, streams * width, device="cuda", dtype=dtype, requires_grad=True)
@@ -202,7 +202,7 @@ def test_identity_mix_passthrough(dtype, width, streams):
     """The third output must alias the residual and forward its gradient into ``DX``."""
     import torch.nn.functional as F
 
-    from lobotomy.modeling.kernels.hyper_mix import identity_mix
+    from lobotomy.modeling.kernels.cuda.hyper_mix import identity_mix
 
     torch.manual_seed(24)
     x = torch.randn(2, 7, streams * width, device="cuda", dtype=dtype, requires_grad=True)
@@ -252,7 +252,7 @@ def test_identity_mix_passthrough(dtype, width, streams):
 def test_identity_mix_passthrough_higher_order_gradients():
     import torch.nn.functional as F
 
-    from lobotomy.modeling.kernels.hyper_mix import identity_mix
+    from lobotomy.modeling.kernels.cuda.hyper_mix import identity_mix
 
     torch.manual_seed(25)
     n, d = 3, 32
@@ -293,7 +293,7 @@ def test_identity_hyperconnection_training_gradients(native, monkeypatch):
     import contextlib
     from copy import deepcopy
 
-    import lobotomy.modeling.kernels.hyper_mix as kernels
+    import lobotomy.modeling.kernels.cuda.hyper_mix as kernels
     from lobotomy.modeling.nn.hyper_connection import (
         HyperConnection,
         HyperConnectionConfig,
@@ -508,7 +508,7 @@ def test_identity_hyperconnection_gradient_accumulation(native):
 
 @pytest.mark.parametrize(("heads", "expansion"), [(4, 2), (4, 7), (20, 2)])
 def test_expand_queries(heads, expansion):
-    from lobotomy.modeling.kernels.hyper_mix import expand_queries
+    from lobotomy.modeling.kernels.cuda.hyper_mix import expand_queries
 
     torch.manual_seed(43)
     q = torch.randn(2, 7, heads, 32, device="cuda", dtype=torch.bfloat16, requires_grad=True)
@@ -523,7 +523,7 @@ def test_expand_queries(heads, expansion):
 
 
 def test_identity_read_higher_order_gradients():
-    from lobotomy.modeling.kernels.hyper_mix import identity_read
+    from lobotomy.modeling.kernels.cuda.hyper_mix import identity_read
 
     torch.manual_seed(53)
     n, d = 3, 32
@@ -557,7 +557,7 @@ def test_virtual_attention_training_gradients(native, backend, monkeypatch):
     import contextlib
     from copy import deepcopy
 
-    import lobotomy.modeling.kernels.hyper_mix as kernels
+    import lobotomy.modeling.kernels.cuda.hyper_mix as kernels
     from lobotomy.modeling.nn.attention import (
         AttentionBackendName,
         VirtualHeadAttention,
@@ -602,7 +602,7 @@ def test_virtual_attention_float8_flex_ablation(monkeypatch):
     from copy import deepcopy
 
     pytest.importorskip("torchao")
-    import lobotomy.modeling.kernels.hyper_mix as kernels
+    import lobotomy.modeling.kernels.cuda.hyper_mix as kernels
     from lobotomy.modeling.float8 import AOFloat8LinearRecipe, Float8Config
     from lobotomy.modeling.nn.attention import (
         AttentionBackendName,
@@ -654,7 +654,7 @@ def test_virtual_attention_float8_flex_ablation(monkeypatch):
 
 
 def test_torch_kernel_backends_skip_triton(monkeypatch):
-    import lobotomy.modeling.kernels.hyper_mix as kernels
+    import lobotomy.modeling.kernels.cuda.hyper_mix as kernels
     from lobotomy.modeling.nn.attention import VirtualHeadAttention
     from lobotomy.modeling.nn.hyper_connection import (
         HyperConnection,
@@ -695,7 +695,7 @@ def test_torch_kernel_backends_skip_triton(monkeypatch):
 
 
 def test_auto_kernel_backends_dispatch(monkeypatch):
-    import lobotomy.modeling.kernels.hyper_mix as kernels
+    import lobotomy.modeling.kernels.cuda.hyper_mix as kernels
     from lobotomy.modeling.nn.attention import VirtualHeadAttention
     from lobotomy.modeling.nn.hyper_connection import (
         HyperConnection,

@@ -1,6 +1,6 @@
 """Fused kernel paths for :class:`..connection.HyperConnection`.
 
-The Triton kernels in :mod:`lobotomy.modeling.kernels.hyper_mix` collapse
+The Triton kernels in :mod:`lobotomy.modeling.kernels.cuda.hyper_mix` collapse
 several hyperconnection steps into one launch. Each is only valid for a narrow
 combination of module configuration, tensor layout and dtype, so every entry
 point here is guarded by a readiness predicate. The predicates live next to the
@@ -52,7 +52,7 @@ def identity_ready(connection, residual) -> bool:
     config = connection.config
     return (
         combined_gate_ready(connection, residual)
-        # The identity kernels in :mod:`...kernels.hyper_mix` are tuned for CUDA; other
+        # The identity kernels in :mod:`...kernels.cuda.hyper_mix` are tuned for CUDA; other
         # devices keep the combined-projection torch path until they have their own.
         and residual.is_cuda
         and config.kernel_backend == "auto"
@@ -88,7 +88,7 @@ def run_identity_mix(connection, residual):
     if residual.dtype != read_projection.weight.dtype:
         return None
     try:
-        from ...kernels.hyper_mix import identity_mix
+        from ...kernels.cuda.hyper_mix import identity_mix
     except ImportError:
         return None
     weights = torch.cat((read_projection.weight, write_gate.projection.weight), dim=0)
@@ -119,7 +119,7 @@ def run_identity_read(connection, residual, projections):
     ):
         return None
     try:
-        from ...kernels.hyper_mix import identity_read
+        from ...kernels.cuda.hyper_mix import identity_read
     except ImportError:
         return None
     read, write_gate = connection.read_gate, connection.write_gate
@@ -154,14 +154,14 @@ def _run_scalar_read(values, gate):
         if values.is_cuda:
             if values.dtype != gate.dtype or values.dtype not in (torch.float32, torch.bfloat16):
                 return None
-            from ...kernels.hyper_mix import scalar_read
+            from ...kernels.cuda.hyper_mix import scalar_read
         else:
             if not _ascend_scalar_mix_ready(values, gate):
                 return None
             # Ascend autocast promotes a BF16 sum to FP32.
             if gate.dtype == torch.bfloat16 and torch.is_autocast_enabled("npu"):
                 return None
-            from ...kernels.ascend_hyper_mix import scalar_read
+            from ...kernels.npu.ascend_hyper_mix import scalar_read
     except ImportError:
         return None
     return scalar_read(values, gate)
@@ -196,7 +196,7 @@ def update_streams(residual, output, write, matrix, *, streams, kernel_backend):
         and write.dtype in (torch.float32, torch.bfloat16)
     ):
         try:
-            from ...kernels.hyper_mix import stream_update
+            from ...kernels.cuda.hyper_mix import stream_update
         except ImportError:
             stream_update = None
         if stream_update is not None:
@@ -217,7 +217,7 @@ def update_streams(residual, output, write, matrix, *, streams, kernel_backend):
         and _ascend_scalar_mix_ready(state, write)
     ):
         try:
-            from ...kernels.ascend_hyper_mix import stream_update
+            from ...kernels.npu.ascend_hyper_mix import stream_update
         except ImportError:
             stream_update = None
         if stream_update is not None:

@@ -53,8 +53,8 @@ runtime = { workspace = true }
 packages = ["lobotomy"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"lobotomy/modeling/kernels/LICENSE.attention_residual" = "lobotomy/modeling/kernels/LICENSE.attention_residual"
-"lobotomy/modeling/kernels/dynamic_conv1d/LICENSE" = "lobotomy/modeling/kernels/dynamic_conv1d/LICENSE"
+"lobotomy/modeling/kernels/cuda/LICENSE.attention_residual" = "lobotomy/modeling/kernels/cuda/LICENSE.attention_residual"
+"lobotomy/modeling/kernels/cuda/dynamic_conv1d/LICENSE" = "lobotomy/modeling/kernels/cuda/dynamic_conv1d/LICENSE"
 
 [tool.hatch.build.targets.sdist]
 exclude = ["tests", "tests/**"]

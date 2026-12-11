@@ -60,12 +60,12 @@ def test_npu_loss_and_norms_keep_native_path_with_non_ascend_triton(monkeypatch,
 
     monkeypatch.setitem(
         sys.modules,
-        "lobotomy.modeling.kernels.cross_entropy",
+        "lobotomy.modeling.kernels.npu.cross_entropy",
         SimpleNamespace(cross_entropy_sums=unexpected_kernel),
     )
     monkeypatch.setitem(
         sys.modules,
-        "lobotomy.modeling.kernels.rms_norm",
+        "lobotomy.modeling.kernels.npu.rms_norm",
         SimpleNamespace(fused_rms_norm=unexpected_kernel),
     )
 

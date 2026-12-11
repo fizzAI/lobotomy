@@ -11,7 +11,7 @@ pytestmark = pytest.mark.skipif(not has_npu_triton(), reason="Requires Ascend Tr
 
 @requires_npu
 def test_fused_swiglu_matches_pytorch(monkeypatch):
-    from lobotomy.modeling.kernels import ascend_swiglu
+    from lobotomy.modeling.kernels.npu import ascend_swiglu
 
     torch.manual_seed(0)
     module = FeedForward(d_model=32, hidden_size=256, init_device="npu")
@@ -39,7 +39,7 @@ def test_fused_swiglu_matches_pytorch(monkeypatch):
 @requires_npu
 @pytest.mark.parametrize("fallback", ["clamp", "activation", "layout", "dtype"])
 def test_fused_swiglu_keeps_pytorch_path(monkeypatch, fallback):
-    from lobotomy.modeling.kernels import ascend_swiglu
+    from lobotomy.modeling.kernels.npu import ascend_swiglu
 
     def unexpected(*args):
         pytest.fail("The Ascend kernel should not run")
@@ -66,7 +66,7 @@ def test_fused_swiglu_keeps_pytorch_path(monkeypatch, fallback):
 
 @requires_npu
 def test_fused_swiglu_supports_higher_order_gradients():
-    from lobotomy.modeling.kernels.ascend_swiglu import fused_swiglu
+    from lobotomy.modeling.kernels.npu.ascend_swiglu import fused_swiglu
 
     torch.manual_seed(0)
     gate = torch.randn(33, 256, dtype=torch.bfloat16, device="npu", requires_grad=True)

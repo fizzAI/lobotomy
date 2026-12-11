@@ -321,7 +321,7 @@ def _ascend_swiglu(gate: torch.Tensor, linear: torch.Tensor) -> torch.Tensor | N
     ):
         return None
     try:
-        from ..kernels.ascend_swiglu import fused_swiglu
+        from ..kernels.npu.ascend_swiglu import fused_swiglu
     except ImportError:
         return None
     return fused_swiglu(gate, linear)

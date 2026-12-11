@@ -33,7 +33,7 @@ def fused_cross_entropy_supported(
     ):
         return False
     try:
-        from ...kernels.cross_entropy import cross_entropy_sums  # noqa: F401
+        from ...kernels.npu.cross_entropy import cross_entropy_sums  # noqa: F401
     except ImportError:
         return False
     return True
@@ -56,7 +56,7 @@ def _fused_cross_entropy_sums(
         or not fused_cross_entropy_supported(logits.dtype, logits.device, labels)
     ):
         return None
-    from ...kernels.cross_entropy import cross_entropy_sums
+    from ...kernels.npu.cross_entropy import cross_entropy_sums
 
     return cross_entropy_sums(logits, labels, ignore_index)
 

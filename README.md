@@ -159,10 +159,11 @@ An attention backend is the other half. Name it in `AttentionBackendName`, which
 configuration schema, and register the class next to its definition with
 `register_backend`; its `assert_supported` is where it states what it needs.
 
-Registering an accelerator is not the same as supporting one. The Triton kernels under
-`lobotomy.modeling.kernels` and the flash-attention backends are CUDA implementations,
-and porting them is separate work that the accelerator layer makes visible rather than
-performs.
+Registering an accelerator is not the same as supporting one. The hand-written kernels are
+split by the accelerator they are written for: `lobotomy.modeling.kernels.cuda` holds the
+CUDA ones (as do the flash-attention backends) and `lobotomy.modeling.kernels.npu` holds the
+Ascend ones. Porting a kernel to another accelerator is separate work that the accelerator
+layer makes visible rather than performs.
 
 #### Ascend NPUs
 

@@ -395,7 +395,7 @@ def _optimized_forward(
     import triton
     from fla.ops.attnres.fused import _build_ptr_table
 
-    from lobotomy.modeling.kernels.attention_residual import attnres_fused_norm_fwd_kernel
+    from lobotomy.modeling.kernels.cuda.attention_residual import attnres_fused_norm_fwd_kernel
 
     with resolve(values[0].device).device_guard(values[0].device):
         sources = _aligned_sources(values)
@@ -495,7 +495,7 @@ def _optimized_backward(
     import triton
     from fla.ops.attnres.fused import _build_ptr_table
 
-    from lobotomy.modeling.kernels.attention_residual import (
+    from lobotomy.modeling.kernels.cuda.attention_residual import (
         attnres_fused_norm_bwd_kernel,
         attnres_fused_norm_reduce_kernel,
     )

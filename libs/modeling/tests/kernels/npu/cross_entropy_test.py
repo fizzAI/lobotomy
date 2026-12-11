@@ -6,9 +6,9 @@ pytest.importorskip("triton")
 
 import torch
 
-from lobotomy.modeling.kernels import cross_entropy
 from lobotomy.modeling.kernels._triton import has_npu_triton
-from lobotomy.modeling.kernels.cross_entropy import cross_entropy_sums
+from lobotomy.modeling.kernels.npu import cross_entropy
+from lobotomy.modeling.kernels.npu.cross_entropy import cross_entropy_sums
 from lobotomy.modeling.testing import requires_npu
 
 requires_npu_triton = pytest.mark.skipif(not has_npu_triton(), reason="Requires Ascend Triton")

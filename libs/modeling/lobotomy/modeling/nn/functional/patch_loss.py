@@ -12,7 +12,7 @@ class _FusedLinearPatchLoss(torch.autograd.Function):
     ):
         import triton
 
-        from lobotomy.modeling.kernels.patch_loss import patch_cross_entropy_kernel
+        from lobotomy.modeling.kernels.cuda.patch_loss import patch_cross_entropy_kernel
 
         n, width = hidden.shape
         vocab = weight.shape[0]

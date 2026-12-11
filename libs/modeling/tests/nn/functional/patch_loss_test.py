@@ -38,7 +38,7 @@ def test_patch_kernel_identical_logits(dtype, vocab, reduction, patch_size, z_mu
     """Isolate loss/gradient math from GEMM shape, bias, and upstream-scale rounding."""
     import triton
 
-    from lobotomy.modeling.kernels.patch_loss import patch_cross_entropy_kernel
+    from lobotomy.modeling.kernels.cuda.patch_loss import patch_cross_entropy_kernel
 
     torch.manual_seed(4)
     logits = torch.randn(37, vocab, device="cuda", dtype=dtype)

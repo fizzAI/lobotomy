@@ -4,7 +4,7 @@ import pytest
 
 pytest.importorskip("triton")
 
-from lobotomy.modeling.kernels.hyper_mix import _expand_backward_num_stages
+from lobotomy.modeling.kernels.cuda.hyper_mix import _expand_backward_num_stages
 
 # Opt-in shared memory per block: H100 227KB, A100 163KB, Ada (4090/L40S) 99KB.
 H100, A100, ADA = 232448, 166912, 101376

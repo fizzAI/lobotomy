@@ -346,7 +346,7 @@ class RMSNorm(LayerNorm):
         ):
             return None
         try:
-            from ..kernels.rms_norm import fused_rms_norm
+            from ..kernels.npu.rms_norm import fused_rms_norm
         except ImportError:
             return None
         return fused_rms_norm(x, self.normalized_shape, self.eps, self.weight)

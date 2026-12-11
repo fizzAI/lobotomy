@@ -8,7 +8,7 @@ import torch
 import triton
 
 from lobotomy.modeling.kernels._triton import has_npu_triton
-from lobotomy.modeling.kernels.rms_norm import _block_sizes, fused_rms_norm
+from lobotomy.modeling.kernels.npu.rms_norm import _block_sizes, fused_rms_norm
 from lobotomy.modeling.testing import requires_npu
 
 requires_npu_triton = pytest.mark.skipif(not has_npu_triton(), reason="Requires Ascend Triton")
@@ -128,7 +128,7 @@ def test_weighted_kernel_matches_native_rms_norm(dtype, width):
 @requires_npu
 @requires_npu_triton
 def test_rmsnorm_module_uses_the_fused_path_and_matches_native(monkeypatch):
-    from lobotomy.modeling.kernels import rms_norm
+    from lobotomy.modeling.kernels.npu import rms_norm
     from lobotomy.modeling.nn.layer_norm import RMSNorm
 
     torch.manual_seed(0)
