@@ -18,12 +18,42 @@ from lobotomy.modeling.nn.hyper_connection import (
     HyperMixerConfig,
     StreamRead,
 )
+from lobotomy.modeling.nn.hyper_connection.gate import HyperGate
 from lobotomy.modeling.nn.transformer import (
     LoopConfig,
     SigmoidResidualGateConfig,
     TransformerConfig,
     TransformerType,
 )
+from lobotomy.modeling.testing import requires_npu
+from lobotomy.runtime.accelerator import resolve
+
+
+@requires_npu
+@pytest.mark.parametrize("activation", ["sigmoid", "sigmoid_x2"])
+def test_compiled_npu_scalar_gate_matches_eager(activation):
+    torch.manual_seed(42)
+    gate = HyperGate(
+        1024,
+        4,
+        HyperGateConfig(activation=activation),
+        role="write",
+        index=0,
+        device="npu",
+        dtype=torch.bfloat16,
+    )
+    # A projection shared by the read and write gates gives each gate a strided view.
+    logits = torch.randn(2, 2048, 8, device="npu", dtype=torch.bfloat16)[..., :4].unsqueeze(-1)
+    logits.requires_grad_()
+    dout = torch.randn_like(logits)
+    expected = gate._activate(logits)
+    (expected_grad,) = torch.autograd.grad(expected, logits, dout)
+
+    resolve(logits.device).configure_compile()
+    actual = torch.compile(gate._activate, fullgraph=True)(logits)
+    (actual_grad,) = torch.autograd.grad(actual, logits, dout)
+    torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+    torch.testing.assert_close(actual_grad, expected_grad, atol=0, rtol=1e-2)
 
 
 def residual_connection_parameters(model):
