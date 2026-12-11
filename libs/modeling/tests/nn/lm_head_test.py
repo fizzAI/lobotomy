@@ -264,14 +264,14 @@ def test_chunking_only_kicks_in_for_large_logits(monkeypatch):
     assert calls
 
 
-def test_chunking_gate_sizes_the_logits_in_the_dtype_the_loss_holds(monkeypatch):
+@pytest.mark.parametrize("use_autocast", [False, True])
+def test_chunking_gate_sizes_the_logits_in_the_dtype_the_loss_holds(monkeypatch, use_autocast):
     from lobotomy.modeling.nn import lm_head as lm_head_mod
 
-    # The fused kernel keeps the logits in their input dtype while the native ops save
-    # an fp32 upcast, so the same budget admits twice the tokens before chunking. A
-    # bf16 head at 8 tokens x 32 vocab is 512 bytes fused against 1024 native; a 768
-    # budget must chunk only on the native path.
-    head = LMHeadConfig(bias=False, dtype=DType.bfloat16).build(
+    # A bf16 projection at 8 tokens x 32 vocab is 512 bytes fused against 1024 native;
+    # a 768-byte budget must chunk only on the native path, even with fp32 parameters.
+    param_dtype = DType.float32 if use_autocast else DType.bfloat16
+    head = LMHeadConfig(bias=False, dtype=param_dtype).build(
         d_model=16, vocab_size=32, init_device="cpu"
     )
     monkeypatch.setattr(
@@ -286,16 +286,20 @@ def test_chunking_gate_sizes_the_logits_in_the_dtype_the_loss_holds(monkeypatch)
         return original(*args, **kwargs)
 
     monkeypatch.setattr(head, "_chunked_loss_forward", spy)
-    inputs = torch.randn(2, 4, 16, dtype=torch.bfloat16)
+    inputs = torch.randn(2, 4, 16, dtype=param_dtype.as_pt())
     labels = torch.randint(0, 32, (2, 4))
     kwargs = {"labels": labels, "loss_reduction": "sum", "return_logits": False}
 
-    # Native path (the CPU accelerator does not prefer the fused kernel): 4-byte
-    # accounting is over the budget, so the chunked path runs.
-    head(inputs, **kwargs)
-    assert calls
+    def supports_dtype(dtype, device, labels):
+        assert dtype == torch.bfloat16
+        return True
 
-    # With the fused kernel the bf16 logits fit the budget and the full path runs.
-    monkeypatch.setattr(lm_head_mod, "fused_cross_entropy_supported", lambda *args: True)
-    head(inputs, **kwargs)
-    assert len(calls) == 1
+    with torch.autocast("cpu", dtype=torch.bfloat16, enabled=use_autocast):
+        # Native loss stores fp32 and exceeds the budget.
+        head(inputs, **kwargs)
+        assert len(calls) == 1
+
+        # Fused loss stores bf16, so the full logits fit.
+        monkeypatch.setattr(lm_head_mod, "fused_cross_entropy_supported", supports_dtype)
+        head(inputs, **kwargs)
+        assert len(calls) == 1

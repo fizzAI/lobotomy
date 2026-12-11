@@ -260,29 +260,32 @@ class LMHead(nn.Module):
         # "none" is left on the full-logits path: the native cross_entropy_loss does not mask
         # z-loss at ignored tokens for "none", so a chunked per-token reduction would not be
         # bit-equivalent there. Training reduces with "sum"; eval requests logits outright.
-        # The gate sizes the saved logits in the dtype the loss will hold them: the fused
-        # kernel keeps the input dtype, the native ops save an fp32 upcast.
-        logit_bytes = (
-            self.w_out.weight.dtype.itemsize
-            if fused_cross_entropy_supported(self.w_out.weight.dtype, h.device, labels)
-            else 4
-        )
-        full_logits_bytes = h.shape[0] * h.shape[1] * self.vocab_size * logit_bytes
         if (
             self.loss_implementation == LMLossImplementation.default
             and return_logits is False
             and loss_reduction in ("sum", "mean")
-            and full_logits_bytes > _MAX_FULL_LOGITS_BYTES
             and resolve(h.device).prefers_chunked_loss
         ):
-            return self._chunked_loss_forward(
-                h,
-                labels,
-                ignore_index=ignore_index,
-                loss_reduction=loss_reduction,
-                z_loss_multiplier=z_loss_multiplier,
-                loss_div_factor=loss_div_factor,
+            # Linear projects in the autocast dtype when enabled (except float64).
+            # The fused loss keeps that dtype; the portable loss saves an fp32 upcast.
+            logits_dtype = self.w_out.weight.dtype
+            if logits_dtype != torch.float64 and torch.is_autocast_enabled(h.device.type):
+                logits_dtype = torch.get_autocast_dtype(h.device.type)
+            logit_bytes = (
+                logits_dtype.itemsize
+                if fused_cross_entropy_supported(logits_dtype, h.device, labels)
+                else torch.float32.itemsize
             )
+            full_logits_bytes = h.shape[0] * h.shape[1] * self.vocab_size * logit_bytes
+            if full_logits_bytes > _MAX_FULL_LOGITS_BYTES:
+                return self._chunked_loss_forward(
+                    h,
+                    labels,
+                    ignore_index=ignore_index,
+                    loss_reduction=loss_reduction,
+                    z_loss_multiplier=z_loss_multiplier,
+                    loss_div_factor=loss_div_factor,
+                )
 
         logits: torch.Tensor | None
         loss: torch.Tensor
