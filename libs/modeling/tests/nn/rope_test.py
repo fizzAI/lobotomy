@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.modeling.batch import get_document_relative_positions
 from lobotomy.modeling.nn.buffer_cache import BufferCache
 from lobotomy.modeling.nn.rope import (
     ABFRoPEScalingConfig,
@@ -179,6 +180,16 @@ def test_rope_with_cu_doc_lens_packed_batch(device, head_first):
             q_in, k_in = q.transpose(1, 2), k.transpose(1, 2)
 
         q_packed, k_packed = rope(q_in, k_in, head_first=head_first, cu_doc_lens=cu_doc_lens)
+        positions = get_document_relative_positions(cu_doc_lens, B, T)
+        q_shared, k_shared = rope(
+            q_in,
+            k_in,
+            head_first=head_first,
+            cu_doc_lens=cu_doc_lens,
+            packed_rope=rope.get_packed_buffers(positions),
+        )
+        torch.testing.assert_close(q_shared, q_packed, rtol=0, atol=0)
+        torch.testing.assert_close(k_shared, k_packed, rtol=0, atol=0)
 
         if not head_first:
             q_packed = q_packed.transpose(1, 2)

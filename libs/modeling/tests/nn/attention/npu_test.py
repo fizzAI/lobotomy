@@ -11,11 +11,13 @@ import torch
 from lobotomy.modeling.nn.attention import Attention, AttentionBackendName
 from lobotomy.modeling.nn.attention.backend import (
     NPUFusionAttentionBackend,
+    NPUPackedDocuments,
     TorchAttentionBackend,
     causal_attention_mask,
 )
 from lobotomy.modeling.nn.attention.kv_cache import KVCacheManager
 from lobotomy.modeling.nn.buffer_cache import BufferCache
+from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.modeling.testing import requires_npu
 
 # A string, so this module still imports on a machine where Torch cannot name the device.
@@ -150,7 +152,8 @@ def _packed_reference(q, k, v, lengths):
 
 
 @requires_npu
-def test_fused_backend_packs_documents_and_backpropagates():
+@pytest.mark.parametrize("prepare_endpoints", [False, True])
+def test_fused_backend_packs_documents_and_backpropagates(prepare_endpoints):
     torch.manual_seed(0)
     lengths = [5, 9, 3, 12]
     total, n_heads, n_kv_heads, head_dim = sum(lengths), 4, 2, 16
@@ -169,7 +172,8 @@ def test_fused_backend_packs_documents_and_backpropagates():
     )
 
     q, k, v = (tensor.clone().requires_grad_() for tensor in tensors)
-    output = fused((q, k, v), cu_doc_lens=cu_doc_lens, max_doc_len=max(lengths))
+    packed_documents = NPUPackedDocuments(cu_doc_lens.tolist()[1:]) if prepare_endpoints else None
+    output = fused((q, k, v), cu_doc_lens=cu_doc_lens, packed_documents=packed_documents)
     output.float().square().mean().backward()
 
     reference_q, reference_k, reference_v = (tensor.clone().requires_grad_() for tensor in tensors)
@@ -183,6 +187,53 @@ def test_fused_backend_packs_documents_and_backpropagates():
         (v.grad, reference_v.grad),
     ):
         torch.testing.assert_close(actual, expected, rtol=1e-2, atol=1e-2)
+
+
+@requires_npu
+def test_transformer_shares_packed_inputs_across_layers(monkeypatch):
+    config = TransformerConfig.llama_like(
+        d_model=64,
+        vocab_size=64,
+        n_layers=2,
+        n_heads=4,
+        n_kv_heads=2,
+        head_dim=16,
+        hidden_size_multiple_of=32,
+        attn_backend=AttentionBackendName.npu_fusion,
+    )
+    model = config.build().to(NPU)
+    model.init_weights()
+    input_ids = torch.arange(16, device=NPU).view(2, 8)
+    doc_lens = torch.tensor([[3, 5, 0], [4, 2, 2]], dtype=torch.int32)
+    seen = []
+
+    def record(_, args, kwargs):
+        seen.append((kwargs["packed_documents"], kwargs["packed_rope"]))
+
+    hooks = [
+        block.attention.register_forward_pre_hook(record, with_kwargs=True)
+        for block in model.blocks.values()
+    ]
+    kwargs = {"doc_lens": doc_lens, "max_doc_lens": [5, 4], "return_logits": True}
+    actual = model(input_ids, **kwargs)
+    actual.float().square().mean().backward()
+    grads = [p.grad.clone() for p in model.parameters() if p.grad is not None]
+    assert len(seen) == 2
+    assert seen[0][0] is seen[1][0]
+    assert seen[0][1] is seen[1][1]
+    assert seen[0][0].ends == [3, 8, 12, 14, 16]
+
+    for hook in hooks:
+        hook.remove()
+    model.zero_grad()
+    monkeypatch.setattr(model, "_prepare_packed_attention", lambda *args: {})
+    expected = model(input_ids, **kwargs)
+    expected.float().square().mean().backward()
+
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    expected_grads = [p.grad for p in model.parameters() if p.grad is not None]
+    for actual_grad, expected_grad in zip(grads, expected_grads, strict=True):
+        torch.testing.assert_close(actual_grad, expected_grad, rtol=1e-5, atol=1e-6)
 
 
 @requires_npu

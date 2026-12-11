@@ -17,7 +17,10 @@ from torch.distributed import DeviceMesh
 from torch.distributed.fsdp import FSDPModule, MixedPrecisionPolicy, fully_shard
 
 from lobotomy.config.exceptions import OLMoConfigurationError
-from lobotomy.modeling.batch import get_cumulative_document_lengths
+from lobotomy.modeling.batch import (
+    get_cumulative_document_lengths,
+    get_document_relative_positions,
+)
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.distributed import hide_from_torch, unhide_from_torch
@@ -29,6 +32,7 @@ from ..attention import (
     SequenceMixer,
     VirtualHeadAttention,
 )
+from ..attention.backend import NPUFusionAttentionBackend, NPUPackedDocuments
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
 from ..buffer_cache import BufferCache
 from ..feed_forward import STEMFeedForward
@@ -39,7 +43,7 @@ from ..lm_head import (
     LMOutputWithLoss,
 )
 from ..residual_stream import ResidualStream
-from ..rope import RoPEBuffers, RotaryEmbeddingBase
+from ..rope import RoPEBuffers, RotaryEmbedding, RotaryEmbeddingBase
 from ..utils import selective_checkpointing_context_fn
 from .block import (
     TransformerBlock,
@@ -473,6 +477,37 @@ class Transformer(nn.Module):
 
         return generator
 
+    def _prepare_packed_attention(
+        self,
+        input_ids: torch.Tensor,
+        host_boundaries: torch.Tensor,
+        device_boundaries: torch.Tensor,
+    ) -> dict[int, dict[str, Any]]:
+        """Prepare batch-specific inputs once for the Ascend attention blocks that use them."""
+        packed_documents = None
+        positions = None
+        rope_by_config: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
+        block_kwargs: dict[int, dict[str, Any]] = {}
+        for key, block in self.blocks.items():
+            attention = block.attention
+            if not isinstance(attention, Attention) or not isinstance(
+                attention.backend, NPUFusionAttentionBackend
+            ):
+                continue
+            if packed_documents is None:
+                packed_documents = NPUPackedDocuments(host_boundaries[1:].tolist())
+            kwargs: dict[str, Any] = {"packed_documents": packed_documents}
+            if isinstance(rope := attention.rope, RotaryEmbedding):
+                if positions is None:
+                    positions = get_document_relative_positions(
+                        device_boundaries, input_ids.shape[0], input_ids.shape[1]
+                    )
+                if rope.buffer_key not in rope_by_config:
+                    rope_by_config[rope.buffer_key] = rope.get_packed_buffers(positions)
+                kwargs["packed_rope"] = rope_by_config[rope.buffer_key]
+            block_kwargs[int(key)] = kwargs
+        return block_kwargs
+
     def _prepare_inputs(
         self,
         input_ids: torch.Tensor,
@@ -525,13 +560,17 @@ class Transformer(nn.Module):
 
         if (max_doc_len is not None or cu_doc_lens is not None) and cache_leftpad is not None:
             raise ValueError("max_doc_len/cu_doc_lens and cache_leftpad are mutually exclusive")
-        if max_doc_len is not None or cu_doc_lens is not None:
+        if cu_doc_lens is not None:
+            device_boundaries = move_to_device(cu_doc_lens, self.device)
             all_block_kwargs["max_doc_len"] = max_doc_len
-            all_block_kwargs["cu_doc_lens"] = move_to_device(cu_doc_lens, self.device)
+            all_block_kwargs["cu_doc_lens"] = device_boundaries
+            mark_dynamic(device_boundaries, 0, strict=False)
+            if self.device.type == "npu":
+                per_block_kwargs.update(
+                    self._prepare_packed_attention(input_ids, cu_doc_lens, device_boundaries)
+                )
         if cache_leftpad is not None:
             all_block_kwargs["cache_leftpad"] = move_to_device(cache_leftpad, self.device)
-        if "cu_doc_lens" in all_block_kwargs:
-            mark_dynamic(all_block_kwargs["cu_doc_lens"], 0, strict=False)  # type: ignore[arg-type]
 
         return (
             input_ids,

@@ -1,6 +1,8 @@
 from abc import abstractmethod
+from dataclasses import dataclass
 from functools import lru_cache, partial
 from inspect import signature
+from itertools import pairwise
 from types import FunctionType
 from typing import TYPE_CHECKING, ClassVar
 
@@ -1390,6 +1392,17 @@ def causal_attention_mask(
     return excluded
 
 
+@dataclass(frozen=True, eq=False)
+class NPUPackedDocuments:
+    """Host endpoints without a leading zero, read only by the uncompiled Ascend call.
+
+    Keep the variable-length Python list inside an object so Dynamo does not specialize the
+    enclosing transformer block on the number of documents in each batch.
+    """
+
+    ends: list[int]
+
+
 @register_backend(AttentionBackendName.npu_fusion)
 class NPUFusionAttentionBackend(AttentionBackend):
     """Ascend fused attention, through ``torch_npu.npu_fusion_attention``.
@@ -1481,6 +1494,7 @@ class NPUFusionAttentionBackend(AttentionBackend):
         local_k_slice: slice | None = None,
         kv_cache_manager: KVCacheManager | None = None,
         sink_bias: torch.Tensor | None = None,
+        packed_documents: NPUPackedDocuments | None = None,
     ) -> torch.Tensor:
         # The backend is chosen when the model is built, which can happen before anything
         # is on an NPU: a model built on the CPU on a machine that has one still asks for
@@ -1522,10 +1536,15 @@ class NPUFusionAttentionBackend(AttentionBackend):
             # The cumulative lengths carry a leading zero that the kernel does not take,
             # and the mask describes one document rather than the whole packed batch: the
             # backward pass rejects a mask of the packed length.
-            lengths = cu_doc_lens.tolist()
-            if lengths and lengths[0] == 0:
-                lengths = lengths[1:]
-            doc_len = max_doc_len if max_doc_len is not None else max(lengths)
+            if packed_documents is None:
+                lengths = cu_doc_lens.tolist()
+                if lengths and lengths[0] == 0:
+                    lengths = lengths[1:]
+            else:
+                lengths = packed_documents.ends
+            doc_len = max_doc_len
+            if doc_len is None:
+                doc_len = max(end - start for start, end in pairwise([0, *lengths]))
             mask = self._mask(doc_len, doc_len, q.device)
             output = fused(
                 q_flat,

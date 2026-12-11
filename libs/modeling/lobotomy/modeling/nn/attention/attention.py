@@ -21,7 +21,7 @@ from ..rope import (
     RotaryEmbedding,
 )
 from . import flash_attn_api
-from .backend import AttentionBackendName
+from .backend import AttentionBackendName, NPUFusionAttentionBackend, NPUPackedDocuments
 from .base import SequenceMixer
 from .config import AttentionConfig, AttentionType, GateActivation, GateConfig, GateGranularity
 from .dynamic_conv import DynamicConvConfig, DynamicShortConv
@@ -264,9 +264,16 @@ class Attention(SequenceMixer):
         max_doc_len_k: int | None = None,
         local_k_slice: slice | None = None,
         cache_leftpad: torch.Tensor | None = None,
+        packed_documents: NPUPackedDocuments | None = None,
     ) -> torch.Tensor:
         if self.kv_cache_manager is not None:
             self.kv_cache_manager.record_leftpad(cache_leftpad)
+        # Only the Ascend kernel consumes host-side document endpoints.
+        backend_kwargs = (
+            {"packed_documents": packed_documents}
+            if packed_documents is not None and isinstance(self.backend, NPUFusionAttentionBackend)
+            else {}
+        )
         # att comes back with shape (batch_size, seq_len, n_heads, head_dim).
         att = self.backend(
             (q, k, v),
@@ -281,6 +288,7 @@ class Attention(SequenceMixer):
             sink_bias=(
                 self.sink_bias.to_local() if isinstance(self.sink_bias, DTensor) else self.sink_bias
             ),
+            **backend_kwargs,
         )
         if self.kv_cache_manager is not None:
             self.kv_cache_manager.update_seqlen(q.shape[1])
@@ -295,6 +303,7 @@ class Attention(SequenceMixer):
         pos_cos: torch.Tensor | None,
         freqs_cis: torch.Tensor | None,
         cu_doc_lens: torch.Tensor | None,
+        packed_rope: tuple[torch.Tensor, torch.Tensor] | None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         assert self.rope is not None
         rope_kwargs = {}
@@ -304,7 +313,7 @@ class Attention(SequenceMixer):
                     "Intra-document RoPE (cu_doc_lens) is only supported by RotaryEmbedding; "
                     f"got {type(self.rope).__name__}"
                 )
-            rope_kwargs["cu_doc_lens"] = cu_doc_lens
+            rope_kwargs.update(cu_doc_lens=cu_doc_lens, packed_rope=packed_rope)
         return self.rope(
             q,
             k,
@@ -330,6 +339,8 @@ class Attention(SequenceMixer):
         pos_cos: torch.Tensor | None = None,
         freqs_cis: torch.Tensor | None = None,
         cache_leftpad: torch.Tensor | None = None,
+        packed_documents: NPUPackedDocuments | None = None,
+        packed_rope: tuple[torch.Tensor, torch.Tensor] | None = None,
     ) -> torch.Tensor:
         """
         Apply attention to the input.
@@ -341,6 +352,8 @@ class Attention(SequenceMixer):
             Required together with ``max_doc_len`` when using intra-document masking.
         :param max_doc_len: The maximum document length in the input ``x``.
             Required together with ``cu_doc_lens`` when using intra-document masking.
+        :param packed_documents: Optional host endpoints for Ascend packed attention.
+        :param packed_rope: Optional rotary sine and cosine already selected for this packed batch.
 
         :returns: The output of attention with shape ``(batch_size, seq_len, d_model)``.
         """
@@ -382,7 +395,9 @@ class Attention(SequenceMixer):
 
         if self.rope is not None:
             start_pos = self.kv_cache_manager.current_position() if self.kv_cache_manager else None
-            q, k = self._apply_rope(q, k, start_pos, pos_sin, pos_cos, freqs_cis, cu_doc_lens)
+            q, k = self._apply_rope(
+                q, k, start_pos, pos_sin, pos_cos, freqs_cis, cu_doc_lens, packed_rope
+            )
 
         # att has shape (batch_size, seq_len, n_heads, head_dim).
         att = self.sdpa(
@@ -397,6 +412,7 @@ class Attention(SequenceMixer):
             max_doc_len_k=max_doc_len_k,
             local_k_slice=local_k_slice,
             cache_leftpad=cache_leftpad,
+            packed_documents=packed_documents,
         )
 
         att = self._mix_attention(att)

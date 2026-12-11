@@ -9,6 +9,7 @@ from torch import nn
 from lobotomy.config import Config, StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
 
+from ..batch import get_document_relative_positions
 from .buffer_cache import BufferCache
 from .config import ModuleConfig
 
@@ -439,13 +440,12 @@ class RotaryEmbeddingBase(nn.Module):
                 scaling, (PIRoPEScalingConfig, YaRNRoPEScalingConfig)
             ):
                 raise OLMoConfigurationError("HoPE supports only PI or YaRN scaling")
-        self._buffer_key = (
+        self.buffer_key = (
             f"RoPE_type={type(self).__name__}_dim={self.rotary_dim}_theta={self.theta}"
             f"_scaling={self.scaling!r}_hope={self.hope!r}"
         )
-        self._cache = (cache if cache is not None else BufferCache()).with_namespace(
-            self._buffer_key
-        )
+        cache = cache if cache is not None else BufferCache()
+        self._cache = cache.with_namespace(self.buffer_key)
 
     def _compute_inv_freq(self, device: torch.device) -> tuple[torch.Tensor, float]:
         original_inv_freq = compute_inv_freqs(self.theta, self.rotary_dim, device)
@@ -540,6 +540,19 @@ class RotaryEmbedding(RotaryEmbeddingBase):
         self._cache["rope_pos_cos"] = pos_cos
         return pos_sin, pos_cos
 
+    def get_packed_buffers(self, positions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Select sine and cosine by document-relative position for a whole batch."""
+        sin, cos = self._get_rotary_embedding(positions.shape[1], positions.device)
+        return self._select_positions(sin, cos, positions)
+
+    @staticmethod
+    def _select_positions(sin, cos, positions):
+        flat = positions.flatten()
+        return (
+            sin.index_select(0, flat).view(*positions.shape, -1),
+            cos.index_select(0, flat).view(*positions.shape, -1),
+        )
+
     def _rotate_half(self, x: torch.Tensor) -> torch.Tensor:
         B, nh, T, hs = x.size()
         x = x.view(B, nh, T, 2, hs // 2)
@@ -566,6 +579,7 @@ class RotaryEmbedding(RotaryEmbeddingBase):
         pos_cos: torch.Tensor | None = None,
         freqs_cis: torch.Tensor | None = None,
         cu_doc_lens: torch.Tensor | None = None,
+        packed_rope: tuple[torch.Tensor, torch.Tensor] | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         Apply RoPE to query (``q``) and key (``k``) matrices.
@@ -582,6 +596,8 @@ class RotaryEmbedding(RotaryEmbeddingBase):
         :param cu_doc_lens: Cumulative document lengths for intra-document RoPE in packed
             inputs. When supplied, each document's tokens receive positions starting from 0
             (matching per-document forwards). Mutually exclusive with ``start_pos``.
+        :param packed_rope: Sine and cosine already selected by document-relative position,
+            as returned by :meth:`get_packed_buffers`. Requires ``cu_doc_lens``.
 
         :returns: The query and key matrices after RoPE has been applied.
         """
@@ -590,6 +606,8 @@ class RotaryEmbedding(RotaryEmbeddingBase):
 
         if cu_doc_lens is not None and start_pos is not None:
             raise RuntimeError("'cu_doc_lens' and 'start_pos' are mutually exclusive")
+        if packed_rope is not None and cu_doc_lens is None:
+            raise RuntimeError("'packed_rope' requires 'cu_doc_lens'")
 
         if head_first:
             q_len = q.size(2)
@@ -604,16 +622,17 @@ class RotaryEmbedding(RotaryEmbeddingBase):
             q_, k_ = q, k
 
         with torch.autocast(q.device.type, enabled=False):
-            seq_len_needed = (start_pos + k_len) if start_pos is not None else k_len
-            if pos_sin is None or pos_cos is None:
-                pos_sin, pos_cos = self._get_rotary_embedding(seq_len_needed, q_.device)
-            pos_sin, pos_cos = pos_sin.type_as(q_), pos_cos.type_as(q_)
+            if packed_rope is None:
+                seq_len_needed = (start_pos + k_len) if start_pos is not None else k_len
+                if pos_sin is None or pos_cos is None:
+                    pos_sin, pos_cos = self._get_rotary_embedding(seq_len_needed, q_.device)
+                pos_sin, pos_cos = pos_sin.type_as(q_), pos_cos.type_as(q_)
 
-            if pos_sin.size(-2) < seq_len_needed or pos_cos.size(-2) < seq_len_needed:
-                raise RuntimeError(
-                    f"RoPE buffers shorter than required: need {seq_len_needed}, "
-                    f"have {pos_sin.size(-2)}."
-                )
+                if pos_sin.size(-2) < seq_len_needed or pos_cos.size(-2) < seq_len_needed:
+                    raise RuntimeError(
+                        f"RoPE buffers shorter than required: need {seq_len_needed}, "
+                        f"have {pos_sin.size(-2)}."
+                    )
 
             def _broadcast(t: torch.Tensor) -> torch.Tensor:
                 return t[None, None, :, :] if head_first else t[None, :, None, :]
@@ -623,12 +642,13 @@ class RotaryEmbedding(RotaryEmbeddingBase):
                     raise RuntimeError(
                         "'cu_doc_lens' requires q_len == k_len (no kv-cache packed mode)"
                     )
-                B = q_.size(0)
-                flat_idx = torch.arange(B * k_len, device=q_.device, dtype=cu_doc_lens.dtype)
-                doc_id = torch.bucketize(flat_idx, cu_doc_lens[1:], right=True)
-                pos_idx = (flat_idx - cu_doc_lens[doc_id]).view(B, k_len)
-                sin_sel = pos_sin.index_select(0, pos_idx.reshape(-1)).view(B, k_len, -1)
-                cos_sel = pos_cos.index_select(0, pos_idx.reshape(-1)).view(B, k_len, -1)
+                if packed_rope is None:
+                    assert pos_sin is not None
+                    assert pos_cos is not None
+                    positions = get_document_relative_positions(cu_doc_lens, q_.size(0), k_len)
+                    sin_sel, cos_sel = self._select_positions(pos_sin, pos_cos, positions)
+                else:
+                    sin_sel, cos_sel = (table.type_as(q_) for table in packed_rope)
                 if head_first:
                     sin_qk = sin_sel.unsqueeze(1)
                     cos_qk = cos_sel.unsqueeze(1)
@@ -638,6 +658,8 @@ class RotaryEmbedding(RotaryEmbeddingBase):
                 q_ = self._apply_rotary_pos_emb(sin_qk, cos_qk, q_)
                 k_ = self._apply_rotary_pos_emb(sin_qk, cos_qk, k_)
             else:
+                assert pos_sin is not None
+                assert pos_cos is not None
                 q_abs_start = start_pos if start_pos is not None else (k_len - q_len)
                 k_abs_start = start_pos if start_pos is not None else 0
 
