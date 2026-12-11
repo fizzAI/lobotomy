@@ -10,10 +10,9 @@ from lobotomy.modeling.nn.attention import (
     AttentionBackendName,
     AttentionConfig,
     AttentionType,
-    TorchAttentionBackend,
     flash_attn_api,
 )
-from lobotomy.modeling.nn.attention.backend import FlashAttention4Backend
+from lobotomy.modeling.nn.attention.backend import FlashAttention2Backend, FlashAttention4Backend
 from lobotomy.modeling.nn.attention.kv_cache import KVCacheManager
 from lobotomy.modeling.nn.transformer.init import InitMethod
 from lobotomy.modeling.testing import FLASH_4_MARKS
@@ -126,10 +125,17 @@ def test_attention_sink_disabled():
 
 
 def test_attention_sink_sliding_window_default_backend(monkeypatch):
+    """A window and sinks together must not select the fused window kernel.
+
+    Which backend that leaves depends on the device: the portable one almost everywhere,
+    and the fused one on a device that has it, which handles sinks through the portable
+    implementation. What matters is that the default can train the sinks at all.
+    """
     monkeypatch.setattr(flash_attn_api, "has_flash_attn_2", lambda: True)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     attention = Attention(d_model=32, n_heads=4, window_size=3, use_attention_sink=True)
-    assert isinstance(attention.backend, TorchAttentionBackend)
+    assert not isinstance(attention.backend, FlashAttention2Backend)
+    attention.backend.assert_supports_attention_sink()
     attention(torch.randn(1, 5, 32)).sum().backward()
     assert attention.sink_bias.grad is not None
 

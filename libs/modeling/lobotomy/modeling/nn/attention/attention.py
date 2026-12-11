@@ -201,7 +201,7 @@ class Attention(SequenceMixer):
             window_size_tuple = (window_size - 1, 0)
 
         if backend is None:
-            backend = AttentionBackendName.torch
+            backend = AttentionBackendName.preferred()
 
         # A backend this device cannot run at all falls back to the portable one, naming
         # the reason. This covers a configuration written for a GPU being run on a CPU, a

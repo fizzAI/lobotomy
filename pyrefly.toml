@@ -14,6 +14,7 @@ ignore-missing-imports = [
     "comet_ml",
     "fla",
     "tests",
+    "torch_npu",
     "torchao",
     "triton",
     "wandb",

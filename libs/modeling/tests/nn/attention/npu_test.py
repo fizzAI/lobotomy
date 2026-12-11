@@ -1,0 +1,194 @@
+"""Ascend fused attention.
+
+The mask test runs everywhere because it only needs Torch. Everything else needs an NPU,
+because it is checked against the portable backend on a real device rather than against a
+hand-written expectation.
+"""
+
+import pytest
+import torch
+
+from lobotomy.modeling.nn.attention import Attention, AttentionBackendName
+from lobotomy.modeling.nn.attention.backend import (
+    NPUFusionAttentionBackend,
+    TorchAttentionBackend,
+    causal_attention_mask,
+)
+from lobotomy.modeling.nn.attention.kv_cache import KVCacheManager
+from lobotomy.modeling.nn.buffer_cache import BufferCache
+from lobotomy.modeling.testing import requires_npu
+
+# A string, so this module still imports on a machine where Torch cannot name the device.
+NPU = "npu"
+
+
+def test_causal_attention_mask_excludes_the_future():
+    """The Ascend convention is the inverse of the one PyTorch uses."""
+    mask = causal_attention_mask(4, 4, torch.device("cpu"))
+
+    assert mask.tolist() == [
+        [False, True, True, True],
+        [False, False, True, True],
+        [False, False, False, True],
+        [False, False, False, False],
+    ]
+
+
+def test_causal_attention_mask_applies_the_window():
+    mask = causal_attention_mask(5, 5, torch.device("cpu"), (2, 0))
+
+    # Each row keeps the query itself and the two keys before it.
+    assert mask.tolist() == [
+        [False, True, True, True, True],
+        [False, False, True, True, True],
+        [False, False, False, True, True],
+        [True, False, False, False, True],
+        [True, True, False, False, False],
+    ]
+
+
+def _backends(head_dim=16, n_heads=4, n_kv_heads=2, window_size=(-1, -1)):
+    kwargs = {
+        "head_dim": head_dim,
+        "n_heads": n_heads,
+        "n_kv_heads": n_kv_heads,
+        "window_size": window_size,
+        "cache": BufferCache(),
+    }
+    return TorchAttentionBackend(**kwargs), NPUFusionAttentionBackend(**kwargs)
+
+
+def _assert_matches_portable(dtype, n_heads=4, n_kv_heads=2, window_size=(-1, -1), batch=2, seq=32):
+    torch.manual_seed(0)
+    head_dim = 16
+    portable, fused = _backends(head_dim, n_heads, n_kv_heads, window_size)
+    qkv = tuple(
+        torch.randn(batch, seq, heads, head_dim, dtype=dtype, device=NPU)
+        for heads in (n_heads, n_kv_heads, n_kv_heads)
+    )
+
+    with torch.no_grad():
+        expected = portable(qkv)
+        actual = fused(qkv)
+
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+
+@requires_npu
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16, torch.float32])
+def test_fused_backend_matches_the_portable_one(dtype):
+    _assert_matches_portable(dtype)
+
+
+@requires_npu
+@pytest.mark.parametrize(("n_heads", "n_kv_heads"), [(4, 4), (4, 2), (8, 1)])
+def test_fused_backend_handles_grouped_heads(n_heads, n_kv_heads):
+    _assert_matches_portable(torch.bfloat16, n_heads=n_heads, n_kv_heads=n_kv_heads, seq=64)
+
+
+@requires_npu
+@pytest.mark.parametrize("window_size", [(7, 0), (0, 0), (3, 2)])
+def test_fused_backend_handles_a_sliding_window(window_size):
+    _assert_matches_portable(torch.bfloat16, window_size=window_size)
+
+
+def _packed_reference(q, k, v, lengths):
+    """Causal attention inside each document, and nothing across documents."""
+    repeats = q.shape[1] // k.shape[1]
+    pieces = []
+    start = 0
+    for length in lengths:
+        rows = slice(start, start + length)
+        query = q[rows].transpose(0, 1).unsqueeze(0)
+        key = k[rows].transpose(0, 1).unsqueeze(0).repeat_interleave(repeats, 1)
+        value = v[rows].transpose(0, 1).unsqueeze(0).repeat_interleave(repeats, 1)
+        attended = torch.nn.functional.scaled_dot_product_attention(
+            query, key, value, is_causal=True
+        )
+        pieces.append(attended.squeeze(0).transpose(0, 1))
+        start += length
+    return torch.cat(pieces, 0)
+
+
+@requires_npu
+def test_fused_backend_packs_documents_and_backpropagates():
+    torch.manual_seed(0)
+    lengths = [5, 9, 3, 12]
+    total, n_heads, n_kv_heads, head_dim = sum(lengths), 4, 2, 16
+    tensors = [
+        torch.randn(total, heads, head_dim, dtype=torch.bfloat16, device=NPU)
+        for heads in (n_heads, n_kv_heads, n_kv_heads)
+    ]
+    # The cumulative lengths carry a leading zero, as the batch helper produces them.
+    cu_doc_lens = torch.tensor(
+        [0, *[sum(lengths[: i + 1]) for i in range(len(lengths))]],
+        dtype=torch.int32,
+        device=NPU,
+    )
+    fused = NPUFusionAttentionBackend(
+        head_dim=head_dim, n_heads=n_heads, n_kv_heads=n_kv_heads, cache=BufferCache()
+    )
+
+    q, k, v = (tensor.clone().requires_grad_() for tensor in tensors)
+    output = fused((q, k, v), cu_doc_lens=cu_doc_lens, max_doc_len=max(lengths))
+    output.float().square().mean().backward()
+
+    reference_q, reference_k, reference_v = (tensor.clone().requires_grad_() for tensor in tensors)
+    reference = _packed_reference(reference_q, reference_k, reference_v, lengths)
+    reference.float().square().mean().backward()
+
+    torch.testing.assert_close(output, reference, rtol=0, atol=0)
+    for actual, expected in (
+        (q.grad, reference_q.grad),
+        (k.grad, reference_k.grad),
+        (v.grad, reference_v.grad),
+    ):
+        torch.testing.assert_close(actual, expected, rtol=1e-2, atol=1e-2)
+
+
+@requires_npu
+def test_fused_backend_hands_the_cached_and_sink_paths_to_the_portable_one():
+    """Decoding and learned sinks are not part of the fused call, but must still work."""
+    torch.manual_seed(0)
+    portable, fused = _backends()
+    qkv = tuple(
+        torch.randn(2, 8, heads, 16, dtype=torch.bfloat16, device=NPU)
+        for heads in (4, 2, 2)
+    )
+    sink = torch.zeros(4, device=NPU)
+
+    def cache():
+        return KVCacheManager(
+            batch_size=2, max_seq_len=32, num_kv_heads=2, head_dim=16, device=NPU
+        )
+
+    with torch.no_grad():
+        torch.testing.assert_close(
+            fused(qkv, kv_cache_manager=cache()),
+            portable(qkv, kv_cache_manager=cache()),
+            rtol=0,
+            atol=0,
+        )
+        torch.testing.assert_close(
+            fused(qkv, sink_bias=sink), portable(qkv, sink_bias=sink), rtol=0, atol=0
+        )
+
+
+@requires_npu
+def test_attention_prefers_the_fused_backend_and_matches_the_portable_one():
+    assert AttentionBackendName.preferred() is AttentionBackendName.npu_fusion
+
+    kwargs = {
+        "d_model": 64,
+        "n_heads": 4,
+        "n_kv_heads": 2,
+        "head_dim": 16,
+        "use_attention_sink": True,
+    }
+    fused = Attention(**kwargs).to(NPU)
+    portable = Attention(**kwargs, backend=AttentionBackendName.torch).to(NPU)
+    portable.load_state_dict(fused.state_dict())
+
+    tokens = torch.randn(2, 16, 64, device=NPU)
+    with torch.no_grad():
+        torch.testing.assert_close(fused(tokens), portable(tokens), rtol=0, atol=0)

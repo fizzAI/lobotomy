@@ -90,6 +90,25 @@ class AttentionBackendName(StrEnum):
     Transformer Engine attention. Supports Hopper (SM 9.0+) and newer NVIDIA GPUs.
     ➡️ :class:`TEAttentionBackend`.
     """
+    npu_fusion = "npu_fusion"
+    """
+    Ascend fused attention (``torch_npu.npu_fusion_attention``). Runs on Ascend NPUs, and
+    is the only backend here that combines document packing with a fused kernel on them.
+    ➡️ :class:`NPUFusionAttentionBackend`
+    """
+
+    @classmethod
+    def preferred(cls) -> "AttentionBackendName":
+        """The backend to use when the configuration does not name one.
+
+        A device that ships a fused attention kernel wants it by default, because it is
+        the implementation there that can also attend within a packed batch of documents;
+        the portable implementation refuses those batches. Everywhere else the portable
+        implementation is the right starting point.
+        """
+        if resolve().supports_fused_attention:
+            return cls.npu_fusion
+        return cls.torch
 
     def get_class(self) -> type["AttentionBackend"]:
         try:
@@ -1322,6 +1341,188 @@ class TEAttentionBackend(AttentionBackend):
             max_seqlen_q=max_doc_len if max_doc_len is not None else max_doc_len_q,
             max_seqlen_kv=max_doc_len if max_doc_len is not None else max_doc_len_k,
         )
+
+
+def _torch_npu():
+    """The ``torch_npu`` package, which is where the fused attention operator lives.
+
+    ``torch.npu`` carries the device management API but not the operators, and the
+    package has to be imported for either to exist.
+    """
+    import torch_npu
+
+    return torch_npu
+
+
+def causal_attention_mask(
+    seq_len_q: int,
+    seq_len_kv: int,
+    device: torch.device,
+    window_size: tuple[int, int] = (-1, -1),
+) -> torch.Tensor:
+    """The mask Ascend fused attention takes: ``True`` where a key is excluded.
+
+    This is the inverse of the PyTorch SDPA convention, which is why it is built here
+    rather than reusing a mask from the portable backend.
+
+    :param seq_len_q: Query positions.
+    :param seq_len_kv: Key positions.
+    :param device: Where to build the mask.
+    :param window_size: ``(left, right)`` reach of a sliding window, inclusive, or
+        ``(-1, -1)`` for plain causal attention.
+    """
+    query = torch.arange(seq_len_q, device=device)[:, None]
+    key = torch.arange(seq_len_kv, device=device)[None, :]
+    excluded = key > query
+    if window_size[0] >= 0:
+        excluded = excluded | (query - key > window_size[0])
+    if window_size[1] >= 0:
+        excluded = excluded | (key - query > window_size[1])
+    return excluded
+
+
+@register_backend(AttentionBackendName.npu_fusion)
+class NPUFusionAttentionBackend(AttentionBackend):
+    """Ascend fused attention, through ``torch_npu.npu_fusion_attention``.
+
+    The mask is what makes this attention causal. The sparse modes that are supposed to
+    generate the triangle inside the kernel returned unmasked attention in every
+    combination tested against torch_npu 2.14 on CANN 9.2, so each path here passes an
+    explicit mask instead. It is the mask the portable backend builds, inverted: Ascend
+    marks the keys to exclude, PyTorch marks the ones to keep. It is built once per shape
+    and window and then cached.
+
+    Document packing uses the kernel's variable-length layout, which takes the cumulative
+    document lengths as Python lists. The kernel applies the mask inside each document, so
+    one mask of the longest document serves the whole packed batch, and the backward pass
+    requires exactly that shape rather than one of the packed length. Packing documents is
+    the common case in this workspace, and the portable backend refuses it, which is why
+    this backend exists rather than being a throughput tweak.
+
+    KV caching and learned sinks are not part of the fused call. Those paths are handed to
+    a portable backend instance with the same configuration, so a model can be trained with
+    the fused kernel and then generate from the same configuration.
+    """
+
+    supports_swa = True
+    supports_kv_cache = True
+    supports_attention_sink = True
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._portable = TorchAttentionBackend(**kwargs)
+
+    @classmethod
+    def assert_supported(cls):
+        if not resolve("npu").is_available():
+            raise RuntimeError("NPUFusionAttentionBackend requires an Ascend NPU")
+        if getattr(_torch_npu(), "npu_fusion_attention", None) is None:
+            raise RuntimeError(
+                "NPUFusionAttentionBackend requires a torch_npu build with "
+                "npu_fusion_attention"
+            )
+
+    def warmup_cache(self, max_seq_len: int, device: torch.device):
+        """Build the causal mask before training so the first step is not slower."""
+        self._mask(max_seq_len, max_seq_len, device)
+
+    def _mask(self, seq_len_q: int, seq_len_kv: int, device: torch.device) -> torch.Tensor:
+        key = f"q={seq_len_q},kv={seq_len_kv},window={self.window_size}"
+        if self.cache is not None:
+            cached = self.cache.get_for_device(key, device)
+            if cached is not None:
+                return cached
+        mask = causal_attention_mask(seq_len_q, seq_len_kv, device, self.window_size)
+        if self.cache is not None:
+            self.cache[key] = mask
+        return mask
+
+    def forward(
+        self,
+        qkv: torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+        cu_doc_lens: torch.Tensor | None = None,
+        cu_doc_lens_q: torch.Tensor | None = None,
+        cu_doc_lens_k: torch.Tensor | None = None,
+        max_doc_len: int | None = None,
+        max_doc_len_q: int | None = None,
+        max_doc_len_k: int | None = None,
+        local_k_slice: slice | None = None,
+        kv_cache_manager: KVCacheManager | None = None,
+        sink_bias: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        # The backend is chosen when the model is built, which can happen before anything
+        # is on an NPU: a model built on the CPU on a machine that has one still asks for
+        # the preferred backend. The fused call has no CPU kernel, and it has no caching or
+        # learned-sink path either, so all of those go to the portable implementation with
+        # the same configuration rather than failing at the first forward.
+        unavailable = isinstance(qkv, torch.Tensor) or qkv[0].device.type != "npu"
+        if unavailable or kv_cache_manager is not None or sink_bias is not None:
+            return self._portable(
+                qkv,
+                cu_doc_lens=cu_doc_lens,
+                cu_doc_lens_q=cu_doc_lens_q,
+                cu_doc_lens_k=cu_doc_lens_k,
+                max_doc_len=max_doc_len,
+                max_doc_len_q=max_doc_len_q,
+                max_doc_len_k=max_doc_len_k,
+                local_k_slice=local_k_slice,
+                kv_cache_manager=kv_cache_manager,
+                sink_bias=sink_bias,
+            )
+
+        del local_k_slice, max_doc_len_q, max_doc_len_k
+        if cu_doc_lens_q is not None or cu_doc_lens_k is not None:
+            raise RuntimeError(
+                f"'{self.__class__.__name__}' requires shared Q/K document boundaries"
+            )
+
+        q, k, v = qkv
+        fused = _torch_npu().npu_fusion_attention
+        scale = self.scale if self.scale is not None else self.head_dim**-0.5
+        keep_prob = 1.0 - self.dropout_p
+
+        if cu_doc_lens is not None:
+            # One packed sequence: flatten the batch dimension the way the variable-length
+            # layout expects, and express the document boundaries the way it takes them.
+            q_flat = q.reshape(-1, q.shape[-2], q.shape[-1])
+            k_flat = k.reshape(-1, k.shape[-2], k.shape[-1])
+            v_flat = v.reshape(-1, v.shape[-2], v.shape[-1])
+            # The cumulative lengths carry a leading zero that the kernel does not take,
+            # and the mask describes one document rather than the whole packed batch: the
+            # backward pass rejects a mask of the packed length.
+            lengths = cu_doc_lens.tolist()
+            if lengths and lengths[0] == 0:
+                lengths = lengths[1:]
+            doc_len = max_doc_len if max_doc_len is not None else max(lengths)
+            mask = self._mask(doc_len, doc_len, q.device)
+            output = fused(
+                q_flat,
+                k_flat,
+                v_flat,
+                self.n_heads,
+                "TND",
+                scale=scale,
+                keep_prob=keep_prob,
+                atten_mask=mask,
+                sparse_mode=0,
+                actual_seq_qlen=lengths,
+                actual_seq_kvlen=lengths,
+            )[0]
+            return output.reshape(q.shape)
+
+        mask = self._mask(q.shape[1], k.shape[1], q.device)
+        output = fused(
+            q.transpose(1, 2),
+            k.transpose(1, 2),
+            v.transpose(1, 2),
+            self.n_heads,
+            "BNSD",
+            scale=scale,
+            keep_prob=keep_prob,
+            atten_mask=mask,
+            sparse_mode=0,
+        )[0]
+        return output.transpose(1, 2).contiguous()
 
 
 def _repeat_kv(x: torch.Tensor, n_rep: int) -> torch.Tensor:
