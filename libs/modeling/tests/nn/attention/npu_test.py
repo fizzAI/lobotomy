@@ -92,6 +92,30 @@ def test_fused_backend_handles_a_sliding_window(window_size):
     _assert_matches_portable(torch.bfloat16, window_size=window_size)
 
 
+@requires_npu
+def test_windowed_fixed_length_attention_backpropagates_like_the_portable_one():
+    """The causal sliding-window path uses kernel sparse_mode 4; check its gradients.
+
+    At the model's sequence length and head dim the windowed kernel scores only the
+    window, so this exercises the fast path rather than the small-shape one above.
+    """
+    torch.manual_seed(0)
+    head_dim, n_heads, n_kv_heads, batch, seq = 32, 4, 2, 2, 512
+    portable, fused = _backends(head_dim, n_heads, n_kv_heads, window_size=(128, 0))
+    qkv = tuple(
+        torch.randn(batch, seq, heads, head_dim, dtype=torch.bfloat16, device=NPU)
+        for heads in (n_heads, n_kv_heads, n_kv_heads)
+    )
+    grad = torch.randn(batch, seq, n_heads, head_dim, dtype=torch.bfloat16, device=NPU)
+
+    def run(backend):
+        inputs = tuple(t.detach().clone().requires_grad_(True) for t in qkv)
+        backend(inputs).backward(grad)
+        return inputs[0].grad.clone()
+
+    torch.testing.assert_close(run(fused), run(portable), rtol=2e-2, atol=2e-2)
+
+
 def _packed_reference(q, k, v, lengths):
     """Causal attention inside each document, and nothing across documents."""
     repeats = q.shape[1] // k.shape[1]

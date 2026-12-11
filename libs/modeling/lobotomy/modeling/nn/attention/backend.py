@@ -1394,12 +1394,15 @@ def causal_attention_mask(
 class NPUFusionAttentionBackend(AttentionBackend):
     """Ascend fused attention, through ``torch_npu.npu_fusion_attention``.
 
-    The mask is what makes this attention causal. The sparse modes that are supposed to
-    generate the triangle inside the kernel returned unmasked attention in every
-    combination tested against torch_npu 2.14 on CANN 9.2, so each path here passes an
-    explicit mask instead. It is the mask the portable backend builds, inverted: Ascend
-    marks the keys to exclude, PyTorch marks the ones to keep. It is built once per shape
-    and window and then cached.
+    The mask is what makes this attention causal. It is the mask the portable backend
+    builds, inverted: Ascend marks the keys to exclude, PyTorch marks the ones to keep.
+    It is built once per shape and window and then cached.
+
+    For fixed-length sliding-window attention the kernel's ``sparse_mode=4`` is used: it
+    scores only the window rather than the whole sequence, given a compressed 2048x2048
+    causal mask and the window as token bounds. The other sparse modes (2/3, and 4 on the
+    variable-length kernel) returned unmasked attention or errored on torch_npu 2.14 /
+    CANN 9.2, so the packed and full-attention paths pass an explicit mask with mode 0.
 
     Document packing uses the kernel's variable-length layout, which takes the cumulative
     document lengths as Python lists. The kernel applies the mask inside each document, so
@@ -1427,8 +1430,7 @@ class NPUFusionAttentionBackend(AttentionBackend):
             raise RuntimeError("NPUFusionAttentionBackend requires an Ascend NPU")
         if getattr(_torch_npu(), "npu_fusion_attention", None) is None:
             raise RuntimeError(
-                "NPUFusionAttentionBackend requires a torch_npu build with "
-                "npu_fusion_attention"
+                "NPUFusionAttentionBackend requires a torch_npu build with npu_fusion_attention"
             )
 
     def warmup_cache(self, max_seq_len: int, device: torch.device):
@@ -1442,6 +1444,23 @@ class NPUFusionAttentionBackend(AttentionBackend):
             if cached is not None:
                 return cached
         mask = causal_attention_mask(seq_len_q, seq_len_kv, device, self.window_size)
+        if self.cache is not None:
+            self.cache[key] = mask
+        return mask
+
+    def _compressed_causal_mask(self, device: torch.device) -> torch.Tensor:
+        """The fixed 2048x2048 upper-triangular mask ``sparse_mode=4`` expects.
+
+        Mode 4 reads this compressed causal mask and derives the sliding window from the
+        token bounds, so the mask itself carries no window. It is the same for every shape
+        and window, so it is cached once per device.
+        """
+        key = "compressed_causal_2048"
+        if self.cache is not None:
+            cached = self.cache.get_for_device(key, device)
+            if cached is not None:
+                return cached
+        mask = torch.ones(2048, 2048, dtype=torch.bool, device=device).triu_(1)
         if self.cache is not None:
             self.cache[key] = mask
         return mask
@@ -1523,7 +1542,36 @@ class NPUFusionAttentionBackend(AttentionBackend):
             )[0]
             return output.reshape(q.shape)
 
-        mask = self._mask(q.shape[1], k.shape[1], q.device)
+        seq_q, seq_kv = q.shape[1], k.shape[1]
+        if (
+            self.window_size[0] >= 0
+            and self.window_size[1] <= 0
+            and seq_q <= 2048
+            and seq_kv <= 2048
+        ):
+            # sparse_mode 4 computes only the sliding window inside the kernel instead of
+            # scoring the whole sequence and masking the window away. It takes a compressed
+            # 2048x2048 causal mask, not a window mask: the window comes from the token
+            # bounds. Verified bit-identical forward and gradients to the explicit-mask path
+            # on CANN 9.2.0. It is causal only (a positive right window mismatches), and the
+            # variable-length (packed) kernel rejects it, so this is the fixed-length causal
+            # window path only.
+            output = fused(
+                q.transpose(1, 2),
+                k.transpose(1, 2),
+                v.transpose(1, 2),
+                self.n_heads,
+                "BNSD",
+                scale=scale,
+                keep_prob=keep_prob,
+                atten_mask=self._compressed_causal_mask(q.device),
+                sparse_mode=4,
+                pre_tockens=self.window_size[0],
+                next_tockens=max(0, self.window_size[1]),
+            )[0]
+            return output.transpose(1, 2).contiguous()
+
+        mask = self._mask(seq_q, seq_kv, q.device)
         output = fused(
             q.transpose(1, 2),
             k.transpose(1, 2),
