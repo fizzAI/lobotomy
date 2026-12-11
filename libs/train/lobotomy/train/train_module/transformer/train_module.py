@@ -9,8 +9,8 @@ import torch
 import torch.distributed as dist
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 from prejac import ScheduleFreePlusAdamW
+from torch.distributed._composable.replicate import DDP
 from torch.distributed.fsdp import FSDPModule, FullyShardedDataParallel
-from torch.nn.parallel import DistributedDataParallel
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data.utils import get_labels, get_patch_labels, split_batch
@@ -718,9 +718,10 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
                 # For HSDP we can delay the gradients all-reduce until the final micro-batch.
                 if self.dp_config.name == DataParallelType.hsdp:
                     self.model.set_requires_all_reduce(is_last_mb)
-            elif isinstance(self.model, DistributedDataParallel) and not is_last_mb:
-                # For DDP, only sync gradients on the final micro-batch.
-                stack.enter_context(self.model.no_sync())
+            elif isinstance(self.model, DDP) and not is_last_mb:
+                # replicate() adds its own DDP mixin, not nn.parallel.DistributedDataParallel.
+                self.model.set_requires_gradient_sync(False)
+                stack.callback(self.model.set_requires_gradient_sync, True)
 
             yield
 
