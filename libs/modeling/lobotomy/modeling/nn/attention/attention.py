@@ -577,7 +577,12 @@ def _head_mix_operators(
     training step.
     """
     heads, rank = mix_to_rank.shape
-    eye = torch.eye(head_dim, dtype=mix_to_rank.dtype, device=mix_to_rank.device)
+    # An explicit int32 range, because ``torch.eye`` lowers to an equality between two
+    # ranges and the compiler picks the narrowest one that fits, which is uint8 for a
+    # head_dim under 256. The device's range kernel has no uint8 output, so the identity is
+    # built from a dtype it does have instead of relying on that choice.
+    index = torch.arange(head_dim, dtype=torch.int32, device=mix_to_rank.device)
+    eye = (index[:, None] == index[None, :]).to(mix_to_rank.dtype)
     # (channel, heads, channel, rank), the identity selecting each channel's own block.
     channels_to_rank = mix_to_rank[None, :, None, :] * eye[:, None, :, None]
     channels_to_heads = mix_to_heads[None, :, None, :] * eye[:, None, :, None]
