@@ -333,12 +333,12 @@ class RMSNorm(LayerNorm):
         multiplies the affine weight in fp32 before rounding to the input dtype, which
         is the order this module uses with ``full_precision=True``, so it replaces the
         fp32 round trip and its slow backward on some devices. A bias is not supported
-        by the kernel, and the compiled path keeps the native ops it can trace.
+        by the kernel. The kernel is a traceable custom op, so the compiled path uses it
+        too rather than the native chain, which fuses poorly on these devices.
         """
         if (
             not self.full_precision
             or self.bias is not None
-            or torch.compiler.is_compiling()
             or x.dtype not in (torch.float32, torch.bfloat16)
             or not resolve(x.device).prefers_fused_rms_norm
         ):

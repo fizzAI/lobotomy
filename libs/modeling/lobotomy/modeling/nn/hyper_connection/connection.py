@@ -323,8 +323,7 @@ def _fused_full_state_rms(state, width, eps):
     its slow backward on some devices are skipped without a meaningful numerical change.
     """
     if (
-        torch.compiler.is_compiling()
-        or state.dtype not in (torch.float32, torch.bfloat16)
+        state.dtype not in (torch.float32, torch.bfloat16)
         or not resolve(state.device).prefers_fused_rms_norm
     ):
         return None
