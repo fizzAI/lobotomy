@@ -151,13 +151,28 @@ python -m lobotomy.pretrain.pretrain \
 ```
 
 Packed mode enables `dataset.generate_doc_lengths=true` by default, so each document has independent
-causal attention and position indices. FlexAttention (`flex` and `flex_flash`) and FlashAttention 4
-support these boundaries. For example:
+causal attention and position indices. FlexAttention (`flex` and `flex_flash`), FlashAttention 4, and
+the Ascend fused backend (`npu_fusion`, selected automatically on an NPU) support these boundaries.
+For example:
 
 ```bash
 --recipe.data.mode=pack \
 --dataset.sequence_length=512 \
 --model.block.sequence_mixer.backend=flex
+```
+
+`recipe.data.paths` reads explicit shards instead of a named mix, which is how a run reaches a local
+or already-tokenized corpus. Each entry is a path or a glob; globs expand when the dataset is built.
+A shard is a headerless array of token IDs, not an `.npy`-formatted file, even though its name ends in
+`.npy`: the loader memory-maps it from byte zero and divides the file size by the item size to find
+its length. `numpy.save` prepends a header, which the loader then reads as tokens, so write shards
+with `tobytes()` or through `lobotomy.data.utils.write_array_to_disk`. Without an explicit
+`dataset.dtype`, the dtype is the smallest unsigned integer that holds the tokenizer's vocabulary,
+which is `uint16` for the 16k Rambley tokenizers.
+
+```bash
+--recipe.data.paths='["/shards/*.npy"]' \
+--recipe.data.mode=pack
 ```
 
 Packed targets exclude predictions from the last token of one document to the first token of the

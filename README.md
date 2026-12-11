@@ -180,12 +180,20 @@ Ascend devices are supported through `torch_npu`, which is the `ascend` extra on
 uv pip install "torch==2.14.0" --index-url https://download.pytorch.org/whl/cpu
 uv pip install "torch-npu==2.14.0"
 
+# The third-party dependencies the workspace packages declare.
+uv pip install cached-path dataclass-extensions pyyaml rich transformers safetensors \
+    huggingface_hub tqdm bettermap importlib_resources requests urllib3 click packaging \
+    tokenizers 'filelock<4' pytest pytest-xdist
+uv pip install "prejac @ git+https://cgit.allura.moe/git/fizz/prejac.git@0abaead908680ba34e28dc3262ab71b225dda949"
+
 # The workspace packages, without letting their torch>=2.6 requirement pick a different
-# build, and the third-party dependencies they declare.
-uv pip install --no-deps -e libs/utils -e libs/io -e libs/config -e libs/runtime -e libs/modeling
-uv pip install cached-path dataclass-extensions rich transformers safetensors \
-    huggingface_hub tqdm bettermap importlib_resources requests urllib3 click \
-    pytest pytest-xdist tokenizers
+# build. Each path needs its own -e: one -e followed by several paths installs the rest
+# as copies, so edits to the checkout stop taking effect.
+for p in libs/utils libs/io libs/config libs/runtime libs/modeling libs/data libs/eval \
+         libs/train libs/cli libs/experiments apps/pretrain apps/tokenize apps/hf \
+         apps/preference apps/embedding apps/rl; do
+  uv pip install --no-deps -e "$p"
+done
 
 # Every shell that runs Python needs the CANN environment.
 source /usr/local/Ascend/ascend-toolkit/set_env.sh
@@ -211,6 +219,38 @@ backend rejects reductions that this Torch release lowers to; hand-written Trito
 need a Triton built for Ascend, which is not assumed; and graph capture stays off because
 the trainer's capture path is CUDA-specific. The speed monitor reports no peak FLOPS for
 an NPU: published figures describe a whole chip, and a virtual partition shares it.
+
+#### Pretraining on an NPU
+
+The pretrainer needs no NPU-specific flags. Packed documents are the case the fused
+backend exists for, and the case to check first, because the portable backend refuses
+them:
+
+```bash
+lobotomy-fizz-pretrain \
+  --recipe.model_shape=10m-v3 \
+  --recipe.data.paths='["/shards/*.npy"]' \
+  --recipe.data.mode=pack \
+  --recipe.eval.ppl=false \
+  --trainer.callbacks.wandb.enabled=false \
+  --trainer.save_folder=/checkpoints/10m-v3 \
+  --dataset.sequence_length=512 \
+  --data_loader.global_batch_size=16384 \
+  --train_module.rank_microbatch_size=2048 \
+  --trainer.max_duration.value=400 \
+  --trainer.max_duration.unit=steps
+```
+
+`--recipe.model_shape` must name a shape that `lobotomy.pretrain.models.MODEL_SHAPES`
+defines; `--dry-run` prints the resolved configuration and parameter counts before
+anything is allocated. W&B is enabled by default and requires `WANDB_API_KEY`, so a first
+run on a new host sets `trainer.callbacks.wandb.enabled=false`.
+
+A training shard is a headerless array of token IDs, not an `.npy`-formatted file, even
+though its name ends in `.npy`: the loader memory-maps it from byte zero and divides the
+file size by the item size to find its length. `numpy.save` prepends a header, which the
+loader then reads as tokens, so write shards with `tobytes()` or through
+`lobotomy.data.utils.write_array_to_disk`.
 
 ## Import path changes
 
