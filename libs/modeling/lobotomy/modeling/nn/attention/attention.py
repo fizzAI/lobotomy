@@ -589,24 +589,32 @@ class _ExpandHeadMix(torch.autograd.Function):
     """Repeat a head mix along the channel diagonal, which is fixed."""
 
     @staticmethod
-    def forward(ctx, mix, identity):
+    def forward(ctx, mix, identity, groups):
         rows, cols = mix.shape
-        ctx.head_dim = dim = identity.shape[0]
+        ctx.width = width = identity.shape[0]
         blocks = identity[None, :, None, :] * mix[:, None, :, None]
-        return blocks.reshape(rows * dim, cols * dim)
+        operator = blocks.reshape(rows * width, cols * width)
+        if groups == 1:
+            return operator
+        return operator.expand(groups, -1, -1).contiguous()
 
     @staticmethod
     def backward(ctx, grad):
-        dim = ctx.head_dim
-        blocks = grad.unflatten(0, (-1, dim)).unflatten(2, (-1, dim))
+        width = ctx.width
+        blocks = grad.unflatten(-2, (-1, width)).unflatten(-1, (-1, width))
         # Only the diagonal of each channel block depends on the mix weight.
-        return blocks.diagonal(dim1=1, dim2=3).sum(-1), None
+        diagonal = blocks.diagonal(dim1=-3, dim2=-1)
+        if grad.ndim == 3:
+            # Restore channel order before the single BF16 reduction. Expanding
+            # outside this function would sum groups first and round twice.
+            diagonal = diagonal.permute(1, 2, 0, 3).flatten(2)
+        return diagonal.sum(-1), None, None
 
 
 def _head_mix_operators(
-    mix_to_rank: torch.Tensor, mix_to_heads: torch.Tensor, head_dim: int
+    mix_to_rank: torch.Tensor, mix_to_heads: torch.Tensor, width: int, groups: int = 1
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Turn the two ``(heads, rank)`` mixes into operators over ``(tokens, heads * head_dim)``.
+    """Build the two head-mix operators for each group of ``width`` channels.
 
     Each mix contracts over heads separately for every channel, so it is the same head mix
     repeated on the diagonal of the channel dimension. Written that way the contraction
@@ -620,9 +628,28 @@ def _head_mix_operators(
     # ranges and the compiler picks the narrowest one that fits, which is uint8 for a
     # head_dim under 256. The device's range kernel has no uint8 output, so the identity is
     # built from a dtype it does have instead of relying on that choice.
-    index = torch.arange(head_dim, dtype=torch.int32, device=mix_to_rank.device)
+    index = torch.arange(width, dtype=torch.int32, device=mix_to_rank.device)
     eye = (index[:, None] == index[None, :]).to(mix_to_rank.dtype)
-    return _ExpandHeadMix.apply(mix_to_rank, eye), _ExpandHeadMix.apply(mix_to_heads.T, eye)
+    return _ExpandHeadMix.apply(mix_to_rank, eye, groups), _ExpandHeadMix.apply(
+        mix_to_heads.T, eye, groups
+    )
+
+
+def _dense_postmix(att, a, b, width):
+    heads, head_dim = att.shape[-2:]
+    groups = head_dim // width
+    down, up = _head_mix_operators(a, b, width, groups)
+    if groups == 1:
+        mixed = att.reshape(-1, heads * head_dim) @ down
+        return att + (mixed @ up).reshape_as(att)
+
+    # Channels mix independently. Batching groups avoids multiplying by the
+    # zeros between them, while keeping the token reduction intact in backward.
+    split = att.reshape(-1, heads, groups, width)
+    grouped = split.permute(2, 0, 1, 3).contiguous().flatten(2)
+    mixed = torch.bmm(torch.bmm(grouped, down), up)
+    restored = mixed.unflatten(-1, (heads, width)).permute(1, 2, 0, 3)
+    return att + restored.reshape_as(att)
 
 
 class VirtualHeadAttention(Attention):
@@ -777,22 +804,28 @@ class VirtualHeadAttention(Attention):
                 postmix = None
             if postmix is not None:
                 return postmix(att, self.postmix_a, self.postmix_b)
-        if self._use_dense_postmix(device_type):
-            to_rank, to_heads = _head_mix_operators(self.postmix_a, self.postmix_b, att.shape[-1])
-            mixed = att.reshape(-1, att.shape[-2] * att.shape[-1]) @ to_rank
-            return att + (mixed @ to_heads).reshape(att.shape)
+        width = self._dense_postmix_width(device_type)
+        if width is not None:
+            return _dense_postmix(att, self.postmix_a, self.postmix_b, width)
         mixed = torch.einsum("bthd,hr->btrd", att, self.postmix_a)
         return att + torch.einsum("btrd,hr->bthd", mixed, self.postmix_b)
 
-    def _use_dense_postmix(self, device_type: str) -> bool:
-        return self.virtual_kernel_backend == "auto" and device_type == "npu"
+    def _dense_postmix_width(self, device_type: str) -> int | None:
+        if self.virtual_kernel_backend != "auto" or device_type != "npu":
+            return None
+        if (
+            (self.n_heads, self.postmix_rank, self.head_dim) == (16, 4, 128)
+            and self.postmix_a.dtype == self.postmix_b.dtype == torch.bfloat16
+            and not torch.is_autocast_enabled(device_type)
+        ):
+            return 16
+        return self.head_dim
 
     def num_flops_per_token(self, seq_len: int) -> int:
         mix_params = self.premix.numel() + self.postmix_a.numel() + self.postmix_b.numel()
         premix_flops = 6 * self.n_heads * self.head_dim * self.head_dim
         postmix_flops = 12 * self.n_heads * self.postmix_rank * self.head_dim
-        if self._use_dense_postmix(self.postmix_a.device.type):
-            postmix_flops *= self.head_dim
+        postmix_flops *= self._dense_postmix_width(self.postmix_a.device.type) or 1
         return super().num_flops_per_token(seq_len) - 6 * mix_params + premix_flops + postmix_flops
 
     def virtual_folding_param_delta(self) -> int:

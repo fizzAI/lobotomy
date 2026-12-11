@@ -10,7 +10,7 @@ from lobotomy.modeling.nn.attention import (
     AttentionType,
     VirtualHeadAttention,
 )
-from lobotomy.modeling.nn.attention.attention import _head_mix_operators
+from lobotomy.modeling.nn.attention.attention import _dense_postmix, _head_mix_operators
 from lobotomy.modeling.nn.layer_norm import LayerNormConfig
 from lobotomy.modeling.nn.transformer.init import InitMethod
 from lobotomy.modeling.testing import GPU_MARKS, requires_npu
@@ -91,6 +91,46 @@ def test_dense_head_mix_gradients_match_kronecker_products():
     expected_grads = torch.autograd.grad(expected, weights, grads)
     for a, b in zip(actual_grads, expected_grads, strict=True):
         torch.testing.assert_close(a, b)
+
+
+def test_grouped_postmix_keeps_channels_independent():
+    torch.manual_seed(42)
+    att = torch.randn(2, 5, 8, 4).transpose(-1, -2).requires_grad_()
+    a, b = (torch.randn(4, 3, requires_grad=True) for _ in range(2))
+    actual = _dense_postmix(att, a, b, width=2)
+    expected = att + b @ (a.T @ att)
+    grad = torch.randn_like(actual)
+    inputs = (att, a, b)
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, inputs, grad), torch.autograd.grad(expected, inputs, grad)
+    )
+
+
+@requires_npu
+def test_npu_grouped_postmix_preserves_bf16_gradients():
+    torch.manual_seed(42)
+    module = VirtualHeadAttention(
+        d_model=1024, n_heads=16, n_kv_heads=2, head_dim=128, virtual_expansion=2
+    ).to(device="npu", dtype=torch.bfloat16)
+    with torch.no_grad():
+        module.postmix_b.normal_(std=0.02)
+    att = torch.randn(2, 512, 16, 128, device="npu", dtype=torch.bfloat16, requires_grad=True)
+    inputs = (att, module.postmix_a, module.postmix_b)
+    grad = torch.randn_like(att)
+    actual = module._mix_attention(att)
+    expected = _dense_postmix(*inputs, width=128)
+    torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, inputs, grad),
+        torch.autograd.grad(expected, inputs, grad),
+        atol=0,
+        rtol=0,
+    )
+    grouped_flops = module.num_flops_per_token(512)
+    module.virtual_kernel_backend = "torch"
+    postmix_flops = 12 * module.n_heads * module.postmix_rank * module.head_dim
+    assert grouped_flops - module.num_flops_per_token(512) == postmix_flops * (16 - 1)
 
 
 @requires_npu
