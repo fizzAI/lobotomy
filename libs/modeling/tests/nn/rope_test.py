@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.modeling.nn.buffer_cache import BufferCache
 from lobotomy.modeling.nn.rope import (
     ABFRoPEScalingConfig,
     ComplexRotaryEmbedding,
@@ -16,6 +17,18 @@ from lobotomy.modeling.nn.rope import (
     compute_inv_freqs,
 )
 from lobotomy.modeling.testing import DEVICES, requires_flash_attn_2, requires_gpu
+
+
+def test_rotary_embeddings_share_an_initially_empty_cache_by_configuration():
+    cache = BufferCache()
+    first = RotaryEmbedding(head_size=32, cache=cache)
+    same = RotaryEmbedding(head_size=32, cache=cache)
+    wider = RotaryEmbedding(head_size=64, cache=cache)
+    device = torch.device("cpu")
+
+    buffers = first.get_buffers(8, device)
+    assert same.get_buffers(8, device).pos_sin.data_ptr() == buffers.pos_sin.data_ptr()
+    assert wider.get_buffers(8, device).pos_sin.shape == (8, 64)
 
 
 @pytest.mark.parametrize("device", DEVICES)

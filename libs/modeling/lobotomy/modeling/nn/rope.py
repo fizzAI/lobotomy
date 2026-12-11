@@ -439,8 +439,12 @@ class RotaryEmbeddingBase(nn.Module):
                 scaling, (PIRoPEScalingConfig, YaRNRoPEScalingConfig)
             ):
                 raise OLMoConfigurationError("HoPE supports only PI or YaRN scaling")
-        self._cache = (cache or BufferCache()).with_namespace(
-            f"RoPE_theta={self.theta}_partial={partial_rotary_factor}_scaling={self.scaling!r}_hope={self.hope!r}"
+        self._buffer_key = (
+            f"RoPE_type={type(self).__name__}_dim={self.rotary_dim}_theta={self.theta}"
+            f"_scaling={self.scaling!r}_hope={self.hope!r}"
+        )
+        self._cache = (cache if cache is not None else BufferCache()).with_namespace(
+            self._buffer_key
         )
 
     def _compute_inv_freq(self, device: torch.device) -> tuple[torch.Tensor, float]:

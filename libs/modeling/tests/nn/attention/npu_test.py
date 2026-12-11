@@ -47,6 +47,21 @@ def test_causal_attention_mask_applies_the_window():
     ]
 
 
+def test_fused_backends_share_masks_with_an_initially_empty_cache(monkeypatch):
+    monkeypatch.setattr(
+        NPUFusionAttentionBackend, "assert_supported", classmethod(lambda cls: None)
+    )
+    cache = BufferCache()
+    kwargs = {"head_dim": 16, "n_heads": 4, "window_size": (2, 0), "cache": cache}
+    first = AttentionBackendName.npu_fusion.build(**kwargs)
+    second = AttentionBackendName.npu_fusion.build(**kwargs)
+    device = torch.device("cpu")
+
+    mask = first._mask(8, 8, device)
+    assert second._mask(8, 8, device) is mask
+    assert second._mask(7, 7, device) is not mask
+
+
 def _backends(head_dim=16, n_heads=4, n_kv_heads=2, window_size=(-1, -1)):
     kwargs = {
         "head_dim": head_dim,
