@@ -34,21 +34,31 @@ def cross_entropy_loss(
     :returns: The cross entropy loss and optionally the z-loss.
     """
     logits = logits.float()
-    loss = F.cross_entropy(logits, labels, ignore_index=ignore_index, reduction=reduction)
-
     if not compute_z_loss:
+        loss = F.cross_entropy(logits, labels, ignore_index=ignore_index, reduction=reduction)
         return loss, None
 
-    z_squared = logits.logsumexp(-1).pow(2)
-    mask = labels != ignore_index
+    # Compute the row log-normalizer once and derive both losses from it. Calling
+    # F.cross_entropy and then logits.logsumexp(-1) separately runs two full passes over
+    # the (N, vocab) logits in the forward and two more in the backward, which dominates
+    # the loss cost at large microbatches.
+    log_z = logits.logsumexp(-1)
+    valid = labels != ignore_index
+    targets = labels.masked_fill(~valid, 0)
+    target_logits = logits.gather(-1, targets.unsqueeze(-1)).squeeze(-1)
+    loss = (log_z - target_logits) * valid
+    z_squared = log_z.square()
     if reduction == "mean":
-        z_squared = (z_squared * mask).sum() / mask.sum()
+        count = valid.sum()
+        loss = loss.sum() / count
+        z_squared = (z_squared * valid).sum() / count
     elif reduction == "sum":
-        z_squared = (z_squared * mask).sum()
+        loss = loss.sum()
+        z_squared = (z_squared * valid).sum()
+    # For "none" the per-token losses are kept as-is, and z-loss stays unmasked at
+    # ignored tokens, matching the previous behavior.
 
-    z_loss = z_loss_multiplier * z_squared
-
-    return loss, z_loss
+    return loss, z_loss_multiplier * z_squared
 
 
 _fused_linear_cross_entropy_loss: Callable | None = None
