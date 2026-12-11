@@ -751,14 +751,22 @@ class VirtualHeadAttention(Attention):
                 postmix = None
             if postmix is not None:
                 return postmix(att, self.postmix_a, self.postmix_b)
-        to_rank, to_heads = _head_mix_operators(self.postmix_a, self.postmix_b, att.shape[-1])
-        mixed = att.reshape(-1, att.shape[-2] * att.shape[-1]) @ to_rank
-        return att + (mixed @ to_heads).reshape(att.shape)
+        if self._use_dense_postmix(device_type):
+            to_rank, to_heads = _head_mix_operators(self.postmix_a, self.postmix_b, att.shape[-1])
+            mixed = att.reshape(-1, att.shape[-2] * att.shape[-1]) @ to_rank
+            return att + (mixed @ to_heads).reshape(att.shape)
+        mixed = torch.einsum("bthd,hr->btrd", att, self.postmix_a)
+        return att + torch.einsum("btrd,hr->bthd", mixed, self.postmix_b)
+
+    def _use_dense_postmix(self, device_type: str) -> bool:
+        return self.virtual_kernel_backend == "auto" and device_type == "npu"
 
     def num_flops_per_token(self, seq_len: int) -> int:
         mix_params = self.premix.numel() + self.postmix_a.numel() + self.postmix_b.numel()
         premix_flops = 6 * self.n_heads * self.head_dim * self.head_dim
         postmix_flops = 12 * self.n_heads * self.postmix_rank * self.head_dim
+        if self._use_dense_postmix(self.postmix_a.device.type):
+            postmix_flops *= self.head_dim
         return super().num_flops_per_token(seq_len) - 6 * mix_params + premix_flops + postmix_flops
 
     def virtual_folding_param_delta(self) -> int:

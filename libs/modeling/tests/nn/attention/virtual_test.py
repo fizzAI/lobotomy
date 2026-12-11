@@ -12,7 +12,7 @@ from lobotomy.modeling.nn.attention import (
 )
 from lobotomy.modeling.nn.layer_norm import LayerNormConfig
 from lobotomy.modeling.nn.transformer.init import InitMethod
-from lobotomy.modeling.testing import GPU_MARKS
+from lobotomy.modeling.testing import GPU_MARKS, requires_npu
 from lobotomy.modeling.testing.flex import flex_math_backend  # noqa: F401
 
 
@@ -60,6 +60,42 @@ def test_virtual_attention_reference_and_gradients(heads, kv_heads, expansion):
         assert name == ref_name
         torch.testing.assert_close(param.grad, ref_param.grad, rtol=2e-5, atol=2e-6)
     assert config.num_params(24) == sum(p.numel() for p in attn.parameters())
+
+
+@pytest.mark.parametrize("kernel_backend", ["auto", "torch"])
+def test_cpu_virtual_postmix_does_not_build_dense_operators(monkeypatch, kernel_backend):
+    from lobotomy.modeling.nn.attention import attention
+
+    def unexpected(*args):
+        pytest.fail("CPU postmix built dense operators")
+
+    monkeypatch.setattr(attention, "_head_mix_operators", unexpected)
+    module = VirtualHeadAttention(d_model=64, n_heads=4, virtual_kernel_backend=kernel_backend)
+    att = torch.randn(2, 8, 4, 16)
+    torch.testing.assert_close(module._mix_attention(att), att)
+
+
+@requires_npu
+def test_npu_virtual_postmix_matches_torch_and_counts_dense_flops():
+    torch.manual_seed(0)
+    module = VirtualHeadAttention(d_model=64, n_heads=4, postmix_rank=3).to("npu")
+    with torch.no_grad():
+        module.postmix_b.normal_()
+    att = torch.randn(2, 8, 4, 16, device="npu", requires_grad=True)
+    grad = torch.randn_like(att)
+    inputs = (att, module.postmix_a, module.postmix_b)
+    actual = module._mix_attention(att)
+    actual_grads = torch.autograd.grad(actual, inputs, grad)
+    dense_flops = module.num_flops_per_token(8)
+
+    module.virtual_kernel_backend = "torch"
+    expected = module._mix_attention(att)
+    expected_grads = torch.autograd.grad(expected, inputs, grad)
+    torch.testing.assert_close(actual, expected, rtol=1e-4, atol=1e-5)
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=True):
+        torch.testing.assert_close(actual_grad, expected_grad, rtol=1e-4, atol=1e-5)
+    postmix_flops = 12 * module.n_heads * module.postmix_rank * module.head_dim
+    assert dense_flops - module.num_flops_per_token(8) == postmix_flops * (module.head_dim - 1)
 
 
 @pytest.mark.parametrize("head_norm", [False, True])
