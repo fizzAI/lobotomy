@@ -27,7 +27,7 @@ uv sync --package pretrain --extra hf --extra wandb
 ```
 
 Other extras include `eval` and `comet` on `cli` and `pretrain` (and `hf`, `wandb`
-on `experiments`), and `fa4`, `fla`, and `torchao`
+on `experiments`), `ascend` on `runtime`, and `fa4`, `fla`, and `torchao`
 on `modeling`. Install the dependencies required by your chosen attention backend
 and training configuration; the base installation does not include every backend.
 
@@ -164,6 +164,54 @@ Registering an accelerator is not the same as supporting one. The Triton kernels
 and porting them is separate work that the accelerator layer makes visible rather than
 performs.
 
+#### Ascend NPUs
+
+Ascend devices are supported through `torch_npu`, which is the `ascend` extra on
+`runtime`. Two things make the setup less obvious than it looks:
+
+- The Torch build must be the CPU one. The CUDA build registers allocator settings that
+  `torch_npu` registers again, and the interpreter aborts during import.
+- `torch_npu` accepts exactly one Torch release, so pin both to the versions that match
+  and install them before anything that might re-resolve Torch. `uv sync` installs the
+  default Torch build from the lock (and resolves the optional git dependencies), which is
+  why the steps below use `uv pip` and leave Torch alone.
+
+```bash
+uv pip install "torch==2.14.0" --index-url https://download.pytorch.org/whl/cpu
+uv pip install "torch-npu==2.14.0"
+
+# The workspace packages, without letting their torch>=2.6 requirement pick a different
+# build, and the third-party dependencies they declare.
+uv pip install --no-deps -e libs/utils -e libs/io -e libs/config -e libs/runtime -e libs/modeling
+uv pip install cached-path dataclass-extensions rich transformers safetensors \
+    huggingface_hub tqdm bettermap importlib_resources requests urllib3 click \
+    pytest pytest-xdist tokenizers
+
+# Every shell that runs Python needs the CANN environment.
+source /usr/local/Ascend/ascend-toolkit/set_env.sh
+```
+
+Check the versions agree with `uv pip show torch-npu`, which declares the Torch release it
+was built against. Then check the device with:
+
+```bash
+python -m pytest libs/modeling/tests/nn/attention/npu_test.py -m npu
+```
+
+What runs: the device is selected automatically (`get_default_device()` returns `npu`),
+`hccl` is the distributed backend, autocast is in `bfloat16`, and the fused attention
+backend `npu_fusion` is the default there. It is the backend that attends within a packed
+batch of documents, which the portable one refuses; those two are checked against each
+other in the test above. Learned sinks and KV caching are handled by the portable backend
+inside the fused one, so a configuration that trains with the fused kernel can also
+generate.
+
+What does not run: `torch.compile` is reported as unsupported because the Ascend Inductor
+backend rejects reductions that this Torch release lowers to; hand-written Triton kernels
+need a Triton built for Ascend, which is not assumed; and graph capture stays off because
+the trainer's capture path is CUDA-specific. The speed monitor reports no peak FLOPS for
+an NPU: published figures describe a whole chip, and a virtual partition shares it.
+
 ## Import path changes
 
 In-loop evaluation now lives in `libs/eval`. Replace `olmo_eval` imports with
@@ -284,6 +332,7 @@ local to the function that needs them, so importing a package does not require e
 | Marker | Meaning |
 | --- | --- |
 | `gpu` | Requires a GPU device. Covers Apple MPS as well as CUDA, so `-m "not gpu"` is a CPU-only lane on any machine. |
+| `npu` | Requires an Ascend NPU. Also marked `gpu`, so the CPU lane skips it, and `-m npu` runs only the Ascend tests. |
 | `slow` | Full evaluation metric integration tests. |
 | `network` | Reaches S3, GCS, or Hugging Face and needs credentials. Applied automatically to any test using a cloud fixture (`s3_checkpoint_dir`, `gcs_checkpoint_dir`, `hf_checkpoint_dir`, and the bucket-name fixtures); mark a test by hand when it fetches a URL directly. |
 | `cpu_intensive` | Sustained CPU work: Inductor/Triton code generation or autotuning, package builds, or one spawned torch process per distributed rank. |

@@ -191,6 +191,7 @@ log_cli = false
 log_cli_level = "DEBUG"
 markers = [
     "gpu: requires a GPU device, CUDA or Apple MPS alike",
+    "npu: requires an Ascend NPU; also marked gpu, so the CPU lane skips it",
     "slow: full evaluation metric integration tests",
     "network: reaches S3, GCS, or Hugging Face and needs credentials; applied automatically to tests using a cloud fixture",
     # Resource-intensity flags, orthogonal to the capability markers above: a test can
