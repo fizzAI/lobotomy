@@ -158,6 +158,9 @@ def _run_scalar_read(values, gate):
         else:
             if not _ascend_scalar_mix_ready(values, gate):
                 return None
+            # Ascend autocast promotes a BF16 sum to FP32.
+            if gate.dtype == torch.bfloat16 and torch.is_autocast_enabled("npu"):
+                return None
             from ...kernels.ascend_hyper_mix import scalar_read
     except ImportError:
         return None
@@ -172,7 +175,7 @@ def _ascend_scalar_mix_ready(values, gate):
         and width % 128 == 0
         and 0 < values.numel() < 2**31
         and values.dtype in (torch.float32, torch.bfloat16)
-        and gate.dtype == torch.float32
+        and (gate.dtype == torch.float32 or values.dtype == gate.dtype == torch.bfloat16)
         and has_npu_triton()
     )
 
@@ -210,6 +213,7 @@ def update_streams(residual, output, write, matrix, *, streams, kernel_backend):
         and output.shape == (*state.shape[:-2], state.shape[-1])
         and write.shape == (*state.shape[:-1], 1)
         and output.dtype in (torch.float32, torch.bfloat16)
+        and (write.dtype == torch.float32 or output.dtype == torch.bfloat16)
         and _ascend_scalar_mix_ready(state, write)
     ):
         try:

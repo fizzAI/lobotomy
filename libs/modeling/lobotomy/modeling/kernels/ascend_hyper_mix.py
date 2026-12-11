@@ -28,18 +28,20 @@ def _offsets(ROWS, WIDTH: tl.constexpr, BT: tl.constexpr, BC: tl.constexpr):
 def _read_forward(X, G, Y, ROWS, WIDTH: tl.constexpr, BT: tl.constexpr, BC: tl.constexpr):
     xs, xm, ys, ym, gs, gm = _offsets(ROWS, WIDTH, BT, BC)
     x = tl.load(X + xs, xm, 0).to(tl.float32)
-    gate = tl.load(G + gs, gm, 0)
-    mixed = tl.sum(x * gate[:, :, None], 1)
+    gate = tl.load(G + gs, gm, 0).to(tl.float32)
+    product = (x * gate[:, :, None]).to(Y.dtype.element_ty).to(tl.float32)
+    mixed = tl.sum(product, 1)
     tl.store(Y + ys, mixed, ym)
 
 
 @triton.jit
 def _read_backward(X, G, DY, DX, DG, ROWS, WIDTH: tl.constexpr, BT: tl.constexpr, BC: tl.constexpr):
     xs, xm, ys, ym, gs, gm = _offsets(ROWS, WIDTH, BT, BC)
-    dy = tl.load(DY + ys, ym, 0)
+    dy = tl.load(DY + ys, ym, 0).to(tl.float32)
     x = tl.load(X + xs, xm, 0).to(tl.float32)
-    gate = tl.load(G + gs, gm, 0)
-    dgate = tl.sum(x * dy[:, None, :], 2)
+    gate = tl.load(G + gs, gm, 0).to(tl.float32)
+    product = (x * dy[:, None, :]).to(G.dtype.element_ty).to(tl.float32)
+    dgate = tl.sum(product, 2)
     tl.store(DG + gs, dgate, gm)
     tl.store(DX + xs, dy[:, None, :] * gate[:, :, None], xm)
 
@@ -49,7 +51,7 @@ def _update_forward(X, V, G, Y, ROWS, WIDTH: tl.constexpr, BT: tl.constexpr, BC:
     xs, xm, vs, vm, gs, gm = _offsets(ROWS, WIDTH, BT, BC)
     x = tl.load(X + xs, xm, 0).to(tl.float32)
     v = tl.load(V + vs, vm, 0).to(tl.float32)
-    gate = tl.load(G + gs, gm, 0)
+    gate = tl.load(G + gs, gm, 0).to(tl.float32)
     # The native update rounds the product to the residual dtype before adding.
     product = (v[:, None, :] * gate[:, :, None]).to(X.dtype.element_ty).to(tl.float32)
     tl.store(Y + xs, x + product, xm)
@@ -62,9 +64,13 @@ def _update_backward(
     xs, xm, vs, vm, gs, gm = _offsets(ROWS, WIDTH, BT, BC)
     dy = tl.load(DY + xs, xm, 0).to(tl.float32)
     v = tl.load(V + vs, vm, 0).to(tl.float32)
-    gate = tl.load(G + gs, gm, 0)
-    dgate = tl.sum(v[:, None, :] * dy, 2)
-    dv = tl.sum(gate[:, :, None] * dy, 1)
+    gate = tl.load(G + gs, gm, 0).to(tl.float32)
+    # A BF16 gate is only used with a BF16 branch. In that case the products
+    # in both gradients round to BF16 before their respective reductions.
+    dgate_product = (v[:, None, :] * dy).to(G.dtype.element_ty).to(tl.float32)
+    dv_product = (gate[:, :, None] * dy).to(G.dtype.element_ty).to(tl.float32)
+    dgate = tl.sum(dgate_product, 2)
+    dv = tl.sum(dv_product, 1)
     tl.store(DG + gs, dgate, gm)
     tl.store(DV + vs, dv, vm)
 
@@ -104,7 +110,7 @@ class _ScalarRead(torch.autograd.Function):
 
 
 def scalar_read(x, gate):
-    """Read four contiguous streams with contiguous per-token FP32 scalar gates."""
+    """Read four contiguous streams with contiguous per-token scalar gates."""
     return _ScalarRead.apply(x, gate)
 
 
@@ -125,7 +131,7 @@ class _StreamUpdate(torch.autograd.Function):
     def backward(ctx, dy):
         output, gate = ctx.saved_tensors
         if torch.is_grad_enabled():
-            dstate = dy.unflatten(-1, (4, -1)).float()
+            dstate = dy.unflatten(-1, (4, -1)).to(gate.dtype)
             doutput = (dstate * gate).sum(-2).to(output.dtype)
             dgate = (dstate * output.unsqueeze(-2)).sum(-1, keepdim=True)
             return dy, doutput, dgate
@@ -140,5 +146,5 @@ class _StreamUpdate(torch.autograd.Function):
 
 
 def stream_update(x, output, gate):
-    """Add a branch output to four contiguous streams with per-token FP32 gates."""
+    """Add a branch output to four contiguous streams with per-token scalar gates."""
     return _StreamUpdate.apply(x, output, gate)
