@@ -63,7 +63,16 @@ MODEL_SHAPES: dict[str, dict[str, Any]] = {
         "head_dim": 64,
         "hidden_size_multiplier": 0.9375,  # resolves to FFN width 2560 (2.5x d_model)
         "hidden_size_multiple_of": 16,
-    }
+    },
+    "sub-3m-v4": {
+        "d_model": 72,
+        "n_layers": 21,
+        "n_heads": 4,
+        "n_kv_heads": 4,
+        "head_dim": 32,
+        "hidden_size_multiplier": 0.9375,  # resolves to FFN width 2560 (2.5x d_model)
+        "hidden_size_multiple_of": 16,
+    },
 }
 
 
