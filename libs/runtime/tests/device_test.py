@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from lobotomy.runtime.accelerator import resolve
+from lobotomy.runtime.accelerator import registered, resolve
 from lobotomy.runtime.device import get_default_device, release_memory, sync_debug_mode
 
 
@@ -10,7 +10,7 @@ def test_get_default_device_matches_the_resolved_accelerator():
 
 
 def test_get_default_device_returns_a_usable_device():
-    assert get_default_device().type in ("cpu", "cuda", "mps")
+    assert get_default_device().type in registered()
 
 
 @pytest.mark.parametrize(

@@ -233,8 +233,8 @@ def init_distributed(
         # Set the device.
         # NOTE: important to do this *before* initializing the process group to avoid
         # other ranks initializing it on device 0.
-        local_rank = int(os.environ[OLMO_LOCAL_RANK_ENV_VAR])
-        resolve(device_type).set_device(torch.device(device_type, local_rank))
+        accelerator = resolve(device_type)
+        accelerator.set_device(accelerator.device(int(os.environ[OLMO_LOCAL_RANK_ENV_VAR])))
 
     if dist.is_initialized():
         existing_backend = dist.get_backend()

@@ -47,6 +47,7 @@ __all__ = [
     "GenericAccelerator",
     "MPSAccelerator",
     "MemoryStats",
+    "NPUAccelerator",
     "available",
     "register",
     "registered",
@@ -108,6 +109,11 @@ class Accelerator(ABC):
     #: returns its log-sum-exp, which is what the learned-sink path needs.
     supports_compiled_attention_lse: ClassVar[bool] = False
 
+    #: Whether the platform ships a fused attention kernel that
+    #: :mod:`lobotomy.modeling.nn.attention` exposes as a backend. It becomes the default
+    #: there, because it is the implementation that handles a batch of packed documents.
+    supports_fused_attention: ClassVar[bool] = False
+
     #: Whether the compiled path may capture CUDA-style graphs for this device.
     supports_graph_capture: ClassVar[bool] = False
 
@@ -149,6 +155,16 @@ class Accelerator(ABC):
     def default_device(self) -> torch.device:
         """The device an unqualified operation should use."""
         return torch.device(self.device_type)
+
+    def device(self, index: int | None = None) -> torch.device:
+        """One of this device type's devices, optionally by index.
+
+        Going through :meth:`default_device` matters for a device type that an extension
+        package contributes: Torch can only parse the name once that package has been
+        loaded, and asking for the default device is what loads it.
+        """
+        base = self.default_device()
+        return base if index is None else torch.device(base.type, index)
 
     def device_count(self) -> int:
         """How many devices of this type are present."""
@@ -470,6 +486,119 @@ def _shared_memory_limit(properties: Any) -> int:
     return int(optin if optin is not None else properties.shared_memory_per_block)
 
 
+class NPUAccelerator(Accelerator):
+    """Ascend NPUs, through the ``torch_npu`` package.
+
+    ``torch.npu`` exists only once ``torch_npu`` has been imported, and importing it binds
+    the CANN runtime to the process. The import happens on first use so an installation
+    that has the package but no working driver still runs on the CPU.
+
+    The device has no equivalent of a compute capability or of per-block shared memory, so
+    both stay ``None`` and every CUDA-specific kernel path stays off. Hand-written Triton
+    kernels need a Triton built for Ascend, which this does not assume is installed.
+    """
+
+    device_type: ClassVar[str] = "npu"
+    dist_backend: ClassVar[str | None] = "hccl"
+    supports_streams: ClassVar[bool] = True
+    supports_sync_debug: ClassVar[bool] = True
+    supports_reduced_precision: ClassVar[bool] = True
+    supports_fused_attention: ClassVar[bool] = True
+    # ``torch.compile`` does not work against this pairing of Torch and torch_npu: the
+    # Ascend Inductor backend rejects reductions that Torch 2.14 lowers to. Reporting it
+    # as supported would turn ``compile_model`` into a crash instead of a skipped
+    # optimisation.
+    supports_compile: ClassVar[bool] = False
+
+    @property
+    def module(self) -> Any:
+        try:
+            import torch_npu  # noqa: F401  (importing it is what creates torch.npu)
+        except ImportError:
+            return _NO_DEVICE_MODULE
+        return torch.npu
+
+    def is_available(self) -> bool:
+        is_available = getattr(self.module, "is_available", None)
+        return bool(is_available()) if is_available is not None else False
+
+    def default_device(self) -> torch.device:
+        # Torch parses a device string only for the device types it has been told about,
+        # and ``torch_npu`` is what tells it about this one.
+        _ = self.module
+        return torch.device(self.device_type)
+
+    def device_name(self, device: torch.device | None = None) -> str:
+        get_name = getattr(self.module, "get_device_name", None)
+        if get_name is None:
+            return self.device_type
+        return str(get_name(device))
+
+    def memory_stats(self, device: torch.device | None = None) -> MemoryStats:
+        # ``torch.npu`` mirrors the CUDA memory API, but not every version exposes every
+        # counter, so each one is read only where it exists.
+        def read(name: str) -> int | None:
+            getter = getattr(self.module, name, None)
+            return None if getter is None else int(getter(device))
+
+        return MemoryStats(
+            allocated_bytes=read("memory_allocated"),
+            reserved_bytes=read("memory_reserved"),
+            peak_allocated_bytes=read("max_memory_allocated"),
+            peak_reserved_bytes=read("max_memory_reserved"),
+        )
+
+    def allocation_counters(self, device: torch.device | None = None) -> dict[str, float]:
+        memory_stats = getattr(self.module, "memory_stats", None)
+        if memory_stats is None:
+            return {}
+        stats = memory_stats(device)
+        return {
+            "inactive split (GiB)": stats.get("inactive_split_bytes.all.current", 0) / 1024**3,
+            "allocation retries": float(stats.get("num_alloc_retries", 0)),
+            "OOMs": float(stats.get("num_ooms", 0)),
+        }
+
+    def get_rng_state(self) -> Any:
+        """The NPU random state, or ``None`` before any NPU kernel has run."""
+        is_initialized = getattr(self.module, "is_initialized", None)
+        if is_initialized is not None and not is_initialized():
+            return None
+        return super().get_rng_state()
+
+    def rng_version(self) -> tuple[int, int] | None:
+        """The ``torch_npu`` version, which owns the shape of the NPU generator stream."""
+        try:
+            import torch_npu
+        except ImportError:
+            return None
+        major, _, minor = torch_npu.__version__.partition(".")
+        return int(major), int(minor.split(".")[0].split("+")[0])
+
+    def fork_rng_devices(self, device: torch.device | None = None) -> list[int]:
+        if device is not None and device.index is not None:
+            return [device.index]
+        current_device = getattr(self.module, "current_device", None)
+        return [] if current_device is None else [int(current_device())]
+
+    def peak_flops_per_second(
+        self,
+        device: torch.device | None = None,
+        *,
+        reduced_precision: bool,
+        fp8: bool = False,
+    ) -> int | None:
+        """Unknown, deliberately.
+
+        Published figures are for a whole chip. A virtual partition shares the chip's
+        cores over time, so measuring against the chip's peak reports an MFU that is off
+        by however many partitions it was split into. Set
+        ``device_peak_flops_per_second`` explicitly to get a number that means something.
+        """
+        del device, reduced_precision, fp8
+        return None
+
+
 def _nvidia_peak_bf16_flops(device_name: str) -> int | None:
     """Published dense BF16 FLOPS for NVIDIA parts, or ``None`` if unrecognised.
 
@@ -497,7 +626,7 @@ def _nvidia_peak_bf16_flops(device_name: str) -> int | None:
 
 
 _ACCELERATORS: Final[dict[str, Accelerator]] = {}
-for _cls in (CPUAccelerator, MPSAccelerator, CUDAAccelerator):
+for _cls in (CPUAccelerator, MPSAccelerator, CUDAAccelerator, NPUAccelerator):
     _ACCELERATORS[_cls.device_type] = _cls()
 
 
@@ -538,11 +667,36 @@ def resolve(device: torch.device | str | None = None) -> Accelerator:
     what it can do.
     """
     if device is None:
-        if not torch.accelerator.is_available():
-            return _ACCELERATORS["cpu"]
-        current = torch.accelerator.current_accelerator()
-        if current is None:
-            return _ACCELERATORS["cpu"]
-        device = current
-    device_type = _device_type(device)
-    return _ACCELERATORS.get(device_type) or GenericAccelerator(device_type)
+        if torch.accelerator.is_available():
+            current = torch.accelerator.current_accelerator()
+            if current is not None:
+                return _resolve_type(_device_type(current))
+        # Torch reports nothing usable. A device contributed by an extension package that
+        # this process already imported can still be present, so ask the implementations.
+        # The module is checked first so that discovery never imports a backend package.
+        for accelerator in _ACCELERATORS.values():
+            if accelerator.device_type == "cpu":
+                continue
+            if getattr(torch, accelerator.device_type, None) is None:
+                continue
+            if accelerator.is_available():
+                return accelerator
+        return _ACCELERATORS["cpu"]
+    return _resolve_type(_device_type(device))
+
+
+def _resolve_type(device_type: str) -> Accelerator:
+    if (registered_accelerator := _ACCELERATORS.get(device_type)) is not None:
+        return registered_accelerator
+    # An extension package that claims Torch's private-use device does not install itself
+    # under the name "privateuseone": Torch's module for that type *is* the package's own
+    # module. Answer with the accelerator that owns that module, because a generic one
+    # would report that a working device can do nothing.
+    try:
+        module = torch.get_device_module(device_type)
+    except RuntimeError:
+        return GenericAccelerator(device_type)
+    for accelerator in _ACCELERATORS.values():
+        if accelerator.device_type != device_type and accelerator.module is module:
+            return accelerator
+    return GenericAccelerator(device_type)
