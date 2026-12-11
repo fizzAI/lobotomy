@@ -25,7 +25,7 @@ from lobotomy.modeling.nn.transformer import (
     TransformerConfig,
     TransformerType,
 )
-from lobotomy.modeling.testing import requires_npu
+from lobotomy.modeling.testing import requires_gpu, requires_npu
 from lobotomy.runtime.accelerator import resolve
 
 
@@ -512,6 +512,7 @@ def test_parameter_names_are_stable(preset, expected, expected_without_write):
     assert read_only_names == expected_without_write
 
 
+@requires_gpu
 def test_fused_read_alias_only_replaces_the_state_it_read():
     """A handle from one state must not rewrite an update against a different one."""
     torch.manual_seed(17)
