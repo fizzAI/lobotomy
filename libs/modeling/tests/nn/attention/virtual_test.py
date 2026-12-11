@@ -10,6 +10,7 @@ from lobotomy.modeling.nn.attention import (
     AttentionType,
     VirtualHeadAttention,
 )
+from lobotomy.modeling.nn.attention.attention import _head_mix_operators
 from lobotomy.modeling.nn.layer_norm import LayerNormConfig
 from lobotomy.modeling.nn.transformer.init import InitMethod
 from lobotomy.modeling.testing import GPU_MARKS, requires_npu
@@ -73,6 +74,23 @@ def test_cpu_virtual_postmix_does_not_build_dense_operators(monkeypatch, kernel_
     module = VirtualHeadAttention(d_model=64, n_heads=4, virtual_kernel_backend=kernel_backend)
     att = torch.randn(2, 8, 4, 16)
     torch.testing.assert_close(module._mix_attention(att), att)
+
+
+def test_dense_head_mix_gradients_match_kronecker_products():
+    head_dim = 8
+    to_rank = torch.randn(4, 3, requires_grad=True)
+    to_heads = torch.randn(4, 3, requires_grad=True)
+    identity = torch.eye(head_dim)
+    weights = (to_rank, to_heads)
+    actual = _head_mix_operators(*weights, head_dim)
+    expected = (torch.kron(to_rank, identity), torch.kron(to_heads.T.contiguous(), identity))
+    for a, b in zip(actual, expected, strict=True):
+        torch.testing.assert_close(a, b, atol=0, rtol=0)
+    grads = tuple(torch.randn_like(x) for x in actual)
+    actual_grads = torch.autograd.grad(actual, weights, grads)
+    expected_grads = torch.autograd.grad(expected, weights, grads)
+    for a, b in zip(actual_grads, expected_grads, strict=True):
+        torch.testing.assert_close(a, b)
 
 
 @requires_npu

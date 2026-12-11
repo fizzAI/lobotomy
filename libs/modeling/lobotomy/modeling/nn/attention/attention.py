@@ -585,6 +585,24 @@ class Attention(SequenceMixer):
         return param_flops + attn_flops + conv_flops
 
 
+class _ExpandHeadMix(torch.autograd.Function):
+    """Repeat a head mix along the channel diagonal, which is fixed."""
+
+    @staticmethod
+    def forward(ctx, mix, identity):
+        rows, cols = mix.shape
+        ctx.head_dim = dim = identity.shape[0]
+        blocks = identity[None, :, None, :] * mix[:, None, :, None]
+        return blocks.reshape(rows * dim, cols * dim)
+
+    @staticmethod
+    def backward(ctx, grad):
+        dim = ctx.head_dim
+        blocks = grad.unflatten(0, (-1, dim)).unflatten(2, (-1, dim))
+        # Only the diagonal of each channel block depends on the mix weight.
+        return blocks.diagonal(dim1=1, dim2=3).sum(-1), None
+
+
 def _head_mix_operators(
     mix_to_rank: torch.Tensor, mix_to_heads: torch.Tensor, head_dim: int
 ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -598,19 +616,13 @@ def _head_mix_operators(
     Ascend NPU that form measured 61x slower than this one, and it was over two thirds of a
     training step.
     """
-    heads, rank = mix_to_rank.shape
     # An explicit int32 range, because ``torch.eye`` lowers to an equality between two
     # ranges and the compiler picks the narrowest one that fits, which is uint8 for a
     # head_dim under 256. The device's range kernel has no uint8 output, so the identity is
     # built from a dtype it does have instead of relying on that choice.
     index = torch.arange(head_dim, dtype=torch.int32, device=mix_to_rank.device)
     eye = (index[:, None] == index[None, :]).to(mix_to_rank.dtype)
-    # (channel, heads, channel, rank), the identity selecting each channel's own block.
-    channels_to_rank = mix_to_rank[None, :, None, :] * eye[:, None, :, None]
-    channels_to_heads = mix_to_heads[None, :, None, :] * eye[:, None, :, None]
-    to_rank = channels_to_rank.permute(1, 0, 3, 2).reshape(heads * head_dim, rank * head_dim)
-    to_heads = channels_to_heads.permute(3, 0, 1, 2).reshape(rank * head_dim, heads * head_dim)
-    return to_rank, to_heads
+    return _ExpandHeadMix.apply(mix_to_rank, eye), _ExpandHeadMix.apply(mix_to_heads.T, eye)
 
 
 class VirtualHeadAttention(Attention):
