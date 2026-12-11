@@ -5,9 +5,37 @@ from typing import Literal
 import torch
 import torch.nn.functional as F
 
+from lobotomy.runtime.accelerator import resolve
+
 __all__ = ["cross_entropy_loss", "fused_linear_cross_entropy_loss"]
 
 log = logging.getLogger(__name__)
+
+
+def _fused_cross_entropy_sums(
+    logits: torch.Tensor, labels: torch.Tensor, ignore_index: int
+) -> tuple[torch.Tensor, torch.Tensor] | None:
+    """The fused kernel's ``(ce_sum, log_z)``, or ``None`` to keep the native ops.
+
+    The kernel computes both losses from one row log-normalizer in one pass per
+    direction. It replaces the native chain only where that chain's several passes over
+    the full ``(N, vocab)`` logits are the measured cost, on a device that says so.
+    """
+    if (
+        logits.ndim != 2
+        or labels.shape != (logits.shape[0],)
+        or not logits.is_contiguous()
+        or not labels.is_contiguous()
+        or logits.dtype not in (torch.float16, torch.bfloat16, torch.float32)
+        or labels.dtype not in (torch.int32, torch.int64)
+        or not resolve(logits.device).prefers_fused_ce_loss
+    ):
+        return None
+    try:
+        from ...kernels.cross_entropy import cross_entropy_sums
+    except ImportError:
+        return None
+    return cross_entropy_sums(logits, labels, ignore_index)
 
 
 def cross_entropy_loss(
@@ -33,6 +61,17 @@ def cross_entropy_loss(
 
     :returns: The cross entropy loss and optionally the z-loss.
     """
+    if reduction in ("sum", "mean"):
+        sums = _fused_cross_entropy_sums(logits, labels, ignore_index)
+        if sums is not None:
+            ce_sum, log_z = sums
+            denom = 1 if reduction == "sum" else (labels != ignore_index).sum()
+            loss = ce_sum / denom
+            if not compute_z_loss:
+                return loss, None
+            z_squared = (log_z.square() * (labels != ignore_index)).sum()
+            return loss, z_loss_multiplier * z_squared / denom
+
     logits = logits.float()
     if not compute_z_loss:
         loss = F.cross_entropy(logits, labels, ignore_index=ignore_index, reduction=reduction)

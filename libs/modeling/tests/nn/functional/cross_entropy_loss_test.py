@@ -1,9 +1,15 @@
+import importlib
+
 import pytest
 import torch
 import torch.nn.functional as F
 
 from lobotomy.modeling.nn.functional import cross_entropy_loss
-from lobotomy.modeling.testing import DEVICES
+from lobotomy.modeling.nn.functional.cross_entropy_loss import _fused_cross_entropy_sums
+from lobotomy.modeling.testing import DEVICES, requires_npu
+
+# The package attribute of this name is the function, so get the module explicitly.
+_ce_module = importlib.import_module("lobotomy.modeling.nn.functional.cross_entropy_loss")
 
 
 def _reference_loss(logits, labels, *, ignore_index, reduction, z_loss_multiplier):
@@ -102,5 +108,113 @@ def test_shared_log_normalizer_all_ignored_mean_is_nan():
     ce_ref, z_ref = _reference_loss(
         logits, labels, ignore_index=-100, reduction="mean", z_loss_multiplier=1e-5
     )
-    assert torch.isnan(ce) and torch.isnan(ce_ref)
-    assert torch.isnan(z) and torch.isnan(z_ref)
+    assert torch.isnan(ce)
+    assert torch.isnan(ce_ref)
+    assert torch.isnan(z)
+    assert torch.isnan(z_ref)
+
+
+def test_fused_kernel_declined_on_a_device_that_does_not_prefer_it():
+    # The CPU accelerator does not prefer the fused kernel, so the dispatch returns
+    # None and the function keeps the native ops.
+    logits = torch.randn(8, 64)
+    labels = torch.randint(0, 64, (8,))
+    assert _fused_cross_entropy_sums(logits, labels, -100) is None
+
+
+def test_fused_sums_reduced_and_composed_like_native_ops(monkeypatch):
+    # Exercise the wrapper math around the fused sums (reduction, z-loss composition,
+    # gradient flow) on any host by feeding it the sums from the torch reference.
+    torch.manual_seed(0)
+    N, vocab_size = 32, 64
+    logits = torch.randn(N, vocab_size)
+    labels = torch.randint(0, vocab_size, (N,))
+    labels[::4] = -100
+
+    def fake_sums(logits_, labels_, ignore_index):
+        x = logits_.float()
+        log_z = torch.logsumexp(x, -1)
+        valid = labels_ != ignore_index
+        t = x.gather(-1, labels_.masked_fill(~valid, 0).unsqueeze(-1)).squeeze(-1)
+        return ((log_z - t) * valid).sum(), log_z
+
+    monkeypatch.setattr(_ce_module, "_fused_cross_entropy_sums", fake_sums)
+    for reduction in ("sum", "mean"):
+        for compute_z_loss in (True, False):
+            x = logits.clone().requires_grad_()
+            ce, z = cross_entropy_loss(
+                x,
+                labels,
+                reduction=reduction,
+                compute_z_loss=compute_z_loss,
+                z_loss_multiplier=1e-5,
+            )
+            (ce if z is None else ce + z).backward()
+
+            x_ref = logits.clone().requires_grad_()
+            ce_ref, z_ref = _reference_loss(
+                x_ref,
+                labels,
+                ignore_index=-100,
+                reduction=reduction,
+                z_loss_multiplier=1e-5,
+            )
+            (ce_ref if not compute_z_loss else ce_ref + z_ref).backward()
+
+            torch.testing.assert_close(ce, ce_ref)
+            if compute_z_loss:
+                torch.testing.assert_close(z, z_ref)
+            else:
+                assert z is None
+            torch.testing.assert_close(x.grad, x_ref.grad)
+
+
+@requires_npu
+@pytest.mark.parametrize("reduction", ["sum", "mean"])
+@pytest.mark.parametrize("with_ignored", [False, True])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+@torch.no_grad()
+def test_fused_kernel_values_match_native_ops(reduction, with_ignored, dtype):
+    torch.manual_seed(0)
+    N, vocab_size = 128, 4097
+    logits = torch.randn(N, vocab_size, device="npu", dtype=dtype)
+    labels = torch.randint(0, vocab_size, (N,), device="npu")
+    if with_ignored:
+        labels[::5] = -100
+
+    ce, z = cross_entropy_loss(
+        logits, labels, reduction=reduction, compute_z_loss=True, z_loss_multiplier=1e-5
+    )
+    ce_ref, z_ref = _reference_loss(
+        logits, labels, ignore_index=-100, reduction=reduction, z_loss_multiplier=1e-5
+    )
+    tol = 2e-2 if dtype == torch.bfloat16 else 1e-5
+    torch.testing.assert_close(ce, ce_ref, atol=tol, rtol=tol)
+    torch.testing.assert_close(z, z_ref, atol=tol, rtol=tol)
+
+
+@requires_npu
+@pytest.mark.parametrize("reduction", ["sum", "mean"])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_fused_kernel_gradients_match_native_ops(reduction, dtype):
+    torch.manual_seed(0)
+    N, vocab_size = 128, 4097
+    logits = torch.randn(N, vocab_size, device="npu", dtype=dtype)
+    labels = torch.randint(0, vocab_size, (N,), device="npu")
+    labels[::5] = -100
+
+    x = logits.clone().requires_grad_()
+    ce, z = cross_entropy_loss(
+        x, labels, reduction=reduction, compute_z_loss=True, z_loss_multiplier=1e-5
+    )
+    (ce + z).backward()
+
+    x_ref = logits.clone().float().requires_grad_()
+    ce_ref, z_ref = _reference_loss(
+        x_ref, labels, ignore_index=-100, reduction=reduction, z_loss_multiplier=1e-5
+    )
+    (ce_ref + z_ref).backward()
+
+    tol = 2e-2 if dtype == torch.bfloat16 else 1e-5
+    torch.testing.assert_close(x.grad.float(), x_ref.grad, atol=tol, rtol=tol)
+    assert (x.grad[labels == -100] == 0).all()
