@@ -7,6 +7,8 @@ import torch.nn.functional as F
 
 from lobotomy.runtime.accelerator import resolve
 
+from ...kernels._triton import has_npu_triton
+
 __all__ = ["cross_entropy_loss", "fused_linear_cross_entropy_loss"]
 
 log = logging.getLogger(__name__)
@@ -27,6 +29,7 @@ def fused_cross_entropy_supported(
         dtype not in (torch.float16, torch.bfloat16, torch.float32)
         or labels.dtype not in (torch.int32, torch.int64)
         or not resolve(device).prefers_fused_ce_loss
+        or not has_npu_triton()
     ):
         return False
     try:

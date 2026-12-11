@@ -533,8 +533,8 @@ class NPUAccelerator(Accelerator):
     supports_reduced_precision: ClassVar[bool] = True
     supports_fused_attention: ClassVar[bool] = True
     # The native rms_norm backward over a wide row runs at a small fraction of this
-    # device's bandwidth; the fused Triton kernel is several times faster. The kernel
-    # import still falls back to the native path when triton-ascend is absent.
+    # device's bandwidth; the fused Triton kernel is several times faster when the
+    # Ascend Triton backend is available.
     prefers_fused_rms_norm: ClassVar[bool] = True
     # The native cross-entropy chain runs several passes over the multi-GiB fp32 logits
     # in each direction; the fused kernel computes both losses and their gradient in one

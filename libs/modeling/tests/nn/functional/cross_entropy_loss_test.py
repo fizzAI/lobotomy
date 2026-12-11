@@ -4,6 +4,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
+from lobotomy.modeling.kernels._triton import has_npu_triton
 from lobotomy.modeling.nn.functional import cross_entropy_loss
 from lobotomy.modeling.nn.functional.cross_entropy_loss import (
     _fused_cross_entropy_sums,
@@ -13,6 +14,7 @@ from lobotomy.modeling.testing import DEVICES, requires_npu
 
 # The package attribute of this name is the function, so get the module explicitly.
 _ce_module = importlib.import_module("lobotomy.modeling.nn.functional.cross_entropy_loss")
+requires_npu_triton = pytest.mark.skipif(not has_npu_triton(), reason="Requires Ascend Triton")
 
 
 def _reference_loss(logits, labels, *, ignore_index, reduction, z_loss_multiplier):
@@ -184,6 +186,7 @@ def test_fused_sums_reduced_and_composed_like_native_ops(monkeypatch):
 
 
 @requires_npu
+@requires_npu_triton
 @pytest.mark.parametrize("reduction", ["sum", "mean"])
 @pytest.mark.parametrize("with_ignored", [False, True])
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
@@ -208,6 +211,7 @@ def test_fused_kernel_values_match_native_ops(reduction, with_ignored, dtype):
 
 
 @requires_npu
+@requires_npu_triton
 @pytest.mark.parametrize("reduction", ["sum", "mean"])
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 def test_fused_kernel_gradients_match_native_ops(reduction, dtype):

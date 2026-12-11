@@ -9,6 +9,7 @@ from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.runtime.accelerator import resolve
 from lobotomy.runtime.dtypes import DType
 
+from ..kernels._triton import has_npu_triton
 from .config import ModuleConfig
 
 __all__ = [
@@ -341,6 +342,7 @@ class RMSNorm(LayerNorm):
             or self.bias is not None
             or x.dtype not in (torch.float32, torch.bfloat16)
             or not resolve(x.device).prefers_fused_rms_norm
+            or not has_npu_triton()
         ):
             return None
         try:

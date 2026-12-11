@@ -8,6 +8,7 @@ from torch import nn
 
 from lobotomy.runtime.accelerator import resolve
 
+from ...kernels._triton import has_npu_triton
 from ..residual_stream import ResidualConnection
 from . import fusion
 from .gate import HyperGate
@@ -325,6 +326,7 @@ def _fused_full_state_rms(state, width, eps):
     if (
         state.dtype not in (torch.float32, torch.bfloat16)
         or not resolve(state.device).prefers_fused_rms_norm
+        or not has_npu_triton()
     ):
         return None
     try:
