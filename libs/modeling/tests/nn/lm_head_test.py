@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 import torch
 
@@ -159,3 +161,103 @@ def test_lm_head_num_flops_per_token(
         f"Estimated FLOPs ({estimated_flops_per_token}) differs too much from actual "
         f"({actual_flops_per_token}), {relative_error=:.2%}, {tolerance=:.2%}"
     )
+
+
+def _run_head_loss(head, inputs, *, chunked, monkeypatch, **kwargs):
+    from lobotomy.modeling.nn import lm_head as lm_head_mod
+
+    monkeypatch.setattr(
+        lm_head_mod, "resolve", lambda device: SimpleNamespace(prefers_chunked_loss=chunked)
+    )
+    # Disable the size gate so the capability flag alone selects the path under test.
+    monkeypatch.setattr(lm_head_mod, "_MAX_FULL_LOGITS_BYTES", 0)
+    x = inputs.detach().clone().requires_grad_(True)
+    head.zero_grad(set_to_none=True)
+    out = head(x, return_logits=False, **kwargs)
+    grad = torch.ones_like(out.loss) if out.loss.ndim else None
+    out.loss.backward(grad)
+    return out, x.grad.clone(), head.w_out.weight.grad.clone()
+
+
+@pytest.mark.parametrize("reduction", ["sum", "mean"])
+@pytest.mark.parametrize("z_loss_multiplier", [None, 1e-4])
+def test_chunked_loss_matches_full_logits(monkeypatch, reduction, z_loss_multiplier):
+    seed_all(42)
+    d_model, vocab_size, B, S = 16, 32, 2, 5
+    head = LMHeadConfig(bias=False).build(d_model=d_model, vocab_size=vocab_size, init_device="cpu")
+    # Force several chunks so the loop and the cross-chunk reduction are exercised.
+    monkeypatch.setattr(head, "_loss_chunk_size", lambda: 3)
+
+    inputs = torch.randn(B, S, d_model)
+    labels = torch.randint(0, vocab_size, (B, S))
+    labels[0, -1] = -100
+    labels[1, 0] = -100
+    kwargs = {
+        "labels": labels,
+        "loss_reduction": reduction,
+        "z_loss_multiplier": z_loss_multiplier,
+        "loss_div_factor": float((labels != -100).sum()),
+    }
+
+    full, gx_full, gw_full = _run_head_loss(
+        head, inputs, chunked=False, monkeypatch=monkeypatch, **kwargs
+    )
+    chunk, gx_chunk, gw_chunk = _run_head_loss(
+        head, inputs, chunked=True, monkeypatch=monkeypatch, **kwargs
+    )
+
+    assert chunk.logits is None
+    torch.testing.assert_close(chunk.loss, full.loss, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(chunk.ce_loss, full.ce_loss, atol=1e-4, rtol=1e-4)
+    if z_loss_multiplier is None:
+        assert chunk.z_loss is None
+        assert full.z_loss is None
+    else:
+        torch.testing.assert_close(chunk.z_loss, full.z_loss, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(gx_chunk, gx_full, atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(gw_chunk, gw_full, atol=1e-4, rtol=1e-4)
+
+
+def test_chunked_loss_keeps_full_logits_when_logits_requested(monkeypatch):
+    """return_logits=True must still materialise logits, so chunking is bypassed."""
+    from lobotomy.modeling.nn import lm_head as lm_head_mod
+
+    seed_all(0)
+    head = LMHeadConfig(bias=False).build(d_model=16, vocab_size=32, init_device="cpu")
+    monkeypatch.setattr(
+        lm_head_mod, "resolve", lambda device: SimpleNamespace(prefers_chunked_loss=True)
+    )
+    inputs = torch.randn(2, 4, 16)
+    labels = torch.randint(0, 32, (2, 4))
+    out = head(inputs, labels=labels, loss_reduction="sum", return_logits=True)
+    assert out.logits is not None
+    assert out.logits.shape == (2, 4, 32)
+
+
+def test_chunking_only_kicks_in_for_large_logits(monkeypatch):
+    from lobotomy.modeling.nn import lm_head as lm_head_mod
+
+    head = LMHeadConfig(bias=False).build(d_model=16, vocab_size=32, init_device="cpu")
+    monkeypatch.setattr(
+        lm_head_mod, "resolve", lambda device: SimpleNamespace(prefers_chunked_loss=True)
+    )
+    calls = []
+    original = head._chunked_loss_forward
+
+    def spy(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(head, "_chunked_loss_forward", spy)
+    inputs = torch.randn(2, 4, 16)
+    labels = torch.randint(0, 32, (2, 4))
+    kwargs = {"labels": labels, "loss_reduction": "sum", "return_logits": False}
+
+    # 8 tokens x 32 vocab x 4 bytes is far under the budget: the full-logits path runs.
+    head(inputs, **kwargs)
+    assert not calls
+
+    # Drop the budget below that size and the chunked path takes over.
+    monkeypatch.setattr(lm_head_mod, "_MAX_FULL_LOGITS_BYTES", 512)
+    head(inputs, **kwargs)
+    assert calls

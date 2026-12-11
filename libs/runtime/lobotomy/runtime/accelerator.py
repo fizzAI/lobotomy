@@ -127,6 +127,11 @@ class Accelerator(ABC):
     #: hand-written kernel, some of which are tuned for a different architecture.
     prefers_fused_rms_norm: ClassVar[bool] = False
 
+    #: Whether the cross-entropy loss should be computed in checkpointed token chunks rather
+    #: than materialising the full ``(tokens, vocab)`` logits. The fp32 logits upcast is what
+    #: exhausts memory at large microbatches on this device; chunking bounds it to one chunk.
+    prefers_chunked_loss: ClassVar[bool] = False
+
     #: Whether the device's reduced-precision matrix units are fast enough that 16-bit
     #: training is the sensible default over full precision.
     supports_reduced_precision: ClassVar[bool] = False
@@ -523,6 +528,8 @@ class NPUAccelerator(Accelerator):
     # device's bandwidth; the fused Triton kernel is several times faster. The kernel
     # import still falls back to the native path when triton-ascend is absent.
     prefers_fused_rms_norm: ClassVar[bool] = True
+    # The full fp32 logits upcast is what OOMs at large microbatches here; chunk the loss.
+    prefers_chunked_loss: ClassVar[bool] = True
     # ``torch.compile`` does not work against this pairing of Torch and torch_npu: the
     # Ascend Inductor backend rejects reductions that Torch 2.14 lowers to. Reporting it
     # as supported would turn ``compile_model`` into a crash instead of a skipped
