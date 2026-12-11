@@ -22,6 +22,7 @@ tests can substitute them on the kernel module.
 import torch
 from torch import nn
 
+from ...kernels._triton import has_npu_triton
 from .config import _IDENTITY_READ_GATE, _IDENTITY_WRITE_GATE
 from .gate import HyperGate
 
@@ -133,25 +134,43 @@ def read_streams(values, gate, *, streams, reduction, kernel_backend):
     mixed = None
     if (
         kernel_backend == "auto"
-        and values.is_cuda
+        and (values.is_cuda or values.device.type == "npu")
         and not torch.compiler.is_compiling()
+        and values.device == gate.device
         and values.is_contiguous()
         and gate.is_contiguous()
         and gate.shape == (*values.shape[:-1], 1)
-        and values.dtype == gate.dtype
-        and values.dtype in (torch.float32, torch.bfloat16)
     ):
-        try:
-            from ...kernels.hyper_mix import scalar_read
-        except ImportError:
-            scalar_read = None
-        if scalar_read is not None:
-            mixed = scalar_read(values, gate)
+        mixed = _run_scalar_read(values, gate)
     if mixed is None:
         mixed = (gate * values).sum(-2)
     if reduction == "mean":
         mixed = mixed / streams
     return mixed
+
+
+def _run_scalar_read(values, gate):
+    try:
+        if values.is_cuda:
+            if values.dtype != gate.dtype or values.dtype not in (torch.float32, torch.bfloat16):
+                return None
+            from ...kernels.hyper_mix import scalar_read
+        else:
+            width = values.shape[-1]
+            if not (
+                values.shape[-2] == 4
+                and 128 <= width <= 2048
+                and width % 128 == 0
+                and 0 < values.numel() < 2**31
+                and values.dtype in (torch.float32, torch.bfloat16)
+                and gate.dtype == torch.float32
+                and has_npu_triton()
+            ):
+                return None
+            from ...kernels.ascend_hyper_mix import scalar_read
+    except ImportError:
+        return None
+    return scalar_read(values, gate)
 
 
 def update_streams(residual, output, write, matrix, *, streams, kernel_backend):
