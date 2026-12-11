@@ -33,7 +33,6 @@ def combined_gate_ready(connection, residual) -> bool:
     write_projection = write.projection if write is not None else None
     return (
         connection.config.combine_gate_projections
-        and residual.is_cuda
         and residual.is_contiguous()
         and isinstance(read_projection, nn.Linear)
         and isinstance(write_projection, nn.Linear)
@@ -52,6 +51,9 @@ def identity_ready(connection, residual) -> bool:
     config = connection.config
     return (
         combined_gate_ready(connection, residual)
+        # The identity kernels in :mod:`...kernels.hyper_mix` are tuned for CUDA; other
+        # devices keep the combined-projection torch path until they have their own.
+        and residual.is_cuda
         and config.kernel_backend == "auto"
         and type(read) is HyperGate
         and type(write) is HyperGate
