@@ -5,7 +5,10 @@ import torch
 import torch.nn.functional as F
 
 from lobotomy.modeling.nn.functional import cross_entropy_loss
-from lobotomy.modeling.nn.functional.cross_entropy_loss import _fused_cross_entropy_sums
+from lobotomy.modeling.nn.functional.cross_entropy_loss import (
+    _fused_cross_entropy_sums,
+    fused_cross_entropy_supported,
+)
 from lobotomy.modeling.testing import DEVICES, requires_npu
 
 # The package attribute of this name is the function, so get the module explicitly.
@@ -120,6 +123,17 @@ def test_fused_kernel_declined_on_a_device_that_does_not_prefer_it():
     logits = torch.randn(8, 64)
     labels = torch.randint(0, 64, (8,))
     assert _fused_cross_entropy_sums(logits, labels, -100) is None
+
+
+def test_fused_support_predicate_tracks_capability_and_dtypes():
+    labels = torch.randint(0, 64, (8,))
+    # The CPU accelerator does not prefer the fused kernel, so nothing is supported
+    # here; the dtype and labels gates hold regardless of the device.
+    assert not fused_cross_entropy_supported(torch.bfloat16, torch.device("cpu"), labels)
+    assert not fused_cross_entropy_supported(torch.float64, torch.device("cpu"), labels)
+    assert not fused_cross_entropy_supported(
+        torch.float32, torch.device("cpu"), torch.zeros(8, dtype=torch.int16)
+    )
 
 
 def test_fused_sums_reduced_and_composed_like_native_ops(monkeypatch):

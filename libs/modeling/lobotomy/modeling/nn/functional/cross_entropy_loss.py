@@ -12,6 +12,30 @@ __all__ = ["cross_entropy_loss", "fused_linear_cross_entropy_loss"]
 log = logging.getLogger(__name__)
 
 
+def fused_cross_entropy_supported(
+    dtype: torch.dtype, device: torch.device, labels: torch.Tensor
+) -> bool:
+    """Whether :func:`cross_entropy_loss` will compute the loss with the fused kernel.
+
+    The logits shape and contiguity are assumed to be the natural ones (a projection
+    output viewed as ``(rows, vocab)``), so this answers for logits of ``dtype`` on
+    ``device`` with these ``labels``. Callers use it to size the loss's memory before
+    computing the logits: the fused kernel keeps the logits in their input dtype, while
+    the native ops save an fp32 upcast.
+    """
+    if (
+        dtype not in (torch.float16, torch.bfloat16, torch.float32)
+        or labels.dtype not in (torch.int32, torch.int64)
+        or not resolve(device).prefers_fused_ce_loss
+    ):
+        return False
+    try:
+        from ...kernels.cross_entropy import cross_entropy_sums  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def _fused_cross_entropy_sums(
     logits: torch.Tensor, labels: torch.Tensor, ignore_index: int
 ) -> tuple[torch.Tensor, torch.Tensor] | None:
@@ -26,15 +50,11 @@ def _fused_cross_entropy_sums(
         or labels.shape != (logits.shape[0],)
         or not logits.is_contiguous()
         or not labels.is_contiguous()
-        or logits.dtype not in (torch.float16, torch.bfloat16, torch.float32)
-        or labels.dtype not in (torch.int32, torch.int64)
-        or not resolve(logits.device).prefers_fused_ce_loss
+        or not fused_cross_entropy_supported(logits.dtype, logits.device, labels)
     ):
         return None
-    try:
-        from ...kernels.cross_entropy import cross_entropy_sums
-    except ImportError:
-        return None
+    from ...kernels.cross_entropy import cross_entropy_sums
+
     return cross_entropy_sums(logits, labels, ignore_index)
 
 

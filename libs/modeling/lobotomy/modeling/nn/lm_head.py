@@ -15,6 +15,7 @@ from lobotomy.runtime.dtypes import DType
 from .config import ModuleConfig
 from .functional import (
     cross_entropy_loss,
+    fused_cross_entropy_supported,
     fused_linear_cross_entropy_loss,
 )
 from .functional.patch_loss import fused_linear_patch_cross_entropy_loss
@@ -34,11 +35,15 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
-# Above this fp32-logits size the full-logits loss risks exhausting device memory, so it is
+# Above this saved-logits size the full-logits loss risks exhausting device memory, so it is
 # computed in chunks instead. Chunking recomputes the logits in the backward pass, which costs
-# a little time, so it is only worth it when the full tensor is large: the reference 65536-token
-# microbatch holds 4.3 GiB of fp32 logits and stays on the faster full path, while 131072 holds
-# 8.6 GiB and chunks. The budget is a memory bound, not a token count, so it scales with vocab.
+# a little time, so it is only worth it when the full tensor is large. The logits are saved for
+# the backward in the dtype the loss computes in: the fused kernel keeps the input dtype (2
+# bytes per logit at bf16, with a same-size gradient buffer appearing transiently in the
+# backward), the native ops save an fp32 upcast (4 bytes). Calibrated on the 910B3 reference
+# run at vocab 16384: the fp32 path trained at 65536 tokens (4.3 GiB saved) and OOMed at
+# 131072 (8.6 GiB), and with the fused kernel 131072 (4.3 GiB) trains and 262144 (8.6 GiB)
+# OOMs the same way. The budget is a memory bound, not a token count, so it scales with vocab.
 _MAX_FULL_LOGITS_BYTES = 6 << 30
 
 
@@ -255,7 +260,14 @@ class LMHead(nn.Module):
         # "none" is left on the full-logits path: the native cross_entropy_loss does not mask
         # z-loss at ignored tokens for "none", so a chunked per-token reduction would not be
         # bit-equivalent there. Training reduces with "sum"; eval requests logits outright.
-        full_logits_bytes = h.shape[0] * h.shape[1] * self.vocab_size * 4
+        # The gate sizes the saved logits in the dtype the loss will hold them: the fused
+        # kernel keeps the input dtype, the native ops save an fp32 upcast.
+        logit_bytes = (
+            self.w_out.weight.dtype.itemsize
+            if fused_cross_entropy_supported(self.w_out.weight.dtype, h.device, labels)
+            else 4
+        )
+        full_logits_bytes = h.shape[0] * h.shape[1] * self.vocab_size * logit_bytes
         if (
             self.loss_implementation == LMLossImplementation.default
             and return_logits is False
