@@ -192,3 +192,22 @@ def test_attention_prefers_the_fused_backend_and_matches_the_portable_one():
     tokens = torch.randn(2, 16, 64, device=NPU)
     with torch.no_grad():
         torch.testing.assert_close(fused(tokens), portable(tokens), rtol=0, atol=0)
+
+
+@requires_npu
+def test_a_backend_that_cannot_run_falls_back_to_the_one_the_device_prefers():
+    """A backend chosen for a GPU must reach the kernel of the device it actually runs on.
+
+    The fallback is not the portable backend unconditionally: on an NPU the portable one
+    cannot attend within a packed batch of documents, so it is not a usable replacement.
+    """
+    with pytest.warns(UserWarning, match="Defaulting to npu_fusion"):
+        attention = Attention(
+            d_model=64,
+            n_heads=4,
+            n_kv_heads=2,
+            head_dim=16,
+            backend=AttentionBackendName.flash_4,
+        )
+
+    assert isinstance(attention.backend, NPUFusionAttentionBackend)

@@ -203,20 +203,26 @@ class Attention(SequenceMixer):
         if backend is None:
             backend = AttentionBackendName.preferred()
 
-        # A backend this device cannot run at all falls back to the portable one, naming
-        # the reason. This covers a configuration written for a GPU being run on a CPU, a
-        # missing kernel package, and a feature this device cannot compute; the
-        # alternative is a failure much later, at the first forward pass.
+        # A backend this device cannot run at all falls back to the one the device
+        # prefers, naming the reason. This covers a configuration written for a GPU being
+        # run on a CPU, a missing kernel package, and a feature this device cannot compute;
+        # the alternative is a failure much later, at the first forward pass. The
+        # replacement is what the device would have chosen for itself rather than the
+        # portable backend unconditionally, so that a configuration written for CUDA still
+        # reaches the kernel of the device it actually runs on.
         if backend != AttentionBackendName.torch:
             try:
                 backend.assert_device_supported(use_attention_sink=use_attention_sink)
             except RuntimeError as err:
+                fallback = AttentionBackendName.preferred()
+                if fallback != AttentionBackendName.torch:
+                    fallback.assert_device_supported(use_attention_sink=use_attention_sink)
                 warnings.warn(
                     f"Backend is set to {backend}, but it cannot run here ({err}). "
-                    "Defaulting to torch.",
+                    f"Defaulting to {fallback}.",
                     stacklevel=2,
                 )
-                backend = AttentionBackendName.torch
+                backend = fallback
 
         if use_attention_sink:
             backend.assert_supports_attention_sink()
