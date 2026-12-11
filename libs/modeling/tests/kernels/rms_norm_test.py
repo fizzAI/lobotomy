@@ -94,6 +94,61 @@ def test_hyperconnection_read_matches_native_with_the_fused_gate_norm(monkeypatc
 
 
 @requires_npu
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+@pytest.mark.parametrize("width", [64, 192, 384])
+def test_weighted_matches_rmsnorm_module(dtype, width):
+    from lobotomy.modeling.nn.layer_norm import RMSNorm
+
+    torch.manual_seed(0)
+    module = RMSNorm(size=width, full_precision=True, dtype=torch.float32, init_device="npu")
+    x = torch.randn(96, width, device="npu", dtype=dtype) * 0.5
+    grad = torch.randn_like(x)
+
+    actual = fused_rms_norm(x, (width,), module.eps, module.weight)
+    expected = module(x)
+    tol = 2e-2 if dtype == torch.bfloat16 else 1e-5
+    torch.testing.assert_close(actual, expected, atol=tol, rtol=tol)
+
+    x_a = x.detach().requires_grad_(True)
+    w_a = module.weight.detach().clone().requires_grad_(True)
+    fused_rms_norm(x_a, (width,), module.eps, w_a).backward(grad)
+    x_e = x.detach().requires_grad_(True)
+    module.zero_grad(set_to_none=True)
+    module(x_e).backward(grad)
+    torch.testing.assert_close(x_a.grad, x_e.grad, atol=tol, rtol=tol)
+    torch.testing.assert_close(w_a.grad, module.weight.grad, atol=1e-3, rtol=1e-3)
+
+
+@requires_npu
+def test_rmsnorm_module_uses_the_fused_path_and_matches_native(monkeypatch):
+    from lobotomy.modeling.nn import layer_norm as ln
+
+    torch.manual_seed(0)
+    module = ln.RMSNorm(size=192, full_precision=True, dtype=torch.float32, init_device="npu")
+    x = torch.randn(8, 64, 192, device="npu", dtype=torch.bfloat16)
+    grad = torch.randn_like(x)
+
+    fused = module(x)
+    monkeypatch.setattr(ln.RMSNorm, "_fused_forward", lambda self, x: None)
+    native = module(x)
+    torch.testing.assert_close(fused, native, atol=2e-2, rtol=2e-2)
+
+    x_a = x.detach().requires_grad_(True)
+    module(x_a).backward(grad)
+    fused_grad = x_a.grad.clone()
+    x_e = x.detach().requires_grad_(True)
+    module(x_e).backward(grad)
+    torch.testing.assert_close(fused_grad, x_e.grad, atol=2e-2, rtol=2e-2)
+
+
+def test_rmsnorm_keeps_native_path_on_a_device_that_does_not_prefer_fused():
+    from lobotomy.modeling.nn.layer_norm import RMSNorm
+
+    module = RMSNorm(size=192, full_precision=True, dtype=torch.float32, init_device="cpu")
+    assert module._fused_forward(torch.randn(4, 192)) is None
+
+
+@requires_npu
 def test_backward_is_deterministic():
     torch.manual_seed(0)
     x = torch.randn(128, 768, device="npu", dtype=torch.bfloat16, requires_grad=True)
