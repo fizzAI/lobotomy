@@ -10,6 +10,7 @@ from lobotomy.config import Config, StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
 
 from ..batch import get_document_relative_positions
+from ..kernels._triton import has_npu_triton
 from .buffer_cache import BufferCache
 from .config import ModuleConfig
 
@@ -562,6 +563,16 @@ class RotaryEmbedding(RotaryEmbeddingBase):
     def _apply_rotary_pos_emb(
         self, pos_sin: torch.Tensor, pos_cos: torch.Tensor, t: torch.Tensor
     ) -> torch.Tensor:
+        if self.full_precision:
+            # Keep the FP32 intermediates inside the kernel rather than slicing
+            # and concatenating a full FP32 copy of every head on Ascend.
+            if t.device.type == "npu" and has_npu_triton():
+                from ..kernels.npu.rope import try_fused_rope
+
+                rotated = try_fused_rope(t, pos_sin, pos_cos)
+                if rotated is not None:
+                    return rotated
+            t = t.float()
         rotary_dim = pos_sin.shape[-1]
         if rotary_dim == t.shape[-1]:
             return ((t * pos_cos) + (self._rotate_half(t) * pos_sin)).to(t.dtype)
@@ -616,17 +627,14 @@ class RotaryEmbedding(RotaryEmbeddingBase):
             q_len = q.size(1)
             k_len = k.size(1)
 
-        if self.full_precision:
-            q_, k_ = q.float(), k.float()
-        else:
-            q_, k_ = q, k
-
+        table_dtype = torch.float32 if self.full_precision else q.dtype
         with torch.autocast(q.device.type, enabled=False):
             if packed_rope is None:
                 seq_len_needed = (start_pos + k_len) if start_pos is not None else k_len
                 if pos_sin is None or pos_cos is None:
-                    pos_sin, pos_cos = self._get_rotary_embedding(seq_len_needed, q_.device)
-                pos_sin, pos_cos = pos_sin.type_as(q_), pos_cos.type_as(q_)
+                    pos_sin, pos_cos = self._get_rotary_embedding(seq_len_needed, q.device)
+                pos_sin = pos_sin.to(device=q.device, dtype=table_dtype)
+                pos_cos = pos_cos.to(device=q.device, dtype=table_dtype)
 
                 if pos_sin.size(-2) < seq_len_needed or pos_cos.size(-2) < seq_len_needed:
                     raise RuntimeError(
@@ -645,18 +653,20 @@ class RotaryEmbedding(RotaryEmbeddingBase):
                 if packed_rope is None:
                     assert pos_sin is not None
                     assert pos_cos is not None
-                    positions = get_document_relative_positions(cu_doc_lens, q_.size(0), k_len)
+                    positions = get_document_relative_positions(cu_doc_lens, q.size(0), k_len)
                     sin_sel, cos_sel = self._select_positions(pos_sin, pos_cos, positions)
                 else:
-                    sin_sel, cos_sel = (table.type_as(q_) for table in packed_rope)
+                    sin_sel, cos_sel = (
+                        table.to(device=q.device, dtype=table_dtype) for table in packed_rope
+                    )
                 if head_first:
                     sin_qk = sin_sel.unsqueeze(1)
                     cos_qk = cos_sel.unsqueeze(1)
                 else:
                     sin_qk = sin_sel.unsqueeze(2)
                     cos_qk = cos_sel.unsqueeze(2)
-                q_ = self._apply_rotary_pos_emb(sin_qk, cos_qk, q_)
-                k_ = self._apply_rotary_pos_emb(sin_qk, cos_qk, k_)
+                q_ = self._apply_rotary_pos_emb(sin_qk, cos_qk, q)
+                k_ = self._apply_rotary_pos_emb(sin_qk, cos_qk, k)
             else:
                 assert pos_sin is not None
                 assert pos_cos is not None
@@ -668,8 +678,8 @@ class RotaryEmbedding(RotaryEmbeddingBase):
                 sin_k = _broadcast(pos_sin[k_abs_start : k_abs_start + k_len, :])
                 cos_k = _broadcast(pos_cos[k_abs_start : k_abs_start + k_len, :])
 
-                q_ = self._apply_rotary_pos_emb(sin_q, cos_q, q_)
-                k_ = self._apply_rotary_pos_emb(sin_k, cos_k, k_)
+                q_ = self._apply_rotary_pos_emb(sin_q, cos_q, q)
+                k_ = self._apply_rotary_pos_emb(sin_k, cos_k, k)
 
         return q_.type_as(q), k_.type_as(k)
 
