@@ -38,6 +38,8 @@ __all__ = ["cross_entropy_sums"]
 # buffer of the smallest device this runs on (about 192 KB, multi-buffered).
 _ROWS_PER_PROGRAM = 4
 _COLS_PER_STEP = 1024
+# A full bf16 logits tensor can exceed the signed int32 indexing range.
+_MAX_INT32_ELEMENTS = 1 << 31
 
 
 @triton.jit
@@ -49,14 +51,15 @@ def _cross_entropy_forward(
     ROWS,
     V: tl.constexpr,
     IGNORE_INDEX: tl.constexpr,
+    WIDE_OFFSETS: tl.constexpr,
     BT: tl.constexpr,
     BV: tl.constexpr,
 ):
     row = tl.program_id(0) * BT + tl.arange(0, BT)
+    offset = row.to(tl.int64) * V if WIDE_OFFSETS else row * V
     in_range = row < ROWS
     label = tl.load(LABELS + row, mask=in_range, other=IGNORE_INDEX)
-    valid = in_range & (label != IGNORE_INDEX)
-    # The target load only happens at valid rows, so the index is clamped in-range.
+    valid = in_range & (label != IGNORE_INDEX) & (label >= 0) & (label < V)
     target = tl.where(valid, label, 0)
 
     # Online log-sum-exp: rescale the running sum whenever the running max moves.
@@ -65,14 +68,14 @@ def _cross_entropy_forward(
     for start in range(0, V, BV):
         cols = start + tl.arange(0, BV)
         mask = in_range[:, None] & (cols[None, :] < V)
-        x = tl.load(X + row[:, None] * V + cols[None, :], mask=mask, other=-float("inf"))
+        x = tl.load(X + offset[:, None] + cols[None, :], mask=mask, other=-float("inf"))
         x = x.to(tl.float32)
         m_new = tl.maximum(m, tl.max(x, 1))
         s = s * tl.exp(m - m_new) + tl.sum(tl.exp(x - m_new[:, None]), 1)
         m = m_new
 
     log_z = m + tl.log(s)
-    t = tl.load(X + row * V + target, mask=valid, other=0.0).to(tl.float32)
+    t = tl.load(X + offset + target, mask=valid, other=0.0).to(tl.float32)
     # Out-of-range rows produce NaN in log_z (their max stays -inf); the where keeps
     # them out of the partial sum and the log_z store masks them away.
     ce_rows = tl.where(valid, log_z - t, 0.0)
@@ -91,13 +94,15 @@ def _cross_entropy_backward(
     ROWS,
     V: tl.constexpr,
     IGNORE_INDEX: tl.constexpr,
+    WIDE_OFFSETS: tl.constexpr,
     BT: tl.constexpr,
     BV: tl.constexpr,
 ):
     row = tl.program_id(0) * BT + tl.arange(0, BT)
+    offset = row.to(tl.int64) * V if WIDE_OFFSETS else row * V
     in_range = row < ROWS
     label = tl.load(LABELS + row, mask=in_range, other=IGNORE_INDEX)
-    valid = in_range & (label != IGNORE_INDEX)
+    valid = in_range & (label != IGNORE_INDEX) & (label >= 0) & (label < V)
     log_z = tl.load(LOGZ + row, mask=in_range, other=0.0)
     grad_ce = tl.load(GRAD_CE)
     grad_log_z = tl.load(GRAD_LOGZ + row, mask=in_range, other=0.0)
@@ -113,14 +118,20 @@ def _cross_entropy_backward(
     for start in range(0, V, BV):
         cols = start + tl.arange(0, BV)
         mask = in_range[:, None] & (cols[None, :] < V)
-        x = tl.load(X + row[:, None] * V + cols[None, :], mask=mask, other=0.0)
+        x = tl.load(X + offset[:, None] + cols[None, :], mask=mask, other=0.0)
         d = tl.exp(x.to(tl.float32) - log_z[:, None]) * k[:, None]
         d = tl.where(cols[None, :] == label32[:, None], d - c[:, None], d)
-        tl.store(DX + row[:, None] * V + cols[None, :], d.to(DX.dtype.element_ty), mask=mask)
+        tl.store(DX + offset[:, None] + cols[None, :], d.to(DX.dtype.element_ty), mask=mask)
 
 
 def _cross_entropy_forward_impl(logits, labels, ignore_index):
     rows, vocab = logits.shape
+    # Ascend does not support an asynchronous device assertion. Check just the labels
+    # and read back one flag. Keep the data-dependent check inside the custom op so
+    # torch.compile can still trace the loss.
+    invalid = (labels != ignore_index) & ((labels < 0) | (labels >= vocab))
+    if invalid.any().item():
+        raise IndexError(f"Target is out of bounds for vocabulary size {vocab}")
     log_z = torch.empty(rows, device=logits.device, dtype=torch.float32)
     blocks = triton.cdiv(rows, _ROWS_PER_PROGRAM)
     partial = torch.empty(blocks, device=logits.device, dtype=torch.float32)
@@ -132,6 +143,7 @@ def _cross_entropy_forward_impl(logits, labels, ignore_index):
         rows,
         vocab,
         ignore_index,
+        logits.numel() > _MAX_INT32_ELEMENTS,
         _ROWS_PER_PROGRAM,
         _COLS_PER_STEP,
     )
@@ -152,6 +164,7 @@ def _cross_entropy_backward_impl(logits, labels, log_z, grad_ce, grad_log_z, ign
         rows,
         logits.shape[1],
         ignore_index,
+        logits.numel() > _MAX_INT32_ELEMENTS,
         _ROWS_PER_PROGRAM,
         _COLS_PER_STEP,
     )
@@ -230,7 +243,8 @@ def cross_entropy_sums(
         writes the gradient in the input dtype.
     :param labels: Target class indices of shape ``(rows,)``, contiguous, ``int32`` or
         ``int64``.
-    :param ignore_index: A target value whose row contributes nothing.
+    :param ignore_index: A target value whose row contributes nothing, even if the index
+        is out of range. Other out-of-range labels raise ``IndexError``.
 
     :returns: The cross-entropy sum over non-ignored rows (fp32 scalar) and the row
         log-normalizer ``(rows,)`` in fp32. The caller reduces and composes the z-loss

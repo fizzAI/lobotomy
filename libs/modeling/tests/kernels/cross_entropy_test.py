@@ -6,8 +6,12 @@ pytest.importorskip("triton")
 
 import torch
 
+from lobotomy.modeling.kernels import cross_entropy
+from lobotomy.modeling.kernels._triton import has_npu_triton
 from lobotomy.modeling.kernels.cross_entropy import cross_entropy_sums
 from lobotomy.modeling.testing import requires_npu
+
+requires_npu_triton = pytest.mark.skipif(not has_npu_triton(), reason="Requires Ascend Triton")
 
 
 def _torch_sums(logits, labels, ignore_index):
@@ -41,7 +45,32 @@ def test_rejects_unsupported_dtypes():
         cross_entropy_sums(torch.randn(4, 8), torch.zeros(4, dtype=torch.int16))
 
 
+@pytest.mark.parametrize("target", [-1, 8, 2**32 + 1])
+@pytest.mark.parametrize("compiled", [False, True])
+def test_rejects_out_of_bounds_labels_before_launch(target, compiled):
+    logits = torch.randn(4, 8)
+    labels = torch.tensor([-100, 2, target, 7])
+    run = (
+        torch.compile(cross_entropy_sums, backend="eager", fullgraph=True)
+        if compiled
+        else cross_entropy_sums
+    )
+    with pytest.raises(IndexError, match="Target is out of bounds"):
+        run(logits, labels)
+
+
 @requires_npu
+@requires_npu_triton
+@pytest.mark.parametrize("target", [-1, 8, 2**32 + 1])
+def test_rejects_out_of_bounds_labels_on_npu(target):
+    logits = torch.randn(4, 8, device="npu")
+    labels = torch.tensor([-100, 2, target, 7], device="npu")
+    with pytest.raises(IndexError, match="Target is out of bounds"):
+        cross_entropy_sums(logits, labels)
+
+
+@requires_npu
+@requires_npu_triton
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 @pytest.mark.parametrize("with_ignored", [False, True])
 def test_sums_and_log_normalizer_match_torch(dtype, with_ignored):
@@ -61,8 +90,13 @@ def test_sums_and_log_normalizer_match_torch(dtype, with_ignored):
 
 
 @requires_npu
+@requires_npu_triton
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
-def test_gradients_match_torch(dtype):
+@pytest.mark.parametrize("wide_offsets", [False, True])
+def test_gradients_match_torch(dtype, wide_offsets, monkeypatch):
+    # Exercise the same kernel indexing as a large allocation without requiring one.
+    if wide_offsets:
+        monkeypatch.setattr(cross_entropy, "_MAX_INT32_ELEMENTS", 0)
     torch.manual_seed(0)
     rows, vocab = 128, 4097
     logits = torch.randn(rows, vocab, device="npu", dtype=dtype)
@@ -87,21 +121,24 @@ def test_gradients_match_torch(dtype):
 
 
 @requires_npu
-def test_ignored_rows_get_zero_gradient():
+@requires_npu_triton
+@pytest.mark.parametrize("ignore_index", [-100, 0, 512])
+def test_ignored_rows_get_zero_gradient(ignore_index):
     torch.manual_seed(0)
     rows, vocab = 64, 512
     logits = torch.randn(rows, vocab, device="npu")
     labels = torch.randint(0, vocab, (rows,), device="npu")
-    labels[::4] = -100
+    labels[::4] = ignore_index
 
     x = logits.clone().requires_grad_()
-    ce, _ = cross_entropy_sums(x, labels)
+    ce, _ = cross_entropy_sums(x, labels, ignore_index)
     ce.backward()
-    assert (x.grad[labels == -100] == 0).all()
-    assert (x.grad[labels != -100] != 0).any()
+    assert (x.grad[labels == ignore_index] == 0).all()
+    assert (x.grad[labels != ignore_index] != 0).any()
 
 
 @requires_npu
+@requires_npu_triton
 def test_is_deterministic():
     torch.manual_seed(0)
     logits = torch.randn(128, 1024, device="npu")
