@@ -383,6 +383,32 @@ def test_combined_projection_matches_separate_forward_and_backward(
     assert hooks == ["read", "write"]
 
 
+@pytest.mark.parametrize("autocast", [False, True])
+def test_combined_projection_casts_bf16_input_only_without_bf16_autocast(monkeypatch, autocast):
+    torch.manual_seed(0)
+    hc = HyperConnection(16, HyperConnectionConfig.preset("identity_hc"))
+    residual = torch.randn(2, 5, 64, dtype=torch.bfloat16)
+    normalized = residual.unflatten(-1, (4, 16)).requires_grad_()
+    inputs = (normalized, *hc.parameters())
+    linear = F.linear
+    input_dtypes = []
+
+    def record(gate_input, weight):
+        input_dtypes.append(gate_input.dtype)
+        return linear(gate_input, weight)
+
+    monkeypatch.setattr(F, "linear", record)
+    with torch.autocast("cpu", dtype=torch.bfloat16, enabled=autocast):
+        actual = hc._read_and_write_gates(residual, normalized)[:2]
+        expected = hc._read_and_write_gates(residual, normalized.float())[:2]
+    assert input_dtypes == [torch.bfloat16 if autocast else torch.float32, torch.float32]
+    grad = tuple(torch.randn_like(gate) for gate in expected)
+    actual_grads = torch.autograd.grad(actual, inputs, grad)
+    expected_grads = torch.autograd.grad(expected, inputs, grad)
+    for a, b in zip((*actual, *actual_grads), (*expected, *expected_grads), strict=True):
+        torch.testing.assert_close(a, b, rtol=0, atol=0)
+
+
 def test_static_generators_skip_gate_normalization(monkeypatch):
     config = HyperConnectionConfig.preset("hc")
     module = HyperConnection(8, config)

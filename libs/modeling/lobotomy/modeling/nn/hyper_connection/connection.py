@@ -253,7 +253,17 @@ class HyperConnection(ResidualConnection):
             normalized if self.read_gate.config.context == "per_stream" else normalized.flatten(-2)
         )
         weights = torch.cat((read_projection.weight, write_projection.weight), dim=0)
-        projections = F.linear(gate_input.to(read_projection.weight.dtype), weights)
+        device_type = gate_input.device.type
+        # A BF16 input widened to FP32 would just be cast back by BF16 autocast.
+        if not (
+            gate_input.dtype == torch.bfloat16
+            and weights.dtype == torch.float32
+            and torch.amp.is_autocast_available(device_type)
+            and torch.is_autocast_enabled(device_type)
+            and torch.get_autocast_dtype(device_type) == gate_input.dtype
+        ):
+            gate_input = gate_input.to(weights.dtype)
+        projections = F.linear(gate_input, weights)
         fused = fusion.run_identity_read(self, residual, projections)
         if fused is not None:
             mixed, write = fused
