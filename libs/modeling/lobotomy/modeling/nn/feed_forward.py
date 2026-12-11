@@ -14,6 +14,7 @@ from lobotomy.runtime.accelerator import resolve
 from lobotomy.runtime.dtypes import DType
 
 from ..doc_utils import beta_feature
+from ..kernels._triton import has_npu_triton
 from .config import ModuleConfig
 
 __all__ = [
@@ -298,7 +299,32 @@ class FeedForward(_DenseFeedForward):
         if self.swiglu_limit is not None:
             gate = gate.clamp(max=self.swiglu_limit)
             linear = linear.clamp(min=-self.swiglu_limit, max=self.swiglu_limit)
+        elif self.activation_fn is F.silu:
+            fused = _ascend_swiglu(gate, linear)
+            if fused is not None:
+                return fused
         return self.activation_fn(gate) * linear
+
+
+def _ascend_swiglu(gate: torch.Tensor, linear: torch.Tensor) -> torch.Tensor | None:
+    if (
+        gate.device.type != "npu"
+        or torch.compiler.is_compiling()
+        or gate.device != linear.device
+        or gate.dtype != torch.bfloat16
+        or linear.dtype != gate.dtype
+        or gate.shape != linear.shape
+        or not gate.is_contiguous()
+        or not linear.is_contiguous()
+        or not 4096 <= gate.numel() < 2**31
+        or not has_npu_triton()
+    ):
+        return None
+    try:
+        from ..kernels.ascend_swiglu import fused_swiglu
+    except ImportError:
+        return None
+    return fused_swiglu(gate, linear)
 
 
 @beta_feature
