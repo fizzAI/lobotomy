@@ -563,6 +563,29 @@ class Attention(SequenceMixer):
         return param_flops + attn_flops + conv_flops
 
 
+def _head_mix_operators(
+    mix_to_rank: torch.Tensor, mix_to_heads: torch.Tensor, head_dim: int
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Turn the two ``(heads, rank)`` mixes into operators over ``(tokens, heads * head_dim)``.
+
+    Each mix contracts over heads separately for every channel, so it is the same head mix
+    repeated on the diagonal of the channel dimension. Written that way the contraction
+    becomes one matmul over tokens, where the token dimension is the matmul's row position.
+    Written as ``einsum("bthd,hr->btrd")`` instead, the contraction is a ``(heads, rank) x
+    (rank, head_dim)`` product per token, which runs as one matvec per token and head; on an
+    Ascend NPU that form measured 61x slower than this one, and it was over two thirds of a
+    training step.
+    """
+    heads, rank = mix_to_rank.shape
+    eye = torch.eye(head_dim, dtype=mix_to_rank.dtype, device=mix_to_rank.device)
+    # (channel, heads, channel, rank), the identity selecting each channel's own block.
+    channels_to_rank = mix_to_rank[None, :, None, :] * eye[:, None, :, None]
+    channels_to_heads = mix_to_heads[None, :, None, :] * eye[:, None, :, None]
+    to_rank = channels_to_rank.permute(1, 0, 3, 2).reshape(heads * head_dim, rank * head_dim)
+    to_heads = channels_to_heads.permute(3, 0, 1, 2).reshape(rank * head_dim, heads * head_dim)
+    return to_rank, to_heads
+
+
 class VirtualHeadAttention(Attention):
     """VHA with factorized query expansion and low-rank residual head mixing.
 
@@ -701,8 +724,9 @@ class VirtualHeadAttention(Attention):
                 postmix = None
             if postmix is not None:
                 return postmix(att, self.postmix_a, self.postmix_b)
-        mixed = torch.einsum("bthd,hr->btrd", att, self.postmix_a)
-        return att + torch.einsum("btrd,hr->bthd", mixed, self.postmix_b)
+        to_rank, to_heads = _head_mix_operators(self.postmix_a, self.postmix_b, att.shape[-1])
+        mixed = att.reshape(-1, att.shape[-2] * att.shape[-1]) @ to_rank
+        return att + (mixed @ to_heads).reshape(att.shape)
 
     def num_flops_per_token(self, seq_len: int) -> int:
         mix_params = self.premix.numel() + self.postmix_a.numel() + self.postmix_b.numel()
