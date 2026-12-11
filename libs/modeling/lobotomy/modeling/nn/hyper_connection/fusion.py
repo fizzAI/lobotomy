@@ -156,21 +156,25 @@ def _run_scalar_read(values, gate):
                 return None
             from ...kernels.hyper_mix import scalar_read
         else:
-            width = values.shape[-1]
-            if not (
-                values.shape[-2] == 4
-                and 128 <= width <= 2048
-                and width % 128 == 0
-                and 0 < values.numel() < 2**31
-                and values.dtype in (torch.float32, torch.bfloat16)
-                and gate.dtype == torch.float32
-                and has_npu_triton()
-            ):
+            if not _ascend_scalar_mix_ready(values, gate):
                 return None
             from ...kernels.ascend_hyper_mix import scalar_read
     except ImportError:
         return None
     return scalar_read(values, gate)
+
+
+def _ascend_scalar_mix_ready(values, gate):
+    width = values.shape[-1]
+    return (
+        values.shape[-2] == 4
+        and 128 <= width <= 2048
+        and width % 128 == 0
+        and 0 < values.numel() < 2**31
+        and values.dtype in (torch.float32, torch.bfloat16)
+        and gate.dtype == torch.float32
+        and has_npu_triton()
+    )
 
 
 def update_streams(residual, output, write, matrix, *, streams, kernel_backend):
@@ -190,6 +194,26 @@ def update_streams(residual, output, write, matrix, *, streams, kernel_backend):
     ):
         try:
             from ...kernels.hyper_mix import stream_update
+        except ImportError:
+            stream_update = None
+        if stream_update is not None:
+            return stream_update(residual, output, write)
+    if (
+        kernel_backend == "auto"
+        and matrix is None
+        and residual.device.type == "npu"
+        and not torch.compiler.is_compiling()
+        and residual.device == output.device == write.device
+        and residual.is_contiguous()
+        and output.is_contiguous()
+        and write.is_contiguous()
+        and output.shape == (*state.shape[:-2], state.shape[-1])
+        and write.shape == (*state.shape[:-1], 1)
+        and output.dtype in (torch.float32, torch.bfloat16)
+        and _ascend_scalar_mix_ready(state, write)
+    ):
+        try:
+            from ...kernels.ascend_hyper_mix import stream_update
         except ImportError:
             stream_update = None
         if stream_update is not None:

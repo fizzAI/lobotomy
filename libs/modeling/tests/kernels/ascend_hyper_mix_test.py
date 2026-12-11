@@ -69,3 +69,71 @@ def test_scalar_read_higher_order_gradients():
     dx2, dg2 = torch.autograd.grad(dx.sum() + dg.sum(), (x, gate))
     torch.testing.assert_close(dx2, torch.ones_like(x))
     torch.testing.assert_close(dg2, torch.full_like(gate, x.shape[-1]))
+
+
+@requires_npu
+@pytest.mark.parametrize("residual_dtype", [torch.float32, torch.bfloat16])
+@pytest.mark.parametrize("width", [128, 768, 1024, 2048])
+def test_stream_update_matches_torch(monkeypatch, residual_dtype, width):
+    from lobotomy.modeling.kernels import ascend_hyper_mix
+
+    torch.manual_seed(16)
+    x = torch.randn(3, 27, 4 * width, device="npu", dtype=residual_dtype, requires_grad=True)
+    output = torch.randn(3, 27, width, device="npu", dtype=torch.bfloat16, requires_grad=True)
+    gate = torch.randn(3, 27, 4, 1, device="npu", requires_grad=True)
+    grad = torch.randn(4 * width, 3, 27, device="npu", dtype=residual_dtype).movedim(0, -1)
+    kernel = ascend_hyper_mix.stream_update
+    calls = []
+
+    def record(*args):
+        calls.append(True)
+        return kernel(*args)
+
+    monkeypatch.setattr(ascend_hyper_mix, "stream_update", record)
+    with torch.autocast("npu", dtype=torch.bfloat16):
+        actual = fusion.update_streams(x, output, gate, None, streams=4, kernel_backend="auto")
+        expected = fusion.update_streams(x, output, gate, None, streams=4, kernel_backend="torch")
+    assert calls == [True]
+    inputs = (x, output, gate)
+    dx, dv, dg = torch.autograd.grad(actual, inputs, grad)
+    dx_ref, dv_ref, dg_ref = torch.autograd.grad(expected, inputs, grad)
+
+    # In particular, the BF16 path must round the product before adding it to the state.
+    torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+    torch.testing.assert_close(dx, dx_ref, atol=0, rtol=0)
+    torch.testing.assert_close(dv, dv_ref, atol=1e-5, rtol=8e-3)
+    torch.testing.assert_close(dg, dg_ref, atol=5e-5, rtol=1e-5)
+
+
+@requires_npu
+@pytest.mark.parametrize("fallback", ["broadcast", "layout", "matrix"])
+def test_stream_update_falls_back(monkeypatch, fallback):
+    from lobotomy.modeling.kernels import ascend_hyper_mix
+
+    def unexpected(*args):
+        pytest.fail("The Ascend kernel should not run")
+
+    monkeypatch.setattr(ascend_hyper_mix, "stream_update", unexpected)
+    x = torch.randn(2, 19, 512, device="npu")
+    output = torch.randn(2, 19, 128, device="npu")
+    gate = torch.randn(2, 19, 4, 1, device="npu")
+    matrix = torch.randn(4, 4, device="npu") if fallback == "matrix" else None
+    if fallback == "broadcast":
+        output = output[0]
+    if fallback == "layout":
+        output = output.transpose(0, 1).contiguous().transpose(0, 1)
+    actual = fusion.update_streams(x, output, gate, matrix, streams=4, kernel_backend="auto")
+    expected = fusion.update_streams(x, output, gate, matrix, streams=4, kernel_backend="torch")
+    torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+
+
+@requires_npu
+def test_stream_update_higher_order_gradients():
+    x = torch.randn(81, 512, device="npu", requires_grad=True)
+    output = torch.randn(81, 128, device="npu", requires_grad=True)
+    gate = torch.randn(81, 4, 1, device="npu", requires_grad=True)
+    actual = fusion.update_streams(x, output, gate, None, streams=4, kernel_backend="auto")
+    dv, dg = torch.autograd.grad(actual.sum(), (output, gate), create_graph=True)
+    dv2, dg2 = torch.autograd.grad(dv.sum() + dg.sum(), (output, gate))
+    torch.testing.assert_close(dv2, torch.full_like(output, 4))
+    torch.testing.assert_close(dg2, torch.full_like(gate, output.shape[-1]))
