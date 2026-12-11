@@ -17,20 +17,20 @@ _DTYPES = [
 @pytest.mark.parametrize(("dtype", "gate_dtype"), _DTYPES)
 @pytest.mark.parametrize("width", [128, 768, 896, 1024, 2048])
 def test_scalar_read_matches_torch(monkeypatch, dtype, gate_dtype, width):
-    from lobotomy.modeling.kernels.npu import ascend_hyper_mix
+    from lobotomy.modeling.kernels.npu import hyper_mix
 
     torch.manual_seed(0)
     x = torch.randn(3, 29, 4, width, device="npu", dtype=dtype, requires_grad=True)
     gate = torch.randn(3, 29, 4, 1, device="npu", dtype=gate_dtype, requires_grad=True)
     grad = torch.randn(width, 3, 29, device="npu", dtype=gate_dtype).movedim(0, -1)
-    kernel = ascend_hyper_mix.scalar_read
+    kernel = hyper_mix.scalar_read
     calls = []
 
     def record(values, gate):
         calls.append(True)
         return kernel(values, gate)
 
-    monkeypatch.setattr(ascend_hyper_mix, "scalar_read", record)
+    monkeypatch.setattr(hyper_mix, "scalar_read", record)
     with torch.autocast("npu", dtype=torch.bfloat16, enabled=gate_dtype == torch.float32):
         actual = fusion.read_streams(x, gate, streams=4, reduction="sum", kernel_backend="auto")
         expected = (x * gate).sum(-2)
@@ -48,12 +48,12 @@ def test_scalar_read_matches_torch(monkeypatch, dtype, gate_dtype, width):
 @requires_npu
 @pytest.mark.parametrize("fallback", ["backend", "dtype", "layout", "shape", "triton", "autocast"])
 def test_scalar_read_falls_back(monkeypatch, fallback):
-    from lobotomy.modeling.kernels.npu import ascend_hyper_mix
+    from lobotomy.modeling.kernels.npu import hyper_mix
 
     def unexpected(*args):
         pytest.fail("The Ascend kernel should not run")
 
-    monkeypatch.setattr(ascend_hyper_mix, "scalar_read", unexpected)
+    monkeypatch.setattr(hyper_mix, "scalar_read", unexpected)
     width = 129 if fallback == "shape" else 128
     dtype = torch.float32 if fallback == "dtype" else torch.bfloat16
     x = torch.randn(33, 4, width, device="npu", dtype=dtype)
@@ -86,21 +86,21 @@ def test_scalar_read_higher_order_gradients(dtype):
 @pytest.mark.parametrize(("residual_dtype", "gate_dtype"), _DTYPES)
 @pytest.mark.parametrize("width", [128, 768, 1024, 2048])
 def test_stream_update_matches_torch(monkeypatch, residual_dtype, gate_dtype, width):
-    from lobotomy.modeling.kernels.npu import ascend_hyper_mix
+    from lobotomy.modeling.kernels.npu import hyper_mix
 
     torch.manual_seed(16)
     x = torch.randn(3, 27, 4 * width, device="npu", dtype=residual_dtype, requires_grad=True)
     output = torch.randn(3, 27, width, device="npu", dtype=torch.bfloat16, requires_grad=True)
     gate = torch.randn(3, 27, 4, 1, device="npu", dtype=gate_dtype, requires_grad=True)
     grad = torch.randn(4 * width, 3, 27, device="npu", dtype=residual_dtype).movedim(0, -1)
-    kernel = ascend_hyper_mix.stream_update
+    kernel = hyper_mix.stream_update
     calls = []
 
     def record(*args):
         calls.append(True)
         return kernel(*args)
 
-    monkeypatch.setattr(ascend_hyper_mix, "stream_update", record)
+    monkeypatch.setattr(hyper_mix, "stream_update", record)
     with torch.autocast("npu", dtype=torch.bfloat16):
         actual = fusion.update_streams(x, output, gate, None, streams=4, kernel_backend="auto")
         expected = fusion.update_streams(x, output, gate, None, streams=4, kernel_backend="torch")
@@ -120,12 +120,12 @@ def test_stream_update_matches_torch(monkeypatch, residual_dtype, gate_dtype, wi
 @requires_npu
 @pytest.mark.parametrize("fallback", ["broadcast", "layout", "matrix"])
 def test_stream_update_falls_back(monkeypatch, fallback):
-    from lobotomy.modeling.kernels.npu import ascend_hyper_mix
+    from lobotomy.modeling.kernels.npu import hyper_mix
 
     def unexpected(*args):
         pytest.fail("The Ascend kernel should not run")
 
-    monkeypatch.setattr(ascend_hyper_mix, "stream_update", unexpected)
+    monkeypatch.setattr(hyper_mix, "stream_update", unexpected)
     x = torch.randn(2, 19, 512, device="npu")
     output = torch.randn(2, 19, 128, device="npu")
     gate = torch.randn(2, 19, 4, 1, device="npu")

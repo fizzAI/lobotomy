@@ -161,7 +161,7 @@ def _run_scalar_read(values, gate):
             # Ascend autocast promotes a BF16 sum to FP32.
             if gate.dtype == torch.bfloat16 and torch.is_autocast_enabled("npu"):
                 return None
-            from ...kernels.npu.ascend_hyper_mix import scalar_read
+            from ...kernels.npu.hyper_mix import scalar_read
     except ImportError:
         return None
     return scalar_read(values, gate)
@@ -217,7 +217,7 @@ def update_streams(residual, output, write, matrix, *, streams, kernel_backend):
         and _ascend_scalar_mix_ready(state, write)
     ):
         try:
-            from ...kernels.npu.ascend_hyper_mix import stream_update
+            from ...kernels.npu.hyper_mix import stream_update
         except ImportError:
             stream_update = None
         if stream_update is not None:

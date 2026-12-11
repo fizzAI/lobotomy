@@ -11,21 +11,21 @@ pytestmark = pytest.mark.skipif(not has_npu_triton(), reason="Requires Ascend Tr
 
 @requires_npu
 def test_fused_swiglu_matches_pytorch(monkeypatch):
-    from lobotomy.modeling.kernels.npu import ascend_swiglu
+    from lobotomy.modeling.kernels.npu import swiglu
 
     torch.manual_seed(0)
     module = FeedForward(d_model=32, hidden_size=256, init_device="npu")
     gate = torch.randn(2, 23, 256, dtype=torch.bfloat16, device="npu", requires_grad=True)
     linear = torch.randn_like(gate, requires_grad=True)
     grad = torch.randn(23, 2, 256, dtype=gate.dtype, device=gate.device).transpose(0, 1)
-    kernel = ascend_swiglu.fused_swiglu
+    kernel = swiglu.fused_swiglu
     calls = []
 
     def record(*args):
         calls.append(True)
         return kernel(*args)
 
-    monkeypatch.setattr(ascend_swiglu, "fused_swiglu", record)
+    monkeypatch.setattr(swiglu, "fused_swiglu", record)
     with torch.autocast("npu", dtype=torch.bfloat16):
         actual = module._gated_activation(gate, linear)
         expected = F.silu(gate) * linear
@@ -39,12 +39,12 @@ def test_fused_swiglu_matches_pytorch(monkeypatch):
 @requires_npu
 @pytest.mark.parametrize("fallback", ["clamp", "activation", "layout", "dtype"])
 def test_fused_swiglu_keeps_pytorch_path(monkeypatch, fallback):
-    from lobotomy.modeling.kernels.npu import ascend_swiglu
+    from lobotomy.modeling.kernels.npu import swiglu
 
     def unexpected(*args):
         pytest.fail("The Ascend kernel should not run")
 
-    monkeypatch.setattr(ascend_swiglu, "fused_swiglu", unexpected)
+    monkeypatch.setattr(swiglu, "fused_swiglu", unexpected)
     limit = 1.0 if fallback == "clamp" else None
     activation = (
         ActivationFunction.gelu_tanh if fallback == "activation" else ActivationFunction.silu
@@ -66,7 +66,7 @@ def test_fused_swiglu_keeps_pytorch_path(monkeypatch, fallback):
 
 @requires_npu
 def test_fused_swiglu_supports_higher_order_gradients():
-    from lobotomy.modeling.kernels.npu.ascend_swiglu import fused_swiglu
+    from lobotomy.modeling.kernels.npu.swiglu import fused_swiglu
 
     torch.manual_seed(0)
     gate = torch.randn(33, 256, dtype=torch.bfloat16, device="npu", requires_grad=True)
