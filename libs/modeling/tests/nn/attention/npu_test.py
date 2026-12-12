@@ -230,6 +230,39 @@ def test_compiled_fixed_length_attention_matches_eager(window_size):
     torch.testing.assert_close(actual, expected, rtol=2e-2, atol=2e-2)
 
 
+@requires_npu
+@pytest.mark.parametrize("window_size", [(-1, -1), (127, 0)])
+@pytest.mark.parametrize("compiled", [False, True])
+def test_fixed_length_sink_training(window_size, compiled, monkeypatch):
+    """Compare Q, K, V and learned bias gradients to an explicit extra softmax column."""
+    if not backend_mod._has_fused_sink():
+        pytest.skip("torch-npu lacks the sink argument")
+    resolve(NPU).configure_compile()
+    torch.manual_seed(63)
+    portable, fused = _backends(128, 16, 2, window_size)
+    qkv = tuple(
+        torch.randn(1, 2048, heads, 128, device=NPU, dtype=torch.bfloat16, requires_grad=True)
+        for heads in (16, 2, 2)
+    )
+    sink = torch.linspace(-3, 8, 16, device=NPU, dtype=torch.bfloat16, requires_grad=True)
+    grad = torch.randn_like(qkv[0])
+
+    def run(backend):
+        output = backend(qkv, sink_bias=sink)
+        return (output, *torch.autograd.grad(output, (*qkv, sink), grad))
+
+    expected = run(portable)
+
+    def unexpected_fallback(*args, **kwargs):
+        raise AssertionError("did not use native sink attention")
+
+    monkeypatch.setattr(TorchAttentionBackend, "forward", unexpected_fallback)
+    actual = run(torch.compile(fused, fullgraph=True) if compiled else fused)
+    for got, ref in zip(actual, expected, strict=True):
+        error = (got.float() - ref.float()).norm() / ref.float().norm()
+        assert error.item() < 0.025
+
+
 def _packed_reference(q, k, v, lengths):
     """Causal attention inside each document, and nothing across documents."""
     repeats = q.shape[1] // k.shape[1]
@@ -382,7 +415,7 @@ def test_transformer_shares_packed_inputs_across_layers(monkeypatch):
 
 @requires_npu
 def test_fused_backend_hands_the_cached_and_sink_paths_to_the_portable_one():
-    """Decoding and learned sinks are not part of the fused call, but must still work."""
+    """Decoding and unsupported sink shapes still use the portable implementation."""
     torch.manual_seed(0)
     portable, fused = _backends()
     qkv = tuple(

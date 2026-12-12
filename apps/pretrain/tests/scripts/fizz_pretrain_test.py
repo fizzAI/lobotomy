@@ -1025,6 +1025,21 @@ def test_flash_npu_precision(backend):
         build_config(options(*args, "--recipe.precision=fp32"), [])
 
 
+def test_npu_fusion_with_learned_sinks():
+    cfg = build_config(
+        options(
+            "--recipe.model_shape=350m-v3",
+            "--recipe.precision=bf16-native",
+            "--model.block.sequence_mixer.backend=npu_fusion",
+            "--model.block.sequence_mixer.use_attention_sink=true",
+        ),
+        [],
+    )
+    attention = cfg.model.block.sequence_mixer
+    assert attention.backend == AttentionBackendName.npu_fusion
+    assert attention.use_attention_sink
+
+
 def test_explicit_single_rejects_multiple_processes(monkeypatch):
     monkeypatch.setenv("WORLD_SIZE", "2")
     with pytest.raises(ValueError, match="WORLD_SIZE=1"):

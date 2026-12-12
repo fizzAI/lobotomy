@@ -211,9 +211,10 @@ What runs: the device is selected automatically (`get_default_device()` returns 
 `hccl` is the distributed backend, autocast is in `bfloat16`, and the fused attention
 backend `npu_fusion` is the default there. It is the backend that attends within a packed
 batch of documents, which the portable one refuses; those two are checked against each
-other in the test above. Learned sinks and KV caching are handled by the portable backend
-inside the fused one. With packed documents and learned sinks, it runs separately on each
-document rather than using the fused kernel.
+other in the test above. With a recent torch-npu that supports sink gradients,
+`npu_fusion` passes learned sinks as FP32 logits for BF16, 2,048-token causal or 128-window
+attention with head width 128 and zero dropout. Other sink configurations and KV caching use
+the portable backend. With packed documents and learned sinks it runs once per document.
 
 Model compilation uses Ascend Inductor's DVM backend by default (tested with Torch and
 `torch-npu` 2.14 on an Ascend 910B3). When compilation is requested, `NPUAccelerator`

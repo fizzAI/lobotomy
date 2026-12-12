@@ -1496,6 +1496,19 @@ def _prefers_blocked_window(device: torch.device) -> bool:
     return resolve(device).device_name(device) in ("Ascend910B3", "Ascend910_9382")
 
 
+@torch.compiler.assume_constant_result
+def _has_fused_sink() -> bool:
+    # Older torch-npu versions expose the same operator without sink gradients.
+    for name in ("npu_fusion_attention", "npu_fusion_attention_grad"):
+        op = getattr(torch.ops.npu, name, None)
+        if op is None:
+            return False
+        schema = op.default._schema  # noqa: SLF001 (dispatcher argument names)
+        if not any(arg.name == "sink" for arg in schema.arguments):
+            return False
+    return True
+
+
 def _window_block_mask(batch_size: int, blocks: int, device: torch.device) -> torch.Tensor:
     """Keep a 128-token causal window inside each overlapped key block."""
     width = _NPU_WINDOW_BLOCK
@@ -1551,10 +1564,9 @@ class NPUFusionAttentionBackend(AttentionBackend):
     the common case in this workspace, and the portable backend refuses it, which is why
     this backend exists rather than being a throughput tweak.
 
-    KV caching and learned sinks are not part of the fused call. Those paths are handed to
-    a portable backend instance with the same configuration, so a model can be trained with
-    the fused kernel and then generate from the same configuration. With packed documents and
-    learned sinks, the portable backend runs separately within each document.
+    Fixed-length BF16 training can pass one FP32 sink logit per query head to recent
+    torch-npu builds. KV caching, other sink shapes and older builds use the portable
+    implementation. With packed documents and learned sinks it runs once per document.
     """
 
     supports_swa = True
@@ -1605,7 +1617,12 @@ class NPUFusionAttentionBackend(AttentionBackend):
         return mask
 
     def _blocked_window_attention(
-        self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, scale: float
+        self,
+        q: torch.Tensor,
+        k: torch.Tensor,
+        v: torch.Tensor,
+        scale: float,
+        sink_bias: torch.Tensor | None,
     ) -> torch.Tensor:
         batch, seq_len, heads, head_dim = q.shape
         width = _NPU_WINDOW_BLOCK
@@ -1624,6 +1641,7 @@ class NPUFusionAttentionBackend(AttentionBackend):
             scale=scale,
             atten_mask=mask,
             sparse_mode=0,
+            **({"sink": sink_bias.float()} if sink_bias is not None else {}),
         )[0]
         return output.reshape_as(q).contiguous()
 
@@ -1718,12 +1736,10 @@ class NPUFusionAttentionBackend(AttentionBackend):
             )
 
         # The preferred backend can be selected before moving the model to the NPU.
-        # The fused call has no CPU, KV cache, or learned-sink implementation.
         if (
             isinstance(qkv, torch.Tensor)
             or qkv[0].device.type != "npu"
             or kv_cache_manager is not None
-            or sink_bias is not None
         ):
             return self._portable(
                 qkv,
@@ -1739,6 +1755,8 @@ class NPUFusionAttentionBackend(AttentionBackend):
             )
 
         q, k, v = qkv
+        if sink_bias is not None and sink_bias.shape != (self.n_heads,):
+            raise ValueError("sink_bias must have one scalar per query head")
         fused = _torch_npu().npu_fusion_attention
         scale = self.scale if self.scale is not None else self.head_dim**-0.5
         keep_prob = 1.0 - self.dropout_p
@@ -1751,6 +1769,13 @@ class NPUFusionAttentionBackend(AttentionBackend):
             and q.dtype == torch.bfloat16
             and right <= 0
         )
+        if sink_bias is not None and not (
+            use_bsnd
+            and self.dropout_p == 0
+            and self.window_size in ((-1, -1), (_NPU_WINDOW_BLOCK - 1, 0))
+            and _has_fused_sink()
+        ):
+            return self._portable(qkv, sink_bias=sink_bias, local_k_slice=local_k_slice)
         if (
             use_bsnd
             and self.window_size == (_NPU_WINDOW_BLOCK - 1, 0)
@@ -1759,7 +1784,7 @@ class NPUFusionAttentionBackend(AttentionBackend):
             and k.shape[2] == 2
             and _prefers_blocked_window(q.device)
         ):
-            return self._blocked_window_attention(q, k, v, scale)
+            return self._blocked_window_attention(q, k, v, scale, sink_bias)
         if (left >= 0 or use_bsnd) and right <= 0 and max(seq_q, seq_kv) <= 2048:
             # The compressed mask describes causality only. For full attention the
             # left bound must include every earlier key; for a window it stays as set.
@@ -1786,6 +1811,7 @@ class NPUFusionAttentionBackend(AttentionBackend):
             keep_prob=keep_prob,
             atten_mask=mask,
             **sparse_args,
+            **({"sink": sink_bias.float()} if sink_bias is not None else {}),
         )[0]
         if not use_bsnd:
             output = output.transpose(1, 2)
