@@ -208,6 +208,28 @@ def test_fixed_length_attention_matches_the_portable_one(
     assert fused_layouts == [(layout, sparse_mode)]
 
 
+@requires_npu
+@pytest.mark.parametrize("window_size", [(-1, -1), (127, 0)])
+def test_compiled_fixed_length_attention_matches_eager(window_size):
+    torch.manual_seed(42)
+    resolve(NPU).configure_compile()
+    _, fused = _backends(128, 16, 2, window_size)
+    qkv = tuple(
+        torch.randn(2, 2048, heads, 128, device=NPU, dtype=torch.bfloat16, requires_grad=True)
+        for heads in (16, 2, 2)
+    )
+    grad = torch.randn_like(qkv[0])
+
+    def run(backend):
+        output = backend(qkv)
+        return output, torch.autograd.grad(output, qkv, grad)
+
+    compiled = torch.compile(fused, fullgraph=True)
+    actual = run(compiled)
+    expected = run(fused)
+    torch.testing.assert_close(actual, expected, rtol=2e-2, atol=2e-2)
+
+
 def _packed_reference(q, k, v, lengths):
     """Causal attention inside each document, and nothing across documents."""
     repeats = q.shape[1] // k.shape[1]

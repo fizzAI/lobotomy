@@ -1392,6 +1392,12 @@ def causal_attention_mask(
 _NPU_WINDOW_BLOCK = 128
 
 
+@torch.compiler.assume_constant_result
+def _is_ascend_910c(device: torch.device) -> bool:
+    # Dynamo guards the input device but cannot trace the runtime device query.
+    return resolve(device).device_name(device) == "Ascend910_9382"
+
+
 def _window_block_mask(batch_size: int, blocks: int, device: torch.device) -> torch.Tensor:
     """Keep a 128-token causal window inside each overlapped key block."""
     width = _NPU_WINDOW_BLOCK
@@ -1551,10 +1557,39 @@ class NPUFusionAttentionBackend(AttentionBackend):
             dim=1,
         ).reshape(q.shape)
 
-    @torch.compiler.disable(
-        reason="npu_fusion_attention mutates its kwargs under fake-tensor tracing, so Dynamo "
-        "cannot trace it; the surrounding block still compiles"
-    )
+    @torch.compiler.disable(reason="Document endpoints vary across batches and are Python lists")
+    def _packed_attention(
+        self,
+        qkv: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+        cu_doc_lens: torch.Tensor,
+        packed_documents: NPUPackedDocuments | None,
+        max_doc_len: int | None,
+        sink_bias: torch.Tensor | None,
+    ) -> torch.Tensor:
+        ends = self._document_ends(cu_doc_lens, packed_documents)
+        if sink_bias is not None:
+            lengths = [end - start for start, end in pairwise([0, *ends])]
+            return self._packed_sink_attention(qkv, lengths, sink_bias)
+
+        # The backward pass expects a mask for the longest document, not the packed batch.
+        if max_doc_len is None:
+            max_doc_len = max(end - start for start, end in pairwise([0, *ends]))
+        q, k, v = qkv
+        output = _torch_npu().npu_fusion_attention(
+            q.flatten(0, -3),
+            k.flatten(0, -3),
+            v.flatten(0, -3),
+            self.n_heads,
+            "TND",
+            scale=self.scale if self.scale is not None else self.head_dim**-0.5,
+            keep_prob=1.0 - self.dropout_p,
+            atten_mask=self._mask(max_doc_len, max_doc_len, q.device),
+            sparse_mode=0,
+            actual_seq_qlen=ends,
+            actual_seq_kvlen=ends,
+        )[0]
+        return output.reshape(q.shape)
+
     def forward(
         self,
         qkv: torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor],
@@ -1575,10 +1610,14 @@ class NPUFusionAttentionBackend(AttentionBackend):
             )
         if cu_doc_lens is not None and kv_cache_manager is not None:
             raise RuntimeError("Document packing is not supported with KV caching")
-        if cu_doc_lens is not None and sink_bias is not None and isinstance(qkv, tuple):
-            ends = self._document_ends(cu_doc_lens, packed_documents)
-            lengths = [end - start for start, end in pairwise([0, *ends])]
-            return self._packed_sink_attention(qkv, lengths, sink_bias)
+        if (
+            cu_doc_lens is not None
+            and isinstance(qkv, tuple)
+            and (sink_bias is not None or qkv[0].device.type == "npu")
+        ):
+            return self._packed_attention(
+                qkv, cu_doc_lens, packed_documents, max_doc_len, sink_bias
+            )
 
         # The preferred backend can be selected before moving the model to the NPU.
         # The fused call has no CPU, KV cache, or learned-sink implementation.
@@ -1606,34 +1645,6 @@ class NPUFusionAttentionBackend(AttentionBackend):
         scale = self.scale if self.scale is not None else self.head_dim**-0.5
         keep_prob = 1.0 - self.dropout_p
 
-        if cu_doc_lens is not None:
-            # One packed sequence: flatten the batch dimension the way the variable-length
-            # layout expects, and express the document boundaries the way it takes them.
-            q_flat = q.reshape(-1, q.shape[-2], q.shape[-1])
-            k_flat = k.reshape(-1, k.shape[-2], k.shape[-1])
-            v_flat = v.reshape(-1, v.shape[-2], v.shape[-1])
-            # The mask describes one document rather than the whole packed batch: the
-            # backward pass rejects a mask of the packed length.
-            ends = self._document_ends(cu_doc_lens, packed_documents)
-            doc_len = max_doc_len
-            if doc_len is None:
-                doc_len = max(end - start for start, end in pairwise([0, *ends]))
-            mask = self._mask(doc_len, doc_len, q.device)
-            output = fused(
-                q_flat,
-                k_flat,
-                v_flat,
-                self.n_heads,
-                "TND",
-                scale=scale,
-                keep_prob=keep_prob,
-                atten_mask=mask,
-                sparse_mode=0,
-                actual_seq_qlen=ends,
-                actual_seq_kvlen=ends,
-            )[0]
-            return output.reshape(q.shape)
-
         seq_q, seq_kv = q.shape[1], k.shape[1]
         left, right = self.window_size
         use_bsnd = (
@@ -1648,7 +1659,7 @@ class NPUFusionAttentionBackend(AttentionBackend):
             and self.dropout_p == 0.0
             and self.n_heads == 16
             and k.shape[2] == 2
-            and resolve(q.device).device_name(q.device) == "Ascend910_9382"
+            and _is_ascend_910c(q.device)
         ):
             return self._blocked_window_attention(q, k, v, scale)
         if (left >= 0 or use_bsnd) and right <= 0 and max(seq_q, seq_kv) <= 2048:
