@@ -127,7 +127,10 @@ def validate_runtime(config, recipe: Recipe) -> None:
                     "Learned attention sinks require the torch, flex, flex_flash, "
                     "or flash_4 backend"
                 )
-        if recipe.precision == "fp32" and str(attention.backend) == "flash_4":
+        if recipe.precision == "fp32" and attention.backend in (
+            AttentionBackendName.flash_4,
+            AttentionBackendName.flash_npu,
+        ):
             raise ValueError("FP32 computation requires model.block.sequence_mixer.backend=torch")
         if recipe.precision == "fp32" and str(attention.backend) == "flex_flash":
             raise ValueError("FP32 computation requires the torch or flex backend")

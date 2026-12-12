@@ -13,6 +13,7 @@ project-excludes = [".venv/**", "**/__pycache__/**", ".ruff_cache/**", ".sl/**"]
 ignore-missing-imports = [
     "comet_ml",
     "fla",
+    "flash_attn_npu",
     "tests",
     "torch_npu",
     "torchao",

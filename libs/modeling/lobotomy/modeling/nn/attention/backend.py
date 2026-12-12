@@ -92,10 +92,14 @@ class AttentionBackendName(StrEnum):
     Transformer Engine attention. Supports Hopper (SM 9.0+) and newer NVIDIA GPUs.
     ➡️ :class:`TEAttentionBackend`.
     """
+    flash_npu = "flash_npu"
+    """
+    FlashAttention v2 from `flash-attn-npu <https://github.com/MinghuasLab/flash-attention-npu>`_
+    for Ascend 910B/C. ➡️ :class:`FlashAttentionNPUBackend`
+    """
     npu_fusion = "npu_fusion"
     """
-    Ascend fused attention (``torch_npu.npu_fusion_attention``). Runs on Ascend NPUs, and
-    is the only backend here that combines document packing with a fused kernel on them.
+    Ascend's default fused attention (``torch_npu.npu_fusion_attention``).
     ➡️ :class:`NPUFusionAttentionBackend`
     """
 
@@ -1349,6 +1353,80 @@ class TEAttentionBackend(AttentionBackend):
             max_seqlen_q=max_doc_len if max_doc_len is not None else max_doc_len_q,
             max_seqlen_kv=max_doc_len if max_doc_len is not None else max_doc_len_k,
         )
+
+
+def _flash_attn_npu():
+    # The package queries the current NPU on import. Only import it on request,
+    # after the training rank has selected its device.
+    import flash_attn_npu
+
+    return flash_attn_npu
+
+
+@register_backend(AttentionBackendName.flash_npu)
+class FlashAttentionNPUBackend(AttentionBackend):
+    """Ascend FlashAttention v2 with device-side document boundaries and native windows."""
+
+    supports_swa = True
+
+    @classmethod
+    def assert_supported(cls):
+        if not resolve("npu").is_available():
+            raise RuntimeError("flash_npu requires an Ascend NPU")
+        try:
+            _flash_attn_npu()
+        except (ImportError, OSError) as err:
+            raise RuntimeError(f"flash_npu needs a compatible flash-attn-npu build: {err}") from err
+
+    def forward(
+        self,
+        qkv: torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+        cu_doc_lens: torch.Tensor | None = None,
+        cu_doc_lens_q: torch.Tensor | None = None,
+        cu_doc_lens_k: torch.Tensor | None = None,
+        max_doc_len: int | None = None,
+        max_doc_len_q: int | None = None,
+        max_doc_len_k: int | None = None,
+        local_k_slice: slice | None = None,
+        kv_cache_manager: KVCacheManager | None = None,
+        sink_bias: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        if isinstance(qkv, torch.Tensor):
+            raise TypeError("flash_npu requires separate Q, K and V tensors")
+        if kv_cache_manager is not None:
+            self.assert_supports_kv_cache()
+        if sink_bias is not None:
+            self.assert_supports_attention_sink()
+        if any(
+            arg is not None
+            for arg in (cu_doc_lens_q, cu_doc_lens_k, max_doc_len_q, max_doc_len_k, local_k_slice)
+        ):
+            raise RuntimeError("flash_npu requires shared Q/K document boundaries")
+        if (cu_doc_lens is None) != (max_doc_len is None):
+            raise ValueError("flash_npu requires cu_doc_lens and max_doc_len together")
+
+        q, k, v = qkv
+        fa = _flash_attn_npu()
+        options = {
+            "causal": True,
+            "window_size": self.window_size,
+            "softmax_scale": self.scale,
+            "dropout_p": self.dropout_p,
+        }
+        if cu_doc_lens is None:
+            return fa.flash_attn_func(q, k, v, **options)
+        return fa.flash_attn_varlen_func(
+            q.flatten(0, 1),
+            k.flatten(0, 1),
+            v.flatten(0, 1),
+            cu_doc_lens,
+            # Dynamo rejects duplicate inputs to autograd.Function.apply. A view
+            # gives K a distinct tensor without copying the shared boundaries.
+            cu_doc_lens.view_as(cu_doc_lens),
+            max_doc_len,
+            max_doc_len,
+            **options,
+        ).reshape_as(q)
 
 
 def _torch_npu():

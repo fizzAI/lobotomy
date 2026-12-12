@@ -491,13 +491,13 @@ class Transformer(nn.Module):
         block_kwargs: dict[int, dict[str, Any]] = {}
         for key, block in self.blocks.items():
             attention = block.attention
-            if not isinstance(attention, Attention) or not isinstance(
-                attention.backend, NPUFusionAttentionBackend
-            ):
+            if not isinstance(attention, Attention):
                 continue
-            if packed_documents is None:
-                packed_documents = NPUPackedDocuments(host_boundaries[1:].tolist())
-            kwargs: dict[str, Any] = {"packed_documents": packed_documents}
+            kwargs: dict[str, Any] = {}
+            if isinstance(attention.backend, NPUFusionAttentionBackend):
+                if packed_documents is None:
+                    packed_documents = NPUPackedDocuments(host_boundaries[1:].tolist())
+                kwargs["packed_documents"] = packed_documents
             if isinstance(rope := attention.rope, RotaryEmbedding):
                 if positions is None:
                     positions = get_document_relative_positions(
@@ -506,7 +506,8 @@ class Transformer(nn.Module):
                 if rope.buffer_key not in rope_by_config:
                     rope_by_config[rope.buffer_key] = rope.get_packed_buffers(positions)
                 kwargs["packed_rope"] = rope_by_config[rope.buffer_key]
-            block_kwargs[int(key)] = kwargs
+            if kwargs:
+                block_kwargs[int(key)] = kwargs
         return block_kwargs
 
     def _prepare_inputs(

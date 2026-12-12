@@ -44,7 +44,12 @@ def test_ddp_compilation_preserves_ascend_hyperconnection_blocks(device, hyper, 
 
 
 @requires_npu
-def test_npu_compiled_model_trains_on_packed_documents(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    "backend", [AttentionBackendName.npu_fusion, AttentionBackendName.flash_npu]
+)
+def test_npu_compiled_model_trains_on_packed_documents(monkeypatch, tmp_path, backend):
+    if backend == AttentionBackendName.flash_npu:
+        pytest.importorskip("flash_attn_npu")
     for key in ("TORCHINDUCTOR_NPU_BACKEND", "TORCHNPU_PRECOMPILE_THREADS"):
         monkeypatch.setenv(key, "")
         monkeypatch.delenv(key)
@@ -59,7 +64,7 @@ def test_npu_compiled_model_trains_on_packed_documents(monkeypatch, tmp_path):
         n_kv_heads=2,
         hidden_size_multiple_of=32,
         dtype=DType.bfloat16,
-        attn_backend=AttentionBackendName.npu_fusion,
+        attn_backend=backend,
     )
     eager = parallelize_model(config.build(init_device="meta"), world_mesh=None, device=device)
     assert "TORCHINDUCTOR_NPU_BACKEND" not in os.environ

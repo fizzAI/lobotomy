@@ -1005,12 +1005,21 @@ def test_dry_run_does_not_download(monkeypatch):
 
 
 def test_inconsistent_overrides_rejected():
+    shape = "--recipe.model_shape=350m-v3"
     with pytest.raises(ValueError, match="Precision overrides"):
-        build_config(options(), ["model.dtype=bfloat16"])
+        build_config(options(shape), ["model.dtype=bfloat16"])
     with pytest.raises(ValueError, match="FP32 computation"):
-        build_config(options("--recipe.precision=fp32"), [])
+        build_config(options(shape, "--recipe.precision=fp32"), [])
     with pytest.raises(ValueError, match="global batch"):
-        build_config(options("--train_module.rank_microbatch_size=6144"), [])
+        build_config(options(shape, "--train_module.rank_microbatch_size=6144"), [])
+
+
+def test_flash_npu_precision():
+    args = ("--recipe.model_shape=350m-v3", "--model.block.sequence_mixer.backend=flash_npu")
+    cfg = build_config(options(*args, "--recipe.precision=bf16-native"), [])
+    assert cfg.model.block.sequence_mixer.backend == AttentionBackendName.flash_npu
+    with pytest.raises(ValueError, match="FP32 computation"):
+        build_config(options(*args, "--recipe.precision=fp32"), [])
 
 
 def test_explicit_single_rejects_multiple_processes(monkeypatch):

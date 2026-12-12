@@ -151,8 +151,8 @@ python -m lobotomy.pretrain.pretrain \
 ```
 
 Packed mode enables `dataset.generate_doc_lengths=true` by default, so each document has independent
-causal attention and position indices. FlexAttention (`flex` and `flex_flash`), FlashAttention 4, and
-the Ascend fused backend (`npu_fusion`, selected automatically on an NPU) support these boundaries.
+causal attention and position indices. FlexAttention (`flex` and `flex_flash`), FlashAttention 4,
+and both Ascend backends (`npu_fusion` and `flash_npu`) support these boundaries.
 For example:
 
 ```bash
@@ -160,6 +160,14 @@ For example:
 --dataset.sequence_length=512 \
 --model.block.sequence_mixer.backend=flex
 ```
+
+Ascend defaults to `npu_fusion`. To use [FlashAttention for Ascend](https://github.com/MinghuasLab/flash-attention-npu)
+on a 910B/C, install its **v2** extension for your versions of CANN, PyTorch and torch-npu, then set
+`--model.block.sequence_mixer.backend=flash_npu`. For a source build, set `FLASH_ATTN_BUILD_NPU=910`
+and `FLASH_ATTN_BUILD_VERSION=v2` when following the upstream installation instructions. This backend
+uses FP16 or BF16, accepts sliding windows and packed documents directly, and does not support KV
+caching or learned attention sinks. Check for `Using attention backend 'flash_npu'` in the log:
+if the extension cannot load, backend selection warns and falls back to the device default.
 
 `recipe.data.paths` reads explicit shards instead of a named mix, which is how a run reaches a local
 or already-tokenized corpus. Each entry is a path or a glob; globs expand when the dataset is built.
