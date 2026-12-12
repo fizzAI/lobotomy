@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from functools import lru_cache, partial
 from inspect import signature
 from itertools import pairwise
-from types import FunctionType
+from types import FunctionType, ModuleType
 from typing import TYPE_CHECKING, ClassVar
 
 import torch
@@ -96,6 +96,11 @@ class AttentionBackendName(StrEnum):
     """
     FlashAttention v2 from `flash-attn-npu <https://github.com/MinghuasLab/flash-attention-npu>`_
     for Ascend 910B/C. ➡️ :class:`FlashAttentionNPUBackend`
+    """
+    flash_npu_3 = "flash_npu_3"
+    """
+    FlashAttention v3 from ``flash-attn-npu``. Requires zero attention dropout.
+    ➡️ :class:`FlashAttentionNPU3Backend`
     """
     npu_fusion = "npu_fusion"
     """
@@ -1355,28 +1360,30 @@ class TEAttentionBackend(AttentionBackend):
         )
 
 
-def _flash_attn_npu():
-    # The package queries the current NPU on import. Only import it on request,
-    # after the training rank has selected its device.
-    import flash_attn_npu
-
-    return flash_attn_npu
-
-
 @register_backend(AttentionBackendName.flash_npu)
 class FlashAttentionNPUBackend(AttentionBackend):
     """Ascend FlashAttention v2 with device-side document boundaries and native windows."""
 
     supports_swa = True
 
+    @staticmethod
+    def _api() -> ModuleType:
+        # Import only after the training rank has selected its device. Each
+        # extension queries the current NPU on import and can be built separately.
+        import flash_attn_npu
+
+        return flash_attn_npu
+
     @classmethod
     def assert_supported(cls):
         if not resolve("npu").is_available():
-            raise RuntimeError("flash_npu requires an Ascend NPU")
+            raise RuntimeError(f"{cls.__name__} requires an Ascend NPU")
         try:
-            _flash_attn_npu()
+            cls._api()
         except (ImportError, OSError) as err:
-            raise RuntimeError(f"flash_npu needs a compatible flash-attn-npu build: {err}") from err
+            raise RuntimeError(
+                f"{cls.__name__} needs a compatible flash-attn-npu build: {err}"
+            ) from err
 
     def forward(
         self,
@@ -1406,13 +1413,10 @@ class FlashAttentionNPUBackend(AttentionBackend):
             raise ValueError("flash_npu requires cu_doc_lens and max_doc_len together")
 
         q, k, v = qkv
-        fa = _flash_attn_npu()
-        options = {
-            "causal": True,
-            "window_size": self.window_size,
-            "softmax_scale": self.scale,
-            "dropout_p": self.dropout_p,
-        }
+        fa = self._api()
+        options = {"causal": True, "window_size": self.window_size, "softmax_scale": self.scale}
+        if self.dropout_p:
+            options["dropout_p"] = self.dropout_p
         if cu_doc_lens is None:
             return fa.flash_attn_func(q, k, v, **options)
         return fa.flash_attn_varlen_func(
@@ -1427,6 +1431,22 @@ class FlashAttentionNPUBackend(AttentionBackend):
             max_doc_len,
             **options,
         ).reshape_as(q)
+
+
+@register_backend(AttentionBackendName.flash_npu_3)
+class FlashAttentionNPU3Backend(FlashAttentionNPUBackend):
+    """Ascend FlashAttention v3 uses the v2 training API without a dropout argument."""
+
+    def __init__(self, *, dropout_p: float = 0.0, **kwargs):
+        if dropout_p != 0.0:
+            raise ValueError("flash_npu_3 requires zero attention dropout")
+        super().__init__(**kwargs)
+
+    @staticmethod
+    def _api() -> ModuleType:
+        import flash_attn_npu_3
+
+        return flash_attn_npu_3
 
 
 def _torch_npu():

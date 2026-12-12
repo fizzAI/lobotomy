@@ -130,6 +130,7 @@ def validate_runtime(config, recipe: Recipe) -> None:
         if recipe.precision == "fp32" and attention.backend in (
             AttentionBackendName.flash_4,
             AttentionBackendName.flash_npu,
+            AttentionBackendName.flash_npu_3,
         ):
             raise ValueError("FP32 computation requires model.block.sequence_mixer.backend=torch")
         if recipe.precision == "fp32" and str(attention.backend) == "flex_flash":

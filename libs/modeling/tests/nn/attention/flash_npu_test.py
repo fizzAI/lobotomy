@@ -1,4 +1,4 @@
-"""Optional Ascend FlashAttention v2 backend."""
+"""Optional Ascend FlashAttention backends."""
 
 from types import SimpleNamespace
 
@@ -6,29 +6,39 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from lobotomy.modeling.nn.attention import Attention, AttentionBackendName, FlashAttentionNPUBackend
+from lobotomy.modeling.nn.attention import Attention, AttentionBackendName
 from lobotomy.modeling.nn.attention import backend as backend_mod
 from lobotomy.modeling.testing import requires_npu
 from lobotomy.runtime.accelerator import resolve
 
 
-def test_missing_flash_npu_keeps_the_native_ascend_default(monkeypatch):
+@pytest.fixture(params=[AttentionBackendName.flash_npu, AttentionBackendName.flash_npu_3])
+def backend_name(request):
+    return request.param
+
+
+def test_missing_flash_npu_keeps_the_native_ascend_default(monkeypatch, backend_name):
     def missing():
         raise ImportError("no flash_attn_npu")
 
     npu = SimpleNamespace(supports_fused_attention=True, is_available=lambda: True)
     monkeypatch.setattr(backend_mod, "resolve", lambda *args: npu)
-    monkeypatch.setattr(backend_mod, "_flash_attn_npu", missing)
+    monkeypatch.setattr(backend_name.get_class(), "_api", staticmethod(missing))
     monkeypatch.setattr(
         backend_mod, "_torch_npu", lambda: SimpleNamespace(npu_fusion_attention=object())
     )
     assert AttentionBackendName.preferred() == AttentionBackendName.npu_fusion
     with pytest.warns(UserWarning, match="flash-attn-npu.*Defaulting to npu_fusion"):
-        layer = Attention(d_model=128, n_heads=2, backend=AttentionBackendName.flash_npu)
+        layer = Attention(d_model=128, n_heads=2, backend=backend_name)
     assert isinstance(layer.backend, backend_mod.NPUFusionAttentionBackend)
 
 
-def test_flash_npu_forwards_window_and_device_boundaries(monkeypatch):
+def test_flash_npu_3_rejects_dropout():
+    with pytest.raises(ValueError, match="zero attention dropout"):
+        AttentionBackendName.flash_npu_3.build(head_dim=64, n_heads=4, dropout_p=0.1)
+
+
+def test_flash_npu_forwards_window_and_device_boundaries(monkeypatch, backend_name):
     calls = []
 
     def record(q, k, v, *metadata, **options):
@@ -36,18 +46,20 @@ def test_flash_npu_forwards_window_and_device_boundaries(monkeypatch):
         return q
 
     api = SimpleNamespace(flash_attn_func=record, flash_attn_varlen_func=record)
-    monkeypatch.setattr(backend_mod, "_flash_attn_npu", lambda: api)
+    monkeypatch.setattr(backend_name.get_class(), "_api", staticmethod(lambda: api))
     npu = SimpleNamespace(is_available=lambda: True)
     monkeypatch.setattr(backend_mod, "resolve", lambda *args: npu)
-    backend = AttentionBackendName.flash_npu.build(
-        head_dim=64, n_heads=4, n_kv_heads=2, dropout_p=0.1, scale=0.25, window_size=(7, 0)
+    dropout = 0.1 if backend_name == AttentionBackendName.flash_npu else 0.0
+    backend = backend_name.build(
+        head_dim=64, n_heads=4, n_kv_heads=2, dropout_p=dropout, scale=0.25, window_size=(7, 0)
     )
-    assert isinstance(backend, FlashAttentionNPUBackend)
     qkv = tuple(torch.randn(2, 16, heads, 64) for heads in (4, 2, 2))
     boundaries = torch.tensor([0, 5, 16, 32], dtype=torch.int32)
     torch.testing.assert_close(backend(qkv), qkv[0])
     torch.testing.assert_close(backend(qkv, cu_doc_lens=boundaries, max_doc_len=16), qkv[0])
-    options = {"causal": True, "window_size": (7, 0), "softmax_scale": 0.25, "dropout_p": 0.1}
+    options = {"causal": True, "window_size": (7, 0), "softmax_scale": 0.25}
+    if dropout:
+        options["dropout_p"] = dropout
     fixed, packed = calls
     assert fixed == ((2, 16, 4, 64), (2, 16, 2, 64), (2, 16, 2, 64), (), options)
     assert packed[:3] == ((32, 4, 64), (32, 2, 64), (32, 2, 64))
@@ -62,10 +74,13 @@ def test_flash_npu_forwards_window_and_device_boundaries(monkeypatch):
 @requires_npu
 @pytest.mark.parametrize("window", [(-1, -1), (31, 0)])
 @pytest.mark.parametrize("packed", [False, True])
-def test_flash_npu_matches_independent_documents(window, packed):
-    pytest.importorskip("flash_attn_npu")
+def test_flash_npu_matches_independent_documents(backend_name, window, packed):
+    package = (
+        "flash_attn_npu" if backend_name == AttentionBackendName.flash_npu else "flash_attn_npu_3"
+    )
+    pytest.importorskip(package, exc_type=ImportError)
     torch.manual_seed(42)
-    backend = FlashAttentionNPUBackend(
+    backend = backend_name.build(
         head_dim=64, n_heads=4, n_kv_heads=2, scale=0.09, window_size=window
     )
     inputs = tuple(

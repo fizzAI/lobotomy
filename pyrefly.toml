@@ -14,6 +14,7 @@ ignore-missing-imports = [
     "comet_ml",
     "fla",
     "flash_attn_npu",
+    "flash_attn_npu_3",
     "tests",
     "torch_npu",
     "torchao",

@@ -45,11 +45,18 @@ def test_ddp_compilation_preserves_ascend_hyperconnection_blocks(device, hyper, 
 
 @requires_npu
 @pytest.mark.parametrize(
-    "backend", [AttentionBackendName.npu_fusion, AttentionBackendName.flash_npu]
+    "backend",
+    [
+        AttentionBackendName.npu_fusion,
+        AttentionBackendName.flash_npu,
+        AttentionBackendName.flash_npu_3,
+    ],
 )
 def test_npu_compiled_model_trains_on_packed_documents(monkeypatch, tmp_path, backend):
     if backend == AttentionBackendName.flash_npu:
-        pytest.importorskip("flash_attn_npu")
+        pytest.importorskip("flash_attn_npu", exc_type=ImportError)
+    elif backend == AttentionBackendName.flash_npu_3:
+        pytest.importorskip("flash_attn_npu_3", exc_type=ImportError)
     for key in ("TORCHINDUCTOR_NPU_BACKEND", "TORCHNPU_PRECOMPILE_THREADS"):
         monkeypatch.setenv(key, "")
         monkeypatch.delenv(key)

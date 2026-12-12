@@ -1014,10 +1014,13 @@ def test_inconsistent_overrides_rejected():
         build_config(options(shape, "--train_module.rank_microbatch_size=6144"), [])
 
 
-def test_flash_npu_precision():
-    args = ("--recipe.model_shape=350m-v3", "--model.block.sequence_mixer.backend=flash_npu")
+@pytest.mark.parametrize(
+    "backend", [AttentionBackendName.flash_npu, AttentionBackendName.flash_npu_3]
+)
+def test_flash_npu_precision(backend):
+    args = ("--recipe.model_shape=350m-v3", f"--model.block.sequence_mixer.backend={backend}")
     cfg = build_config(options(*args, "--recipe.precision=bf16-native"), [])
-    assert cfg.model.block.sequence_mixer.backend == AttentionBackendName.flash_npu
+    assert cfg.model.block.sequence_mixer.backend == backend
     with pytest.raises(ValueError, match="FP32 computation"):
         build_config(options(*args, "--recipe.precision=fp32"), [])
 

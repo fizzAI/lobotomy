@@ -152,7 +152,7 @@ python -m lobotomy.pretrain.pretrain \
 
 Packed mode enables `dataset.generate_doc_lengths=true` by default, so each document has independent
 causal attention and position indices. FlexAttention (`flex` and `flex_flash`), FlashAttention 4,
-and both Ascend backends (`npu_fusion` and `flash_npu`) support these boundaries.
+and the Ascend backends (`npu_fusion`, `flash_npu`, `flash_npu_3`) support these boundaries.
 For example:
 
 ```bash
@@ -162,12 +162,18 @@ For example:
 ```
 
 Ascend defaults to `npu_fusion`. To use [FlashAttention for Ascend](https://github.com/MinghuasLab/flash-attention-npu)
-on a 910B/C, install its **v2** extension for your versions of CANN, PyTorch and torch-npu, then set
-`--model.block.sequence_mixer.backend=flash_npu`. For a source build, set `FLASH_ATTN_BUILD_NPU=910`
-and `FLASH_ATTN_BUILD_VERSION=v2` when following the upstream installation instructions. This backend
-uses FP16 or BF16, accepts sliding windows and packed documents directly, and does not support KV
-caching or learned attention sinks. Check for `Using attention backend 'flash_npu'` in the log:
-if the extension cannot load, backend selection warns and falls back to the device default.
+on a 910B/C, install a build matching your versions of CANN, PyTorch and torch-npu. For source
+builds, set `FLASH_ATTN_BUILD_NPU=910` and choose the API version when following the upstream
+installation instructions:
+
+| Training option | Build setting | Attention dropout |
+| --- | --- | --- |
+| `--model.block.sequence_mixer.backend=flash_npu` | `FLASH_ATTN_BUILD_VERSION=v2` | Supported |
+| `--model.block.sequence_mixer.backend=flash_npu_3` | `FLASH_ATTN_BUILD_VERSION=v3` | Must be zero |
+
+Both backends support FP16 and BF16, sliding windows and packed documents. Neither supports KV
+caching or learned attention sinks in this integration. Check `Using attention backend` in the log:
+if the requested extension cannot load, backend selection warns and falls back to the device default.
 
 `recipe.data.paths` reads explicit shards instead of a named mix, which is how a run reaches a local
 or already-tokenized corpus. Each entry is a path or a glob; globs expand when the dataset is built.
