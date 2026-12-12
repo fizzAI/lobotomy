@@ -202,7 +202,7 @@ def test_fixed_length_attention_matches_the_portable_one(
     blocked_window = (
         layout == "BSND"
         and window_size == (127, 0)
-        and resolve().device_name(qkv[0].device) == "Ascend910_9382"
+        and resolve().device_name(qkv[0].device) in ("Ascend910B3", "Ascend910_9382")
     )
     sparse_mode = 4 if (layout == "BSND" or window_size[0] >= 0) and not blocked_window else 0
     assert fused_layouts == [(layout, sparse_mode)]

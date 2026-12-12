@@ -1491,9 +1491,9 @@ _NPU_WINDOW_BLOCK = 128
 
 
 @torch.compiler.assume_constant_result
-def _is_ascend_910c(device: torch.device) -> bool:
+def _prefers_blocked_window(device: torch.device) -> bool:
     # Dynamo guards the input device but cannot trace the runtime device query.
-    return resolve(device).device_name(device) == "Ascend910_9382"
+    return resolve(device).device_name(device) in ("Ascend910B3", "Ascend910_9382")
 
 
 def _window_block_mask(batch_size: int, blocks: int, device: torch.device) -> torch.Tensor:
@@ -1538,8 +1538,8 @@ class NPUFusionAttentionBackend(AttentionBackend):
     2048x2048 causal mask and the window as token bounds. At the measured BF16 shape
     (2048 tokens, head width 128), BSND avoids layout copies and the same compressed
     mask also speeds up full causal attention when the left bound covers the sequence.
-    On the 910C, the tested 128-token causal window is faster in backward when each
-    128-query block attends over just its current and preceding key blocks.
+    On the 910B3 and 910C, the tested 128-token causal window trains faster when
+    each 128-query block attends over just its current and preceding key blocks.
     The other sparse modes (2/3, and 4 on the variable-length kernel) returned unmasked
     attention or errored on torch_npu 2.14 / CANN 9.2. Packed attention and other
     full-attention shapes use an explicit mask with mode 0.
@@ -1757,7 +1757,7 @@ class NPUFusionAttentionBackend(AttentionBackend):
             and self.dropout_p == 0.0
             and self.n_heads == 16
             and k.shape[2] == 2
-            and _is_ascend_910c(q.device)
+            and _prefers_blocked_window(q.device)
         ):
             return self._blocked_window_attention(q, k, v, scale)
         if (left >= 0 or use_bsnd) and right <= 0 and max(seq_q, seq_kv) <= 2048:
