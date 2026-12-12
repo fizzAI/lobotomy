@@ -1,12 +1,46 @@
 import os
+from unittest.mock import Mock, patch
 
+import pytest
 import torch
 
 from lobotomy.modeling.nn.attention import AttentionBackendName
+from lobotomy.modeling.nn.hyper_connection import HyperConnectionConfig
 from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.modeling.nn.transformer.parallel import parallelize_model
 from lobotomy.modeling.testing import requires_npu
 from lobotomy.runtime.dtypes import DType
+
+
+@pytest.mark.parametrize(
+    ("device", "hyper", "autograd", "expected"),
+    [
+        ("npu", True, False, False),
+        ("npu", False, False, "ddp_optimizer"),
+        ("cuda", True, False, "ddp_optimizer"),
+        ("npu", True, True, "python_reducer_without_compiled_forward"),
+    ],
+)
+def test_ddp_compilation_preserves_ascend_hyperconnection_blocks(device, hyper, autograd, expected):
+    config = TransformerConfig.llama_like(
+        d_model=64,
+        vocab_size=64,
+        n_layers=1,
+        n_heads=4,
+        dtype=DType.bfloat16,
+        hyper_connection=HyperConnectionConfig.preset("identity_hc") if hyper else None,
+    )
+    model = config.build(init_device="meta")
+    with (
+        patch("torch.distributed._composable.replicate.replicate"),
+        torch._dynamo.config.patch(optimize_ddp=True),
+    ):
+        model.apply_ddp(
+            dp_mesh=Mock(device_type=device),
+            compile_enabled=True,
+            autograd_compile_enabled=autograd,
+        )
+        assert torch._dynamo.config.optimize_ddp == expected
 
 
 @requires_npu

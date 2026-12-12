@@ -1218,6 +1218,15 @@ class Transformer(nn.Module):
                 torch._dynamo.config.optimize_ddp = (  # noqa: SLF001
                     "python_reducer_without_compiled_forward"
                 )
+            elif (
+                dp_mesh is not None
+                and dp_mesh.device_type == "npu"
+                and target_dtype == torch.bfloat16
+                and self.hyper_connection is not None
+            ):
+                # Blocks are already compiled separately. Further splits at DDP
+                # bucket boundaries limit fusion of the wide stream gradients in DVM.
+                torch._dynamo.config.optimize_ddp = False  # noqa: SLF001
             else:
                 torch._dynamo.config.optimize_ddp = "ddp_optimizer"  # noqa: SLF001
 
