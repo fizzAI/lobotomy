@@ -2,12 +2,13 @@
 
 ## Import path changes
 
-In-loop evaluation moved to `libs/eval`: replace `olmo_eval` imports with
-`lobotomy.eval`. `lobotomy.config` and `lobotomy.runtime` were extracted out of
-`lobotomy.modeling`; the old import paths were removed rather than re-exported,
-so existing code has to be updated:
+- In-loop evaluation moved to `libs/eval`: replace `olmo_eval` imports with
+  `lobotomy.eval`.
+- `lobotomy.config` and `lobotomy.runtime` were extracted from
+  `lobotomy.modeling`. The old paths were removed without re-exports, so update
+  existing imports as follows:
 
-| Old | New |
+| Old path | New path |
 | --- | --- |
 | `lobotomy.modeling.config.Config` | `lobotomy.config.Config` |
 | `lobotomy.modeling.config.StrEnum` | `lobotomy.config.StrEnum` |
@@ -27,28 +28,32 @@ so existing code has to be updated:
 | `lobotomy.modeling.utils.LogFilterType`, `setup_logging`, `log_extra_field`, `excepthook`, `install_excepthook`, `log_or_print`, `log_once`, `warn_once`, `format_float`, `format_int`, `format_timedelta` | `lobotomy.runtime.logging.*` |
 | `lobotomy.modeling.utils.seed_all`, `EnvRngStates` | `lobotomy.runtime.random.*` |
 
-These stay in `lobotomy.modeling.utils` because they are modeling concerns:
+These modeling-specific helpers remain in `lobotomy.modeling.utils`:
 `generate_uuid`, `roundrobin`, `powers_of_2`, `capped_powers_of_2`,
 `flatten_dict`, `ensure_multiple_of`, `record_flops`.
 
-This is an intentional compatibility break. Saved configuration naming the old
-class paths through `_CLASS_`, and pickled objects referencing moved symbols,
-are not guaranteed to load. Newly written configuration and state use the
-canonical new paths; no fallback resolution is performed.
+This is an intentional compatibility break. Saved configs referencing old class
+paths via `_CLASS_` and pickled objects referencing moved symbols are not
+guaranteed to load. Newly written configs and state use the new canonical paths
+with no fallback resolution.
 
-## Upstream `olmo_core` compatibility is deprecated
+## Deprecation of upstream `olmo_core` compatibility
 
-Checkpoints and configuration written by upstream `olmo_core` receive best-effort
-support only. `lobotomy.cli.scripts.migrate_core_checkpoint` applies the field
-renames it knows (`attention` to `sequence_mixer`, `use_flash` to `backend`,
-scheduler field names) and emits a `DeprecationWarning` whenever a config still
-names an `olmo_core.*` class through `_CLASS_`. Those class paths are not
-rewritten: the named classes must be importable, or the config must be migrated
-explicitly with `lobotomy.cli.standalone.migrate_checkpoint_config` (which the
-fine-tuning trainers use). New upstream layouts will not be supported. Migrate
-existing checkpoints now.
+Checkpoints and configs written by upstream `olmo_core` have best-effort support
+only:
+
+- `lobotomy.cli.scripts.migrate_core_checkpoint` applies known field renames
+  (`attention` to `sequence_mixer`, `use_flash` to `backend`, scheduler field
+  names) and emits a `DeprecationWarning` if a config still references
+  `olmo_core.*` via `_CLASS_`.
+- Those class paths are not rewritten automatically: either the named classes
+  must be importable, or the config must be migrated explicitly with
+  `lobotomy.cli.standalone.migrate_checkpoint_config` (used by the fine-tuning
+  trainers).
+- New upstream layouts will not be supported. Migrate existing checkpoints now.
 
 ## Environment upgrade
 
-Older installs that bundled workspace code into `site-packages` need a one-time
-reinstall; see [install](install.md#upgrading-an-existing-environment).
+Older installs that bundled workspace code into `site-packages` require a
+one-time reinstall. See
+[Upgrading an older environment](install.md#upgrading-an-older-environment).
