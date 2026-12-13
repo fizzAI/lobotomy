@@ -1,50 +1,49 @@
 # lobotomy
 
-Lobotomy is a PyTorch library for language-model training and experimentation,
-derived from OLMo-core. All packages live under the `lobotomy` Python namespace.
+Lobotomy is a PyTorch library for language model training and research across
+multiple accelerator backends. It started as a fork of OLMo-core.
 
-## What's included
+## Features
 
-- **Pretraining (`lobotomy-fizz-pretrain`)**: Configurable transformer
-  pretraining with single-device, DDP, and FSDP execution, multiple optimizers
-  and schedules, and document-aware data loading.
-- **Architecture experiments**: Looped transformers, attention residuals,
-  virtual head attention, hyperconnections, multi-token prediction, learned
-  attention sinks, Engram memory, and patch pretraining.
-- **Data pipeline (`lobotomy-fizz-tokenize`)**: Streaming Hugging Face dataset
-  tokenization (plain text and chat with tool calls), shard publication, and
-  document-aware packing.
-- **Post-training and embeddings**: RL fine-tuning (GRPO, GSPO, DAPO), offline
-  preference optimization (DPO, IPO, SimPO, ORPO, APO-zero), and embedding
-  training with Sentence Transformers export.
-- **In-loop evaluation (`lobotomy.eval`)**: Corpus cross-entropy/BPB and
-  long-context retrieval tasks.
-- **Checkpoint tools (`lobotomy.hf`)**: Hugging Face export and import,
-  checkpoint merging, and Hub upload.
-- **Accelerator abstraction (`lobotomy.runtime.accelerator`)**: Capability-based
-  device support for CPU, Apple MPS, CUDA, and Ascend NPUs.
+- **Pretraining**: Configurable transformer training on single devices or with
+  DDP/FSDP, with various optimizers, learning rate schedules, and document-aware
+  data loading.
+- **Model architecture**: Looped transformers, attention residuals, virtual head
+  attention, hyperconnections, multi-token prediction, learned attention sinks,
+  Engram memory, and patch pretraining.
+- **Tokenization**: Streaming tokenization of Hugging Face datasets, including
+  text and chat data with tool calls, shard upload, and document-aware packing.
+- **Post-training**: RL (GRPO, GSPO, DAPO) and offline preference optimization
+  (DPO, IPO, SimPO, ORPO, APO-zero).
+- **Embeddings**: Embedding model training and Sentence Transformers export.
+- **Evaluation**: In-loop evaluation of cross-entropy, bits per byte, and
+  long-context retrieval.
+- **Checkpoint utilities**: Hugging Face import/export, checkpoint merging,
+  and Hub upload.
+- **Hardware support**: CPU, Apple MPS, NVIDIA CUDA, and Ascend NPUs through
+  a common accelerator API.
 
-## Setup
+## Installation
 
-Lobotomy requires Python 3.12+ and `uv`. From the repository root:
+Lobotomy requires Python 3.12+ and `uv`.
 
 ```bash
 uv sync
 ```
 
-This installs all workspace packages in editable mode along with development
-dependencies. Optional integrations are installed per package:
+This installs the workspace packages in editable mode, including development
+dependencies. Optional dependencies can be installed per package:
 
 ```bash
 uv sync --package pretrain --extra hf --extra wandb
 ```
 
-See [docs/install.md](docs/install.md) for the full list of extras and building
-wheels.
+See [docs/install.md](docs/install.md) for available extras and instructions
+for building wheels.
 
-## Quick start
+## Pretraining
 
-Verify a pretraining configuration without loading data or allocating a model:
+To check a training configuration without loading data or allocating a model:
 
 ```bash
 uv run lobotomy-fizz-pretrain \
@@ -53,61 +52,62 @@ uv run lobotomy-fizz-pretrain \
   --dry-run
 ```
 
-`--dry-run` prints the resolved configuration and parameter counts. All settings
-use `--section.field=value`. For a full training run, see
-[docs/pretraining.md](docs/pretraining.md).
+This prints the resolved configuration and parameter counts. Configuration
+values can be overridden on the command line using `--section.field=value`.
+
+See [docs/pretraining.md](docs/pretraining.md) for training instructions.
 
 ## Repository layout
 
-| Directory | Namespace | Purpose |
-| --- | --- | --- |
-| [`libs/utils`](libs/utils) | `lobotomy.utils` | Base exceptions and environment errors |
-| [`libs/io`](libs/io) | `lobotomy.io` | Local and remote file I/O, storage backends, caching |
-| [`libs/config`](libs/config) | `lobotomy.config` | Config dataclasses, enums, registries, CLI overrides |
-| [`libs/runtime`](libs/runtime) | `lobotomy.runtime` | Accelerators, devices, tensors, distributed helpers, RNG, logging |
-| [`libs/modeling`](libs/modeling) | `lobotomy.modeling` | Model layers, attention backends, kernels, generation, tokenizers |
-| [`libs/data`](libs/data) | `lobotomy.data` | Datasets, data loaders, packing, data mixtures |
-| [`libs/eval`](libs/eval) | `lobotomy.eval` | In-loop evaluation tasks, metrics, bundled datasets |
-| [`libs/train`](libs/train) | `lobotomy.train` | Training modules, optimizers, learning-rate schedules |
-| [`libs/cli`](libs/cli) | `lobotomy.cli` | Trainer, callbacks, evaluation, checkpoint tools |
-| [`libs/experiments`](libs/experiments) | `lobotomy.experiments` | Experimental architectures and trainers, RL/OPD, benchmarks |
-| [`apps/pretrain`](apps/pretrain) | `lobotomy.pretrain` | Fizz pretraining CLI |
-| [`apps/tokenize`](apps/tokenize) | `lobotomy.tokenize` | Streaming Hugging Face dataset tokenization CLI |
-| [`apps/rl`](apps/rl) | `lobotomy.rl` | RL fine-tuning CLI |
-| [`apps/preference`](apps/preference) | `lobotomy.preference` | Offline preference optimization CLI |
-| [`apps/embedding`](apps/embedding) | `lobotomy.embedding` | Embedding training and export CLI |
-| [`apps/hf`](apps/hf) | `lobotomy.hf` | Hugging Face checkpoint import/export CLI |
-| [`tools/`](tools) | (scripts) | `run_tests.py`, `lint.py` |
+Lobotomy is split into libraries under `libs/` and CLI applications under
+`apps/`. All packages share the `lobotomy` namespace.
 
-Dependency order flows downward through the table: `utils`, `io`, and `config`
-form the base; `runtime` builds on `config`; `modeling` depends on all four;
-`data` depends on `modeling`; `train` depends on `modeling` and `data`; `cli`
-and `experiments` layer on top; and `apps/*` assemble the libraries into
-executables.
+| Directory | Namespace | Description |
+| --- | --- | --- |
+| [`libs/utils`](libs/utils) | `lobotomy.utils` | Exceptions and environment utilities |
+| [`libs/io`](libs/io) | `lobotomy.io` | File I/O, storage backends, caching |
+| [`libs/config`](libs/config) | `lobotomy.config` | Configuration, registries, CLI overrides |
+| [`libs/runtime`](libs/runtime) | `lobotomy.runtime` | Devices, distributed execution, RNG, logging |
+| [`libs/modeling`](libs/modeling) | `lobotomy.modeling` | Model layers, attention, kernels, generation, tokenizers |
+| [`libs/data`](libs/data) | `lobotomy.data` | Datasets, data loaders, packing, mixtures |
+| [`libs/eval`](libs/eval) | `lobotomy.eval` | Evaluation tasks, metrics, datasets |
+| [`libs/train`](libs/train) | `lobotomy.train` | Training modules, optimizers, LR schedules |
+| [`libs/cli`](libs/cli) | `lobotomy.cli` | Trainer, callbacks, evaluation, checkpointing |
+| [`libs/experiments`](libs/experiments) | `lobotomy.experiments` | Experimental models, trainers, RL/OPD, benchmarks |
+| [`apps/pretrain`](apps/pretrain) | `lobotomy.pretrain` | Fizz pretraining CLI |
+| [`apps/tokenize`](apps/tokenize) | `lobotomy.tokenize` | Dataset tokenization CLI |
+| [`apps/rl`](apps/rl) | `lobotomy.rl` | RL training CLI |
+| [`apps/preference`](apps/preference) | `lobotomy.preference` | Preference optimization CLI |
+| [`apps/embedding`](apps/embedding) | `lobotomy.embedding` | Embedding training and export CLI |
+| [`apps/hf`](apps/hf) | `lobotomy.hf` | Hugging Face checkpoint utilities |
+| [`tools/`](tools) | | Testing and linting scripts |
+
+The libraries are listed roughly in dependency order. Applications combine
+these libraries into their respective training and utility CLIs.
 
 ## Documentation
 
-| Guide | Topic |
+| Guide | Contents |
 | --- | --- |
-| [Installation](docs/install.md) | Setup, extras, building wheels |
-| [Pretraining](docs/pretraining.md) | Fizz configuration, recipes, data, optimizers, schedules, checkpoints |
-| [Model features](docs/model-features.md) | MTP, looped transformers, hyperconnections, attention residuals, sinks, Engram |
-| [Accelerators](docs/accelerators.md) | Accelerator API, attention backends, Ascend NPUs, graph replay |
+| [Installation](docs/install.md) | Dependencies, extras, building wheels |
+| [Pretraining](docs/pretraining.md) | Fizz configuration, recipes, data, optimizers, schedules |
+| [Model features](docs/model-features.md) | MTP, recurrence, hyperconnections, attention residuals, sinks, Engram |
+| [Accelerators](docs/accelerators.md) | Accelerator API, attention backends, Ascend, graph replay |
 | [Tokenization](docs/tokenization.md) | Streaming tokenization, chat templates, tool calls, shard format |
 | [Evaluation](docs/evaluation.md) | In-loop evaluation tasks and metrics |
-| [RL fine-tuning](docs/rl.md) | GRPO, GSPO, and DAPO on inline environments |
+| [RL](docs/rl.md) | GRPO, GSPO, DAPO, inline environments |
 | [Preference optimization](docs/preference.md) | DPO, IPO, SimPO, ORPO, APO-zero |
-| [Embeddings](docs/embeddings.md) | Embedding training and Sentence Transformers export |
-| [Hugging Face checkpoints](docs/hf.md) | Export, import, merge, upload |
+| [Embeddings](docs/embeddings.md) | Training and Sentence Transformers export |
+| [Hugging Face checkpoints](docs/hf.md) | Import, export, merging, upload |
 | [Testing](docs/testing.md) | Test suites, markers, linting, type checking |
-| [Kernel notes](docs/kernels.md) | Ascend NPU and CUDA Triton kernels |
+| [Kernels](docs/kernels.md) | Ascend and CUDA Triton kernels |
 
 ## Development
 
 ```bash
-uv run python tools/run_tests.py     # run all fast test suites
+uv run python tools/run_tests.py     # run fast tests
 uv run python tools/lint.py --fix    # format, lint, and type check
 ```
 
-See [docs/testing.md](docs/testing.md) for test markers, heavy suites, and tool
+See [docs/testing.md](docs/testing.md) for additional test suites and tool
 configuration.
