@@ -45,6 +45,7 @@ from lobotomy.runtime.random import seed_all
 @pytest.mark.parametrize("n_kv_heads", [None, 4])
 @pytest.mark.parametrize("n_heads", [8])
 @pytest.mark.parametrize("head_dim", [128])
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
 @pytest.mark.parametrize(
     "backend_name",
     [
