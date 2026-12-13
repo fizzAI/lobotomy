@@ -54,6 +54,18 @@ only:
 
 ## Environment upgrade
 
-Older installs that bundled workspace code into `site-packages` require a
-one-time reinstall. See
-[Upgrading an older environment](install.md#upgrading-an-older-environment).
+Older versions of this repository used `hatch-una` to bundle internal
+dependencies into `site-packages`, which can leave stale copies alongside an
+editable install. To upgrade an older environment:
+
+1. Stop any running training or tokenization processes.
+2. From the repository root, uninstall all workspace packages together and
+   resync (include any `--extra` flags you normally use):
+
+   ```bash
+   uv pip uninstall cli tokenize config data eval io modeling runtime train utils experiments pretrain
+   uv sync --locked --inexact
+   ```
+
+3. Remove any old `PYTHONPATH` workarounds and restart Python processes or
+   notebook kernels.

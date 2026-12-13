@@ -3,12 +3,6 @@
 `lobotomy.eval` provides in-loop evaluation tasks and metrics for corpus-level
 cross-entropy, bits-per-byte (BPB), and long-context retrieval.
 
-This package was imported from
-[fizz/olmo-in-loop-evals](https://cgit.allura.moe/git/fizz/olmo-in-loop-evals)
-(commit `fb5b984df83a56d13c4890f9d440e6ad04e4f771`). The upstream Apache-2.0
-license and changelog are kept in `libs/eval` for provenance. Imports use
-`lobotomy.eval` instead of `olmo_eval`.
-
 Install the `eval` extra to use it:
 
 ```bash

@@ -39,8 +39,8 @@ dependencies. Optional integrations are installed per package:
 uv sync --package pretrain --extra hf --extra wandb
 ```
 
-See [docs/install.md](docs/install.md) for the full list of extras, upgrading
-older environments, and building wheels.
+See [docs/install.md](docs/install.md) for the full list of extras and building
+wheels.
 
 ## Quick start
 
@@ -89,7 +89,7 @@ executables.
 
 | Guide | Topic |
 | --- | --- |
-| [Installation](docs/install.md) | Setup, extras, upgrading environments, building wheels |
+| [Installation](docs/install.md) | Setup, extras, building wheels |
 | [Pretraining](docs/pretraining.md) | Fizz configuration, recipes, data, optimizers, schedules, checkpoints |
 | [Model features](docs/model-features.md) | MTP, looped transformers, hyperconnections, attention residuals, sinks, Engram |
 | [Accelerators](docs/accelerators.md) | Accelerator API, attention backends, Ascend NPUs, graph replay |
@@ -100,7 +100,7 @@ executables.
 | [Embeddings](docs/embeddings.md) | Embedding training and Sentence Transformers export |
 | [Hugging Face checkpoints](docs/hf.md) | Export, import, merge, upload |
 | [Testing](docs/testing.md) | Test suites, markers, linting, type checking |
-| [Kernel notes](docs/kernels.md) | Hyperconnection kernel implementations and benchmarks |
+| [Kernel notes](docs/kernels.md) | Ascend NPU and CUDA Triton kernels |
 | [Migrations](docs/migrations.md) | Import path changes and `olmo_core` deprecation |
 
 ## Development

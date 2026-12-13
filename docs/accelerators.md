@@ -23,8 +23,8 @@ operations that cannot be probed generically:
 | `create_stream`, `current_stream`, `stream_context`, `create_event`, `device_guard`, `synchronize`, `empty_cache`, `set_device`, `sync_debug_mode` | Streams, events, and execution control |
 
 The base class provides generic defaults for all of these, so subclasses
-(`CPUAccelerator`, `MPSAccelerator`, `CUDAAccelerator`) only override what
-differs.
+(`CPUAccelerator`, `MPSAccelerator`, `CUDAAccelerator`, `NPUAccelerator`) only
+override what differs.
 
 To add a device-specific attention backend, add its name to
 `AttentionBackendName`, register the class with `register_backend`, and declare
@@ -94,8 +94,9 @@ Default NPU behavior:
 
 ### Triton kernels on Ascend
 
-Hand-written NPU Triton kernels require an Ascend build of Triton. Importing
-`triton` alone does not confirm NPU support; verify the active target with:
+Hand-written NPU Triton kernels (see [kernel notes](kernels.md#ascend-npu-kernels-lobotomymodelingkernelsnpu))
+require an Ascend build of Triton. Importing `triton` alone does not confirm NPU
+support; verify the active target with:
 
 ```bash
 python - <<'PY'

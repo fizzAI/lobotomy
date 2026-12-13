@@ -126,6 +126,7 @@ Backend support:
 | `flash_4` (default) | Requires `flash-attn-4>=4.0.0b26` for sink gradients. In `4.0.0b34`, SM120 GPUs (RTX PRO 6000 Blackwell, RTX 5090) do not support native sinks. |
 | `flex` | Compiled PyTorch FlexAttention (PyTorch >= 2.7). Supports sparse block masks, GQA, and differentiable sink normalization without a dense score matrix. Requires zero attention dropout; no intra-document masking or KV caching. |
 | `flex_flash` | FlexAttention with `kernel_options={"BACKEND": "FLASH"}` (FA4-backed). FP16/BF16 only; unsupported GPUs fail with a clear error. |
+| `npu_fusion` | Ascend NPU fused attention on recent `torch-npu` builds with sink-gradient support (BF16, 2,048-token causal or 128-window, head dim 128, zero dropout). See [accelerators](accelerators.md#ascend-npus). |
 | `torch` | Eager PyTorch. Use `recipe.precision=fp32` for FP32 computation. |
 
 FlexAttention compiles its kernels even when `train_module.compile_model=false`,
@@ -163,8 +164,6 @@ Benchmark single-GPU forward/backward with:
 ```bash
 python -m lobotomy.experiments.scripts.benchmark_attention_residual --block-size 4 --backend fla
 ```
-
-See [kernel notes](kernels.md) for measured results.
 
 ## Hyperconnections
 
@@ -211,9 +210,9 @@ All presets default to `streams=4` and `eps=1e-6` unless noted. Individual
 - Compatible linear read/write projections share a single matmul by default
   (set `combine_gate_projections=false` for separate matmuls with the same
   parameters).
-- CUDA selects Triton kernels automatically
-  (`model.hyper_connection.kernel_backend=torch` forces PyTorch). FLA's
-  hyperconnection kernels are not used.
+- CUDA and Ascend NPUs select Triton kernels automatically when available
+  (`model.hyper_connection.kernel_backend=torch` forces PyTorch; see
+  [kernel notes](kernels.md)). FLA's hyperconnection kernels are not used.
 - **Supported with**: standard and ungated feed-forwards, patch training, FP8
   projections, activation checkpointing, compilation, and data parallelism.
 - **Not supported with**: attention residuals, looped transformers, MTP, Engram,

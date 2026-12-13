@@ -241,6 +241,7 @@ Supported values for `train_module.optim.type`:
 - `skip_step_adamw`
 - `muon`
 - `mousse`
+- `kl_soap`, `skip_step_kl_soap`
 - `mechanic_adamw`, `mechanic_muon`
 - `schedule_free_adamw`, `schedule_free_plus_adamw`
 
@@ -258,9 +259,8 @@ Optimizer-specific notes:
 - **Mechanic**: learns a single global scale for cumulative base updates and
   defaults to `lr=1.0`. Tuner options are `.s_init`, `.s_decay`,
   `.mechanic_betas`, `.mechanic_eps`, and `.store_delta`.
-- **KL-SOAP**: with an updated `prejac` checkout, execution options
-  `train_module.optim.batch_size`, `.factor_workers`, and `.cache_momentum` are
-  available (see `../prejac/examples/benchmark_kl_soap.py`).
+- **KL-SOAP**: supports execution options `train_module.optim.batch_size`,
+  `.factor_workers`, and `.cache_momentum`.
 
 ## Learning-rate schedules
 
@@ -303,7 +303,8 @@ next-token training:
   The transition runs once even across resumes.
 - MTP, Engram, and normalized models are not supported with patch pretraining.
 - On CUDA with `model.lm_head.loss_implementation=fused_linear`, patch training
-  uses a fused Triton patch cross-entropy kernel (see [testing](testing.md)).
+  uses a fused Triton patch cross-entropy kernel (see
+  [kernel notes](kernels.md#patch-cross-entropy-patch_losspy)).
 
 ## Checkpoints and resuming
 

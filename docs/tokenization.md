@@ -157,7 +157,3 @@ tokenizer contents, and templating settings.
   exact row cannot be reconstructed.)
 - Changing the tokenizer or template settings fails the fingerprint check; use a
   new output prefix or version instead.
-
-If an updated checkout still imports stale code from `site-packages`, follow the
-[environment upgrade](install.md#upgrading-an-older-environment) steps and
-restart your workers.
