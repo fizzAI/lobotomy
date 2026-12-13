@@ -9,6 +9,8 @@ import torch
 import triton
 import triton.language as tl
 
+from ._dispatch import npu_op
+
 
 @triton.jit
 def _offsets(ROWS, WIDTH: tl.constexpr, BT: tl.constexpr, BC: tl.constexpr):
@@ -126,7 +128,7 @@ def scalar_read(x, gate):
     return _ScalarRead.apply(x, gate)
 
 
-@torch.library.custom_op("lobotomy::stream_update_backward", mutates_args=())
+@npu_op("stream_update_backward")
 def _stream_update_backward(
     output: torch.Tensor, gate: torch.Tensor, dy: torch.Tensor, round_products: bool
 ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -140,7 +142,7 @@ def _stream_update_backward(
     return doutput, dgate
 
 
-@_stream_update_backward.register_fake
+@torch.library.register_fake(_stream_update_backward)
 def _(output, gate, dy, round_products):
     return torch.empty_like(output), torch.empty_like(gate)
 

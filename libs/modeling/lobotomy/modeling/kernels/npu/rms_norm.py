@@ -32,6 +32,8 @@ import torch
 import triton
 import triton.language as tl
 
+from ._dispatch import npu_op
+
 __all__ = ["fused_rms_norm"]
 
 
@@ -163,14 +165,14 @@ def _rms_norm_backward_impl(x, weight, dy, eps, width):
     return dx, dw
 
 
-@torch.library.custom_op("lobotomy::fused_rms_norm", mutates_args=())
+@npu_op("fused_rms_norm")
 def _fused_rms_norm_op(
     x: torch.Tensor, width: int, eps: float, weight: torch.Tensor | None
 ) -> torch.Tensor:
     return _rms_norm_forward_impl(x, weight, eps, width)
 
 
-@_fused_rms_norm_op.register_fake
+@torch.library.register_fake(_fused_rms_norm_op)
 def _(x, width, eps, weight):
     return torch.empty_like(x)
 
@@ -178,7 +180,7 @@ def _(x, width, eps, weight):
 # The backward is its own opaque custom op: AOTAutograd traces the registered autograd
 # formula, and a plain function that launches a Triton kernel would be traced into with
 # fake tensors ("cannot access data pointer"). Wrapping the launch keeps it opaque.
-@torch.library.custom_op("lobotomy::fused_rms_norm_backward", mutates_args=())
+@npu_op("fused_rms_norm_backward")
 def _fused_rms_norm_backward_op(
     x: torch.Tensor,
     weight: torch.Tensor,
@@ -193,7 +195,7 @@ def _fused_rms_norm_backward_op(
     return dx, dw
 
 
-@_fused_rms_norm_backward_op.register_fake
+@torch.library.register_fake(_fused_rms_norm_backward_op)
 def _(x, weight, dy, eps, width, has_weight):
     dw = (
         torch.empty(width, device=x.device, dtype=x.dtype)

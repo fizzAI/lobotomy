@@ -4,6 +4,8 @@ import torch
 import triton
 from triton import language as tl
 
+from ._dispatch import npu_op
+
 
 @triton.jit
 def _rotate(X, SIN, COS, Y, SEQ, HEADS: tl.constexpr, BT: tl.constexpr, TRANSPOSE: tl.constexpr):
@@ -30,7 +32,7 @@ def _rotate(X, SIN, COS, Y, SEQ, HEADS: tl.constexpr, BT: tl.constexpr, TRANSPOS
     tl.store(Y + off + 64, y1.to(tl.bfloat16))
 
 
-@torch.library.custom_op("lobotomy::rotate_heads", mutates_args=())
+@npu_op("rotate_heads")
 def _rotate_heads(
     x: torch.Tensor, sin: torch.Tensor, cos: torch.Tensor, transpose: bool
 ) -> torch.Tensor:
@@ -42,7 +44,7 @@ def _rotate_heads(
     return y
 
 
-@_rotate_heads.register_fake
+@torch.library.register_fake(_rotate_heads)
 def _(x, sin, cos, transpose):
     return torch.empty_like(x)
 
@@ -57,7 +59,7 @@ def _backward(ctx, grad):
     return _rotate_heads(grad.contiguous(), sin, cos, not ctx.transpose), None, None, None
 
 
-_rotate_heads.register_autograd(_backward, setup_context=_setup_context)
+torch.library.register_autograd(_rotate_heads, _backward, setup_context=_setup_context)
 
 
 def try_fused_rope(x: torch.Tensor, sin: torch.Tensor, cos: torch.Tensor) -> torch.Tensor | None:
