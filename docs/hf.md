@@ -3,21 +3,19 @@
 The `hf` app converts between native lobotomy checkpoints and Hugging Face
 model directories:
 
-- `lobotomy-export-hf`: convert a native distributed checkpoint into a
-  Hugging Face model directory (wrapper around `lobotomy.modeling.nn.hf`; also
-  `python -m lobotomy.hf.export_to_hf`).
+- `lobotomy-export-hf` (or `python -m lobotomy.hf.export_to_hf`): export a
+  native distributed checkpoint to a Hugging Face model directory (wraps
+  `lobotomy.modeling.nn.hf`).
 - `python -m lobotomy.hf.convert_checkpoint_from_hf`: import a Hugging Face
   checkpoint as a native (OLMo Core-style) checkpoint.
 - `python -m lobotomy.hf.merge_hf_checkpoints`: merge or interpolate Hugging
   Face checkpoints.
-- `python -m lobotomy.hf.upload_checkpoint_to_hf`: publish a checkpoint
-  directory to the Hugging Face Hub.
+- `python -m lobotomy.hf.upload_checkpoint_to_hf`: upload a checkpoint directory
+  to the Hugging Face Hub.
 
-Add `--help` to any command for its options.
+Pass `--help` to any command to see all options.
 
-## Export
-
-Export a saved training step:
+## Exporting a checkpoint
 
 ```bash
 lobotomy-export-hf \
@@ -25,26 +23,29 @@ lobotomy-export-hf \
   --output-dir=./exports/rambley-v4.1 --max-sequence-length=2048
 ```
 
-Export uses the `rambley_v2` architecture for default pre-norm blocks, with or
-without Full or Block attention residuals, headwise or elementwise gates, and
-learned attention sinks. RoPE/HoPE, Q/K normalization, sliding windows, SwiGLU
-clamping, and residual scales are recorded per layer, so variants share one
-modeling file. The export includes standalone `rambley_v2.py` modeling code and
-preserves learned depth queries, key scales, gates, sink biases, and tied
-embeddings. MTP checkpoints retain all auxiliary weights and custom block
-settings, though ordinary inference does not execute those modules. Context
-extension settings (the original HoPE cutoff, per-layer PI/YaRN parameters,
-magnitude scaling) are retained, so keep inference settings identical to
-continued pretraining. Hyperconnection export supports the `gated_residual` and
-`identity_hc` presets only.
+Export details:
 
-Validation compares the exported model against the original weights using SDPA.
-The training-only `residual_dtype` override is disabled during conversion;
-`--dtype=bfloat16` selects BF16 weights and inference activations.
-`--no-validate` skips the check.
+- Uses the standalone `rambley_v2` architecture (`rambley_v2.py` is bundled in
+  the output directory) for default pre-norm blocks, with or without Full/Block
+  attention residuals, headwise or elementwise gates, and learned attention
+  sinks.
+- Per-layer RoPE/HoPE, Q/K normalization, sliding windows, SwiGLU clamping,
+  residual scales, learned depth queries, key scales, gates, sink biases, and
+  tied embeddings are preserved.
+- MTP checkpoints retain their auxiliary weights and block settings (ordinary
+  inference does not run the MTP modules).
+- Context-extension settings (original HoPE cutoff, per-layer PI/YaRN
+  parameters, magnitude scaling) are preserved; keep inference settings aligned
+  with continued pretraining.
+- For hyperconnections, only the `gated_residual` and `identity_hc` presets are
+  supported.
+- Export validates the converted model against the original weights using SDPA
+  (`--no-validate` skips validation). The training-only `residual_dtype`
+  override is disabled during conversion; use `--dtype=bfloat16` for BF16
+  weights and inference activations.
 
-Load and generate with Transformers (OLMo Core and FlashAttention are not
-needed):
+Load and run with `transformers` (OLMo Core and FlashAttention are not
+required):
 
 ```python
 from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -52,23 +53,25 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 path = "./exports/rambley-v4.1"
 model = AutoModelForCausalLM.from_pretrained(path, trust_remote_code=True, dtype="auto")
 tokenizer = AutoTokenizer.from_pretrained(path)
+
 inputs = tokenizer("Hello!", return_tensors="pt")
 outputs = model.generate(**inputs, max_new_tokens=64)
 ```
 
-## VHA export forms
+## VHA export modes
 
-VHA models with Rambley v2 pre-norm blocks export in four representations:
+Virtual head attention (VHA) models with Rambley v2 pre-norm blocks support
+four `--vha-export` modes:
 
-| `--vha-export` | What it keeps |
+| `--vha-export` | Representation |
 | --- | --- |
-| `unfolded` (default) | The physical query projection, premix, and postmix |
-| `fold-premix` | Folds the query expansion; keeps postmix (supports attention gating) |
-| `fold-postmix` | Folds the output mixing; keeps premix (supports QKV clipping) |
-| `folded` | Absorbs both; requires no clipping or attention gating |
+| `unfolded` (default) | Keeps the physical query projection, premix, and postmix |
+| `fold-premix` | Folds query expansion; keeps postmix (supports attention gating) |
+| `fold-postmix` | Folds output mixing; keeps premix (supports QKV clipping) |
+| `folded` | Folds both; requires no QKV clipping or attention gating |
 
-All four use the portable Rambley v2 model and require `trust_remote_code=True`
-when loading. VHA export does not support hybrid models or dynamic
-convolutions. The dry-run's folded parameter estimate is a hypothetical GQA
-equivalent; export the unfolded form or recount before submitting folded
-weights under a parameter budget.
+All four modes use the portable Rambley v2 model and require
+`trust_remote_code=True`. VHA export does not support hybrid models or dynamic
+convolutions. Remember that `--dry-run`'s folded parameter count is a
+hypothetical GQA equivalent; export unfolded or recount parameters before
+submitting folded weights against a strict parameter budget.

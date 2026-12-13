@@ -1,89 +1,102 @@
 # Preference optimization
 
-`lobotomy-train-preference` optimizes a native lobotomy checkpoint on paired
-preference data, single-device:
+`lobotomy-train-preference` runs single-device offline preference optimization
+on a native lobotomy checkpoint using paired preference data:
 
 ```bash
 uv run --package preference lobotomy-train-preference CHECKPOINT_DIR OUTPUT_DIR \
   --dataset HuggingFaceH4/ultrafeedback_binarized
 ```
 
-Rows stream from a Hugging Face dataset (a local directory works too) and are
-tokenized when their batch is built, so no tokenized copy is written.
-`--dataset-config` selects a configuration and `--split` restricts the run to
-one split. By default training reads the `train` split, or every split when
-there is none, choosing uniformly so uneven splits are consumed at the same
-rate. A run refused to train on its own evaluation split.
+## Input data
 
-Each row is an explicit `prompt` with `chosen` and `rejected` completions, or an
-implicit prompt where the prompt is the opening turns the two completions share:
+Rows stream directly from a Hugging Face dataset (or local dataset directory)
+and are tokenized on the fly when each batch is built, so no tokenized copy is
+written to disk.
+
+- `--dataset-config` selects a dataset configuration and `--split` restricts
+  training to a single split.
+- By default, training reads the `train` split (or samples uniformly across all
+  splits if there is no `train` split). Training refuses to read the split
+  selected for `--eval-split`.
+- Each row must contain either:
+  - an explicit `prompt` with `chosen` and `rejected` completions (message lists
+    or plain strings), or
+  - an implicit prompt, where `chosen` and `rejected` are message lists whose
+    shared leading turns form the prompt.
 
 ```python
-{"prompt": [{"role": "user", "content": "What color is the sky?"}],
- "chosen": [{"role": "assistant", "content": "It is blue."}],
- "rejected": [{"role": "assistant", "content": "It is green."}]}
+{
+    "prompt": [{"role": "user", "content": "What color is the sky?"}],
+    "chosen": [{"role": "assistant", "content": "It is blue."}],
+    "rejected": [{"role": "assistant", "content": "It is green."}],
+}
 ```
 
-Plain strings work too. An implicit prompt requires message lists. Rows that
-cannot be read as a pair are dropped and counted rather than ending the run.
+Rows that cannot be parsed as a valid pair are dropped and counted rather than
+stopping the run.
 
 ## Objectives
 
-`--objective` selects `dpo` (default), `ipo`, `simpo`, `orpo`, or `apo_zero`.
-DPO, IPO, and APO-zero compare the policy against a frozen reference model (a
-copy of the starting checkpoint on the same device, or
-`--reference-checkpoint`), which costs roughly twice the weight memory and one
-extra forward pass per completion. SimPO and ORPO need no reference.
+Select the objective with `--objective`: `dpo` (default), `ipo`, `simpo`,
+`orpo`, or `apo_zero`.
 
-- DPO and IPO act on the difference between the two completions' implicit
-  rewards; APO-zero weights each completion on its own by how close its reward
-  is to zero, correcting the completion that has not yet moved from the
-  reference. Because its weight shrinks as a reward leaves zero, a run whose
-  loss sits at zero after large reward drift has stopped rather than converged;
-  restart with a lower learning rate.
-- SimPO and ORPO average over completion tokens, so a longer completion does not
-  earn a larger margin by length. `--simpo-margin` sets SimPO's target margin,
-  `--orpo-weight` the weight of ORPO's odds-ratio term.
+- **Reference-model objectives (`dpo`, `ipo`, `apo_zero`)**: compare the policy
+  against a frozen reference model (a copy of the starting checkpoint on the
+  same device, or `--reference-checkpoint`). This roughly doubles weight memory
+  and adds one extra forward pass per completion.
+  - `dpo` and `ipo` optimize the difference between the chosen and rejected
+    implicit rewards.
+  - `apo_zero` weights each completion individually by how close its reward is
+    to zero. Because that weight shrinks as rewards drift from zero, a loss near
+    zero after large drift indicates the run has stalled rather than converged;
+    restart with a lower learning rate.
+- **Reference-free objectives (`simpo`, `orpo`)**: require no reference model
+  and average log probabilities over completion tokens so longer completions do
+  not get larger margins by length. Use `--simpo-margin` for SimPO's target
+  margin and `--orpo-weight` for ORPO's odds-ratio weight.
 
-By default the log-probability objectives compare their sums, as their papers
-do, which makes the margin partly measure completion length on length-imbalanced
-data. `--average-log-prob` compares per-token means instead (SimPO and ORPO
-already average). Reported margins come as `train/logprob margin` (summed) and
-`train/per-token margin` (per-token, the one to read as a trend).
+### Length normalization and `--beta`
 
-Every objective pushes toward a margin and decays as it approaches one, so
-`--beta` chooses where the run stops, not only how hard it starts: the targets
-are roughly `2 / beta` (DPO), `1 / (2 * beta)` (IPO), and
-`simpo-margin / beta` (SimPO) in the units the objective works in. The default
-`beta=0.1` was chosen for summed log probabilities of fifty-token completions;
-per token it targets a margin nothing reaches, and a run that never approaches
-its target keeps going until the policy repeats one token. Set `--beta` for a
-margin the model can hold on your data.
+By default, `dpo`, `ipo`, and `apo_zero` sum log probabilities over completion
+tokens (matching their papers), which can couple the margin to completion length
+on length-imbalanced data. Pass `--average-log-prob` to compare per-token means
+instead (`simpo` and `orpo` always average). Logs report both
+`train/logprob margin` (summed) and `train/per-token margin` (averaged; use this
+to track trends).
+
+Because each objective decays as it approaches its target margin, `--beta`
+determines where optimization settles: roughly `2 / beta` for DPO,
+`1 / (2 * beta)` for IPO, and `simpo-margin / beta` for SimPO (in the units the
+objective uses). The default `beta=0.1` is sized for summed log probabilities on
+~50-token completions. When using `--average-log-prob`, `beta=0.1` sets an
+unreachable per-token target and can drive the policy into repetition; tune
+`--beta` to a realistic margin for your data.
 
 ## Training details
 
-The response span comes from the checkpoint tokenizer's chat template: the
-prompt is rendered with a generation prompt, the full conversation is rendered,
-and only tokens beyond what the two renders share are supervised (including the
-completion's terminator, never a prompt token). Conversations longer than
-`--max-length` lose prompt tokens from the left first, keeping one prompt token
-of context, then the completion tail.
-
-Likelihoods are measured with the model in evaluation mode, including for
-checkpoints trained with dropout. Scoring uses the model's own per-token loss,
-so `--model.lm_head.loss_implementation=fused_linear` (with `liger-kernel`
-installed) avoids materializing vocabulary-sized logits.
-
-A run makes one pass over the data by default; `--epochs N` makes N passes with
-reshuffling between them, and `--steps` caps optimizer steps.
-`--lr-schedule cosine` decays over the expected step count (`--steps`, else
-published row counts times `--epochs`); the estimate counts rows collation will
-drop, so data can run out mid-decay (the run warns).
-
-`--eval-split` scores a fixed held-out sample every `--eval-interval` steps.
-`--checkpoint-interval` writes checkpoints under `OUTPUT_DIR/checkpoints` or
-`--checkpoint-dir`; the final model always goes to `OUTPUT_DIR`.
-
-Runs are single-device with no sharding, no data-parallel split, and no mid-run
-resumption. Use `--activation-checkpointing`, `--compile-model`, a smaller
-`--max-length`, or a smaller `--batch-size` to fit device memory.
+- **Response masking**: the prompt is rendered through the checkpoint
+  tokenizer's chat template with a generation prompt, and the full conversation
+  is rendered separately. Only tokens after their shared prefix (including the
+  completion terminator, never prompt tokens) are supervised.
+- **Truncation**: conversations exceeding `--max-length` drop prompt tokens from
+  the left first (keeping at least one prompt token), then truncate the
+  completion tail.
+- **Evaluation mode and fused loss**: log-likelihoods are computed with the
+  model in `eval()` mode (even for checkpoints trained with dropout). Scoring
+  uses the model's per-token loss, so
+  `--model.lm_head.loss_implementation=fused_linear` (with `liger-kernel`)
+  avoids materializing full vocabulary-sized logits.
+- **Duration and schedule**: defaults to one pass over the dataset. Use
+  `--epochs N` for multiple passes with reshuffling, and `--steps` to cap
+  optimizer steps. `--lr-schedule cosine` decays over `--steps` (or published
+  row count * `--epochs`). Because the row-count estimate includes rows that
+  collation later drops, data may run out before decay finishes (a warning is
+  logged).
+- **Evaluation and checkpoints**: `--eval-split` evaluates a fixed held-out
+  sample every `--eval-interval` steps. `--checkpoint-interval` saves under
+  `OUTPUT_DIR/checkpoints` (or `--checkpoint-dir`); the final model is always
+  written to `OUTPUT_DIR`.
+- **Single-device only**: there is no sharding, data parallelism, or mid-run
+  resume. To fit within device memory, use `--activation-checkpointing`,
+  `--compile-model`, a smaller `--max-length`, or a smaller `--batch-size`.
