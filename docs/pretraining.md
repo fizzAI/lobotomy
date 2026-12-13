@@ -1,8 +1,8 @@
 # Pretraining with Fizz
 
-The Fizz pretrainer trains transformer language models with configurable model
-shapes, optimizers, data mixtures, and single-device, DDP, or FSDP execution.
-From the repository root:
+The Fizz pretrainer (`lobotomy-fizz-pretrain`, or
+`python -m lobotomy.pretrain.pretrain`) trains transformer language models on a
+single device, DDP, or FSDP.
 
 ```bash
 uv run lobotomy-fizz-pretrain --help
@@ -12,114 +12,145 @@ uv run lobotomy-fizz-pretrain \
   --dry-run
 ```
 
-`python -m lobotomy.pretrain.pretrain` is equivalent to the entry point.
-
 ## Configuration
 
-All settings use `--section.field=value`; `--help` and `--dry-run` are the only
-procedural flags. Use explicit `true`/`false` for booleans and quote list values
-(`'--model.engram.layers=[0,6]'`). Unknown fields, duplicate assignments,
-overlapping parent/child assignments, and removed flags fail. Argument order does
-not select precedence.
+Every setting uses `--section.field=value`. The only standalone flags are
+`--help` and `--dry-run`.
 
-Settings come in two layers. Typed `recipe.*` fields select presets and
-coordinated behavior (model shape, data mix, precision, parallelism, load mode).
-Native `model.*`, `dataset.*`, `data_loader.*`, `train_module.*`, and `trainer.*`
-fields tune the constructed experiment. Recipe defaults and optimizer/scheduler
-type selection happen first, native overrides follow, then dependent values are
-derived and validated; explicit conflicting values fail.
+- Use explicit `true` or `false` for booleans.
+- Quote list values in your shell (for example, `'--model.engram.layers=[0,6]'`).
+- Unknown fields, duplicate assignments, overlapping parent/child assignments,
+  and removed flags fail immediately. Argument order does not affect precedence.
 
-`--dry-run` prints the recipe, the resolved experiment, and parameter counts
-without downloading data, allocating the model, or initializing distributed
-training. Training checkpoints save the recipe and the resolved configuration.
+Configuration is resolved in two layers:
 
-### Recipe choices
+1. **`recipe.*` fields** select high-level presets and coordinated behavior
+   (model shape, data mix, precision, parallelism, load mode).
+2. **Native fields** (`model.*`, `dataset.*`, `data_loader.*`, `train_module.*`,
+   `trainer.*`) override individual fields on the constructed experiment.
 
-| Choice | Configuration |
+Recipe defaults and optimizer/scheduler types are applied first, followed by
+native overrides. Dependent values are then derived and validated; explicit
+conflicting values fail.
+
+Use `--dry-run` to print the resolved recipe, experiment config, and parameter
+counts without downloading data, allocating the model, or initializing
+distributed training. Training checkpoints save both the recipe and the resolved
+configuration.
+
+### Common options
+
+**Model and context**
+
+| Setting | Example / values |
 | --- | --- |
-| Model shape | `recipe.model_shape=50m-v3` (also `10m-v3`, `350m-v3`, `150m-v3.1`, `sub-3m-v4`) |
+| Model shape | `recipe.model_shape=50m-v3` (`10m-v3`, `350m-v3`, `150m-v3.1`, `sub-3m-v4`) |
 | Sliding windows | `recipe.attention=default_swa` or `default_noswa` |
 | Position encoding | `recipe.positional_encoding=hope` or `rope` |
+| Sequence length | `dataset.sequence_length` (updates train module, HoPE, and PPL defaults) |
+| Original context length | `recipe.context.original_sequence_length=2048` (keeps the checkpoint's HoPE cutoff) |
+| Context scaling | `recipe.context.scaling=yarn` (derives the factor from original and target lengths) |
+
+**Data and batching**
+
+| Setting | Example / values |
+| --- | --- |
 | Data mix / root | `recipe.data.mix=rambley_16k_pretrain_v2`, `recipe.data.root=...` |
-| Training data mode | `recipe.data.mode=chunk` (default), `truncate`, or `pack` |
+| Document mode | `recipe.data.mode=chunk` (default), `truncate`, or `pack` |
+| Global / microbatch tokens | `data_loader.global_batch_size`, `train_module.rank_microbatch_size` |
+| Duration cap | `trainer.max_duration.value=1000`, `trainer.max_duration.unit=steps` |
+
+**Optimization**
+
+| Setting | Example / values |
+| --- | --- |
 | Optimizer | `train_module.optim.type=muon` |
-| Scheduler | `train_module.scheduler.type=linear_with_warmup`, `cos_with_warmup`, `air`, `wsd`, `constant_with_warmup`, `constant`, or `fractionation` |
+| Scheduler | `train_module.scheduler.type=linear_with_warmup`, `cos_with_warmup`, `air`, `wsd`, `constant_with_warmup`, `constant`, `fractionation` |
 | Learning rate / decay | `train_module.optim.lr`, `.weight_decay`, `.weight_decay_mode` |
 | Scheduled warmup | `train_module.scheduler.warmup=2500` |
 | Schedule-free warmup | `train_module.optim.warmup_steps=2500` |
-| Global / microbatch tokens | `data_loader.global_batch_size`, `train_module.rank_microbatch_size` |
-| Sequence length | `dataset.sequence_length` (updates train module, HoPE, and PPL defaults) |
-| Original context length | `recipe.context.original_sequence_length=2048` (preserves the checkpoint's HoPE cutoff) |
-| Context scaling | `recipe.context.scaling=yarn` (derives the expansion factor from the original and target lengths) |
-| Duration cap | `trainer.max_duration.value=1000`, `trainer.max_duration.unit=steps` |
+| Z-loss | `train_module.z_loss_multiplier=0.0` |
+
+**Execution, checkpoints, and logging**
+
+| Setting | Example / values |
+| --- | --- |
 | Compilation | `train_module.compile_model=false`, `train_module.compile_mode=default` |
-| Activation budget | `train_module.ac_config.activation_memory_budget=0.75` |
-| Float8 / MXFP8 | `train_module.float8_config.enabled=true` (torchao extra) |
-| Z loss | `train_module.z_loss_multiplier=0.0` |
+| Activation checkpointing | `train_module.ac_config.activation_memory_budget=0.75` |
+| Float8 / MXFP8 | `train_module.float8_config.enabled=true` (requires `torchao` extra) |
 | Load mode | `recipe.load_mode=continue`, `resume`, or `weights` |
 | W&B | `trainer.callbacks.wandb.name`, `.project`, `.enabled` |
 
-Feature switches (attention sinks, attention residuals, multi-token prediction,
-looped transformers, hyperconnections, Engram, patch pretraining, feed-forward
-variants) are covered in [model features](model-features.md).
+Architecture options (attention sinks, attention residuals, multi-token
+prediction, looped transformers, hyperconnections, Engram, and feed-forward
+variants) are documented in [model features](model-features.md).
 
 ## Model shapes
 
-`recipe.model_shape` must name a shape in
-`lobotomy.pretrain.models.MODEL_SHAPES`. The two trained workhorses:
+`recipe.model_shape` must match an entry in `lobotomy.pretrain.models.MODEL_SHAPES`.
+The two primary shapes:
 
-- `350m-v3`: width 1,024, 28 layers, 16 virtual query heads, 2 KV heads at
-  head_dim 128, SwiGLU hidden size 2,560. With the tied Rambley 16k embedding it
-  has 369,221,632 parameters (352,444,416 excluding the embedding). The trained
-  configuration adds virtual head attention with expansion 2 and 4-stream
-  identity hyperconnections, for 342,618,160 parameters (325,840,944 excluding
-  the embedding). Budget against the trained count.
-- `10m-v3`: width 192, 16 layers, 12 virtual query heads, 2 KV heads at head_dim
-  32, SwiGLU hidden size 480. The trained configuration with the same additions
-  has 9,976,448 parameters (6,830,720 excluding the embedding).
+- **`350m-v3`**: width 1,024, 28 layers, 16 virtual query heads, 2 KV heads
+  (head dim 128), SwiGLU hidden size 2,560.
+  - Base shape (with tied Rambley 16k embeddings): 369,221,632 parameters
+    (352,444,416 non-embedding).
+  - Trained configuration (adding virtual head attention with expansion 2 and
+    4-stream identity hyperconnections): 342,618,160 parameters (325,840,944
+    non-embedding). Budget against this trained count.
+- **`10m-v3`**: width 192, 16 layers, 12 virtual query heads, 2 KV heads
+  (head dim 32), SwiGLU hidden size 480.
+  - Trained configuration (with the same VHA and hyperconnection additions):
+    9,976,448 parameters (6,830,720 non-embedding).
 
-Other tokenizers or architecture overrides change these counts. Parameter
-reports also estimate the folded VHA-equivalent counts; those are hypothetical
-GQA equivalents, not the trained model.
+Different tokenizers or architecture overrides change these counts. Parameter
+reports also print a folded VHA-equivalent count; that figure is a hypothetical
+GQA equivalent, not the actual trained model.
 
 ## Training data
 
-`recipe.data.mix` selects a named mixture; `recipe.data.paths` reads explicit
-shards instead, which is how a run reaches a local or already-tokenized corpus.
-Each entry is a path or a glob, expanded when the dataset is built.
+Use `recipe.data.mix` for a named mixture, or `recipe.data.paths` to pass
+explicit shard paths or globs (expanded when the dataset is built) for local or
+pre-tokenized corpora.
 
-A training shard is a headerless array of token IDs, not an `.npy`-formatted
-file, even though its name ends in `.npy`: the loader memory-maps it from byte
-zero and divides the file size by the item size to find its length.
-`numpy.save` prepends a header, which the loader would read as tokens, so write
-shards with `tobytes()` or through `lobotomy.data.utils.write_array_to_disk`.
-Without an explicit `dataset.dtype`, the dtype is the smallest unsigned integer
-that holds the tokenizer vocabulary (`uint16` for the 16k Rambley tokenizers).
+### Shard format
 
-Three document-handling modes:
+Even though shard filenames end in `.npy`, a training shard is a **headerless**
+array of token IDs, not a standard NumPy `.npy` file. The loader memory-maps
+the file from byte 0 and divides the file size by the element size to determine
+its length.
+
+Do not use `numpy.save`, because its header will be read as token IDs. Write
+shards with `array.tobytes()` or `lobotomy.data.utils.write_array_to_disk`. If
+`dataset.dtype` is not set, it defaults to the smallest unsigned integer that
+fits the tokenizer vocabulary (`uint16` for the 16k Rambley tokenizers).
+
+### Document modes
 
 | Mode | Behavior |
 | --- | --- |
-| `chunk` (default) | Each file is a stream of consecutive, non-overlapping `dataset.sequence_length`-token sequences. Documents can span sequences; an incomplete tail per file is dropped. |
-| `truncate` | Each document occupies one sequence, keeping only its first `dataset.sequence_length` tokens. Shorter documents are padded and padding is excluded from the loss. |
-| `pack` | Short documents are packed together; unused space is padded. Long documents are truncated unless `dataset.long_doc_strategy=fragment` splits them into pieces. |
+| `chunk` (default) | Reads each file as a stream of consecutive, non-overlapping `dataset.sequence_length` chunks. Documents can cross chunk boundaries; an incomplete tail at the end of a file is dropped. |
+| `truncate` | Places one document per sequence, keeping only the first `dataset.sequence_length` tokens. Shorter documents are padded, and padding is excluded from the loss. |
+| `pack` | Packs short documents together and pads any unused space. Long documents are truncated unless `dataset.long_doc_strategy=fragment` splits them across sequences. |
 
-Packed mode enables `dataset.generate_doc_lengths=true` by default, so each
-document gets independent causal attention and position indices. FlexAttention
-(`flex`, `flex_flash`), FlashAttention 4, and the Ascend backends support these
-boundaries. Packed targets exclude predictions from the last token of one
-document to the first token of the next while preserving EOS predictions, and
-multi-token prediction does not cross document boundaries. Packed mode supports
-`dataset.source_group_size` to pack documents from multiple consecutive token
-files together.
+In `pack` mode:
 
-Both document-aware modes find documents through the tokenizer's EOS separators
-and cache preprocessing indices under the work directory; they do not
-retokenize. PPL evaluation always uses its padded document dataset.
+- `dataset.generate_doc_lengths=true` is enabled by default so each document
+  gets independent causal attention and position indices. FlexAttention
+  (`flex`, `flex_flash`), FlashAttention 4, and the Ascend backends support
+  document boundaries.
+- Targets exclude predictions from the last token of one document to the first
+  token of the next, while still predicting EOS. Multi-token prediction does not
+  cross document boundaries.
+- `dataset.source_group_size` lets you pack documents across multiple
+  consecutive token files.
 
-## Precision and execution
+Both `truncate` and `pack` detect document boundaries using the tokenizer's EOS
+token and cache their preprocessing indices under `trainer.work_dir` without
+retokenizing. PPL evaluation always uses its own padded document dataset.
 
-Defaults are `recipe.precision=bf16-mixed` and `recipe.parallelism=auto`.
+## Precision and parallelism
+
+The defaults are `recipe.precision=bf16-mixed` and `recipe.parallelism=auto`.
 
 | Precision | Stored weights | Forward computation |
 | --- | --- | --- |
@@ -127,17 +158,34 @@ Defaults are `recipe.precision=bf16-mixed` and `recipe.parallelism=auto`.
 | `fp32` | FP32 | FP32 (set `model.block.sequence_mixer.backend=torch`) |
 | `bf16-native` | BF16 | BF16 without autocast |
 
-`model.residual_dtype=bfloat16` changes residual activations independently of
-stored weights. Compilation is enabled by default; activation-memory-budget
-checkpointing requires it.
+`model.residual_dtype=bfloat16` sets residual activation precision independently
+of stored weights. Model compilation is enabled by default and is required for
+activation-memory-budget checkpointing.
 
-`auto` parallelism uses single-device mode at `WORLD_SIZE=1` and DDP otherwise.
-Explicit `single` rejects multiple processes, explicit `ddp` supports singleton
-DDP, and `recipe.parallelism=fsdp` shards parameters, gradients, and optimizer
-state with FSDP2. Distributed bookkeeping still initializes a process group.
-Native precision and parallelism overrides must agree with the recipe.
+Parallelism modes:
 
-For example, Muon with Hyperball across eight GPUs on one node:
+- `auto`: single-device when `WORLD_SIZE=1`, DDP otherwise.
+- `single`: rejects multiple processes.
+- `ddp`: supports single-process or multi-process DDP.
+- `fsdp`: shards parameters, gradients, and optimizer state with FSDP2.
+
+Distributed bookkeeping initializes a process group in all modes. Native
+precision and parallelism overrides must agree with the recipe.
+
+Batch sizes are specified in **tokens**:
+
+- `data_loader.global_batch_size` must be divisible by
+  `train_module.rank_microbatch_size * WORLD_SIZE`.
+- `train_module.rank_microbatch_size` must be divisible by
+  `dataset.sequence_length`.
+- Smaller compatible microbatches accumulate gradients to maintain the same
+  global batch size.
+
+FSDP supports AdamW, schedule-free, Muon, and Mechanic optimizers (including
+Hyperball). Mousse and KL-SOAP require single-device or DDP execution and are
+rejected under FSDP.
+
+Example (Muon with Hyperball across 8 GPUs with FSDP):
 
 ```bash
 torchrun --standalone --nproc-per-node=8 -m lobotomy.pretrain.pretrain \
@@ -155,84 +203,87 @@ torchrun --standalone --nproc-per-node=8 -m lobotomy.pretrain.pretrain \
   --train_module.optim.adam_weight_decay_mode=none
 ```
 
-Batch sizes are token counts: the global batch must be divisible by
-`rank_microbatch_size * WORLD_SIZE`, and the microbatch must be divisible by the
-sequence length. Smaller compatible microbatches accumulate gradients to keep
-the same global batch.
-
-FSDP supports AdamW, schedule-free, Muon, and Mechanic recipes, including
-Hyperball. Mousse and KL-SOAP require single-device or DDP execution and are
-rejected under FSDP.
-
 ### Float8 and MXFP8
 
-`train_module.float8_config.enabled=true` (with the `torchao` extra) enables
-float8 training. `train_module.float8_config.ao_mxfp8='{...}'` selects MXFP8,
-which replaces backbone `nn.Linear` modules with torchao's `MXFP8Linear`,
-quantizing activations, weights, and gradients in 32-element blocks of
-`float8_e4m3fn`. It requires an SM100 GPU, BF16 parameters
-(`recipe.precision=bf16-native`), and the `torchao` extra.
+Enable float8 training with `train_module.float8_config.enabled=true` (requires
+the `torchao` extra).
+
+To use MXFP8, set `train_module.float8_config.ao_mxfp8`:
 
 ```bash
 --train_module.float8_config.enabled=true \
 --train_module.float8_config.ao_mxfp8='{scale_calculation_mode: rceil}'
 ```
 
-Settings are `scale_calculation_mode` (`rceil` or `floor`), `kernel_preference`
-(`auto` or `emulated`), and `wgrad_with_hp`. `auto` has no fallback and raises
-when it cannot run; `emulated` uses PyTorch casts and FP32 matrix multiplies and
-runs on any device. `ao_mxfp8` is mutually exclusive with `ao` and `ao_recipe`.
-Linear modules whose sizes are not multiples of 32 keep their original
-precision, as do the LM output projection and hyperconnection gate linears.
-MXFP8 under FSDP2 is not validated.
+MXFP8 replaces backbone `nn.Linear` modules with torchao's `MXFP8Linear`,
+quantizing activations, weights, and gradients in 32-element blocks of
+`float8_e4m3fn`. Requirements and behavior:
 
-`train_module.float8_config.modules_to_convert='[blocks.*.feed_forward.*]'`
-limits conversion to matching `fnmatch` patterns, so mixed-precision runs can
-convert only part of the model. Patterns matching nothing are rejected.
+- Requires an SM100 GPU, BF16 parameters (`recipe.precision=bf16-native`), and
+  the `torchao` extra.
+- Supported fields in `ao_mxfp8`: `scale_calculation_mode` (`rceil` or `floor`),
+  `kernel_preference` (`auto` or `emulated`), and `wgrad_with_hp`.
+  `auto` raises an error if it cannot run; `emulated` uses PyTorch casts and
+  FP32 matmuls so it can run on any device.
+- `ao_mxfp8` cannot be combined with `ao` or `ao_recipe`.
+- Linear layers whose dimensions are not multiples of 32, the LM output
+  projection, and hyperconnection gate linears stay in their original precision.
+- MXFP8 under FSDP2 is not validated.
+
+To convert only a subset of modules, pass `fnmatch` patterns to
+`train_module.float8_config.modules_to_convert` (for example,
+`'[blocks.*.feed_forward.*]'`). Patterns that match no modules are rejected.
 
 ## Optimizers
 
-Supported optimizers: `skip_step_adamw`, `muon`, `mousse`, `mechanic_adamw`,
-`mechanic_muon`, `schedule_free_adamw`, `schedule_free_plus_adamw`.
+Supported values for `train_module.optim.type`:
 
-- Schedule-free optimizers manage their own schedule and reject external
-  schedulers; their averaging warmup defaults to twice
-  `train_module.optim.warmup_steps` (`.c_warmup_steps` overrides it).
-- For Muon/Mousse, Adam fallback decay is set through
-  `train_module.optim.adam_weight_decay_mode`; `none` disables both decay and
-  Hyperball projection for Adam groups. Hyperball requires full local matrices.
-- `train_module.optim.aux_lr` sets a separate learning rate for embeddings,
-  output heads, and vectors.
-- Mechanic variants learn one global scale for cumulative base updates and
-  default to `lr=1.0`; tuner options are `.s_init`, `.s_decay`,
-  `.mechanic_betas`, `.mechanic_eps`, `.store_delta`.
-- An updated `prejac` checkout enables KL-SOAP execution options
-  (`train_module.optim.batch_size`, `.factor_workers`, `.cache_momentum`); see
-  `../prejac/examples/benchmark_kl_soap.py` for measurement.
+- `skip_step_adamw`
+- `muon`
+- `mousse`
+- `mechanic_adamw`, `mechanic_muon`
+- `schedule_free_adamw`, `schedule_free_plus_adamw`
+
+Optimizer-specific notes:
+
+- **Schedule-free**: manages its own schedule and rejects external schedulers.
+  Its averaging warmup defaults to `2 * train_module.optim.warmup_steps`
+  (override with `.c_warmup_steps`).
+- **Muon / Mousse**: configure Adam fallback decay with
+  `train_module.optim.adam_weight_decay_mode` (`none` disables both weight decay
+  and Hyperball projection for Adam parameter groups). Hyperball requires full
+  local matrices.
+- **Auxiliary learning rate**: `train_module.optim.aux_lr` sets a separate
+  learning rate for embeddings, output heads, and 1D vectors.
+- **Mechanic**: learns a single global scale for cumulative base updates and
+  defaults to `lr=1.0`. Tuner options are `.s_init`, `.s_decay`,
+  `.mechanic_betas`, `.mechanic_eps`, and `.store_delta`.
+- **KL-SOAP**: with an updated `prejac` checkout, execution options
+  `train_module.optim.batch_size`, `.factor_workers`, and `.cache_momentum` are
+  available (see `../prejac/examples/benchmark_kl_soap.py`).
 
 ## Learning-rate schedules
 
-Schedulers apply to each parameter group's initial LR. Beyond
+Schedulers scale each parameter group's initial learning rate. In addition to
 `linear_with_warmup` and `cos_with_warmup`:
 
-- `wsd` supports omitting either warmup or decay with a zero duration or
-  fraction (`warmup_fraction`, `decay_fraction`, or absolute `decay`).
-  `warmup=null` clears Fizz's absolute warmup default.
-- `constant_with_warmup` and `constant` give a stable LR after warmup or
-  throughout.
-- `air` is affine inverse-square-root decay after warmup
-  (`alpha_f` sets the final LR as a fraction of the peak, `time_scale_fraction`
-  the decay time scale).
-- `fractionation` repeats warmup, an optional stable phase, and linear decay
-  every `interval` steps, so a run sees a sawtooth or repeated plateaus. Cycle
-  timing ignores the training duration, so a run that stops mid-cycle ends above
-  the LR floor.
+- **`wsd`**: warmup-stable-decay. You can omit warmup or decay by setting a
+  zero duration or fraction (`warmup_fraction`, `decay_fraction`, or absolute
+  `decay`). Set `warmup=null` to clear Fizz's default absolute warmup.
+- **`constant_with_warmup` / `constant`**: holds the learning rate flat after
+  warmup (or for the entire run).
+- **`air`**: affine inverse-square-root decay after warmup (`alpha_f` sets the
+  final LR as a fraction of peak; `time_scale_fraction` sets the decay time
+  scale).
+- **`fractionation`**: repeats warmup, an optional stable phase, and linear
+  decay every `interval` steps. Cycle timing ignores `trainer.max_duration`, so
+  stopping mid-cycle ends above the LR floor.
 
 ## Patch pretraining
 
-`recipe.patch.size` and `recipe.patch.frac` enable patch-level pretraining: a
-fraction of the raw-token budget is spent predicting whole patches before
-ordinary token training continues.
+Set `recipe.patch.size` and `recipe.patch.frac` to spend a fraction of the
+raw-token budget predicting whole patches before switching to standard
+next-token training:
 
 ```bash
 --recipe.patch.size=4 \
@@ -241,65 +292,76 @@ ordinary token training continues.
 --trainer.max_duration.value=100000000000
 ```
 
-`frac` is the fraction of raw tokens, before compression, assigned to patch
-prediction. Sequence lengths and batch sizes count transformer positions, so a
-patch step reads `size` times as many raw tokens. PPL and downstream evaluations
-are skipped for the whole patch phase and resume after the first token step. The
-phase transition keeps model weights and the data cursor, rebuilds the
-optimizer, and restarts the LR schedule with phase-local progress; it runs
-exactly once across resumes. MTP, Engram, and normalized models are rejected.
-With `model.lm_head.loss_implementation=fused_linear`, CUDA patch training uses
-a fused Triton patch cross-entropy (validated separately, see
-[testing](testing.md)).
+- `frac` is the fraction of raw tokens (before compression) allocated to the patch
+  phase.
+- Sequence lengths and batch sizes count transformer positions, so each patch
+  step consumes `size` times as many raw tokens.
+- PPL and downstream evaluations are skipped during the patch phase and resume
+  after the first token step.
+- At the phase transition, model weights and the data cursor are kept, the
+  optimizer is rebuilt, and the LR schedule restarts with phase-local progress.
+  The transition runs once even across resumes.
+- MTP, Engram, and normalized models are not supported with patch pretraining.
+- On CUDA with `model.lm_head.loss_implementation=fused_linear`, patch training
+  uses a fused Triton patch cross-entropy kernel (see [testing](testing.md)).
 
-## Checkpoints and resume
+## Checkpoints and resuming
 
-`trainer.load_path` selects the checkpoint and `recipe.load_mode` what to
-restore:
+Set `trainer.load_path` to choose a checkpoint and `recipe.load_mode` to control
+what is restored:
 
-| Mode | Model | Optimizer | Trainer state |
+| `recipe.load_mode` | Model weights | Optimizer state | Trainer state |
 | --- | --- | --- | --- |
-| `continue` (default) | Restore | Restore | Reset |
-| `resume` | Restore | Restore | Restore |
-| `weights` | Restore | Fresh | Reset |
+| `continue` (default) | Restored | Restored | Reset |
+| `resume` | Restored | Restored | Restored |
+| `weights` | Restored | Fresh | Reset |
 
-Restored optimizer state can retain checkpoint precision; loading BF16 weights
-into FP32 storage does not recover lost precision. The trainer checks
-`trainer.save_folder` before `trainer.load_path`, so a resumed run needs a fresh
-save folder to keep the source checkpoints. `trainer.no_checkpoints=true` also
-disables automatic loading, so do not set it when resuming.
+Important details:
 
-Use `recipe.load_mode=resume` when changing the number of workers on a
-single-device or DDP run, and keep the complete checkpoint directory, including
-all distributed shards and `train/rank*.pt` files. Keep the model, optimizer,
-dataset order, global batch, and resolved patch schedule unchanged. When the
-world size changes the trainer skips per-rank RNG restoration; the data cursor
-is restored but later updates need not be bitwise identical.
+- Restored optimizer state keeps its checkpoint precision; loading BF16 weights
+  into FP32 storage does not recover lost precision.
+- The trainer checks `trainer.save_folder` before `trainer.load_path`. Use a
+  fresh `save_folder` when starting from an existing checkpoint if you want to
+  preserve the source checkpoints.
+- Do not set `trainer.no_checkpoints=true` when resuming, as it also disables
+  automatic checkpoint loading.
+- To change the number of workers on a single-device or DDP run, use
+  `recipe.load_mode=resume` and keep the full checkpoint directory (including
+  all distributed shards and `train/rank*.pt` files). Keep the model, optimizer,
+  dataset order, global batch size, and resolved patch schedule unchanged. When
+  `WORLD_SIZE` changes, per-rank RNG state is not restored, so the data cursor
+  is preserved but subsequent updates may not be bitwise identical.
 
 ## Downloads and work directories
 
-`trainer.work_dir` defaults to the save folder, or `/tmp/olmo-core/dataset-cache`
-for remote saves. `recipe.download.train=true` stages the selected mix under
-`<work_dir>/data`; `recipe.download.directory=/shared/fizz-data` uses a shared
-cache with evaluation data in its `eval-data` subdirectory. Downloads preserve
-file locks, atomic staging, deduplication, and HF bucket batching
-(`recipe.download.batch_size`, `.workers`). Conflicting custom paths, mix roots,
-or tokenizers are rejected when automatic downloads are enabled.
+`trainer.work_dir` defaults to `trainer.save_folder` (or
+`/tmp/olmo-core/dataset-cache` for remote save folders).
+
+- `recipe.download.train=true` stages the selected data mix under
+  `<work_dir>/data`.
+- `recipe.download.directory=/shared/fizz-data` uses a shared cache directory,
+  with evaluation data in `<directory>/eval-data`.
+- Downloads use file locks, atomic staging, deduplication, and Hugging Face
+  bucket batching (`recipe.download.batch_size`, `recipe.download.workers`).
+- Automatic downloads reject conflicting custom paths, mix roots, or tokenizers.
 
 ## Evaluation
 
-`recipe.eval.ppl=auto` preserves tokenizer-compatible evaluation selection.
-Rambley mixes need `recipe.data.eval_root=...` or `recipe.download.eval=true`;
-an explicit `recipe.eval.ppl=true` fails if the configuration is missing and
-`false` disables only PPL. `recipe.eval.downstream=true` enables the task suite
-independently. Intervals live on the callbacks
-(`trainer.callbacks.lm_evaluator.eval_interval`,
-`trainer.callbacks.downstream_evaluator.eval_interval`); overriding an absent
-callback fails. Gold-answer BPB tasks score answers longer than the context with
-overlapping windows, so every answer token is scored once. The available tasks
-are described in [evaluation](evaluation.md).
+- `recipe.eval.ppl=auto` selects tokenizer-compatible PPL evaluations. Rambley
+  mixes require `recipe.data.eval_root=...` or `recipe.download.eval=true`. An
+  explicit `recipe.eval.ppl=true` fails if evaluation data is missing; `false`
+  disables PPL only.
+- `recipe.eval.downstream=true` enables the downstream task suite independently.
+- Evaluation intervals are configured on the callbacks
+  (`trainer.callbacks.lm_evaluator.eval_interval`,
+  `trainer.callbacks.downstream_evaluator.eval_interval`). Overriding a callback
+  that is not enabled fails.
+- Gold-answer BPB tasks score answers longer than the context window using
+  overlapping windows so every answer token is scored once.
+
+See [evaluation](evaluation.md) for the available tasks and metrics.
 
 ## Export
 
-Export a saved step to a Hugging Face model directory with
-`lobotomy-export-hf`; see [Hugging Face checkpoints](hf.md).
+To convert a saved checkpoint into a Hugging Face model directory, use
+`lobotomy-export-hf`. See [Hugging Face checkpoints](hf.md).
