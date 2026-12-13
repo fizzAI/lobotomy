@@ -2,7 +2,7 @@
 
 The fixture is the ``model`` subtree of an upstream ``olmo_core`` checkpoint config, kept
 so the deprecation contract is tested without reaching the network or importing
-``olmo_core``. See "Import path changes" in the README.
+``olmo_core``. See "Import path changes" in docs/migrations.md.
 """
 
 import json

@@ -94,7 +94,7 @@ ignore = [
     # No distribution in the workspace carries a copyright header.
     "CPY001",
     # Optional dependencies are imported inside the function that needs them, so that
-    # importing a package does not require every extra (see README, "Linting").
+    # importing a package does not require every extra (see docs/testing.md).
     "PLC0415",
     # Modules reach their own package with relative imports; that is the convention here.
     "TID252",
@@ -196,7 +196,7 @@ markers = [
     "network: reaches S3, GCS, or Hugging Face and needs credentials; applied automatically to tests using a cloud fixture",
     # Resource-intensity flags, orthogonal to the capability markers above: a test can
     # require a GPU (gpu) without loading it, or run on CPU and still exhaust memory.
-    # They are estimates for planning runs, not measurements; see README "Markers".
+    # They are estimates for planning runs, not measurements; see docs/testing.md.
     "cpu_intensive: sustained CPU work: Inductor/Triton code generation or autotuning, package builds, or one spawned torch process per distributed rank",
     "gpu_intensive: substantial device work: kernel autotuning, CUDA graph capture, or training a full-size model on device",
     "memory_intensive: peak allocations near a gigabyte or more: full-size model builds, large logits tensors, or several concurrent torch processes",

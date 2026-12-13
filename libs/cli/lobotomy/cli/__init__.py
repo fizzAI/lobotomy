@@ -34,7 +34,7 @@ For example::
         # Clean up.
         teardown_training_environment()
 
-See the Fizz pretraining guide (``apps/pretrain/lobotomy/pretrain/README.md``) for a complete,
+See the Fizz pretraining guide (``docs/pretraining.md``) for a complete,
     run-able demonstration.
 
 API Reference
