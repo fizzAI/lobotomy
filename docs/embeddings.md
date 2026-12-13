@@ -1,6 +1,6 @@
 # Embedding training
 
-`lobotomy-train-embeddings` trains a native lobotomy transformer checkpoint on
+`lobotomy-train-embeddings` finetunes a native lobotomy transformer checkpoint on
 query/document pairs (single-device), using
 [Nomic's unsupervised dataset](https://huggingface.co/datasets/nomicai/nomic-embed-unsupervised-data)
 by default:
@@ -36,7 +36,7 @@ normalization.
 
 - **FlatNCE (default)** vs. **InfoNCE (`--loss infonce`)**: FlatNCE excludes the
   positive from the normalizing denominator, so small batches continue producing
-  gradients where InfoNCE saturates at `log K`.
+  gradients where InfoNCE can saturate at `log K`.
 - **Singular value regularization (`--svr-weight W`)**: optional regularizer
   ([Li et al., 2026](https://aclanthology.org/2026.emnlp-main.682/)) that hinges
   the batch embedding spectrum above a floor (`--svr-leakage` sets the allowed
