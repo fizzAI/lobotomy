@@ -253,6 +253,22 @@ host where the default GCC 9 could not build the Torch headers.
 The speed monitor can still report tokens per second when it has no peak FLOPS figure
 for an NPU. Published figures describe a whole chip, and a virtual partition shares it.
 
+#### Optional: jemalloc on Linux
+
+If CPU allocation overhead limits training throughput, try jemalloc for the trainer and
+its workers. On Debian or Ubuntu, install `libjemalloc2` with `sudo apt install libjemalloc2`.
+If you already have a local build, use the absolute path to `libjemalloc.so.2` instead of
+its name below. Prefix your usual `lobotomy-fizz-pretrain` or `torchrun` command:
+
+```bash
+LD_PRELOAD="libjemalloc.so.2${LD_PRELOAD:+:$LD_PRELOAD}" lobotomy-fizz-pretrain ...
+```
+
+This changes host memory allocation, not device memory allocation. In one eight-device
+Ascend 910B3 DDP run **without graph replay**, aggregate throughput rose from 158,410 to
+177,599 tokens/s (+12%) over 100 steps per configuration. Compare steady-state throughput
+with and without the prefix on your workload. We left `PYTHONMALLOC` unchanged.
+
 #### Pretraining on an NPU
 
 The pretrainer needs no NPU-specific flags. Packed documents are the case the fused
