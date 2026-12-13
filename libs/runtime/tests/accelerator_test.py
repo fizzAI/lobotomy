@@ -298,6 +298,19 @@ def test_a_private_use_device_resolves_to_the_accelerator_that_owns_it():
     assert resolve("privateuseone") is owner[0]
 
 
-def test_npu_peak_flops_is_left_to_the_operator():
-    """A virtual partition shares a chip, so the chip's figure would be wrong."""
-    assert resolve("npu").peak_flops_per_second(reduced_precision=True) is None
+@pytest.mark.parametrize(
+    ("name", "peak"),
+    [
+        ("Ascend910B1", 363_724_800_000_000),
+        ("Ascend910B3", 294_912_000_000_000),
+        ("Ascend910B4-1", 245_760_000_000_000),
+        ("Ascend910_9382", 353_894_400_000_000),
+        ("Ascend910B3-unknown", None),
+    ],
+)
+def test_npu_peak_flops_per_logical_device(monkeypatch, name, peak):
+    monkeypatch.setattr(accelerator_module.NPUAccelerator, "device_name", lambda self, device: name)
+    npu = resolve("npu")
+    assert npu.peak_flops_per_second(reduced_precision=True) == peak
+    assert npu.peak_flops_per_second(reduced_precision=False) is None
+    assert npu.peak_flops_per_second(reduced_precision=True, fp8=True) is None

@@ -650,15 +650,28 @@ class NPUAccelerator(Accelerator):
         reduced_precision: bool,
         fp8: bool = False,
     ) -> int | None:
-        """Unknown, deliberately.
+        """Estimated dense BF16 peak for one unpartitioned logical NPU."""
+        if not reduced_precision or fp8:
+            return None
+        return _ascend_peak_bf16_flops(self.device_name(device))
 
-        Published figures are for a whole chip. A virtual partition shares the chip's
-        cores over time, so measuring against the chip's peak reports an MFU that is off
-        by however many partitions it was split into. Set
-        ``device_peak_flops_per_second`` explicitly to get a number that means something.
-        """
-        del device, reduced_precision, fp8
-        return None
+
+def _ascend_peak_bf16_flops(device_name: str) -> int | None:
+    # CANN 9.2 data/platform_config/<soc>.ini: cube_core_cnt and cube_freq (MHz).
+    # The 910C exposes each die separately. Do not sum them for a per-rank metric.
+    match device_name:
+        case "Ascend910B1" | "Ascend910_9391" | "Ascend910_9392":
+            cores, mhz = 24, 1850
+        case "Ascend910B2" | "Ascend910B2C" | "Ascend910_9381" | "Ascend910_9382":
+            cores, mhz = 24, 1800
+        case "Ascend910B3" | "Ascend910_9372":
+            cores, mhz = 20, 1800
+        case "Ascend910B4" | "Ascend910B4-1" | "Ascend910_9362" | "Ascend910_9363":
+            cores, mhz = 20, 1500
+        case _:
+            return None
+    # One 16x16x16 matrix multiply-accumulate per Cube core per cycle, two FLOPs per MAC.
+    return cores * mhz * 1_000_000 * 16**3 * 2
 
 
 def _nvidia_peak_bf16_flops(device_name: str) -> int | None:

@@ -51,9 +51,12 @@ Default NPU behavior:
   attention with head dim 128 and zero dropout (running once per document for
   packed inputs). Other sink configurations and KV caching fall back to the
   portable backend.
-- The pretrainer needs no NPU-specific flags. The speed monitor reports tokens
-  per second without MFU/peak FLOPS, because published chip figures do not
-  account for virtual partitions.
+- The pretrainer needs no NPU-specific flags. For recognized Ascend 910B and
+  910C variants, the speed monitor estimates BF16 MFU from the rated Cube core
+  count and frequency per logical device (about 295 TFLOP/s for `Ascend910B3`
+  and 354 TFLOP/s for `Ascend910_9382`). For a virtual partition, set
+  `device_peak_flops_per_second` on the speed monitor to the partition's peak
+  in FLOP/s. Unknown devices still report throughput without automatic MFU.
 
 ### FlashAttention for Ascend
 
