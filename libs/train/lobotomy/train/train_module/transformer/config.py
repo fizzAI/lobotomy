@@ -64,6 +64,8 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
     compile_model: bool = False
     compile_mode: str = "default"
     """Mode passed to :func:`torch.compile` when model compilation is enabled."""
+    npu_graph: bool = False
+    """Replay compiled dense blocks during fixed-shape single-NPU or DDP token training."""
     float8_config: Float8Config | None = None
     dp_config: TransformerDataParallelConfig | None = None
     ac_config: TransformerActivationCheckpointingConfig | None = None

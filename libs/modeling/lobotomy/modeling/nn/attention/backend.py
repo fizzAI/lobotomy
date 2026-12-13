@@ -1576,6 +1576,8 @@ class NPUFusionAttentionBackend(AttentionBackend):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._portable = TorchAttentionBackend(**kwargs)
+        # During graph capture, attention's auxiliary stream must rejoin the capture stream.
+        self.sync_streams = False
 
     @classmethod
     def assert_supported(cls):
@@ -1638,6 +1640,7 @@ class NPUFusionAttentionBackend(AttentionBackend):
             _overlap_window_blocks(v),
             heads,
             "BSND",
+            sync=self.sync_streams,
             scale=scale,
             atten_mask=mask,
             sparse_mode=0,
@@ -1810,6 +1813,7 @@ class NPUFusionAttentionBackend(AttentionBackend):
             scale=scale,
             keep_prob=keep_prob,
             atten_mask=mask,
+            sync=self.sync_streams,
             **sparse_args,
             **({"sink": sink_bias.float()} if sink_bias is not None else {}),
         )[0]

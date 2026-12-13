@@ -161,7 +161,14 @@ For example:
 --model.block.sequence_mixer.backend=flex
 ```
 
-Ascend defaults to `npu_fusion`. To use [FlashAttention for Ascend](https://github.com/MinghuasLab/flash-attention-npu)
+Ascend defaults to `npu_fusion`. For fixed-size, unpacked BF16 training on a single NPU or
+DDP, `--train_module.compile_model=true --train_module.npu_graph=true` captures the dense
+transformer blocks during the first token-phase training forward. Use a constant microbatch
+shape. The patch phase, evaluation, embeddings, loss, gradient synchronization and optimizer
+stay outside replay. Replay requires dropout-free `npu_fusion` and does not support activation
+checkpointing, autocast or FP8. Graphs are rebuilt after resume, not saved in checkpoints.
+
+To use [FlashAttention for Ascend](https://github.com/MinghuasLab/flash-attention-npu)
 on a 910B/C, install a build matching your versions of CANN, PyTorch and torch-npu. For source
 builds, set `FLASH_ATTN_BUILD_NPU=910` and choose the API version when following the upstream
 installation instructions:

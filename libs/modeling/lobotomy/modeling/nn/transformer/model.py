@@ -65,6 +65,8 @@ from .mtp import MTPModule
 if TYPE_CHECKING:
     from lobotomy.modeling.metrics import ReduceType
 
+    from .npu_graph import NPUBlockGraph
+
 __all__ = [
     "Transformer",
     "TransformerActivationCheckpointingMode",
@@ -678,6 +680,7 @@ class Transformer(nn.Module):
         return_hidden_states: bool = False,
         compute_mtp: bool | None = None,
         num_loops: int | None = None,
+        block_graph: "NPUBlockGraph | None" = None,
         **kwargs,
     ) -> torch.Tensor | LMOutputWithLoss:
         """
@@ -685,6 +688,7 @@ class Transformer(nn.Module):
 
         :param input_ids: The token input IDs, shape ``(batch_size, seq_len)``.
         :param patch_size: Number of consecutive raw tokens averaged into each model position.
+        :param block_graph: Training-only replay of fixed-shape Ascend transformer blocks.
         :param patch_mask: Optional raw-token mask excluding padding from patch averages.
         :param input_embeddings: Pre-computed embeddings to use instead of looking up
             ``input_ids`` in the embedding table, shape
@@ -835,6 +839,11 @@ class Transformer(nn.Module):
 
         # Run each block segment.
         for segment_idx, block_keys in enumerate(self._block_segments(num_loops=num_loops)):
+            if block_graph is not None:
+                if all_block_kwargs or per_block_kwargs:
+                    raise ValueError("NPU graph replay requires unpacked inputs without KV caching")
+                h = block_graph(self, h)
+                continue
             h_in = h
             with self._block_segment_context(segment_idx, block_keys):
                 h, residual_sources, residual_rms = self._run_blocks(
