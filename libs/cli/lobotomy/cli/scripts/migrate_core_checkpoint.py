@@ -148,7 +148,7 @@ def migrate_config(config: dict[str, Any]) -> dict[str, Any]:
         warnings.warn(
             f"{len(legacy_classes)} configuration classes still use the deprecated "
             "'olmo_core' namespace and were left unchanged; migrate those class paths "
-            "explicitly. See 'Import path changes' in docs/migrations.md.",
+            "explicitly.",
             DeprecationWarning,
             stacklevel=2,
         )

@@ -101,7 +101,6 @@ executables.
 | [Hugging Face checkpoints](docs/hf.md) | Export, import, merge, upload |
 | [Testing](docs/testing.md) | Test suites, markers, linting, type checking |
 | [Kernel notes](docs/kernels.md) | Ascend NPU and CUDA Triton kernels |
-| [Migrations](docs/migrations.md) | Import path changes and `olmo_core` deprecation |
 
 ## Development
 
