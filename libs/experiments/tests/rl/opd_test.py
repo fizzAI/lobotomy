@@ -20,6 +20,7 @@ from lobotomy.modeling.generate import GenerationConfig
 from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
 from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.modeling.testing import GPU_MARKS
+from lobotomy.modeling.testing.flex import flex_math_backend  # noqa: F401
 from lobotomy.train.optim import AdamWConfig, MuonConfig
 
 
@@ -455,7 +456,7 @@ def test_anchor_validation_and_missing_prompt_lengths():
 @pytest.mark.parametrize(
     "optim_factory", [lambda: AdamWConfig(lr=0.005), lambda: MuonConfig(lr=0.005, aux_lr=0.0005)]
 )
-def test_updates_align_with_descent(backend_name, device, optim_factory):
+def test_updates_align_with_descent(request, backend_name, device, optim_factory):
     """Every optimizer update must descend: ``delta`` must align with ``-grad``.
 
     Catches broken backward paths (e.g. CUDA-only attention kernels) and
@@ -467,6 +468,8 @@ def test_updates_align_with_descent(backend_name, device, optim_factory):
     from lobotomy.modeling.nn.feed_forward import FeedForwardConfig
     from lobotomy.modeling.nn.transformer import TransformerConfig
 
+    if device == "cpu" and backend_name == "flex":
+        request.getfixturevalue("flex_math_backend")
     torch.manual_seed(0)
     config = TransformerConfig.llama_like(
         d_model=32,
@@ -474,7 +477,7 @@ def test_updates_align_with_descent(backend_name, device, optim_factory):
         n_layers=2,
         n_heads=4,
         n_kv_heads=2,
-        head_dim=8,
+        head_dim=8 if device == "cpu" else 32,
         feed_forward=FeedForwardConfig(hidden_size=64, bias=False),
         attn_backend=AttentionBackendName(backend_name),
         sliding_window=SlidingWindowAttentionConfig(

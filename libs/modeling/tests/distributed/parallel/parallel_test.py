@@ -54,7 +54,7 @@ def _build_and_check_world_mesh(dp_degree, dp_type):
 
 
 PARALLEL_MESH_TESTCONFIGS = [
-    pytest.param(2, id="dp_only"),
+    pytest.param(2, 2, id="dp_only"),
 ]
 
 

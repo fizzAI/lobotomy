@@ -95,11 +95,12 @@ def test_batched_cached_rollouts_and_backward(request, backend_name, device, dep
     reference_config.block.sequence_mixer.backend = AttentionBackendName.torch
     reference = reference_config.build(init_device="meta")
     reference.init_weights(device=torch.device(device), max_seq_len=12)
+    reference.float()
     reference.load_state_dict(student.state_dict())
     reference.eval()
     eos = module.config.generation.eos_token_id
     temperature = module.config.generation.temperature
-    with torch.no_grad():
+    with torch.no_grad(), module._autocast():
         for row, prompt in enumerate(prompts):
             stops = (tokens[row] == eos).nonzero().flatten().tolist()
             # A sequence that stopped is not decoded again, so its later positions keep
