@@ -161,12 +161,8 @@ For example:
 --model.block.sequence_mixer.backend=flex
 ```
 
-Ascend defaults to `npu_fusion`. For fixed-size, unpacked BF16 training on a single NPU or
-DDP, `--train_module.compile_model=true --train_module.npu_graph=true` captures the dense
-transformer blocks during the first token-phase training forward. Use a constant microbatch
-shape. The patch phase, evaluation, embeddings, loss, gradient synchronization and optimizer
-stay outside replay. Replay requires dropout-free `npu_fusion` and does not support activation
-checkpointing, autocast or FP8. Graphs are rebuilt after resume, not saved in checkpoints.
+Ascend's device default is `npu_fusion`. Packed training supports compilation but not
+[Ascend graph replay](#ascend-graph-replay).
 
 To use [FlashAttention for Ascend](https://github.com/MinghuasLab/flash-attention-npu)
 on a 910B/C, install a build matching your versions of CANN, PyTorch and torch-npu. For source
@@ -788,6 +784,33 @@ and are rejected during FSDP configuration validation. FSDP retains the existing
 checkpoint lifecycle, including MTP's shared embedding/output head. Compilation, Flex attention,
 and the fused-linear loss remain native model/train-module settings.
 
+### Ascend graph replay
+
+On one Ascend NPU or with DDP, graph replay reduces CPU dispatch work by recording the
+compiled dense transformer blocks and reusing them across microbatches. It is off by default.
+For a dropout-free dense model, use these overrides with your pretraining command:
+
+```bash
+--recipe.data.mode=chunk \
+--recipe.precision=bf16-native \
+--model.residual_dtype=bfloat16 \
+--model.block.sequence_mixer.backend=npu_fusion \
+--model.lm_head.loss_implementation=default \
+--train_module.compile_model=true \
+--train_module.compile_mode=default \
+--train_module.npu_graph=true
+```
+
+Keep the microbatch shape constant. Replay requires BF16 residuals and does not support packed
+inputs, activation checkpointing, autocast, FP8, Engram or MTP. Leave replay off for those
+configurations. To compare replay with ordinary compilation, change only `npu_graph` to `false`.
+
+The first token-phase training forward warms up and captures the blocks. Look for
+`Captured ... Ascend blocks for residual shape ...` in the log before measuring throughput.
+The patch phase, evaluation, embeddings, loss, gradient synchronization and optimizer stay
+outside replay. Checkpoints store the original model parameters, not the graph. Each new
+process captures its own graph, including after resume.
+
 ### MXFP8 training
 
 MXFP8 replaces the backbone's `nn.Linear` modules with torchao's `MXFP8Linear`, which
@@ -858,7 +881,20 @@ Use `trainer.load_path=...` with `recipe.load_mode`:
 | `weights` | Restore | Fresh | Reset |
 
 Restored optimizer state can retain checkpoint precision and settings. Loading BF16 weights into
-FP32 storage does not recover lost precision. Checkpoint precedence follows the existing trainer.
+FP32 storage does not recover lost precision. The trainer checks `trainer.save_folder` before
+`trainer.load_path`. To resume a specific step, point `trainer.load_path` at that step and use
+a fresh save folder. Do not set `trainer.no_checkpoints=true`; it also disables automatic loading.
+
+For a single-device or DDP run, use `--recipe.load_mode=resume` when changing the number of
+workers. Keep the complete checkpoint directory, including all distributed checkpoint shards
+and `train/rank*.pt` files. Keep the model, optimizer, dataset order, global batch and resolved
+patch schedule unchanged. With `--recipe.parallelism=auto`, changing `--nproc-per-node` from
+8 to 1 switches from DDP to single-device training. At 524,288 global tokens and 16,384 tokens
+per rank microbatch, accumulation increases from 4 to 32 microbatches per update.
+
+Check the restored step and data loader position before comparing losses. When the world size
+changes, the trainer skips per-rank RNG restoration. The data cursor is restored, but subsequent
+updates need not be bitwise identical.
 
 `trainer.work_dir` defaults to a local save folder, or `/tmp/olmo-core/dataset-cache` for remote saves.
 `recipe.download.train=true` stages the selected mix under `<work_dir>/data`.

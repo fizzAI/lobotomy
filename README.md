@@ -185,6 +185,8 @@ uv pip install "torch-npu==2.14.0"
 uv pip install cached-path dataclass-extensions pyyaml rich transformers safetensors \
     huggingface_hub tqdm bettermap importlib_resources requests urllib3 click packaging \
     tokenizers 'filelock<4' pytest pytest-xdist
+# For in-loop evaluation and W&B logging, respectively:
+uv pip install torchmetrics 'datasets>=5.1.0' wandb
 uv pip install "prejac @ git+https://cgit.allura.moe/git/fizz/prejac.git@0abaead908680ba34e28dc3262ab71b225dda949"
 
 # The workspace packages, without letting their torch>=2.6 requirement pick a different
@@ -205,6 +207,7 @@ was built against. Then check the device with:
 
 ```bash
 python -m pytest libs/modeling/tests/nn/attention/npu_test.py -m npu
+python -m pytest libs/train/tests/train_module/transformer/npu_graph_test.py -m npu
 ```
 
 What runs: the device is selected automatically (`get_default_device()` returns `npu`),
@@ -221,13 +224,34 @@ Model compilation uses Ascend Inductor's DVM backend by default (tested with Tor
 sets two process-wide environment defaults: `TORCHINDUCTOR_NPU_BACKEND=dvm` and
 `TORCHNPU_PRECOMPILE_THREADS=1`. It leaves existing values alone. Use
 `--train_module.compile_mode=default` or set `--train_module.compile_model=false` for
-eager training. Compilation keeps the `npu_fusion` attention call eager; requesting
-FlexAttention still falls back to `npu_fusion`.
+eager training. Fixed-length `npu_fusion` attention can be compiled; packed attention
+runs outside the compiled graph because document boundaries vary between batches.
+Compilation and graph replay are separate options. For fixed-shape BF16 training on one
+NPU or with DDP, see [Ascend graph replay](apps/pretrain/lobotomy/pretrain/README.md#ascend-graph-replay).
 
-Hand-written Triton kernels need a Triton built for Ascend, which is not assumed. Graph
-capture stays off because the trainer's capture path is CUDA-specific. The speed monitor
-reports no peak FLOPS for an NPU: published figures describe a whole chip, and a virtual
-partition shares it.
+The optional hand-written Triton kernels need an Ascend build of Triton. Importing
+`triton` alone does not establish that it can use the NPU. To check the same target
+selection that Lobotomy uses, run this in the training environment:
+
+```bash
+python - <<'PY'
+import torch_npu
+from triton.runtime import driver
+from lobotomy.modeling.kernels._triton import has_npu_triton
+
+print(driver.active.get_current_target())
+assert has_npu_triton(), "Expected the Ascend Triton backend"
+PY
+```
+
+The direct driver call exposes initialization errors that would otherwise select fallback
+implementations. On 910B3 we used `triton-ascend` 3.6.0.post2 with Torch and `torch-npu`
+2.14.0 on CANN 9.1.0 and 9.2.0. If the driver fails to build `npu_utils.cpp` with a C++20
+error, check the compiler selected by `CC` and its standard library. GCC 13 worked on a
+host where the default GCC 9 could not build the Torch headers.
+
+The speed monitor can still report tokens per second when it has no peak FLOPS figure
+for an NPU. Published figures describe a whole chip, and a virtual partition shares it.
 
 #### Pretraining on an NPU
 
