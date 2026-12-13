@@ -214,14 +214,22 @@ def test_optimized_symbolic_autograd(checkpoint_level, fuse_norm):
         torch.empty_like(param, requires_grad=True),
     )
     targets = [node.target for node in graph.graph.nodes if node.op == "call_function"]
-    assert (
-        targets.count(torch.ops.lobotomy.attention_residual_fla_optimized_forward.default)
-        == 2
-    )
-    assert (
-        targets.count(torch.ops.lobotomy.attention_residual_fla_optimized_backward.default)
-        == 2
-    )
+    assert targets.count(torch.ops.lobotomy.attention_residual_fla_optimized_forward.default) == 2
+    assert targets.count(torch.ops.lobotomy.attention_residual_fla_optimized_backward.default) == 2
+
+
+@pytest.fixture
+def fixed_kernel_configs(monkeypatch):
+    """Check kernel math without benchmarking every production tuning configuration."""
+    pytest.importorskip("fla.ops.attnres.fused")
+    from lobotomy.modeling.kernels.cuda import attention_residual
+
+    for kernel in (
+        attention_residual.attnres_fused_norm_fwd_kernel,
+        attention_residual.attnres_fused_norm_bwd_kernel,
+        attention_residual.attnres_fused_norm_reduce_kernel,
+    ):
+        monkeypatch.setattr(kernel, "configs", kernel.configs[:1])
 
 
 @requires_gpu
@@ -239,7 +247,15 @@ def test_optimized_symbolic_autograd(checkpoint_level, fuse_norm):
 @pytest.mark.parametrize(("affine", "bias"), [(True, True), (True, False), (False, False)])
 @pytest.mark.parametrize("reuse_rms", [False, True])
 def test_optimized_cuda_outputs_and_gradients(
-    dtype, parameter_dtype, depth, width, checkpoint_level, affine, bias, reuse_rms
+    fixed_kernel_configs,
+    dtype,
+    parameter_dtype,
+    depth,
+    width,
+    checkpoint_level,
+    affine,
+    bias,
+    reuse_rms,
 ):
     pytest.importorskip("fla.ops.attnres.fused")
     from lobotomy.modeling.nn._attention_residual_fla import attention_residual_fla_optimized
@@ -299,7 +315,7 @@ def test_optimized_cuda_outputs_and_gradients(
 
 @requires_gpu
 @pytest.mark.parametrize("checkpoint_level", [0, 1])
-def test_optimized_cuda_registration(checkpoint_level):
+def test_optimized_cuda_registration(fixed_kernel_configs, checkpoint_level):
     pytest.importorskip("fla.ops.attnres.fused")
     from lobotomy.modeling.nn._attention_residual_fla import _optimized_forward
 
