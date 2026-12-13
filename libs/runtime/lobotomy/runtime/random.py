@@ -92,9 +92,7 @@ class EnvRngStates(Config):
             if accelerator_state is None
             else LibRngState(version=accelerator.rng_version(), state=accelerator_state)
         )
-        return cls(
-            python=python_rng, numpy=numpy_rng, torch=torch_rng, accelerator=accelerator_rng
-        )
+        return cls(python=python_rng, numpy=numpy_rng, torch=torch_rng, accelerator=accelerator_rng)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], overrides: list[str] | None = None) -> "EnvRngStates":

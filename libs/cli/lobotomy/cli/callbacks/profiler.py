@@ -156,9 +156,7 @@ class ProfilerCallback(Callback):
 
     def _on_trace_ready(self, prof):
         assert self._profiler is not None
-        output = self._profiler.key_averages().table(
-            sort_by="self_device_time_total", row_limit=32
-        )
+        output = self._profiler.key_averages().table(sort_by="self_device_time_total", row_limit=32)
         log.info("Profile by total device time at step %d:\n%s", self._profiler.step_num, output)
         output = self._profiler.key_averages().table(sort_by="self_cpu_time_total", row_limit=32)
         log.info("Profile by total CPU time at step %d:\n%s", self._profiler.step_num, output)
