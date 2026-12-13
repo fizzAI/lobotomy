@@ -215,11 +215,11 @@ def test_optimized_symbolic_autograd(checkpoint_level, fuse_norm):
     )
     targets = [node.target for node in graph.graph.nodes if node.op == "call_function"]
     assert (
-        targets.count(torch.ops.lobotomy.modeling.attention_residual_fla_optimized_forward.default)
+        targets.count(torch.ops.lobotomy.attention_residual_fla_optimized_forward.default)
         == 2
     )
     assert (
-        targets.count(torch.ops.lobotomy.modeling.attention_residual_fla_optimized_backward.default)
+        targets.count(torch.ops.lobotomy.attention_residual_fla_optimized_backward.default)
         == 2
     )
 

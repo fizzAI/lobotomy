@@ -167,8 +167,18 @@ def test_sdpa_sink_gradients_match_eager():
         torch.testing.assert_close(parameter.grad, reference.grad, rtol=2e-3, atol=1e-5, msg=name)
 
 
+def _assert_bf16_close(actual, expected, name=""):
+    # Different attention reductions round BF16 intermediates differently. Compare
+    # tensor-wide RMS and peak errors rather than relative errors near zero.
+    actual, expected = actual.float(), expected.float()
+    error = actual - expected
+    assert error.norm() <= 0.02 * expected.norm() + 1e-5, name
+    assert error.abs().max() <= 0.02 * expected.abs().max() + 1e-5, name
+
+
 @requires_gpu
 def test_cuda_sdpa_sink_gradients_match_eager():
+    torch.manual_seed(0)
     config = RambleyV2Config(
         vocab_size=31,
         hidden_size=128,
@@ -197,7 +207,7 @@ def test_cuda_sdpa_sink_gradients_match_eager():
     for (name, parameter), (_, reference) in zip(
         sdpa.named_parameters(), eager.named_parameters(), strict=False
     ):
-        torch.testing.assert_close(parameter.grad, reference.grad, rtol=1e-1, atol=3e-3, msg=name)
+        _assert_bf16_close(parameter.grad, reference.grad, name)
 
 
 @pytest.mark.parametrize("sinks", [False, True])
@@ -276,6 +286,7 @@ def test_flex_attention_gradients_match_eager(sinks):
 
 @requires_gpu
 def test_cuda_flex_short_gqa_with_padding_and_sinks():
+    torch.manual_seed(0)
     config = RambleyV2Config(
         vocab_size=31,
         hidden_size=896,
@@ -299,13 +310,13 @@ def test_cuda_flex_short_gqa_with_padding_and_sinks():
     mask = ids.ne(0)
     actual = flex(ids, attention_mask=mask, use_cache=False).logits
     expected = eager(ids, attention_mask=mask, use_cache=False).logits
-    torch.testing.assert_close(actual, expected, rtol=3e-2, atol=5e-3)
+    _assert_bf16_close(actual, expected)
     actual.float().square().sum().backward()
     expected.float().square().sum().backward()
     for (name, parameter), (_, reference) in zip(
         flex.named_parameters(), eager.named_parameters(), strict=False
     ):
-        torch.testing.assert_close(parameter.grad, reference.grad, rtol=1e-1, atol=5e-3, msg=name)
+        _assert_bf16_close(parameter.grad, reference.grad, name)
 
 
 @pytest.mark.parametrize(

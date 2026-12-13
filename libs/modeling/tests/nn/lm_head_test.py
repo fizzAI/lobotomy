@@ -49,6 +49,7 @@ def test_lm_head_fused_linear_loss(
     z_loss_multiplier: float,
     loss_reduction: str,
 ):
+    pytest.importorskip("liger_kernel")
     seed_all(42)
     device = torch.device("cuda")
 

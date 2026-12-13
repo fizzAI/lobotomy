@@ -16,6 +16,7 @@ class ToyModel(torch.nn.Module):
         block.attention = attention
         self.blocks = torch.nn.ModuleDict({"0": block})
         self.config = SimpleNamespace(torch_dtype=torch.float32)
+        self.residual_dtype = None
 
     def forward(self, input_ids):
         return self.blocks["0"].attention(input_ids.float().unsqueeze(-1))

@@ -280,6 +280,7 @@ def test_llama_tiny_roundtrip_pre_norm():
         pytest.param("google/gemma-3-270m", "gemma3_text", id="gemma3"),
     ],
 )
+@pytest.mark.network
 def test_logprobs_match_after_roundtrip(model_id: str, model_type: str):
     hf_config = AutoConfig.from_pretrained(model_id)
     hf_model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.float32)
