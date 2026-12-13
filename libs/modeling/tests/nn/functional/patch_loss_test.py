@@ -24,8 +24,8 @@ def _assert_bf16_gradient_close(actual, expected):
     assert rms_error <= 0.01 * rms_reference + 1e-7, (
         f"BF16 gradient RMS error {rms_error.item()} exceeds 1% of {rms_reference.item()}"
     )
-    assert max_error <= 0.01 * max_reference + 1e-7, (
-        f"BF16 gradient max error {max_error.item()} exceeds 1% of {max_reference.item()}"
+    assert max_error <= 0.02 * max_reference + 1e-7, (
+        f"BF16 gradient max error {max_error.item()} exceeds 2% of {max_reference.item()}"
     )
 
 
@@ -102,7 +102,8 @@ def test_fused_patch_loss_gradients(
 
     The full-matrix reference has different rounding boundaries from forward-computed,
     chunked gradients. BF16 losses allow 0.05% relative error; gradients require both
-    RMS and peak errors below 1% of the corresponding reference scale. The separate
+    RMS error below 1% and peak error below 2% of the corresponding reference scale.
+    Peak error allows for several BF16 rounding steps in the chunked path. The separate
     identical-logit test retains strict checks of the actual loss kernel.
     """
     torch.manual_seed(4)

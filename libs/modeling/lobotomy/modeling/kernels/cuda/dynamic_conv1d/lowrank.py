@@ -42,18 +42,18 @@ def causal_conv1d_fwd_kernel(
     bos = (i_b * T).to(tl.int64)
 
     p_z = tl.make_block_ptr(z + bos * R, (T, R), (R, 1), (i_t * BT, 0), (BT, R), (1, 0))
-    b_z = tl.load(p_z)
+    b_z = tl.load(p_z, boundary_check=(0,), padding_option="zero")
 
     # Do all loads first
     b_Us = ()
     b_xs = ()
     for i_w in tl.static_range(-W + 1, 1):
         p_U = tl.make_block_ptr(U + (-i_w) * D, (R, D), (W * D, 1), (0, i_d * BD), (R, BD), (1, 0))
-        b_Us = (*b_Us, tl.load(p_U))
+        b_Us += (tl.load(p_U, boundary_check=(1,), padding_option="zero"),)
         p_xi = tl.make_block_ptr(
             x + bos * D, (T, D), (D, 1), (i_t * BT + i_w, i_d * BD), (BT, BD), (1, 0)
         )
-        b_xs = (*b_xs, tl.load(p_xi, boundary_check=(0,), padding_option="zero"))
+        b_xs += (tl.load(p_xi, boundary_check=(0, 1), padding_option="zero"),)
 
     b_y = tl.zeros((BT, BD), dtype=tl.float32)
     for k in tl.static_range(0, W):
@@ -66,7 +66,11 @@ def causal_conv1d_fwd_kernel(
             b_y += b_xs[k].to(tl.float32)
 
     p_y = tl.make_block_ptr(y + bos * D, (T, D), (D, 1), (i_t * BT, i_d * BD), (BT, BD), (1, 0))
-    tl.store(p_y, tl.cast(b_y, dtype=p_y.dtype.element_ty, fp_downcast_rounding="rtne"))
+    tl.store(
+        p_y,
+        tl.cast(b_y, dtype=p_y.dtype.element_ty, fp_downcast_rounding="rtne"),
+        boundary_check=(0, 1),
+    )
 
 
 @triton.heuristics(
@@ -107,7 +111,7 @@ def causal_conv1d_bwd_kernel_dU_dz(
     bos = (i_b * T).to(tl.int64)
 
     p_z = tl.make_block_ptr(z + bos * R, (T, R), (R, 1), (i_t * BT, 0), (BT, R), (1, 0))
-    b_z = tl.load(p_z)
+    b_z = tl.load(p_z, boundary_check=(0,), padding_option="zero")
 
     o_r = tl.arange(0, R)
     b_dz = tl.zeros((BT, R), dtype=tl.float32)
@@ -116,19 +120,19 @@ def causal_conv1d_bwd_kernel_dU_dz(
         p_dy = tl.make_block_ptr(
             dy + bos * D, (T, D), (D, 1), (i_t * BT, i_d * BD), (BT, BD), (1, 0)
         )
-        b_dy = tl.load(p_dy, boundary_check=(0, 1))
+        b_dy = tl.load(p_dy, boundary_check=(0, 1), padding_option="zero")
 
         o_d = i_d * BD + tl.arange(0, BD)
         m_d = o_d < D
 
         for i_w in tl.static_range(0, W):
             p_U = tl.make_block_ptr(U + i_w * D, (R, D), (W * D, 1), (0, i_d * BD), (R, BD), (1, 0))
-            b_U = tl.load(p_U, boundary_check=(1,))
+            b_U = tl.load(p_U, boundary_check=(1,), padding_option="zero")
 
             p_xi = tl.make_block_ptr(
                 x + bos * D, (T, D), (D, 1), (i_t * BT - i_w, i_d * BD), (BT, BD), (1, 0)
             )
-            b_xi = tl.load(p_xi, boundary_check=(0, 1))
+            b_xi = tl.load(p_xi, boundary_check=(0, 1), padding_option="zero")
 
             if USE_BF16:
                 b_dyx_lo = b_dy * b_xi
@@ -143,7 +147,11 @@ def causal_conv1d_bwd_kernel_dU_dz(
             tl.atomic_add(ptr_dU, b_dU_partial, mask=m_d[None, :], sem="relaxed")
 
     p_dz = tl.make_block_ptr(dz + bos * R, (T, R), (R, 1), (i_t * BT, 0), (BT, R), (1, 0))
-    tl.store(p_dz, tl.cast(b_dz, dtype=p_dz.dtype.element_ty, fp_downcast_rounding="rtne"))
+    tl.store(
+        p_dz,
+        tl.cast(b_dz, dtype=p_dz.dtype.element_ty, fp_downcast_rounding="rtne"),
+        boundary_check=(0,),
+    )
 
 
 @triton.heuristics(
@@ -190,8 +198,8 @@ def causal_conv1d_bwd_kernel_dx(
     b_dx = tl.zeros((BT, BD), dtype=tl.float32)
 
     for _ in range(W):
-        b_U = tl.load(p_U)
-        b_dy_fwd = tl.load(p_dy_fwd, boundary_check=(0,), padding_option="zero").to(tl.float32)
+        b_U = tl.load(p_U, boundary_check=(1,), padding_option="zero")
+        b_dy_fwd = tl.load(p_dy_fwd, boundary_check=(0, 1), padding_option="zero").to(tl.float32)
         b_z_fwd = tl.load(p_z_fwd, boundary_check=(0,), padding_option="zero")
 
         if USE_BF16:
@@ -209,10 +217,14 @@ def causal_conv1d_bwd_kernel_dx(
         p_dy_resid = tl.make_block_ptr(
             dy + bos * D, (T, D), (D, 1), (i_t * BT, i_d * BD), (BT, BD), (1, 0)
         )
-        b_dx += tl.load(p_dy_resid, boundary_check=(0,), padding_option="zero").to(tl.float32)
+        b_dx += tl.load(p_dy_resid, boundary_check=(0, 1), padding_option="zero").to(tl.float32)
 
     p_dx = tl.make_block_ptr(dx + bos * D, (T, D), (D, 1), (i_t * BT, i_d * BD), (BT, BD), (1, 0))
-    tl.store(p_dx, tl.cast(b_dx, dtype=p_dx.dtype.element_ty, fp_downcast_rounding="rtne"))
+    tl.store(
+        p_dx,
+        tl.cast(b_dx, dtype=p_dx.dtype.element_ty, fp_downcast_rounding="rtne"),
+        boundary_check=(0, 1),
+    )
 
 
 def _get_params(x):

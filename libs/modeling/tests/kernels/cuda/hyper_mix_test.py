@@ -514,12 +514,15 @@ def test_expand_queries(heads, expansion):
     q = torch.randn(2, 7, heads, 32, device="cuda", dtype=torch.bfloat16, requires_grad=True)
     w = torch.randn(expansion, 32, 32, device="cuda", dtype=torch.bfloat16, requires_grad=True)
     actual = expand_queries(q, w)
-    expected = torch.einsum("btid,gde->btgie", q, w)
+    # Compare against FP32 accumulation, without intermediate BF16 reduction rounding.
+    reference_q = q.detach().float().requires_grad_()
+    reference_w = w.detach().float().requires_grad_()
+    expected = torch.einsum("btid,gde->btgie", reference_q, reference_w)
     grad = torch.randn_like(actual)
     actual_grads = torch.autograd.grad(actual, (q, w), grad, retain_graph=True)
-    expected_grads = torch.autograd.grad(expected, (q, w), grad)
+    expected_grads = torch.autograd.grad(expected, (reference_q, reference_w), grad.float())
     for got, want in zip((actual, *actual_grads), (expected, *expected_grads), strict=False):
-        torch.testing.assert_close(got, want, atol=0.05, rtol=0.05)
+        torch.testing.assert_close(got.float(), want, atol=0.05, rtol=0.05)
 
 
 def test_identity_read_higher_order_gradients():
