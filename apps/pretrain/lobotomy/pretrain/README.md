@@ -39,7 +39,7 @@ reported folded VHA parameter count is a hypothetical estimate for this combinat
 
 | Choice | Configuration |
 | --- | --- |
-| Model shape | `recipe.model_shape=10m` (also `10m-v2`, `10m-v3`, `50m`, `50m-v2`, `50m-v3`, `150m-mha`, `350m`, `350m-v3`, `500m`, `baseline`, `monad_like`) |
+| Model shape | `recipe.model_shape=50m-v3` (also `10m-v3`, `350m-v3`, `150m-v3.1`, `sub-3m-v4`) |
 | Sliding windows | `recipe.attention=default_swa` or `default_noswa` |
 | Learned attention sinks | `model.block.sequence_mixer.use_attention_sink=true` |
 | Attention residuals | `model.attention_residual.block_size=4` (1 for Full AttnRes) |
@@ -215,26 +215,6 @@ Document lengths come from the packing indices, including fragments and a separa
 so masking does not depend on every packed piece ending with EOS. PPL evaluation continues to use its
 padded document dataset regardless of training mode.
 Add `--dry-run` to either command to inspect the resolved configuration without preprocessing data.
-
-The `500m` preset has 20 layers, width 1,024, 32 query heads, 8 KV heads, and a SwiGLU
-hidden size of 6,912. With the tied Rambley 16k embedding, it has **493,946,880 total
-parameters** (477,169,664 excluding the embedding), below 500 million. Select a Rambley
-data mix to use that tokenizer:
-
-```bash
-python -m lobotomy.pretrain.pretrain \
-  --recipe.model_shape=500m \
-  --recipe.data.mix=rambley_16k_pretrain_v2 \
-  --trainer.save_folder=./checkpoints/500m \
-  --recipe.eval.ppl=false \
-  --dry-run
-```
-
-The `350m` preset uses the same model defaults as `500m`, with 18 layers, width 896,
-28 query heads, 7 KV heads, and a SwiGLU hidden size of 6,144. With the tied Rambley
-16k embedding, it has **348,131,392 total parameters** (333,451,328 excluding the
-embedding), below 350 million. Use `--recipe.model_shape=350m` in the command above;
-the dry run prints total and non-embedding parameter counts.
 
 The `350m-v3` preset follows `50m-v3`: width 1,024, 28 layers, 16 virtual query heads and
 2 KV heads at head_dim 128, and a SwiGLU hidden size of 2,560 (2.5x the width). The virtual
@@ -725,7 +705,7 @@ The equivalent dotted command:
 
 ```bash
 python -m lobotomy.pretrain.pretrain \
-  --recipe.model_shape=10m \
+  --recipe.model_shape=10m-v3 \
   --recipe.data.mix=rambley_16k_pretrain_v2 \
   --recipe.download.train=true \
   --recipe.eval.ppl=false \
@@ -780,7 +760,7 @@ For example, train with Muon and Hyperball across eight GPUs on one node:
 ```bash
 torchrun --standalone --nproc-per-node=8 -m lobotomy.pretrain.pretrain \
   --recipe.parallelism=fsdp \
-  --recipe.model_shape=50m-v2 \
+  --recipe.model_shape=50m-v3 \
   --recipe.data.mix=rambley_16k_pretrain_v2 \
   --recipe.download.train=true \
   --recipe.download.eval=true \
@@ -1130,7 +1110,7 @@ and stream mixer independently. For example:
 
 ```bash
 lobotomy-fizz-pretrain \
-  --recipe.model_shape=10m \
+  --recipe.model_shape=10m-v3 \
   --trainer.save_folder=/path/to/run \
   --model.hyper_connection.preset=identity_hc \
   --model.hyper_connection.read.granularity=elementwise \

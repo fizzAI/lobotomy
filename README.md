@@ -74,7 +74,7 @@ Inspect the available options and resolve a configuration before training:
 ```bash
 uv run lobotomy-fizz-pretrain --help
 uv run lobotomy-fizz-pretrain \
-  --recipe.model_shape=10m \
+  --recipe.model_shape=10m-v3 \
   --trainer.save_folder=./checkpoints \
   --dry-run
 ```

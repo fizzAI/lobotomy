@@ -26,7 +26,7 @@ from lobotomy.runtime.dtypes import DType
 @pytest.mark.parametrize("dtype", [DType.float32, DType.bfloat16])
 def test_fizz_10m_checkpoint_export(tmp_path, dtype):
     tokenizer = TokenizerConfig(vocab_size=16384, eos_token_id=1, pad_token_id=0)
-    config = build_model(Recipe(model_shape="10m"), tokenizer)
+    config = build_model(Recipe(model_shape="10m-v3"), tokenizer)
     config.block.name = TransformerBlockType.default
     config.block.sequence_mixer.gate = GateConfig(granularity="headwise", full_precision=True)
     config.attention_residual = AttentionResidualConfig(block_size=1)
@@ -52,9 +52,9 @@ def test_fizz_10m_checkpoint_export(tmp_path, dtype):
     )
     hf_model = AutoModelForCausalLM.from_pretrained(output, trust_remote_code=True, dtype="auto")
     assert hf_model.config.hidden_size == 192
-    assert len(hf_model.model.layers) == 8
-    assert hf_model.config.block_configs[0]["hidden_size"] == 1280
-    assert hf_model.config.block_configs[0]["n_heads"] == 6
+    assert len(hf_model.model.layers) == 16
+    assert hf_model.config.block_configs[0]["hidden_size"] == 480
+    assert hf_model.config.block_configs[0]["n_heads"] == 12
     assert hf_model.config.block_configs[0]["n_kv_heads"] == 2
     assert hf_model.config.block_configs[0]["hope_length"] == 2048
     assert hf_model.config.block_configs[0]["use_attention_sink"]
