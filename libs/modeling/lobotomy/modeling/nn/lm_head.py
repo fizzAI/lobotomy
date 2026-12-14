@@ -35,15 +35,7 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
-# Above this saved-logits size the full-logits loss risks exhausting device memory, so it is
-# computed in chunks instead. Chunking recomputes the logits in the backward pass, which costs
-# a little time, so it is only worth it when the full tensor is large. The logits are saved for
-# the backward in the dtype the loss computes in: the fused kernel keeps the input dtype (2
-# bytes per logit at bf16, with a same-size gradient buffer appearing transiently in the
-# backward), the native ops save an fp32 upcast (4 bytes). Calibrated on the 910B3 reference
-# run at vocab 16384: the fp32 path trained at 65536 tokens (4.3 GiB saved) and OOMed at
-# 131072 (8.6 GiB), and with the fused kernel 131072 (4.3 GiB) trains and 262144 (8.6 GiB)
-# OOMs the same way. The budget is a memory bound, not a token count, so it scales with vocab.
+# FIXME: Why did we do it like this? Should be configurable and/or derived
 _MAX_FULL_LOGITS_BYTES = 6 << 30
 
 
