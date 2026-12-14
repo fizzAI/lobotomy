@@ -814,6 +814,7 @@ class VirtualHeadAttention(Attention):
         if self.virtual_kernel_backend != "auto" or device_type != "npu":
             return None
         if (
+            # FIXME: where did this come from?
             (self.n_heads, self.postmix_rank, self.head_dim) == (16, 4, 128)
             and self.postmix_a.dtype == self.postmix_b.dtype == torch.bfloat16
             and not torch.is_autocast_enabled(device_type)
