@@ -220,10 +220,7 @@ def _backward(ctx, grad_ce, grad_log_z):
         grad_ce = torch.zeros((), device=logits.device, dtype=torch.float32)
     else:
         grad_ce = grad_ce.to(torch.float32)
-    if grad_log_z is None:
-        grad_log_z = torch.zeros_like(log_z)
-    else:
-        grad_log_z = grad_log_z.contiguous()
+    grad_log_z = torch.zeros_like(log_z) if grad_log_z is None else grad_log_z.contiguous()
     dx = _cross_entropy_sums_backward_op(
         logits, labels, log_z, grad_ce, grad_log_z, ctx.ignore_index
     )

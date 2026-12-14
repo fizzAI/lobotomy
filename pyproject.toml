@@ -134,6 +134,10 @@ ignore = [
     "TD003",
     "TD005",
     "TD006",
+    # Not allowing the objectively best form of TODO comment, the FIXME, is stupid
+    "TD001",
+    # This is a dumbass rule
+    "FIX001"
 ]
 
 [tool.ruff.lint.per-file-ignores]

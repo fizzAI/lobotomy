@@ -1490,7 +1490,7 @@ def causal_attention_mask(
     return excluded
 
 
-# FIXME: should this really be hardcoded or dynamic? 
+# FIXME: should this really be hardcoded or dynamic?
 _NPU_WINDOW_BLOCK = 128
 
 

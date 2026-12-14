@@ -1,7 +1,6 @@
 """Sequence mixers built by :class:`~lobotomy.modeling.nn.attention.AttentionConfig`."""
 
 import logging
-import warnings
 from typing import TYPE_CHECKING, Literal
 
 import torch
@@ -34,6 +33,7 @@ __all__ = ["Attention", "FusedAttention", "VirtualHeadAttention"]
 
 log = logging.getLogger(__name__)
 
+# FIXME: why is this in attention???
 _ZERO_CENTRED_SILU_OFFSET = 1.15
 """Offset added to the gate preactivation before SiLU; see :class:`GateActivation`."""
 
@@ -208,9 +208,7 @@ class Attention(SequenceMixer):
             try:
                 backend.assert_device_supported(use_attention_sink=use_attention_sink)
             except RuntimeError as err:
-                raise RuntimeError(
-                    f"Backend is set to {backend}, but it cannot run here ({err})."
-                )
+                raise RuntimeError(f"Backend is set to {backend}, but it cannot run here.") from err
 
         if use_attention_sink:
             backend.assert_supports_attention_sink()
@@ -723,7 +721,8 @@ class VirtualHeadAttention(Attention):
         )
         self._init_mix_weights(generator)
 
-    # FIXME: this function is really weird and has a lot of obscure gating that should possibly be explained and/or configured better
+    # FIXME: this function is really weird and has a lot of obscure gating 
+    # that should possibly be explained and/or configured better
     def _expand_queries(self, q: torch.Tensor, batch_size: int, seq_len: int) -> torch.Tensor:
         q = q.reshape(batch_size, seq_len, self.n_physical_heads, self.head_dim)
         device_type = q.device.type
