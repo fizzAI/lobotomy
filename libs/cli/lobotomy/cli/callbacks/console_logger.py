@@ -35,6 +35,7 @@ class ConsoleLoggerCallback(Callback):
             "train/CE loss",
             "train/PPL",
             "train/Z loss",
+            "train/distillation KL",
             "train/load balancing loss",
             "train/router Z loss",
             "train/block */load imbalance",
