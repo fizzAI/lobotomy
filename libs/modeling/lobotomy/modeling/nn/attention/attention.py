@@ -203,32 +203,14 @@ class Attention(SequenceMixer):
         if backend is None:
             backend = AttentionBackendName.preferred()
 
-        # A backend this device cannot run at all falls back to the one the device
-        # prefers, naming the reason. This covers a configuration written for a GPU being
-        # run on a CPU, a missing kernel package, and a feature this device cannot compute;
-        # the alternative is a failure much later, at the first forward pass. The
-        # replacement is what the device would have chosen for itself rather than the
-        # portable backend unconditionally, so that a configuration written for CUDA still
-        # reaches the kernel of the device it actually runs on.
+        # Kill with a nice error if configured backend is unavailable
         if backend != AttentionBackendName.torch:
             try:
                 backend.assert_device_supported(use_attention_sink=use_attention_sink)
             except RuntimeError as err:
-                preferred = AttentionBackendName.preferred()
-                fallback = AttentionBackendName.torch
-                if preferred not in (backend, fallback):
-                    try:
-                        preferred.assert_device_supported(use_attention_sink=use_attention_sink)
-                    except RuntimeError:
-                        pass
-                    else:
-                        fallback = preferred
-                warnings.warn(
-                    f"Backend is set to {backend}, but it cannot run here ({err}). "
-                    f"Defaulting to {fallback}.",
-                    stacklevel=2,
+                raise RuntimeError(
+                    f"Backend is set to {backend}, but it cannot run here ({err})."
                 )
-                backend = fallback
 
         if use_attention_sink:
             backend.assert_supports_attention_sink()
@@ -599,6 +581,7 @@ class _ExpandHeadMix(torch.autograd.Function):
         return operator.expand(groups, -1, -1).contiguous()
 
     @staticmethod
+    # pyrefly: ignore[bad-override]
     def backward(ctx, grad):
         width = ctx.width
         blocks = grad.unflatten(-2, (-1, width)).unflatten(-1, (-1, width))
