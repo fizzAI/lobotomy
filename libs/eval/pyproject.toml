@@ -2,7 +2,7 @@
 name = "eval"
 version = "0.1.0"
 description = "In-loop evaluation tasks and metrics for lobotomy."
-readme = "README.md"
+readme = { text = "In-loop evaluation tasks and metrics for lobotomy. See docs/evaluation.md in the workspace.", content-type = "text/markdown" }
 license = { file = "LICENSE" }
 authors = [{ name = "Allen Institute for Artificial Intelligence", email = "olmo@allenai.org" }]
 dependencies = [

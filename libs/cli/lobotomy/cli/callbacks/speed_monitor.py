@@ -86,9 +86,8 @@ class SpeedMonitorCallback(Callback):
         ):
             self.num_params = self.trainer.train_module.model.num_non_embedding_params
 
-        if (
-            self.device_peak_flops_per_second is None
-            and isinstance(self.trainer.train_module, TransformerTrainModule)
+        if self.device_peak_flops_per_second is None and isinstance(
+            self.trainer.train_module, TransformerTrainModule
         ):
             accelerator = resolve(self.trainer.device)
             tm = self.trainer.train_module

@@ -8,12 +8,14 @@ from torch.utils.checkpoint import checkpoint
 
 from lobotomy.config import StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.runtime.accelerator import resolve
 from lobotomy.runtime.distributed import get_local_tensor
 from lobotomy.runtime.dtypes import DType
 
 from .config import ModuleConfig
 from .functional import (
     cross_entropy_loss,
+    fused_cross_entropy_supported,
     fused_linear_cross_entropy_loss,
 )
 from .functional.patch_loss import fused_linear_patch_cross_entropy_loss
@@ -32,6 +34,9 @@ __all__ = [
 
 
 log = logging.getLogger(__name__)
+
+# FIXME: Why did we do it like this? Should be configurable and/or derived
+_MAX_FULL_LOGITS_BYTES = 6 << 30
 
 
 class LMHeadType(StrEnum):
@@ -244,6 +249,36 @@ class LMHead(nn.Module):
                 return_logits=return_logits,
             )
 
+        # "none" is left on the full-logits path: the native cross_entropy_loss does not mask
+        # z-loss at ignored tokens for "none", so a chunked per-token reduction would not be
+        # bit-equivalent there. Training reduces with "sum"; eval requests logits outright.
+        if (
+            self.loss_implementation == LMLossImplementation.default
+            and return_logits is False
+            and loss_reduction in ("sum", "mean")
+            and resolve(h.device).prefers_chunked_loss
+        ):
+            # Linear projects in the autocast dtype when enabled (except float64).
+            # The fused loss keeps that dtype; the portable loss saves an fp32 upcast.
+            logits_dtype = self.w_out.weight.dtype
+            if logits_dtype != torch.float64 and torch.is_autocast_enabled(h.device.type):
+                logits_dtype = torch.get_autocast_dtype(h.device.type)
+            logit_bytes = (
+                logits_dtype.itemsize
+                if fused_cross_entropy_supported(logits_dtype, h.device, labels)
+                else torch.float32.itemsize
+            )
+            full_logits_bytes = h.shape[0] * h.shape[1] * self.vocab_size * logit_bytes
+            if full_logits_bytes > _MAX_FULL_LOGITS_BYTES:
+                return self._chunked_loss_forward(
+                    h,
+                    labels,
+                    ignore_index=ignore_index,
+                    loss_reduction=loss_reduction,
+                    z_loss_multiplier=z_loss_multiplier,
+                    loss_div_factor=loss_div_factor,
+                )
+
         logits: torch.Tensor | None
         loss: torch.Tensor
         ce_loss: torch.Tensor
@@ -379,19 +414,103 @@ class LMHead(nn.Module):
             ce_parts.append(ce)
             z_parts.append(z)
         ce, z = torch.cat(ce_parts), torch.cat(z_parts)
+        return self._reduce_token_losses(
+            ce,
+            z,
+            batch_shape=h.shape[:2],
+            labels=labels,
+            ignore_index=ignore_index,
+            loss_reduction=loss_reduction,
+            z_loss_multiplier=z_loss_multiplier,
+            loss_div_factor=loss_div_factor,
+            logits=self.w_out(h) if return_logits else None,
+        )
+
+    def _loss_chunk_size(self) -> int:
+        """Token count per loss chunk, sized to bound the materialised logits.
+
+        Each chunk holds bf16 logits plus their fp32 upcast (about six bytes per element).
+        Capping that near 768 MiB keeps the loss from materialising the full
+        ``(tokens, vocab)`` tensor, which is what exhausts memory at large microbatches.
+        """
+        return max(128, (768 << 20) // (self.vocab_size * 6))
+
+    def _chunked_loss_forward(
+        self,
+        h: torch.Tensor,
+        labels: torch.Tensor,
+        *,
+        ignore_index: int,
+        loss_reduction: str,
+        z_loss_multiplier: float | None,
+        loss_div_factor: torch.Tensor | float | None,
+    ) -> LMOutputWithLoss:
+        """The default loss computed in checkpointed token chunks, without full logits.
+
+        Reuses the patch path's per-chunk loss (a single target per token is a patch of
+        size one) and its checkpointing, so the logits live only one chunk at a time and
+        are recomputed in the backward pass rather than saved. The per-token losses are
+        concatenated and reduced exactly as the full-logits path reduces them.
+        """
+        hidden = h.reshape(-1, h.shape[-1])
+        targets = labels.reshape(-1, 1)
+        chunk_loss = self._compiled_patch_chunk_loss or self._checkpointed_patch_chunk_loss
+        chunk_kwargs = {"ignore_index": ignore_index, "z_loss_multiplier": z_loss_multiplier}
+        chunk_size = self._loss_chunk_size()
+        ce_parts, z_parts = [], []
+        for start in range(0, hidden.shape[0], chunk_size):
+            ce, z = chunk_loss(
+                hidden[start : start + chunk_size],
+                targets[start : start + chunk_size],
+                **chunk_kwargs,
+            )
+            ce_parts.append(ce)
+            z_parts.append(z)
+        ce, z = torch.cat(ce_parts), torch.cat(z_parts)
+        return self._reduce_token_losses(
+            ce,
+            z,
+            batch_shape=h.shape[:2],
+            labels=labels,
+            ignore_index=ignore_index,
+            loss_reduction=loss_reduction,
+            z_loss_multiplier=z_loss_multiplier,
+            loss_div_factor=loss_div_factor,
+            logits=None,
+        )
+
+    def _reduce_token_losses(
+        self,
+        ce: torch.Tensor,
+        z: torch.Tensor,
+        *,
+        batch_shape: tuple[int, ...],
+        labels: torch.Tensor,
+        ignore_index: int,
+        loss_reduction: str,
+        z_loss_multiplier: float | None,
+        loss_div_factor: torch.Tensor | float | None,
+        logits: torch.Tensor | None,
+    ) -> LMOutputWithLoss:
+        """Reduce per-token CE and z losses and assemble the head output.
+
+        Shared by the patch and chunked paths so the reduction, the ignore-index count
+        for the mean, and the divisor are applied identically however the per-token
+        losses were produced.
+        """
         if loss_reduction == "sum":
             ce, z = ce.sum(), z.sum()
         elif loss_reduction == "mean":
             count = (labels != ignore_index).sum().clamp_min(1)
             ce, z = ce.sum() / count, z.sum() / count
         elif loss_reduction == "none":
-            ce, z = ce.view(h.shape[:2]), z.view(h.shape[:2])
+            ce, z = ce.view(batch_shape), z.view(batch_shape)
         else:
             raise ValueError(f"Unknown loss reduction: {loss_reduction}")
         if loss_div_factor is not None:
             ce, z = ce / loss_div_factor, z / loss_div_factor
         return LMOutputWithLoss(
-            logits=self.w_out(h) if return_logits else None,
+            logits=logits,
             loss=ce + z,
             ce_loss=ce.detach(),
             z_loss=z.detach() if z_loss_multiplier is not None else None,

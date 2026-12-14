@@ -6,8 +6,10 @@ from torch import nn
 
 from lobotomy.config import StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.runtime.accelerator import resolve
 from lobotomy.runtime.dtypes import DType
 
+from ..kernels._triton import has_npu_triton
 from .config import ModuleConfig
 
 __all__ = [
@@ -305,6 +307,10 @@ class RMSNorm(LayerNorm):
         :param x: The input.
         """
         with torch.autocast(enabled=False, device_type=x.device.type):
+            fused = self._fused_forward(x)
+            if fused is not None:
+                return fused
+
             og_dtype = x.dtype
 
             if self.full_precision:
@@ -320,6 +326,30 @@ class RMSNorm(LayerNorm):
                     x = self.weight.type_as(x) * x
 
             return x.to(og_dtype)
+
+    def _fused_forward(self, x: torch.Tensor) -> torch.Tensor | None:
+        """The blocked Triton RMS norm, when the device prefers it over the native chain.
+
+        Returns ``None`` to keep the native path. The kernel accumulates in fp32 and
+        multiplies the affine weight in fp32 before rounding to the input dtype, which
+        is the order this module uses with ``full_precision=True``, so it replaces the
+        fp32 round trip and its slow backward on some devices. A bias is not supported
+        by the kernel. The kernel is a traceable custom op, so the compiled path uses it
+        too rather than the native chain, which fuses poorly on these devices.
+        """
+        if (
+            not self.full_precision
+            or self.bias is not None
+            or x.dtype not in (torch.float32, torch.bfloat16)
+            or not resolve(x.device).prefers_fused_rms_norm
+            or not has_npu_triton()
+        ):
+            return None
+        try:
+            from ..kernels.npu.rms_norm import fused_rms_norm
+        except ImportError:
+            return None
+        return fused_rms_norm(x, self.normalized_shape, self.eps, self.weight)
 
 
 class QwenRMSNorm(RMSNorm):

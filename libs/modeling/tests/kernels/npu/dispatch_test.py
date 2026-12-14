@@ -1,0 +1,60 @@
+"""Check the functional schemas that direct NPU kernel registration relies on."""
+
+import pytest
+import torch
+
+from lobotomy.modeling.kernels._triton import has_npu_triton
+from lobotomy.modeling.testing import requires_npu
+from lobotomy.runtime.accelerator import resolve
+
+pytestmark = pytest.mark.skipif(not has_npu_triton(), reason="Requires Ascend Triton")
+
+
+@requires_npu
+def test_npu_kernel_schemas():
+    from lobotomy.modeling.kernels.npu import hyper_mix, rms_norm, rope
+
+    def check(op, *args):
+        torch.library.opcheck(op, args, test_utils=("test_schema", "test_faketensor"))
+
+    def values(*shape):
+        return torch.randn(*shape, device="npu", dtype=torch.bfloat16)
+
+    x = values(64, 1024)
+    for weight in (None, values(1024)):
+        check(rms_norm._fused_rms_norm_op, x, 1024, 1e-6, weight)
+        check(
+            rms_norm._fused_rms_norm_backward_op,
+            x,
+            weight if weight is not None else x.new_empty(0),
+            values(64, 1024),
+            1e-6,
+            1024,
+            weight is not None,
+        )
+
+    tables = torch.randn(2, 1, 64, 1, 128, device="npu")
+    check(rope._rotate_heads, values(1, 64, 16, 128), tables[0], tables[1], False)
+    check(hyper_mix._stream_update_backward, x, values(64, 4, 1), values(64, 4096), False)
+
+
+@requires_npu
+def test_compiled_norms_preserve_forward_and_backward():
+    from lobotomy.modeling.kernels.npu.rms_norm import fused_rms_norm
+
+    def norms(x, weight):
+        y = fused_rms_norm(x, (4096,), 1e-6)
+        return fused_rms_norm(y.view(-1, 1024), (1024,), 1e-6, weight)
+
+    x = torch.randn(64, 4096, device="npu", dtype=torch.bfloat16, requires_grad=True)
+    weight = torch.randn(1024, device="npu", dtype=x.dtype, requires_grad=True)
+    grad = torch.randn_like(x).view(-1, 1024)
+    resolve(x.device).configure_compile()
+
+    def run(fn):
+        y = fn(x, weight)
+        return y, *torch.autograd.grad(y, (x, weight), grad)
+
+    expected = run(norms)
+    actual = run(torch.compile(norms, fullgraph=True))
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)

@@ -9,7 +9,7 @@ import time
 import torch
 import torch.nn.functional as F
 
-from lobotomy.modeling.kernels import hyper_mix
+from lobotomy.modeling.kernels.cuda import hyper_mix
 
 
 def make_inputs(batch, tokens, width, streams, outputs, device="cuda"):

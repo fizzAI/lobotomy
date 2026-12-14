@@ -8,6 +8,7 @@ import torch.distributed.checkpoint as distcp
 from torch.distributed.tensor import Shard, distribute_tensor, init_device_mesh
 
 from lobotomy import io
+from lobotomy.io import api as io_api
 from lobotomy.io import dir_is_empty
 from lobotomy.modeling.distributed.checkpoint import filesystem
 from lobotomy.modeling.distributed.checkpoint.filesystem import (
@@ -52,6 +53,7 @@ def test_remote_checkpoint_cache_does_not_mix_sources(
         return read_bytes(path, offset, length)
 
     monkeypatch.setattr(io, "download", download)
+    monkeypatch.setattr(io_api, "download", download)
     monkeypatch.setattr(filesystem, "get_bytes_range", get_bytes_range)
     reader = None
     for name, value in zip(("small", "large"), expected, strict=False):

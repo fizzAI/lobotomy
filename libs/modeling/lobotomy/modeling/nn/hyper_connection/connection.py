@@ -6,6 +6,9 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from lobotomy.runtime.accelerator import resolve
+
+from ...kernels._triton import has_npu_triton
 from ..residual_stream import ResidualConnection
 from . import fusion
 from .gate import HyperGate
@@ -250,7 +253,17 @@ class HyperConnection(ResidualConnection):
             normalized if self.read_gate.config.context == "per_stream" else normalized.flatten(-2)
         )
         weights = torch.cat((read_projection.weight, write_projection.weight), dim=0)
-        projections = F.linear(gate_input.to(read_projection.weight.dtype), weights)
+        device_type = gate_input.device.type
+        # A BF16 input widened to FP32 would just be cast back by BF16 autocast.
+        if not (
+            gate_input.dtype == torch.bfloat16
+            and weights.dtype == torch.float32
+            and torch.amp.is_autocast_available(device_type)
+            and torch.is_autocast_enabled(device_type)
+            and torch.get_autocast_dtype(device_type) == gate_input.dtype
+        ):
+            gate_input = gate_input.to(weights.dtype)
+        projections = F.linear(gate_input, weights)
         fused = fusion.run_identity_read(self, residual, projections)
         if fused is not None:
             mixed, write = fused
@@ -304,9 +317,33 @@ def _normalize_state(state, config, layer_norm):
     if config.gate_norm == "per_stream_rms":
         return _per_stream_rms(state, config.eps)
     streams, width = state.shape[-2], state.shape[-1]
+    fused = _fused_full_state_rms(state, streams * width, config.eps)
+    if fused is not None:
+        return fused.unflatten(-1, (streams, width))
     return F.rms_norm(state.flatten(-2).float(), (streams * width,), eps=config.eps).unflatten(
         -1, (streams, width)
     )
+
+
+def _fused_full_state_rms(state, width, eps):
+    """The gate RMS norm in the residual dtype, when the device prefers the fused kernel.
+
+    Returns ``None`` to keep the native fp32 path. The fused kernel accumulates in fp32
+    and rounds to the residual dtype, which is what the gate projection consumes anyway
+    (it casts the normalized state to the weight dtype), so the fp32 materialisation and
+    its slow backward on some devices are skipped without a meaningful numerical change.
+    """
+    if (
+        state.dtype not in (torch.float32, torch.bfloat16)
+        or not resolve(state.device).prefers_fused_rms_norm
+        or not has_npu_triton()
+    ):
+        return None
+    try:
+        from ...kernels.npu.rms_norm import fused_rms_norm
+    except ImportError:
+        return None
+    return fused_rms_norm(state.flatten(-2), (width,), eps)
 
 
 def _per_stream_rms(state, eps):

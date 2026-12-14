@@ -4,6 +4,8 @@ import pytest
 import torch
 
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.modeling.batch import get_document_relative_positions
+from lobotomy.modeling.nn.buffer_cache import BufferCache
 from lobotomy.modeling.nn.rope import (
     ABFRoPEScalingConfig,
     ComplexRotaryEmbedding,
@@ -16,6 +18,18 @@ from lobotomy.modeling.nn.rope import (
     compute_inv_freqs,
 )
 from lobotomy.modeling.testing import DEVICES, requires_flash_attn_2, requires_gpu
+
+
+def test_rotary_embeddings_share_an_initially_empty_cache_by_configuration():
+    cache = BufferCache()
+    first = RotaryEmbedding(head_size=32, cache=cache)
+    same = RotaryEmbedding(head_size=32, cache=cache)
+    wider = RotaryEmbedding(head_size=64, cache=cache)
+    device = torch.device("cpu")
+
+    buffers = first.get_buffers(8, device)
+    assert same.get_buffers(8, device).pos_sin.data_ptr() == buffers.pos_sin.data_ptr()
+    assert wider.get_buffers(8, device).pos_sin.shape == (8, 64)
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -166,6 +180,16 @@ def test_rope_with_cu_doc_lens_packed_batch(device, head_first):
             q_in, k_in = q.transpose(1, 2), k.transpose(1, 2)
 
         q_packed, k_packed = rope(q_in, k_in, head_first=head_first, cu_doc_lens=cu_doc_lens)
+        positions = get_document_relative_positions(cu_doc_lens, B, T)
+        q_shared, k_shared = rope(
+            q_in,
+            k_in,
+            head_first=head_first,
+            cu_doc_lens=cu_doc_lens,
+            packed_rope=rope.get_packed_buffers(positions),
+        )
+        torch.testing.assert_close(q_shared, q_packed, rtol=0, atol=0)
+        torch.testing.assert_close(k_shared, k_packed, rtol=0, atol=0)
 
         if not head_first:
             q_packed = q_packed.transpose(1, 2)

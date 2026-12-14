@@ -30,6 +30,7 @@ and the concrete accelerators in this module are short because of that.
 
 from __future__ import annotations
 
+import os
 from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
@@ -47,6 +48,7 @@ __all__ = [
     "GenericAccelerator",
     "MPSAccelerator",
     "MemoryStats",
+    "NPUAccelerator",
     "available",
     "register",
     "registered",
@@ -104,9 +106,17 @@ class Accelerator(ABC):
     #: Whether ``torch.compile`` works here and pays for itself.
     supports_compile: ClassVar[bool] = False
 
+    #: Whether the device can run FlexAttention, independently of model compilation.
+    supports_flex_attention: ClassVar[bool] = False
+
     #: Whether the device's compiler can lower a compiled attention kernel that also
     #: returns its log-sum-exp, which is what the learned-sink path needs.
     supports_compiled_attention_lse: ClassVar[bool] = False
+
+    #: Whether the platform ships a fused attention kernel that
+    #: :mod:`lobotomy.modeling.nn.attention` exposes as a backend. It becomes the default
+    #: there, because it is the implementation that handles a batch of packed documents.
+    supports_fused_attention: ClassVar[bool] = False
 
     #: Whether the compiled path may capture CUDA-style graphs for this device.
     supports_graph_capture: ClassVar[bool] = False
@@ -114,6 +124,25 @@ class Accelerator(ABC):
     #: Whether the installed Triton has a backend for this device, so hand-written Triton
     #: kernels in :mod:`lobotomy.modeling.kernels` can run on it.
     supports_triton_kernels: ClassVar[bool] = False
+
+    #: Whether the native RMS-norm reduction is slow enough on this device that the fused
+    #: Triton kernel in :mod:`lobotomy.modeling.kernels.npu.rms_norm` should replace it. This is
+    #: separate from ``supports_triton_kernels``: it turns on one measured kernel, not every
+    #: hand-written kernel, some of which are tuned for a different architecture.
+    prefers_fused_rms_norm: ClassVar[bool] = False
+
+    #: Whether the native cross-entropy chain is slow enough on this device that the fused
+    #: Triton kernel in :mod:`lobotomy.modeling.kernels.npu.cross_entropy` should replace it.
+    #: The native ops make several passes over the full ``(tokens, vocab)`` logits in each
+    #: direction (log softmax, NLL, and a separate log-sum-exp for z-loss). Like
+    #: ``prefers_fused_rms_norm``, this turns on one measured kernel, not every hand-written
+    #: kernel, some of which are tuned for a different architecture.
+    prefers_fused_ce_loss: ClassVar[bool] = False
+
+    #: Whether the cross-entropy loss should be computed in checkpointed token chunks rather
+    #: than materialising the full ``(tokens, vocab)`` logits. The fp32 logits upcast is what
+    #: exhausts memory at large microbatches on this device; chunking bounds it to one chunk.
+    prefers_chunked_loss: ClassVar[bool] = False
 
     #: Whether the device's reduced-precision matrix units are fast enough that 16-bit
     #: training is the sensible default over full precision.
@@ -150,6 +179,16 @@ class Accelerator(ABC):
         """The device an unqualified operation should use."""
         return torch.device(self.device_type)
 
+    def device(self, index: int | None = None) -> torch.device:
+        """One of this device type's devices, optionally by index.
+
+        Going through :meth:`default_device` matters for a device type that an extension
+        package contributes: Torch can only parse the name once that package has been
+        loaded, and asking for the default device is what loads it.
+        """
+        base = self.default_device()
+        return base if index is None else torch.device(base.type, index)
+
     def device_count(self) -> int:
         """How many devices of this type are present."""
         count = getattr(self.module, "device_count", None)
@@ -160,6 +199,10 @@ class Accelerator(ABC):
     def device_name(self, device: torch.device | None = None) -> str:
         """A human-readable name for the device, for logs and lookup tables."""
         return torch.device(self.device_type if device is None else device).type
+
+    def configure_compile(self) -> None:
+        """Set any device-specific defaults before calling ``torch.compile``."""
+        return
 
     def set_device(self, device: torch.device | str) -> None:
         """Make ``device`` the current one for this process."""
@@ -210,12 +253,20 @@ class Accelerator(ABC):
     # Device properties
 
     def compute_capability(self, device: torch.device | None = None) -> tuple[int, int] | None:
-        """The device's architecture version, for devices that have one."""
+        """The device's architecture version, for devices that have one.
+
+        A device module may expose a getter that answers ``None``, which is how
+        ``torch_npu`` reports that the device has no such version; the caller sees the same
+        ``None`` it would see if the getter did not exist at all.
+        """
         del device
         capability = getattr(self.module, "get_device_capability", None)
         if capability is None:
             return None
-        major, minor = capability()
+        version = capability()
+        if version is None:
+            return None
+        major, minor = version
         return int(major), int(minor)
 
     def has_compute_capability(
@@ -358,6 +409,7 @@ class CPUAccelerator(Accelerator):
     device_type: ClassVar[str] = "cpu"
     dist_backend: ClassVar[str | None] = "gloo"
     supports_compile: ClassVar[bool] = False
+
     def is_available(self) -> bool:
         return True
 
@@ -395,6 +447,7 @@ class CUDAAccelerator(Accelerator):
     device_type: ClassVar[str] = "cuda"
     dist_backend: ClassVar[str | None] = "nccl"
     supports_compile: ClassVar[bool] = True
+    supports_flex_attention: ClassVar[bool] = True
     supports_compiled_attention_lse: ClassVar[bool] = True
     supports_graph_capture: ClassVar[bool] = True
     supports_streams: ClassVar[bool] = True
@@ -470,6 +523,157 @@ def _shared_memory_limit(properties: Any) -> int:
     return int(optin if optin is not None else properties.shared_memory_per_block)
 
 
+class NPUAccelerator(Accelerator):
+    """Ascend NPUs, through the ``torch_npu`` package.
+
+    ``torch.npu`` exists only once ``torch_npu`` has been imported, and importing it binds
+    the CANN runtime to the process. The import happens on first use so an installation
+    that has the package but no working driver still runs on the CPU.
+
+    The device has no equivalent of a compute capability or of per-block shared memory, so
+    both stay ``None`` and every CUDA-specific kernel path stays off. Hand-written Triton
+    kernels need a Triton built for Ascend, which this does not assume is installed.
+    """
+
+    device_type: ClassVar[str] = "npu"
+    dist_backend: ClassVar[str | None] = "hccl"
+    supports_streams: ClassVar[bool] = True
+    supports_sync_debug: ClassVar[bool] = True
+    supports_reduced_precision: ClassVar[bool] = True
+    supports_fused_attention: ClassVar[bool] = True
+    # The native rms_norm backward over a wide row runs at a small fraction of this
+    # device's bandwidth; the fused Triton kernel is several times faster when the
+    # Ascend Triton backend is available.
+    prefers_fused_rms_norm: ClassVar[bool] = True
+    # The native cross-entropy chain runs several passes over the multi-GiB fp32 logits
+    # in each direction; the fused kernel computes both losses and their gradient in one
+    # pass per direction and was measured several times faster here.
+    prefers_fused_ce_loss: ClassVar[bool] = True
+    # The full fp32 logits upcast is what OOMs at large microbatches here; chunk the loss.
+    prefers_chunked_loss: ClassVar[bool] = True
+    supports_compile: ClassVar[bool] = True
+
+    def configure_compile(self) -> None:
+        """Set process-wide torch-npu compiler defaults without replacing user settings."""
+        # DVM avoids the default backend's expensive Triton tuning and uses its own
+        # reduction lowering. Serial Triton precompilation avoids worker pool stalls.
+        # torch-npu itself sets Inductor's compile thread count when DVM loads.
+        os.environ.setdefault("TORCHINDUCTOR_NPU_BACKEND", "dvm")
+        os.environ.setdefault("TORCHNPU_PRECOMPILE_THREADS", "1")
+
+    @property
+    def module(self) -> Any:
+        try:
+            import torch_npu  # noqa: F401  (importing it is what creates torch.npu)
+        except ImportError:
+            return _NO_DEVICE_MODULE
+        return torch.npu
+
+    def is_available(self) -> bool:
+        is_available = getattr(self.module, "is_available", None)
+        return bool(is_available()) if is_available is not None else False
+
+    def compute_capability(self, device: torch.device | None = None) -> tuple[int, int] | None:
+        """Always ``None``: an Ascend device has no architecture version of this kind.
+
+        ``torch.npu`` does expose ``get_device_capability``, but it is a compatibility shim
+        that returns whatever ``TORCH_NPU_DEVICE_CAPABILITY`` says, and ``torch_npu``
+        documents that the value does not describe the device. Reporting it would let a
+        CUDA-specific kernel choose its tiling from a number about a different architecture.
+        """
+        del device
+        return None
+
+    def default_device(self) -> torch.device:
+        # Torch parses a device string only for the device types it has been told about,
+        # and ``torch_npu`` is what tells it about this one.
+        _ = self.module
+        return torch.device(self.device_type)
+
+    def device_name(self, device: torch.device | None = None) -> str:
+        get_name = getattr(self.module, "get_device_name", None)
+        if get_name is None:
+            return self.device_type
+        return str(get_name(device))
+
+    def memory_stats(self, device: torch.device | None = None) -> MemoryStats:
+        # ``torch.npu`` mirrors the CUDA memory API, but not every version exposes every
+        # counter, so each one is read only where it exists.
+        def read(name: str) -> int | None:
+            getter = getattr(self.module, name, None)
+            return None if getter is None else int(getter(device))
+
+        return MemoryStats(
+            allocated_bytes=read("memory_allocated"),
+            reserved_bytes=read("memory_reserved"),
+            peak_allocated_bytes=read("max_memory_allocated"),
+            peak_reserved_bytes=read("max_memory_reserved"),
+        )
+
+    def allocation_counters(self, device: torch.device | None = None) -> dict[str, float]:
+        memory_stats = getattr(self.module, "memory_stats", None)
+        if memory_stats is None:
+            return {}
+        stats = memory_stats(device)
+        return {
+            "inactive split (GiB)": stats.get("inactive_split_bytes.all.current", 0) / 1024**3,
+            "allocation retries": float(stats.get("num_alloc_retries", 0)),
+            "OOMs": float(stats.get("num_ooms", 0)),
+        }
+
+    def get_rng_state(self) -> Any:
+        """The NPU random state, or ``None`` before any NPU kernel has run."""
+        is_initialized = getattr(self.module, "is_initialized", None)
+        if is_initialized is not None and not is_initialized():
+            return None
+        return super().get_rng_state()
+
+    def rng_version(self) -> tuple[int, int] | None:
+        """The ``torch_npu`` version, which owns the shape of the NPU generator stream."""
+        try:
+            import torch_npu
+        except ImportError:
+            return None
+        major, _, minor = torch_npu.__version__.partition(".")
+        return int(major), int(minor.split(".")[0].split("+")[0])
+
+    def fork_rng_devices(self, device: torch.device | None = None) -> list[int]:
+        if device is not None and device.index is not None:
+            return [device.index]
+        current_device = getattr(self.module, "current_device", None)
+        return [] if current_device is None else [int(current_device())]
+
+    def peak_flops_per_second(
+        self,
+        device: torch.device | None = None,
+        *,
+        reduced_precision: bool,
+        fp8: bool = False,
+    ) -> int | None:
+        """Estimated dense BF16 peak for one unpartitioned logical NPU."""
+        if not reduced_precision or fp8:
+            return None
+        return _ascend_peak_bf16_flops(self.device_name(device))
+
+
+def _ascend_peak_bf16_flops(device_name: str) -> int | None:
+    # CANN 9.2 data/platform_config/<soc>.ini: cube_core_cnt and cube_freq (MHz).
+    # The 910C exposes each die separately. Do not sum them for a per-rank metric.
+    match device_name:
+        case "Ascend910B1" | "Ascend910_9391" | "Ascend910_9392":
+            cores, mhz = 24, 1850
+        case "Ascend910B2" | "Ascend910B2C" | "Ascend910_9381" | "Ascend910_9382":
+            cores, mhz = 24, 1800
+        case "Ascend910B3" | "Ascend910_9372":
+            cores, mhz = 20, 1800
+        case "Ascend910B4" | "Ascend910B4-1" | "Ascend910_9362" | "Ascend910_9363":
+            cores, mhz = 20, 1500
+        case _:
+            return None
+    # One 16x16x16 matrix multiply-accumulate per Cube core per cycle, two FLOPs per MAC.
+    return cores * mhz * 1_000_000 * 16**3 * 2
+
+
 def _nvidia_peak_bf16_flops(device_name: str) -> int | None:
     """Published dense BF16 FLOPS for NVIDIA parts, or ``None`` if unrecognised.
 
@@ -497,7 +701,7 @@ def _nvidia_peak_bf16_flops(device_name: str) -> int | None:
 
 
 _ACCELERATORS: Final[dict[str, Accelerator]] = {}
-for _cls in (CPUAccelerator, MPSAccelerator, CUDAAccelerator):
+for _cls in (CPUAccelerator, MPSAccelerator, CUDAAccelerator, NPUAccelerator):
     _ACCELERATORS[_cls.device_type] = _cls()
 
 
@@ -538,11 +742,36 @@ def resolve(device: torch.device | str | None = None) -> Accelerator:
     what it can do.
     """
     if device is None:
-        if not torch.accelerator.is_available():
-            return _ACCELERATORS["cpu"]
-        current = torch.accelerator.current_accelerator()
-        if current is None:
-            return _ACCELERATORS["cpu"]
-        device = current
-    device_type = _device_type(device)
-    return _ACCELERATORS.get(device_type) or GenericAccelerator(device_type)
+        if torch.accelerator.is_available():
+            current = torch.accelerator.current_accelerator()
+            if current is not None:
+                return _resolve_type(_device_type(current))
+        # Torch reports nothing usable. A device contributed by an extension package that
+        # this process already imported can still be present, so ask the implementations.
+        # The module is checked first so that discovery never imports a backend package.
+        for accelerator in _ACCELERATORS.values():
+            if accelerator.device_type == "cpu":
+                continue
+            if getattr(torch, accelerator.device_type, None) is None:
+                continue
+            if accelerator.is_available():
+                return accelerator
+        return _ACCELERATORS["cpu"]
+    return _resolve_type(_device_type(device))
+
+
+def _resolve_type(device_type: str) -> Accelerator:
+    if (registered_accelerator := _ACCELERATORS.get(device_type)) is not None:
+        return registered_accelerator
+    # An extension package that claims Torch's private-use device does not install itself
+    # under the name "privateuseone": Torch's module for that type *is* the package's own
+    # module. Answer with the accelerator that owns that module, because a generic one
+    # would report that a working device can do nothing.
+    try:
+        module = torch.get_device_module(device_type)
+    except RuntimeError:
+        return GenericAccelerator(device_type)
+    for accelerator in _ACCELERATORS.values():
+        if accelerator.device_type != device_type and accelerator.module is module:
+            return accelerator
+    return GenericAccelerator(device_type)

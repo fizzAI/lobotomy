@@ -8,9 +8,11 @@
      "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
      "activation": "gelu_tanh",
      "bias": false,
+     "dedup": true,
      "dtype": "float32",
      "hidden_size": 15360,
-     "name": "default"
+     "name": "default",
+     "offload": false
     },
     "layer_norm": {
      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -54,9 +56,11 @@
      "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
      "activation": "gelu_tanh",
      "bias": false,
+     "dedup": true,
      "dtype": "float32",
      "hidden_size": 15360,
-     "name": "default"
+     "name": "default",
+     "offload": false
     },
     "layer_norm": {
      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -145,9 +149,11 @@
      "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
      "activation": "gelu_tanh",
      "bias": false,
+     "dedup": true,
      "dtype": "float32",
      "hidden_size": 9216,
-     "name": "default"
+     "name": "default",
+     "offload": false
     },
     "layer_norm": {
      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -191,9 +197,11 @@
      "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
      "activation": "gelu_tanh",
      "bias": false,
+     "dedup": true,
      "dtype": "float32",
      "hidden_size": 9216,
-     "name": "default"
+     "name": "default",
+     "offload": false
     },
     "layer_norm": {
      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -282,9 +290,11 @@
      "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
      "activation": "gelu_tanh",
      "bias": false,
+     "dedup": true,
      "dtype": "float32",
      "hidden_size": 21504,
-     "name": "default"
+     "name": "default",
+     "offload": false
     },
     "layer_norm": {
      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -328,9 +338,11 @@
      "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
      "activation": "gelu_tanh",
      "bias": false,
+     "dedup": true,
      "dtype": "float32",
      "hidden_size": 21504,
-     "name": "default"
+     "name": "default",
+     "offload": false
     },
     "layer_norm": {
      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -419,9 +431,11 @@
      "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
      "activation": "gelu_tanh",
      "bias": false,
+     "dedup": true,
      "dtype": "float32",
      "hidden_size": 10240,
-     "name": "default"
+     "name": "default",
+     "offload": false
     },
     "layer_norm": {
      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -465,9 +479,11 @@
      "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
      "activation": "gelu_tanh",
      "bias": false,
+     "dedup": true,
      "dtype": "float32",
      "hidden_size": 10240,
-     "name": "default"
+     "name": "default",
+     "offload": false
     },
     "layer_norm": {
      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -555,9 +571,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 13824,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -618,9 +636,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 5632,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -681,9 +701,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 13824,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -744,9 +766,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 2816,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -807,9 +831,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 28672,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -871,9 +897,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 11008,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -934,9 +962,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 8192,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -998,9 +1028,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 53248,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -1062,9 +1094,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 28672,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -1126,9 +1160,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 14336,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -1190,9 +1226,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 2048,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -1261,9 +1299,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 13824,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -1332,9 +1372,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 512,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -1403,9 +1445,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 3072,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -1474,9 +1518,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 8192,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -1545,9 +1591,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 8192,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -1616,9 +1664,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 256,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -1688,9 +1738,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 768,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -1759,9 +1811,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 27648,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -1831,9 +1885,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 4096,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -1902,9 +1958,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 13312,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -1973,9 +2031,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 5376,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -2044,9 +2104,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 1536,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -2115,9 +2177,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 6144,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -2186,9 +2250,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 11008,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -2257,9 +2323,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 2048,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -2340,9 +2408,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 13824,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -2423,9 +2493,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 512,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -2506,9 +2578,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 3072,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -2589,9 +2663,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 8192,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -2672,9 +2748,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 256,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -2756,9 +2834,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 768,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -2839,9 +2919,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 27648,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -2923,9 +3005,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 4096,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -3006,9 +3090,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 13312,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -3089,9 +3175,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 5120,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -3172,9 +3260,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 1536,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -3255,9 +3345,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 6144,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -3338,9 +3430,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 11008,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -3421,9 +3515,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 3072,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -3494,9 +3590,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 17408,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -3567,9 +3665,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 6144,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -3640,9 +3740,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 25600,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -3713,9 +3815,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 9728,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -3787,9 +3891,11 @@
      "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
      "activation": "silu",
      "bias": false,
+     "dedup": true,
      "dtype": "float32",
      "hidden_size": 3584,
-     "name": "default"
+     "name": "default",
+     "offload": false
     },
     "layer_norm": {
      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -3840,9 +3946,11 @@
      "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
      "activation": "silu",
      "bias": false,
+     "dedup": true,
      "dtype": "float32",
      "hidden_size": 3584,
-     "name": "default"
+     "name": "default",
+     "offload": false
     },
     "layer_norm": {
      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -3906,9 +4014,11 @@
      "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
      "activation": "silu",
      "bias": false,
+     "dedup": true,
      "dtype": "float32",
      "hidden_size": 17408,
-     "name": "default"
+     "name": "default",
+     "offload": false
     },
     "layer_norm": {
      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -3959,9 +4069,11 @@
      "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
      "activation": "silu",
      "bias": false,
+     "dedup": true,
      "dtype": "float32",
      "hidden_size": 17408,
-     "name": "default"
+     "name": "default",
+     "offload": false
     },
     "layer_norm": {
      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -4025,9 +4137,11 @@
      "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
      "activation": "silu",
      "bias": false,
+     "dedup": true,
      "dtype": "float32",
      "hidden_size": 9216,
-     "name": "default"
+     "name": "default",
+     "offload": false
     },
     "layer_norm": {
      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -4078,9 +4192,11 @@
      "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
      "activation": "silu",
      "bias": false,
+     "dedup": true,
      "dtype": "float32",
      "hidden_size": 9216,
-     "name": "default"
+     "name": "default",
+     "offload": false
     },
     "layer_norm": {
      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -4144,9 +4260,11 @@
      "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
      "activation": "silu",
      "bias": false,
+     "dedup": true,
      "dtype": "float32",
      "hidden_size": 12288,
-     "name": "default"
+     "name": "default",
+     "offload": false
     },
     "layer_norm": {
      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -4197,9 +4315,11 @@
      "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
      "activation": "silu",
      "bias": false,
+     "dedup": true,
      "dtype": "float32",
      "hidden_size": 12288,
-     "name": "default"
+     "name": "default",
+     "offload": false
     },
     "layer_norm": {
      "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",
@@ -4262,9 +4382,11 @@
     "_CLASS_": "lobotomy.modeling.nn.feed_forward.FeedForwardConfig",
     "activation": "silu",
     "bias": false,
+    "dedup": true,
     "dtype": "float32",
     "hidden_size": 12288,
-    "name": "default"
+    "name": "default",
+    "offload": false
    },
    "layer_norm": {
     "_CLASS_": "lobotomy.modeling.nn.layer_norm.LayerNormConfig",

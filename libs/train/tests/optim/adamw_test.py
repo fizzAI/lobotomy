@@ -139,7 +139,9 @@ def test_adamw_equivalence(
     for step_idx in range(5):
         inp = torch.randint(0, 128, (4, 8), device=device)
 
-        with sync_debug_mode(debug_mode="error"):
+        # Prejac initializes its device-side step-factor constants on the first step.
+        # Check that subsequent steps do not synchronize with the host.
+        with sync_debug_mode(debug_mode="error" if step_idx else "default"):
             for optim, model in [(optim1, model1), (optim2, model2)]:
                 optim.zero_grad(set_to_none=True)
                 loss = model(inp).sum()

@@ -82,6 +82,7 @@ def _get_expected_hf_config(
         "intermediate_size": 3072,
         "num_hidden_layers": transformer_config.n_layers,
         "num_attention_heads": 12,
+        "head_dim": 64,
         "rope_theta": 500_000,
         "rms_norm_eps": 1e-6,
         "max_position_embeddings": 256,

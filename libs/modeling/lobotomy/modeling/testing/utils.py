@@ -22,11 +22,14 @@ HF_TOKEN = os.environ.get("HF_TOKEN")
 # them must skip rather than fail.
 _cuda = resolve("cuda")
 _mps = resolve("mps")
+_npu = resolve("npu")
 
 has_cuda = _cuda.is_available()
 has_multiple_gpus = has_cuda and _cuda.device_count() > 1
 has_mps = _mps.is_available()
-compute_capability = _cuda.compute_capability()[0] if has_cuda else None
+has_npu = _npu.is_available()
+_capability = _cuda.compute_capability() if has_cuda else None
+compute_capability = _capability[0] if _capability is not None else None
 has_flash_attn_2 = flash_attn_api.has_flash_attn_2()
 has_flash_attn_3 = flash_attn_api.has_flash_attn_3()
 has_flash_attn_4 = flash_attn_api.has_flash_attn_4()
@@ -213,8 +216,15 @@ def _device_parametrization(device_type: str):
     if device_type == "cpu":
         return pytest.param(torch.device("cpu"), id="device=CPU")
     accelerator = resolve(device_type)
+    try:
+        device = accelerator.default_device()
+    except RuntimeError:
+        # Torch cannot name this device type in this installation, so the parameter exists
+        # only to be skipped. Give it a device every test can parse; the skip is what
+        # keeps it from running.
+        device = torch.device("cpu")
     return pytest.param(
-        accelerator.default_device(),
+        device,
         id=f"device={device_type.upper()}",
         marks=(
             pytest.mark.gpu,
@@ -224,6 +234,22 @@ def _device_parametrization(device_type: str):
             ),
         ),
     )
+
+
+# Tests that exercise the Ascend kernels specifically. The ``gpu`` marker keeps them out
+# of the CPU-only lane like every other device test, and ``npu`` makes ``-m npu`` a way to
+# run just them.
+NPU_MARKS = (
+    pytest.mark.gpu,
+    pytest.mark.npu,
+    pytest.mark.skipif(not has_npu, reason="Requires an Ascend NPU"),
+)
+
+
+def requires_npu(func):
+    for mark in NPU_MARKS:
+        func = mark(func)
+    return func
 
 
 requires_hf_token = pytest.mark.skipif(

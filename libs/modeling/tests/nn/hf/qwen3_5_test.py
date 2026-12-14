@@ -35,7 +35,7 @@ def _get_qwen3_5_config(hf_config) -> TransformerConfig:
         linear_value_head_dim=text_config.linear_value_head_dim,
         linear_conv_kernel_dim=text_config.linear_conv_kernel_dim,
         rope_theta=rope_params.get("rope_theta", 10_000_000),
-        partial_rotary_factor=text_config.partial_rotary_factor,
+        partial_rotary_factor=rope_params["partial_rotary_factor"],
         attn_backend=AttentionBackendName.torch,
         tie_word_embeddings=text_config.tie_word_embeddings,
     )

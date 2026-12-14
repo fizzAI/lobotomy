@@ -334,7 +334,9 @@ def test_compiled_depth_reuses_graphs(monkeypatch, block_size, checkpoint):
         with torch._dynamo.config.patch(fail_on_recompile_limit_hit=True):
             model.apply_compile()
             warm_graphs = None
-            for batch, sequence in [(2, 5), (3, 7), (2, 5)]:
+            # Dynamo initially specializes unmarked intermediates, then generalizes
+            # their shapes on the second batch. Both variants must remain reusable.
+            for index, (batch, sequence) in enumerate([(2, 5), (3, 7), (2, 5), (4, 9)]):
                 model.zero_grad(set_to_none=True)
                 reference.zero_grad(set_to_none=True)
                 inputs = torch.randint(0, 32, (batch, sequence))
@@ -344,13 +346,13 @@ def test_compiled_depth_reuses_graphs(monkeypatch, block_size, checkpoint):
                 expected.square().mean().backward()
                 for p, q in zip(model.parameters(), reference.parameters(), strict=False):
                     torch.testing.assert_close(p.grad, q.grad)
-                if warm_graphs is None:
+                if index == 1:
                     warm_graphs = len(graphs)
-                else:
+                elif index > 1:
                     assert len(graphs) == warm_graphs
-            # Singleton depth and residual block boundaries need a few variants,
-            # but graph count must not grow with transformer depth.
-            assert len(graphs) < 8
+            # Singleton depth and residual block boundaries need a few variants per
+            # input-shape specialization, not one graph for each of the 24 layers.
+            assert len(graphs) < 16
     finally:
         torch.compiler.reset()
 

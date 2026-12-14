@@ -1,7 +1,8 @@
 """The lower layers must not import the experiments package.
 
 `experiments` depends on `modeling`, `train`, and `cli`. When those packages imported it
-back, the layering in the README was false and a model type was recognised by
+back, the layering described in the root README was false and a model type was
+recognised by
 ``isinstance`` checks scattered across five packages. Model capabilities are now
 declared as ``supports_*`` class attributes, so an import in this direction is always
 a regression.

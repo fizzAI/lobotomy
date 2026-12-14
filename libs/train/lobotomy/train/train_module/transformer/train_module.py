@@ -9,8 +9,8 @@ import torch
 import torch.distributed as dist
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
 from prejac import ScheduleFreePlusAdamW
+from torch.distributed._composable.replicate import DDP
 from torch.distributed.fsdp import FSDPModule, FullyShardedDataParallel
-from torch.nn.parallel import DistributedDataParallel
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data.utils import get_labels, get_patch_labels, split_batch
@@ -132,6 +132,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         load_key_mapping: dict[str, str] | None = None,
         label_ignore_index: int = -100,
         compile_mode: str = "default",
+        npu_graph: bool = False,
         patch: PatchTrainingConfig | None = None,
     ):
         super().__init__()
@@ -182,6 +183,25 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
                 "Activation checkpointing with 'budget' mode requires compilation to be enabled"
             )
 
+        self._npu_graph = None
+        if npu_graph:
+            from lobotomy.modeling.nn.transformer.npu_graph import NPUBlockGraph
+
+            if not (
+                self.device.type == "npu"
+                and compile_model
+                and (dp_config is None or dp_config.name == DataParallelType.ddp)
+                and ac_config is None
+                and autocast_precision is None
+                and not (float8_config and float8_config.enabled)
+            ):
+                raise OLMoConfigurationError(
+                    "npu_graph requires compiled single-NPU or DDP training without autocast, "
+                    "FP8 or activation checkpointing"
+                )
+            # Validate the original dense model before replicate() adds its DDP mixin.
+            self._npu_graph = NPUBlockGraph(model)
+
         # Parallelize model.
         self.model = parallelize_model(
             model,
@@ -198,9 +218,8 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         self._model_mode: Literal["train", "eval"] | None = None
 
         self._dp_config = dp_config
-        # Single-device dense training can keep persistent gradient buffers. Sharded
-        # models and conditional expert parameters manage gradient lifetimes separately.
-        self._use_stable_grad_buffers = (
+        # Keep gradients separate from the storage overwritten by the next replay.
+        self._use_stable_grad_buffers = npu_graph or (
             compile_model
             and compile_mode in ("reduce-overhead", "max-autotune")
             and resolve(self.device).supports_graph_capture
@@ -436,6 +455,8 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         for micro_batch_idx, micro_batch in enumerate(micro_batches):
             with self._train_microbatch_context(micro_batch_idx, num_micro_batches):
                 input_ids, labels, model_kwargs = self._prepare_batch(micro_batch)
+                if self._npu_graph is not None and patch_size == 1:
+                    model_kwargs["block_graph"] = self._npu_graph
                 if patch_size > 1:
                     model_kwargs["patch_size"] = patch_size
                     if (mask := model_kwargs.get("attention_mask")) is not None:
@@ -674,7 +695,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         """
         Run a forward pass on a micro-batch, returning the logits.
         """
-        if self._use_stable_grad_buffers:
+        if self._use_stable_grad_buffers and self._npu_graph is None:
             # A full model forward/backward is one graph iteration, even when blocks
             # and the shared main/MTP head are compiled separately.
             torch.compiler.cudagraph_mark_step_begin()
@@ -718,9 +739,10 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
                 # For HSDP we can delay the gradients all-reduce until the final micro-batch.
                 if self.dp_config.name == DataParallelType.hsdp:
                     self.model.set_requires_all_reduce(is_last_mb)
-            elif isinstance(self.model, DistributedDataParallel) and not is_last_mb:
-                # For DDP, only sync gradients on the final micro-batch.
-                stack.enter_context(self.model.no_sync())
+            elif isinstance(self.model, DDP) and not is_last_mb:
+                # replicate() adds its own DDP mixin, not nn.parallel.DistributedDataParallel.
+                self.model.set_requires_gradient_sync(False)
+                stack.callback(self.model.set_requires_gradient_sync, True)
 
             yield
 

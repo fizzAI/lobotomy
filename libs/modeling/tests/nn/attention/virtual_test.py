@@ -10,9 +10,10 @@ from lobotomy.modeling.nn.attention import (
     AttentionType,
     VirtualHeadAttention,
 )
+from lobotomy.modeling.nn.attention.attention import _dense_postmix, _head_mix_operators
 from lobotomy.modeling.nn.layer_norm import LayerNormConfig
 from lobotomy.modeling.nn.transformer.init import InitMethod
-from lobotomy.modeling.testing import GPU_MARKS
+from lobotomy.modeling.testing import GPU_MARKS, requires_npu
 from lobotomy.modeling.testing.flex import flex_math_backend  # noqa: F401
 
 
@@ -60,6 +61,127 @@ def test_virtual_attention_reference_and_gradients(heads, kv_heads, expansion):
         assert name == ref_name
         torch.testing.assert_close(param.grad, ref_param.grad, rtol=2e-5, atol=2e-6)
     assert config.num_params(24) == sum(p.numel() for p in attn.parameters())
+
+
+@pytest.mark.parametrize("kernel_backend", ["auto", "torch"])
+def test_cpu_virtual_postmix_does_not_build_dense_operators(monkeypatch, kernel_backend):
+    from lobotomy.modeling.nn.attention import attention
+
+    def unexpected(*args):
+        pytest.fail("CPU postmix built dense operators")
+
+    monkeypatch.setattr(attention, "_head_mix_operators", unexpected)
+    module = VirtualHeadAttention(d_model=64, n_heads=4, virtual_kernel_backend=kernel_backend)
+    att = torch.randn(2, 8, 4, 16)
+    torch.testing.assert_close(module._mix_attention(att), att)
+
+
+def test_dense_head_mix_gradients_match_kronecker_products():
+    head_dim = 8
+    to_rank = torch.randn(4, 3, requires_grad=True)
+    to_heads = torch.randn(4, 3, requires_grad=True)
+    identity = torch.eye(head_dim)
+    weights = (to_rank, to_heads)
+    actual = _head_mix_operators(*weights, head_dim)
+    expected = (torch.kron(to_rank, identity), torch.kron(to_heads.T.contiguous(), identity))
+    for a, b in zip(actual, expected, strict=True):
+        torch.testing.assert_close(a, b, atol=0, rtol=0)
+    grads = tuple(torch.randn_like(x) for x in actual)
+    actual_grads = torch.autograd.grad(actual, weights, grads)
+    expected_grads = torch.autograd.grad(expected, weights, grads)
+    for a, b in zip(actual_grads, expected_grads, strict=True):
+        torch.testing.assert_close(a, b)
+
+
+def test_grouped_postmix_keeps_channels_independent():
+    torch.manual_seed(42)
+    att = torch.randn(2, 5, 8, 4).transpose(-1, -2).requires_grad_()
+    a, b = (torch.randn(4, 3, requires_grad=True) for _ in range(2))
+    actual = _dense_postmix(att, a, b, width=2)
+    expected = att + b @ (a.T @ att)
+    grad = torch.randn_like(actual)
+    inputs = (att, a, b)
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, inputs, grad), torch.autograd.grad(expected, inputs, grad)
+    )
+
+
+@requires_npu
+def test_npu_grouped_postmix_preserves_bf16_gradients():
+    torch.manual_seed(42)
+    module = VirtualHeadAttention(
+        d_model=1024, n_heads=16, n_kv_heads=2, head_dim=128, virtual_expansion=2
+    ).to(device="npu", dtype=torch.bfloat16)
+    with torch.no_grad():
+        module.postmix_b.normal_(std=0.02)
+    att = torch.randn(2, 512, 16, 128, device="npu", dtype=torch.bfloat16, requires_grad=True)
+    inputs = (att, module.postmix_a, module.postmix_b)
+    grad = torch.randn_like(att)
+    actual = module._mix_attention(att)
+    expected = _dense_postmix(*inputs, width=128)
+    torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, inputs, grad),
+        torch.autograd.grad(expected, inputs, grad),
+        atol=0,
+        rtol=0,
+    )
+    grouped_flops = module.num_flops_per_token(512)
+    module.virtual_kernel_backend = "torch"
+    postmix_flops = 12 * module.n_heads * module.postmix_rank * module.head_dim
+    assert grouped_flops - module.num_flops_per_token(512) == postmix_flops * (16 - 1)
+
+
+@requires_npu
+def test_npu_virtual_query_groups_match_torch():
+    torch.manual_seed(42)
+    module = VirtualHeadAttention(
+        d_model=1024,
+        n_heads=16,
+        n_kv_heads=2,
+        head_dim=128,
+        virtual_expansion=2,
+    ).to(device="npu", dtype=torch.bfloat16)
+    q = torch.randn(2, 512, 1024, device="npu", dtype=torch.bfloat16, requires_grad=True)
+    grad = torch.randn(2, 512, 2048, device=q.device, dtype=q.dtype)
+    inputs = (q, module.premix)
+    actual = module._expand_queries(q, 2, 512)
+    actual_grads = torch.autograd.grad(actual, inputs, grad)
+
+    module.virtual_kernel_backend = "torch"
+    expected = module._expand_queries(q, 2, 512)
+    expected_grads = torch.autograd.grad(expected, inputs, grad)
+
+    torch.testing.assert_close(actual, expected, rtol=8e-3, atol=8e-3)
+    # Separate matmuls round each group's query gradient before adding the two.
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=True):
+        reference = expected_grad.float()
+        relative_error = (actual_grad.float() - reference).norm() / reference.norm()
+        assert relative_error.item() < 0.01
+
+
+@requires_npu
+def test_npu_virtual_postmix_matches_torch_and_counts_dense_flops():
+    torch.manual_seed(0)
+    module = VirtualHeadAttention(d_model=64, n_heads=4, postmix_rank=3).to("npu")
+    with torch.no_grad():
+        module.postmix_b.normal_()
+    att = torch.randn(2, 8, 4, 16, device="npu", requires_grad=True)
+    grad = torch.randn_like(att)
+    inputs = (att, module.postmix_a, module.postmix_b)
+    actual = module._mix_attention(att)
+    actual_grads = torch.autograd.grad(actual, inputs, grad)
+    dense_flops = module.num_flops_per_token(8)
+
+    module.virtual_kernel_backend = "torch"
+    expected = module._mix_attention(att)
+    expected_grads = torch.autograd.grad(expected, inputs, grad)
+    torch.testing.assert_close(actual, expected, rtol=1e-4, atol=1e-5)
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=True):
+        torch.testing.assert_close(actual_grad, expected_grad, rtol=1e-4, atol=1e-5)
+    postmix_flops = 12 * module.n_heads * module.postmix_rank * module.head_dim
+    assert dense_flops - module.num_flops_per_token(8) == postmix_flops * (module.head_dim - 1)
 
 
 @pytest.mark.parametrize("head_norm", [False, True])

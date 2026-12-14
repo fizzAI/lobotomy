@@ -110,7 +110,7 @@ def main():
         config.lm_head.loss_implementation = LMLossImplementation.fused_linear
         if args.shape == "50m-v2":
             config.block.feed_forward.hidden_size = 2256
-    import lobotomy.modeling.kernels.hyper_mix as mix
+    import lobotomy.modeling.kernels.cuda.hyper_mix as mix
 
     if args.mode in ("baseline", "read", "update"):
 

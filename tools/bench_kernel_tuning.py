@@ -6,7 +6,7 @@ from functools import partial
 import torch
 import triton
 
-from lobotomy.modeling.kernels import hyper_mix
+from lobotomy.modeling.kernels.cuda import hyper_mix
 
 
 def cuda_ms(fn, repeats=30):

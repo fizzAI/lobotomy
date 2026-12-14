@@ -18,12 +18,42 @@ from lobotomy.modeling.nn.hyper_connection import (
     HyperMixerConfig,
     StreamRead,
 )
+from lobotomy.modeling.nn.hyper_connection.gate import HyperGate
 from lobotomy.modeling.nn.transformer import (
     LoopConfig,
     SigmoidResidualGateConfig,
     TransformerConfig,
     TransformerType,
 )
+from lobotomy.modeling.testing import requires_gpu, requires_npu
+from lobotomy.runtime.accelerator import resolve
+
+
+@requires_npu
+@pytest.mark.parametrize("activation", ["sigmoid", "sigmoid_x2"])
+def test_compiled_npu_scalar_gate_matches_eager(activation):
+    torch.manual_seed(42)
+    gate = HyperGate(
+        1024,
+        4,
+        HyperGateConfig(activation=activation),
+        role="write",
+        index=0,
+        device="npu",
+        dtype=torch.bfloat16,
+    )
+    # A projection shared by the read and write gates gives each gate a strided view.
+    logits = torch.randn(2, 2048, 8, device="npu", dtype=torch.bfloat16)[..., :4].unsqueeze(-1)
+    logits.requires_grad_()
+    dout = torch.randn_like(logits)
+    expected = gate._activate(logits)
+    (expected_grad,) = torch.autograd.grad(expected, logits, dout)
+
+    resolve(logits.device).configure_compile()
+    actual = torch.compile(gate._activate, fullgraph=True)(logits)
+    (actual_grad,) = torch.autograd.grad(actual, logits, dout)
+    torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+    torch.testing.assert_close(actual_grad, expected_grad, atol=0, rtol=1e-2)
 
 
 def residual_connection_parameters(model):
@@ -383,6 +413,32 @@ def test_combined_projection_matches_separate_forward_and_backward(
     assert hooks == ["read", "write"]
 
 
+@pytest.mark.parametrize("autocast", [False, True])
+def test_combined_projection_casts_bf16_input_only_without_bf16_autocast(monkeypatch, autocast):
+    torch.manual_seed(0)
+    hc = HyperConnection(16, HyperConnectionConfig.preset("identity_hc"))
+    residual = torch.randn(2, 5, 64, dtype=torch.bfloat16)
+    normalized = residual.unflatten(-1, (4, 16)).requires_grad_()
+    inputs = (normalized, *hc.parameters())
+    linear = F.linear
+    input_dtypes = []
+
+    def record(gate_input, weight):
+        input_dtypes.append(gate_input.dtype)
+        return linear(gate_input, weight)
+
+    monkeypatch.setattr(F, "linear", record)
+    with torch.autocast("cpu", dtype=torch.bfloat16, enabled=autocast):
+        actual = hc._read_and_write_gates(residual, normalized)[:2]
+        expected = hc._read_and_write_gates(residual, normalized.float())[:2]
+    assert input_dtypes == [torch.bfloat16 if autocast else torch.float32, torch.float32]
+    grad = tuple(torch.randn_like(gate) for gate in expected)
+    actual_grads = torch.autograd.grad(actual, inputs, grad)
+    expected_grads = torch.autograd.grad(expected, inputs, grad)
+    for a, b in zip((*actual, *actual_grads), (*expected, *expected_grads), strict=True):
+        torch.testing.assert_close(a, b, rtol=0, atol=0)
+
+
 def test_static_generators_skip_gate_normalization(monkeypatch):
     config = HyperConnectionConfig.preset("hc")
     module = HyperConnection(8, config)
@@ -456,6 +512,7 @@ def test_parameter_names_are_stable(preset, expected, expected_without_write):
     assert read_only_names == expected_without_write
 
 
+@requires_gpu
 def test_fused_read_alias_only_replaces_the_state_it_read():
     """A handle from one state must not rewrite an update against a different one."""
     torch.manual_seed(17)

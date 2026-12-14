@@ -1,7 +1,6 @@
 """Sequence mixers built by :class:`~lobotomy.modeling.nn.attention.AttentionConfig`."""
 
 import logging
-import warnings
 from typing import TYPE_CHECKING, Literal
 
 import torch
@@ -21,7 +20,7 @@ from ..rope import (
     RotaryEmbedding,
 )
 from . import flash_attn_api
-from .backend import AttentionBackendName
+from .backend import AttentionBackendName, NPUFusionAttentionBackend, NPUPackedDocuments
 from .base import SequenceMixer
 from .config import AttentionConfig, AttentionType, GateActivation, GateConfig, GateGranularity
 from .dynamic_conv import DynamicConvConfig, DynamicShortConv
@@ -34,6 +33,7 @@ __all__ = ["Attention", "FusedAttention", "VirtualHeadAttention"]
 
 log = logging.getLogger(__name__)
 
+# FIXME: why is this in attention???
 _ZERO_CENTRED_SILU_OFFSET = 1.15
 """Offset added to the gate preactivation before SiLU; see :class:`GateActivation`."""
 
@@ -201,22 +201,14 @@ class Attention(SequenceMixer):
             window_size_tuple = (window_size - 1, 0)
 
         if backend is None:
-            backend = AttentionBackendName.torch
+            backend = AttentionBackendName.preferred()
 
-        # A backend this device cannot run at all falls back to the portable one, naming
-        # the reason. This covers a configuration written for a GPU being run on a CPU, a
-        # missing kernel package, and a feature this device cannot compute; the
-        # alternative is a failure much later, at the first forward pass.
+        # Kill with a nice error if configured backend is unavailable
         if backend != AttentionBackendName.torch:
             try:
                 backend.assert_device_supported(use_attention_sink=use_attention_sink)
             except RuntimeError as err:
-                warnings.warn(
-                    f"Backend is set to {backend}, but it cannot run here ({err}). "
-                    "Defaulting to torch.",
-                    stacklevel=2,
-                )
-                backend = AttentionBackendName.torch
+                raise RuntimeError(f"Backend is set to {backend}, but it cannot run here.") from err
 
         if use_attention_sink:
             backend.assert_supports_attention_sink()
@@ -258,9 +250,17 @@ class Attention(SequenceMixer):
         max_doc_len_k: int | None = None,
         local_k_slice: slice | None = None,
         cache_leftpad: torch.Tensor | None = None,
+        packed_documents: NPUPackedDocuments | None = None,
     ) -> torch.Tensor:
         if self.kv_cache_manager is not None:
             self.kv_cache_manager.record_leftpad(cache_leftpad)
+        # Only the Ascend kernel consumes host-side document endpoints.
+        # FIXME: why is this true? can we unify this behavior?
+        backend_kwargs = (
+            {"packed_documents": packed_documents}
+            if packed_documents is not None and isinstance(self.backend, NPUFusionAttentionBackend)
+            else {}
+        )
         # att comes back with shape (batch_size, seq_len, n_heads, head_dim).
         att = self.backend(
             (q, k, v),
@@ -275,6 +275,7 @@ class Attention(SequenceMixer):
             sink_bias=(
                 self.sink_bias.to_local() if isinstance(self.sink_bias, DTensor) else self.sink_bias
             ),
+            **backend_kwargs,
         )
         if self.kv_cache_manager is not None:
             self.kv_cache_manager.update_seqlen(q.shape[1])
@@ -289,6 +290,7 @@ class Attention(SequenceMixer):
         pos_cos: torch.Tensor | None,
         freqs_cis: torch.Tensor | None,
         cu_doc_lens: torch.Tensor | None,
+        packed_rope: tuple[torch.Tensor, torch.Tensor] | None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         assert self.rope is not None
         rope_kwargs = {}
@@ -298,7 +300,7 @@ class Attention(SequenceMixer):
                     "Intra-document RoPE (cu_doc_lens) is only supported by RotaryEmbedding; "
                     f"got {type(self.rope).__name__}"
                 )
-            rope_kwargs["cu_doc_lens"] = cu_doc_lens
+            rope_kwargs.update(cu_doc_lens=cu_doc_lens, packed_rope=packed_rope)
         return self.rope(
             q,
             k,
@@ -324,6 +326,8 @@ class Attention(SequenceMixer):
         pos_cos: torch.Tensor | None = None,
         freqs_cis: torch.Tensor | None = None,
         cache_leftpad: torch.Tensor | None = None,
+        packed_documents: NPUPackedDocuments | None = None,
+        packed_rope: tuple[torch.Tensor, torch.Tensor] | None = None,
     ) -> torch.Tensor:
         """
         Apply attention to the input.
@@ -335,6 +339,8 @@ class Attention(SequenceMixer):
             Required together with ``max_doc_len`` when using intra-document masking.
         :param max_doc_len: The maximum document length in the input ``x``.
             Required together with ``cu_doc_lens`` when using intra-document masking.
+        :param packed_documents: Optional host endpoints for Ascend packed attention.
+        :param packed_rope: Optional rotary sine and cosine already selected for this packed batch.
 
         :returns: The output of attention with shape ``(batch_size, seq_len, d_model)``.
         """
@@ -376,7 +382,9 @@ class Attention(SequenceMixer):
 
         if self.rope is not None:
             start_pos = self.kv_cache_manager.current_position() if self.kv_cache_manager else None
-            q, k = self._apply_rope(q, k, start_pos, pos_sin, pos_cos, freqs_cis, cu_doc_lens)
+            q, k = self._apply_rope(
+                q, k, start_pos, pos_sin, pos_cos, freqs_cis, cu_doc_lens, packed_rope
+            )
 
         # att has shape (batch_size, seq_len, n_heads, head_dim).
         att = self.sdpa(
@@ -391,6 +399,7 @@ class Attention(SequenceMixer):
             max_doc_len_k=max_doc_len_k,
             local_k_slice=local_k_slice,
             cache_leftpad=cache_leftpad,
+            packed_documents=packed_documents,
         )
 
         att = self._mix_attention(att)
@@ -557,6 +566,75 @@ class Attention(SequenceMixer):
         return param_flops + attn_flops + conv_flops
 
 
+# FIXME: do these need to be top-level in the attention.attention module?
+class _ExpandHeadMix(torch.autograd.Function):
+    """Repeat a head mix along the channel diagonal, which is fixed."""
+
+    @staticmethod
+    def forward(ctx, mix, identity, groups):
+        rows, cols = mix.shape
+        ctx.width = width = identity.shape[0]
+        blocks = identity[None, :, None, :] * mix[:, None, :, None]
+        operator = blocks.reshape(rows * width, cols * width)
+        if groups == 1:
+            return operator
+        return operator.expand(groups, -1, -1).contiguous()
+
+    @staticmethod
+    # pyrefly: ignore[bad-override]
+    def backward(ctx, grad):
+        width = ctx.width
+        blocks = grad.unflatten(-2, (-1, width)).unflatten(-1, (-1, width))
+        # Only the diagonal of each channel block depends on the mix weight.
+        diagonal = blocks.diagonal(dim1=-3, dim2=-1)
+        if grad.ndim == 3:
+            # Restore channel order before the single BF16 reduction. Expanding
+            # outside this function would sum groups first and round twice.
+            diagonal = diagonal.permute(1, 2, 0, 3).flatten(2)
+        return diagonal.sum(-1), None, None
+
+
+def _head_mix_operators(
+    mix_to_rank: torch.Tensor, mix_to_heads: torch.Tensor, width: int, groups: int = 1
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Build the two head-mix operators for each group of ``width`` channels.
+
+    Each mix contracts over heads separately for every channel, so it is the same head mix
+    repeated on the diagonal of the channel dimension. Written that way the contraction
+    becomes one matmul over tokens, where the token dimension is the matmul's row position.
+    Written as ``einsum("bthd,hr->btrd")`` instead, the contraction is a ``(heads, rank) x
+    (rank, head_dim)`` product per token, which runs as one matvec per token and head; on an
+    Ascend NPU that form measured 61x slower than this one, and it was over two thirds of a
+    training step.
+    """
+    # An explicit int32 range, because ``torch.eye`` lowers to an equality between two
+    # ranges and the compiler picks the narrowest one that fits, which is uint8 for a
+    # head_dim under 256. The device's range kernel has no uint8 output, so the identity is
+    # built from a dtype it does have instead of relying on that choice.
+    index = torch.arange(width, dtype=torch.int32, device=mix_to_rank.device)
+    eye = (index[:, None] == index[None, :]).to(mix_to_rank.dtype)
+    return _ExpandHeadMix.apply(mix_to_rank, eye, groups), _ExpandHeadMix.apply(
+        mix_to_heads.T, eye, groups
+    )
+
+
+def _dense_postmix(att, a, b, width):
+    heads, head_dim = att.shape[-2:]
+    groups = head_dim // width
+    down, up = _head_mix_operators(a, b, width, groups)
+    if groups == 1:
+        mixed = att.reshape(-1, heads * head_dim) @ down
+        return att + (mixed @ up).reshape_as(att)
+
+    # Channels mix independently. Batching groups avoids multiplying by the
+    # zeros between them, while keeping the token reduction intact in backward.
+    split = att.reshape(-1, heads, groups, width)
+    grouped = split.permute(2, 0, 1, 3).contiguous().flatten(2)
+    mixed = torch.bmm(torch.bmm(grouped, down), up)
+    restored = mixed.unflatten(-1, (heads, width)).permute(1, 2, 0, 3)
+    return att + restored.reshape_as(att)
+
+
 class VirtualHeadAttention(Attention):
     """VHA with factorized query expansion and low-rank residual head mixing.
 
@@ -643,6 +721,8 @@ class VirtualHeadAttention(Attention):
         )
         self._init_mix_weights(generator)
 
+    # FIXME: this function is really weird and has a lot of obscure gating 
+    # that should possibly be explained and/or configured better
     def _expand_queries(self, q: torch.Tensor, batch_size: int, seq_len: int) -> torch.Tensor:
         q = q.reshape(batch_size, seq_len, self.n_physical_heads, self.head_dim)
         device_type = q.device.type
@@ -662,11 +742,25 @@ class VirtualHeadAttention(Attention):
             )
         ):
             try:
-                from ...kernels.hyper_mix import expand_queries
+                from ...kernels.cuda.hyper_mix import expand_queries
             except ImportError:
                 expand_queries = None
             if expand_queries is not None:
                 return expand_queries(q, self.premix).reshape(batch_size, seq_len, -1)
+        if (
+            self.virtual_kernel_backend == "auto"
+            and device_type == "npu"
+            and self.virtual_expansion == 2
+            and self.head_dim == 128
+            and q.dtype == self.premix.dtype == torch.bfloat16
+            and not torch.is_autocast_enabled(device_type)
+        ):
+            # Build the GQA head groups in their final order. The Ascend einsum path
+            # instead transposes the expanded query tensor and its gradient.
+            flat = q.flatten(0, 2)
+            first = (flat @ self.premix[0]).reshape_as(q)
+            second = (flat @ self.premix[1]).reshape_as(q)
+            return torch.stack((first, second), dim=2).reshape(batch_size, seq_len, -1)
         return torch.einsum("btid,gde->btgie", q, self.premix).reshape(batch_size, seq_len, -1)
 
     def _mix_attention(self, att: torch.Tensor) -> torch.Tensor:
@@ -690,18 +784,34 @@ class VirtualHeadAttention(Attention):
             and self.postmix_rank <= 8
         ):
             try:
-                from ...kernels.hyper_mix import postmix
+                from ...kernels.cuda.hyper_mix import postmix
             except ImportError:
                 postmix = None
             if postmix is not None:
                 return postmix(att, self.postmix_a, self.postmix_b)
+        width = self._dense_postmix_width(device_type)
+        if width is not None:
+            return _dense_postmix(att, self.postmix_a, self.postmix_b, width)
         mixed = torch.einsum("bthd,hr->btrd", att, self.postmix_a)
         return att + torch.einsum("btrd,hr->bthd", mixed, self.postmix_b)
+
+    def _dense_postmix_width(self, device_type: str) -> int | None:
+        if self.virtual_kernel_backend != "auto" or device_type != "npu":
+            return None
+        if (
+            # FIXME: where did this come from?
+            (self.n_heads, self.postmix_rank, self.head_dim) == (16, 4, 128)
+            and self.postmix_a.dtype == self.postmix_b.dtype == torch.bfloat16
+            and not torch.is_autocast_enabled(device_type)
+        ):
+            return 16
+        return self.head_dim
 
     def num_flops_per_token(self, seq_len: int) -> int:
         mix_params = self.premix.numel() + self.postmix_a.numel() + self.postmix_b.numel()
         premix_flops = 6 * self.n_heads * self.head_dim * self.head_dim
         postmix_flops = 12 * self.n_heads * self.postmix_rank * self.head_dim
+        postmix_flops *= self._dense_postmix_width(self.postmix_a.device.type) or 1
         return super().num_flops_per_token(seq_len) - 6 * mix_params + premix_flops + postmix_flops
 
     def virtual_folding_param_delta(self) -> int:

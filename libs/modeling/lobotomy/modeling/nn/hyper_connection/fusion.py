@@ -1,6 +1,6 @@
 """Fused kernel paths for :class:`..connection.HyperConnection`.
 
-The Triton kernels in :mod:`lobotomy.modeling.kernels.hyper_mix` collapse
+The Triton kernels in :mod:`lobotomy.modeling.kernels.cuda.hyper_mix` collapse
 several hyperconnection steps into one launch. Each is only valid for a narrow
 combination of module configuration, tensor layout and dtype, so every entry
 point here is guarded by a readiness predicate. The predicates live next to the
@@ -22,6 +22,7 @@ tests can substitute them on the kernel module.
 import torch
 from torch import nn
 
+from ...kernels._triton import has_npu_triton
 from .config import _IDENTITY_READ_GATE, _IDENTITY_WRITE_GATE
 from .gate import HyperGate
 
@@ -33,7 +34,6 @@ def combined_gate_ready(connection, residual) -> bool:
     write_projection = write.projection if write is not None else None
     return (
         connection.config.combine_gate_projections
-        and residual.is_cuda
         and residual.is_contiguous()
         and isinstance(read_projection, nn.Linear)
         and isinstance(write_projection, nn.Linear)
@@ -52,6 +52,9 @@ def identity_ready(connection, residual) -> bool:
     config = connection.config
     return (
         combined_gate_ready(connection, residual)
+        # The identity kernels in :mod:`...kernels.cuda.hyper_mix` are tuned for CUDA; other
+        # devices keep the combined-projection torch path until they have their own.
+        and residual.is_cuda
         and config.kernel_backend == "auto"
         and type(read) is HyperGate
         and type(write) is HyperGate
@@ -85,7 +88,7 @@ def run_identity_mix(connection, residual):
     if residual.dtype != read_projection.weight.dtype:
         return None
     try:
-        from ...kernels.hyper_mix import identity_mix
+        from ...kernels.cuda.hyper_mix import identity_mix
     except ImportError:
         return None
     weights = torch.cat((read_projection.weight, write_gate.projection.weight), dim=0)
@@ -116,7 +119,7 @@ def run_identity_read(connection, residual, projections):
     ):
         return None
     try:
-        from ...kernels.hyper_mix import identity_read
+        from ...kernels.cuda.hyper_mix import identity_read
     except ImportError:
         return None
     read, write_gate = connection.read_gate, connection.write_gate
@@ -131,25 +134,50 @@ def read_streams(values, gate, *, streams, reduction, kernel_backend):
     mixed = None
     if (
         kernel_backend == "auto"
-        and values.is_cuda
+        and (values.is_cuda or values.device.type == "npu")
         and not torch.compiler.is_compiling()
+        and values.device == gate.device
         and values.is_contiguous()
         and gate.is_contiguous()
         and gate.shape == (*values.shape[:-1], 1)
-        and values.dtype == gate.dtype
-        and values.dtype in (torch.float32, torch.bfloat16)
     ):
-        try:
-            from ...kernels.hyper_mix import scalar_read
-        except ImportError:
-            scalar_read = None
-        if scalar_read is not None:
-            mixed = scalar_read(values, gate)
+        mixed = _run_scalar_read(values, gate)
     if mixed is None:
         mixed = (gate * values).sum(-2)
     if reduction == "mean":
         mixed = mixed / streams
     return mixed
+
+
+def _run_scalar_read(values, gate):
+    try:
+        if values.is_cuda:
+            if values.dtype != gate.dtype or values.dtype not in (torch.float32, torch.bfloat16):
+                return None
+            from ...kernels.cuda.hyper_mix import scalar_read
+        else:
+            if not _ascend_scalar_mix_ready(values, gate):
+                return None
+            # Ascend autocast promotes a BF16 sum to FP32.
+            if gate.dtype == torch.bfloat16 and torch.is_autocast_enabled("npu"):
+                return None
+            from ...kernels.npu.hyper_mix import scalar_read
+    except ImportError:
+        return None
+    return scalar_read(values, gate)
+
+
+def _ascend_scalar_mix_ready(values, gate):
+    width = values.shape[-1]
+    return (
+        values.shape[-2] == 4
+        and 128 <= width <= 2048
+        and width % 128 == 0
+        and 0 < values.numel() < 2**31
+        and values.dtype in (torch.float32, torch.bfloat16)
+        and (gate.dtype == torch.float32 or values.dtype == gate.dtype == torch.bfloat16)
+        and has_npu_triton()
+    )
 
 
 def update_streams(residual, output, write, matrix, *, streams, kernel_backend):
@@ -168,7 +196,35 @@ def update_streams(residual, output, write, matrix, *, streams, kernel_backend):
         and write.dtype in (torch.float32, torch.bfloat16)
     ):
         try:
-            from ...kernels.hyper_mix import stream_update
+            from ...kernels.cuda.hyper_mix import stream_update
+        except ImportError:
+            stream_update = None
+        if stream_update is not None:
+            return stream_update(residual, output, write)
+    if (
+        kernel_backend == "auto"
+        and matrix is None
+        and residual.device.type == "npu"
+        and (
+            not torch.compiler.is_compiling()
+            or (
+                state.shape[-1] == 1024
+                and residual.dtype == output.dtype == write.dtype == torch.bfloat16
+                and not torch.is_autocast_enabled("npu")
+            )
+        )
+        and residual.device == output.device == write.device
+        and residual.is_contiguous()
+        and output.is_contiguous()
+        and write.is_contiguous()
+        and output.shape == (*state.shape[:-2], state.shape[-1])
+        and write.shape == (*state.shape[:-1], 1)
+        and output.dtype in (torch.float32, torch.bfloat16)
+        and (write.dtype == torch.float32 or output.dtype == torch.bfloat16)
+        and _ascend_scalar_mix_ready(state, write)
+    ):
+        try:
+            from ...kernels.npu.hyper_mix import stream_update
         except ImportError:
             stream_update = None
         if stream_update is not None:

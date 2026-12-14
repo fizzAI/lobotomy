@@ -17,8 +17,12 @@ from torch.distributed import DeviceMesh
 from torch.distributed.fsdp import FSDPModule, MixedPrecisionPolicy, fully_shard
 
 from lobotomy.config.exceptions import OLMoConfigurationError
-from lobotomy.modeling.batch import get_cumulative_document_lengths
+from lobotomy.modeling.batch import (
+    get_cumulative_document_lengths,
+    get_document_relative_positions,
+)
 from lobotomy.modeling.float8 import Float8Config
+from lobotomy.runtime.accelerator import resolve
 from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.distributed import hide_from_torch, unhide_from_torch
 from lobotomy.runtime.tensor import mark_dynamic, move_to_device
@@ -29,6 +33,7 @@ from ..attention import (
     SequenceMixer,
     VirtualHeadAttention,
 )
+from ..attention.backend import NPUFusionAttentionBackend, NPUPackedDocuments
 from ..attention_residual import AttentionResidual, AttentionResidualConfig
 from ..buffer_cache import BufferCache
 from ..feed_forward import STEMFeedForward
@@ -39,7 +44,7 @@ from ..lm_head import (
     LMOutputWithLoss,
 )
 from ..residual_stream import ResidualStream
-from ..rope import RoPEBuffers, RotaryEmbeddingBase
+from ..rope import RoPEBuffers, RotaryEmbedding, RotaryEmbeddingBase
 from ..utils import selective_checkpointing_context_fn
 from .block import (
     TransformerBlock,
@@ -59,6 +64,8 @@ from .mtp import MTPModule
 
 if TYPE_CHECKING:
     from lobotomy.modeling.metrics import ReduceType
+
+    from .npu_graph import NPUBlockGraph
 
 __all__ = [
     "Transformer",
@@ -473,6 +480,38 @@ class Transformer(nn.Module):
 
         return generator
 
+    def _prepare_packed_attention(
+        self,
+        input_ids: torch.Tensor,
+        host_boundaries: torch.Tensor,
+        device_boundaries: torch.Tensor,
+    ) -> dict[int, dict[str, Any]]:
+        """Prepare batch-specific inputs once for the Ascend attention blocks that use them."""
+        packed_documents = None
+        positions = None
+        rope_by_config: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
+        block_kwargs: dict[int, dict[str, Any]] = {}
+        for key, block in self.blocks.items():
+            attention = block.attention
+            if not isinstance(attention, Attention):
+                continue
+            kwargs: dict[str, Any] = {}
+            if isinstance(attention.backend, NPUFusionAttentionBackend):
+                if packed_documents is None:
+                    packed_documents = NPUPackedDocuments(host_boundaries[1:].tolist())
+                kwargs["packed_documents"] = packed_documents
+            if isinstance(rope := attention.rope, RotaryEmbedding):
+                if positions is None:
+                    positions = get_document_relative_positions(
+                        device_boundaries, input_ids.shape[0], input_ids.shape[1]
+                    )
+                if rope.buffer_key not in rope_by_config:
+                    rope_by_config[rope.buffer_key] = rope.get_packed_buffers(positions)
+                kwargs["packed_rope"] = rope_by_config[rope.buffer_key]
+            if kwargs:
+                block_kwargs[int(key)] = kwargs
+        return block_kwargs
+
     def _prepare_inputs(
         self,
         input_ids: torch.Tensor,
@@ -525,13 +564,17 @@ class Transformer(nn.Module):
 
         if (max_doc_len is not None or cu_doc_lens is not None) and cache_leftpad is not None:
             raise ValueError("max_doc_len/cu_doc_lens and cache_leftpad are mutually exclusive")
-        if max_doc_len is not None or cu_doc_lens is not None:
+        if cu_doc_lens is not None:
+            device_boundaries = move_to_device(cu_doc_lens, self.device)
             all_block_kwargs["max_doc_len"] = max_doc_len
-            all_block_kwargs["cu_doc_lens"] = move_to_device(cu_doc_lens, self.device)
+            all_block_kwargs["cu_doc_lens"] = device_boundaries
+            mark_dynamic(device_boundaries, 0, strict=False)
+            if self.device.type == "npu":
+                per_block_kwargs.update(
+                    self._prepare_packed_attention(input_ids, cu_doc_lens, device_boundaries)
+                )
         if cache_leftpad is not None:
             all_block_kwargs["cache_leftpad"] = move_to_device(cache_leftpad, self.device)
-        if "cu_doc_lens" in all_block_kwargs:
-            mark_dynamic(all_block_kwargs["cu_doc_lens"], 0, strict=False)  # type: ignore[arg-type]
 
         return (
             input_ids,
@@ -637,6 +680,7 @@ class Transformer(nn.Module):
         return_hidden_states: bool = False,
         compute_mtp: bool | None = None,
         num_loops: int | None = None,
+        block_graph: "NPUBlockGraph | None" = None,
         **kwargs,
     ) -> torch.Tensor | LMOutputWithLoss:
         """
@@ -644,6 +688,7 @@ class Transformer(nn.Module):
 
         :param input_ids: The token input IDs, shape ``(batch_size, seq_len)``.
         :param patch_size: Number of consecutive raw tokens averaged into each model position.
+        :param block_graph: Training-only replay of fixed-shape Ascend transformer blocks.
         :param patch_mask: Optional raw-token mask excluding padding from patch averages.
         :param input_embeddings: Pre-computed embeddings to use instead of looking up
             ``input_ids`` in the embedding table, shape
@@ -794,6 +839,11 @@ class Transformer(nn.Module):
 
         # Run each block segment.
         for segment_idx, block_keys in enumerate(self._block_segments(num_loops=num_loops)):
+            if block_graph is not None:
+                if all_block_kwargs or per_block_kwargs:
+                    raise ValueError("NPU graph replay requires unpacked inputs without KV caching")
+                h = block_graph(self, h)
+                continue
             h_in = h
             with self._block_segment_context(segment_idx, block_keys):
                 h, residual_sources, residual_rms = self._run_blocks(
@@ -1035,17 +1085,21 @@ class Transformer(nn.Module):
 
                 owner.register_module(key, block)
 
-    def apply_compile(self, *, mode: str = "default"):
+    def apply_compile(self, *, mode: str = "default", device: torch.device | None = None):
         """
         Apply ``torch.compile()`` to transformer blocks, extra memory, and the output head.
         Compiling blocks separately makes compilation efficient due to repeated structure.
 
         :param mode: Mode passed to :func:`torch.compile` for all model regions.
+        :param device: Target device if weights have not yet been materialized there.
 
         .. warning::
             This must be called after :meth:`apply_activation_checkpointing()` but
             before :meth:`apply_fsdp()` or :meth:`apply_ddp()`.
         """
+        if device is None and (parameter := next(self.parameters(), None)) is not None:
+            device = parameter.device
+        resolve(device).configure_compile()
         if self._extras is not None:
             self._extras.apply_compile(mode=mode)
 
@@ -1174,6 +1228,15 @@ class Transformer(nn.Module):
                 torch._dynamo.config.optimize_ddp = (  # noqa: SLF001
                     "python_reducer_without_compiled_forward"
                 )
+            elif (
+                dp_mesh is not None
+                and dp_mesh.device_type == "npu"
+                and target_dtype == torch.bfloat16
+                and self.hyper_connection is not None
+            ):
+                # Blocks are already compiled separately. Further splits at DDP
+                # bucket boundaries limit fusion of the wide stream gradients in DVM.
+                torch._dynamo.config.optimize_ddp = False  # noqa: SLF001
             else:
                 torch._dynamo.config.optimize_ddp = "ddp_optimizer"  # noqa: SLF001
 

@@ -1,0 +1,143 @@
+# Installation
+
+Lobotomy is managed as a `uv` workspace and requires Python 3.12 or newer.
+
+For Ascend NPUs, follow the [Ascend setup](#ascend-npus) instead of running `uv sync`.
+
+## Standard setup
+
+From the repository root:
+
+```bash
+uv sync
+```
+
+This installs every workspace package in editable mode along with the
+development dependencies.
+
+The base installation does not include every optional backend or logging
+integration. Install extras per package as needed:
+
+```bash
+uv sync --package pretrain --extra hf --extra wandb
+```
+
+| Package | Available extras |
+| --- | --- |
+| `cli`, `pretrain` | `eval`, `comet`, `hf`, `wandb` |
+| `experiments`, `rl` | `hf`, `wandb` |
+| `preference` | `wandb` |
+| `embedding` | `wandb`, `export` (Sentence Transformers export) |
+| `modeling` | `fa4`, `fla`, `torchao`, `testing` |
+| `runtime` | `ascend` |
+| `train` | `testing` |
+
+### Ascend NPUs
+
+Start with a host that has the Ascend driver and CANN toolkit installed. Check
+that `npu-smi info` lists your device. In each new shell, load the CANN environment
+unless your host already does so (adjust the path for your installation):
+
+```bash
+source /usr/local/Ascend/ascend-toolkit/set_env.sh
+```
+
+Use the **CPU build of PyTorch** and a matching `torch-npu` release compatible
+with your CANN version. The CUDA build can register conflicting allocator settings
+and cause Python to abort when importing `torch_npu`. Use `uv pip` rather than
+`uv sync` to avoid replacing the CPU build with the default build from the lockfile.
+
+On 910B3 and 910C nodes, we've used the following versions:
+
+- CANN 9.1.0 or 9.2.0
+- `torch==2.14.0` (CPU) and `torch-npu==2.14.0`
+- `triton-ascend==3.6.0.post2` (optional, for custom kernels)
+
+From the repository root, choose **one** of these setups. If your image already
+provides a compatible PyTorch and `torch-npu` pair, reuse it:
+
+```bash
+uv venv --system-site-packages
+source .venv/bin/activate
+```
+
+Otherwise, install both packages in a fresh environment:
+
+```bash
+uv venv
+source .venv/bin/activate
+uv pip install "torch==2.14.0" --index-url https://download.pytorch.org/whl/cpu
+uv pip install "torch-npu==2.14.0"
+```
+
+In either case, verify that Python can access the NPU:
+
+```bash
+python -c 'import torch, torch_npu; print(torch.npu.get_device_name(0))'
+```
+
+Install the remaining dependencies and workspace packages without re-resolving
+PyTorch. Each editable package needs its own `-e` flag:
+
+```bash
+uv pip install cached-path dataclass-extensions pyyaml rich transformers safetensors \
+    huggingface_hub tqdm bettermap importlib_resources requests urllib3 click packaging \
+    tokenizers 'filelock<4' pytest pytest-xdist
+uv pip install "prejac @ git+https://cgit.allura.moe/git/fizz/prejac.git@0abaead908680ba34e28dc3262ab71b225dda949"
+
+# Optional: in-loop evaluation and W&B logging
+uv pip install torchmetrics 'datasets>=5.1.0' wandb
+
+for p in libs/utils libs/io libs/config libs/runtime libs/modeling libs/data libs/eval \
+         libs/train libs/cli libs/experiments apps/pretrain apps/tokenize apps/hf \
+         apps/preference apps/embedding apps/rl; do
+  uv pip install --no-deps -e "$p"
+done
+```
+
+Run the NPU tests to check fused attention and graph replay:
+
+```bash
+python -m pytest libs/modeling/tests/nn/attention/npu_test.py -m npu
+python -m pytest libs/train/tests/train_module/transformer/npu_graph_test.py -m npu
+```
+
+#### Optional: Triton kernels on Ascend
+
+[Custom NPU kernels](kernels.md#ascend-npu-kernels-lobotomymodelingkernelsnpu)
+require an Ascend build of Triton. Importing `triton` alone does not confirm NPU
+support. After installing `triton-ascend`, verify the active target:
+
+```bash
+python - <<'PY'
+import torch_npu
+from triton.runtime import driver
+from lobotomy.modeling.kernels._triton import has_npu_triton
+
+print(driver.active.get_current_target())
+assert has_npu_triton(), "Expected the Ascend Triton backend"
+PY
+```
+
+Calling `driver.active.get_current_target()` directly shows initialization errors
+that would otherwise cause Lobotomy to use fallback implementations. If building
+`npu_utils.cpp` fails with a C++20 error, check `CC`. GCC 13 worked on a host
+where the default GCC 9 could not compile the PyTorch headers.
+
+See [Ascend accelerators](accelerators.md#ascend-npus) for attention backends,
+compilation, graph replay and performance tuning.
+
+## Building wheels
+
+To build wheels for all workspace packages:
+
+```bash
+uv build --all-packages --wheel
+```
+
+Each wheel contains only its own `lobotomy.<package>` files and declares its
+internal dependencies in package metadata. When deploying outside the workspace,
+install the required workspace wheels together (for example,
+`uv pip install dist/*.whl`), because application wheels do not bundle internal
+libraries. Source distributions build outside the workspace with standard
+Hatchling.

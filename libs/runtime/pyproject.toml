@@ -14,6 +14,13 @@ dependencies = [
 ]
 requires-python = ">=3.12"
 
+[project.optional-dependencies]
+# The Ascend device module. It is built against one Torch release and refuses to load
+# against any other, so it is left unpinned and the resolver picks the matching version.
+# It also needs the CANN driver, and the CPU build of Torch: the CUDA build registers
+# allocator settings that torch-npu registers again, which aborts the interpreter.
+ascend = ["torch-npu"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

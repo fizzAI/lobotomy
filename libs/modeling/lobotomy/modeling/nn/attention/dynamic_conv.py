@@ -76,7 +76,9 @@ class DynamicShortConv(nn.Module):
 
     def _triton(self, values: torch.Tensor, z: torch.Tensor) -> torch.Tensor:
         try:
-            from lobotomy.modeling.kernels.dynamic_conv1d.lowrank import lowrank_dynamic_convolution
+            from lobotomy.modeling.kernels.cuda.dynamic_conv1d.lowrank import (
+                lowrank_dynamic_convolution,
+            )
         except ImportError as exc:
             raise RuntimeError("Dynamic convolution on CUDA requires Triton") from exc
         _, length, channels = values.shape

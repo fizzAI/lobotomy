@@ -93,12 +93,12 @@ def test_fla_symbolic_forward_backward(checkpoint_level):
     scale = torch.empty_like(query, requires_grad=True)
     graph = make_fx(forward_backward, tracing_mode="symbolic")(values, query, scale)
     targets = {node.target for node in graph.graph.nodes if node.op == "call_function"}
-    assert torch.ops.lobotomy.modeling.attention_residual_fla_forward.default in targets
-    assert torch.ops.lobotomy.modeling.attention_residual_fla_backward.default in targets
+    assert torch.ops.lobotomy.attention_residual_fla_forward.default in targets
+    assert torch.ops.lobotomy.attention_residual_fla_backward.default in targets
     forward_node = next(
         node
         for node in graph.graph.nodes
-        if node.target == torch.ops.lobotomy.modeling.attention_residual_fla_forward.default
+        if node.target == torch.ops.lobotomy.attention_residual_fla_forward.default
     )
     assert forward_node.meta["val"][1].dtype == (
         torch.float32 if checkpoint_level == 0 else values.dtype

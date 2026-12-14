@@ -17,6 +17,17 @@ def get_cumulative_document_lengths(doc_lens: torch.Tensor) -> torch.Tensor:
     )
 
 
+def get_document_relative_positions(
+    cu_doc_lens: torch.Tensor, batch_size: int, seq_len: int
+) -> torch.Tensor:
+    """Return each packed token's position within its document, shaped like the batch."""
+    positions = torch.arange(
+        batch_size * seq_len, device=cu_doc_lens.device, dtype=cu_doc_lens.dtype
+    )
+    documents = torch.bucketize(positions, cu_doc_lens[1:], right=True)
+    return (positions - cu_doc_lens[documents]).view(batch_size, seq_len)
+
+
 def attention_mask_to_cache_leftpad(
     attention_mask: torch.Tensor,
 ) -> torch.Tensor:

@@ -1,0 +1,133 @@
+# Kernel notes
+
+Hand-written Triton kernels live under `lobotomy.modeling.kernels`, split into
+per-accelerator subpackages:
+
+- `lobotomy.modeling.kernels.cuda`: kernels targeting CUDA GPUs.
+- `lobotomy.modeling.kernels.npu`: kernels targeting Ascend NPUs.
+- `lobotomy.modeling.kernels._triton`: runtime target detection
+  (`has_npu_triton()` checks that the active Triton driver targets an NPU,
+  rather than just checking whether `triton` imports).
+
+## Ascend NPU kernels (`lobotomy.modeling.kernels.npu`)
+
+Ascend kernels are designed around two hardware constraints: a small unified
+buffer per core (requiring smaller working tiles than a CUDA SM register file)
+and high per-program launch overhead (favoring one program per block of tokens
+rather than one per token).
+
+### Dispatcher registration (`_dispatch.py`)
+
+`npu_op` registers functional Triton kernels directly under `torch.ops.lobotomy`
+for the `PrivateUse1` dispatch key used by `torch-npu`. This keeps Triton
+launches opaque to `torch.compile` without the per-call output-aliasing checks
+of `torch.library.custom_op`. Functional schemas are verified in tests with
+`torch.library.opcheck`.
+
+### Blocked RMSNorm (`rms_norm.py`)
+
+`fused_rms_norm` replaces native RMS normalization for `nn.RMSNorm` and
+hyperconnection gate normalization on Ascend, where the native backward
+reduction runs at a small fraction of memory bandwidth and fuses poorly under
+`torch.compile`.
+
+- Processes a block of tokens per program, sized from the row width so FP32
+  working tiles fit in the unified buffer.
+- Accumulates in FP32 and rounds outputs back to the input dtype (matching
+  `rms_norm(x.float()).to(bfloat16)` within ~1 BF16 ULP).
+- Recomputes reciprocal RMS in backward instead of saving extra forward state.
+- Computes affine weight gradients via deterministic per-block partials reduced
+  on the host (avoiding non-deterministic atomics).
+
+### Fused full-logits cross-entropy and z-loss (`cross_entropy.py`)
+
+`cross_entropy_sums` computes cross-entropy (with `ignore_index`) and the row
+log-normalizer (used by the caller for z-loss) over full `(tokens, vocab)`
+logits in a single streaming pass per direction.
+
+- Streams across the vocabulary dimension in column chunks (`BT=4`, `BV=1024`)
+  using online log-sum-exp so working tiles fit in the unified buffer.
+- Switches to 64-bit offsets automatically when the logits tensor exceeds signed
+  int32 indexing.
+- Backward recomputes `p = exp(x - log_z)` in one pass and writes the combined
+  cross-entropy and log-normalizer gradient directly.
+- Reduces per-block cross-entropy partials deterministically on the host.
+
+### Four-stream scalar hyperconnections (`hyper_mix.py`)
+
+Fused forward and backward kernels for 4-stream scalar hyperconnection reads
+and writes on Ascend. Each program processes a block of tokens across all four
+streams, and both backward kernels reduce gate gradients over channels without
+materializing a state-sized FP32 product in device memory.
+
+### Full-precision split-half RoPE (`rope.py`)
+
+`_rotate_heads` applies split-half rotary embeddings in FP32 on contiguous BF16
+Ascend attention heads (head dim 128), processing 4 query tokens or 8 KV tokens
+per program and reusing the same kernel with transposed rotation matrices for
+backward.
+
+### BF16 SwiGLU (`swiglu.py`)
+
+Fused SwiGLU for contiguous BF16 gate and linear projections on Ascend.
+Recomputes SiLU in backward instead of saving a third hidden-width activation
+per feed-forward layer, while preserving the BF16 rounding points between SiLU,
+the product, and the backward gradient. Falls back to PyTorch ops when
+higher-order gradients are requested (`torch.is_grad_enabled()` in backward).
+
+## CUDA kernels (`lobotomy.modeling.kernels.cuda`)
+
+### Fused identity-HC read path (`hyper_mix.py`)
+
+`identity_mix` fuses full-state RMS normalization, the combined read/write
+projection, the read gate, the write gate, and the identity stream read into a
+single Triton forward kernel. Its backward kernel fuses the projection
+weight-gradient input, RMS backward, read/write gate gradients, and the identity
+stream gradient.
+
+- `HyperConnection` dispatches to `identity_mix` for the native-BF16
+  `identity_hc` preset, including inside `torch.compile` regions.
+- Saved tensors: raw residual, projection weights, gate projections, and one
+  FP32 inverse RMS per token. The gate projection weight gradient still uses one
+  BF16 GEMM.
+- Backward optimizations:
+  1. **Folded residual gradient**: `identity_mix` returns a zero-copy alias of
+     the residual, and `HyperConnection.update` passes it back so autograd does
+     not add the two gradients in a separate pass (applies only when `update`
+     receives the exact tensor passed to `read`).
+  2. **No normalized-residual temporary**: backward scales the projection
+     gradient by the per-row reciprocal RMS instead of materializing the
+     normalized residual, using `x . (W^T dp) = (W x) . dp / inv_rms` for the
+     RMS backward dot product.
+  3. **Single stream read**: backward loads each stream once into registers.
+
+Benchmarks are run with `libs/modeling/benchmarks/hyper_mix.py`. On an RTX PRO
+6000 Blackwell (`d_model=448`, `n_heads=16`, `n_kv_heads=2`, `head_dim=64`,
+`hidden_size=1120`, `virtual_expansion=2`, `float8-native`, compiled,
+`batch_size=64`, `sequence_length=2048`, `accumulation_steps=4`), `identity_mix`
+reduced median step time by 7.0% (2587 ms to 2406 ms) and peak memory by 5.8%
+(67.84 GiB to 63.91 GiB). On an A40 (native BF16, width 1024, 4 streams,
+`16x2048`), the backward optimizations reduced HC read+update branch time from
+9.20 ms to 7.51 ms and branch peak allocation from 1.32 GiB to 1.07 GiB.
+
+`test_identity_mix` checks forward outputs and first-order gradients against a
+PyTorch reference (relative RMS difference ~5e-7 in FP32, 0.35-0.5% in BF16).
+
+### Attention residuals (`attention_residual.py`)
+
+Fused Triton kernels adapted from FLA (`fla/ops/attnres/fused.py`) for Block
+and Full AttnRes, preserving the residual rounding boundary before output
+RMSNorm. Used when `model.attention_residual.backend=fla`.
+
+### Dynamic 1D convolutions (`dynamic_conv1d/`)
+
+Headwise (`headwise.py`) and low-rank (`lowrank.py`) Triton kernels for
+short dynamic convolutions on Q, K, and V (adapted from
+`OliverSieberling/dynamic-conv1d`). Used on CUDA for standard sequences; packed
+documents use a boundary-aware PyTorch path.
+
+### Patch cross-entropy (`patch_loss.py`)
+
+`patch_cross_entropy_kernel` fuses cross-entropy, optional z-loss, and in-place
+logit gradient computation for shared-distribution patch targets during patch
+pretraining when `model.lm_head.loss_implementation=fused_linear`.

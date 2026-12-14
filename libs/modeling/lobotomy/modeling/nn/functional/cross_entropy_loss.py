@@ -5,9 +5,60 @@ from typing import Literal
 import torch
 import torch.nn.functional as F
 
+from lobotomy.runtime.accelerator import resolve
+
+from ...kernels._triton import has_npu_triton
+
 __all__ = ["cross_entropy_loss", "fused_linear_cross_entropy_loss"]
 
 log = logging.getLogger(__name__)
+
+
+def fused_cross_entropy_supported(
+    dtype: torch.dtype, device: torch.device, labels: torch.Tensor
+) -> bool:
+    """Whether :func:`cross_entropy_loss` will compute the loss with the fused kernel.
+
+    The logits shape and contiguity are assumed to be the natural ones (a projection
+    output viewed as ``(rows, vocab)``), so this answers for logits of ``dtype`` on
+    ``device`` with these ``labels``. Callers use it to size the loss's memory before
+    computing the logits: the fused kernel keeps the logits in their input dtype, while
+    the native ops save an fp32 upcast.
+    """
+    if (
+        dtype not in (torch.float16, torch.bfloat16, torch.float32)
+        or labels.dtype not in (torch.int32, torch.int64)
+        or not resolve(device).prefers_fused_ce_loss
+        or not has_npu_triton()
+    ):
+        return False
+    try:
+        from ...kernels.npu.cross_entropy import cross_entropy_sums  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _fused_cross_entropy_sums(
+    logits: torch.Tensor, labels: torch.Tensor, ignore_index: int
+) -> tuple[torch.Tensor, torch.Tensor] | None:
+    """The fused kernel's ``(ce_sum, log_z)``, or ``None`` to keep the native ops.
+
+    The kernel computes both losses from one row log-normalizer in one pass per
+    direction. It replaces the native chain only where that chain's several passes over
+    the full ``(N, vocab)`` logits are the measured cost, on a device that says so.
+    """
+    if (
+        logits.ndim != 2
+        or labels.shape != (logits.shape[0],)
+        or not logits.is_contiguous()
+        or not labels.is_contiguous()
+        or not fused_cross_entropy_supported(logits.dtype, logits.device, labels)
+    ):
+        return None
+    from ...kernels.npu.cross_entropy import cross_entropy_sums
+
+    return cross_entropy_sums(logits, labels, ignore_index)
 
 
 def cross_entropy_loss(
@@ -33,22 +84,43 @@ def cross_entropy_loss(
 
     :returns: The cross entropy loss and optionally the z-loss.
     """
-    logits = logits.float()
-    loss = F.cross_entropy(logits, labels, ignore_index=ignore_index, reduction=reduction)
+    if reduction in ("sum", "mean"):
+        sums = _fused_cross_entropy_sums(logits, labels, ignore_index)
+        if sums is not None:
+            ce_sum, log_z = sums
+            denom = 1 if reduction == "sum" else (labels != ignore_index).sum()
+            loss = ce_sum / denom
+            if not compute_z_loss:
+                return loss, None
+            z_squared = (log_z.square() * (labels != ignore_index)).sum()
+            return loss, z_loss_multiplier * z_squared / denom
 
+    logits = logits.float()
     if not compute_z_loss:
+        loss = F.cross_entropy(logits, labels, ignore_index=ignore_index, reduction=reduction)
         return loss, None
 
-    z_squared = logits.logsumexp(-1).pow(2)
-    mask = labels != ignore_index
+    # Compute the row log-normalizer once and derive both losses from it. Calling
+    # F.cross_entropy and then logits.logsumexp(-1) separately runs two full passes over
+    # the (N, vocab) logits in the forward and two more in the backward, which dominates
+    # the loss cost at large microbatches.
+    log_z = logits.logsumexp(-1)
+    valid = labels != ignore_index
+    targets = labels.masked_fill(~valid, 0)
+    target_logits = logits.gather(-1, targets.unsqueeze(-1)).squeeze(-1)
+    loss = (log_z - target_logits) * valid
+    z_squared = log_z.square()
     if reduction == "mean":
-        z_squared = (z_squared * mask).sum() / mask.sum()
+        count = valid.sum()
+        loss = loss.sum() / count
+        z_squared = (z_squared * valid).sum() / count
     elif reduction == "sum":
-        z_squared = (z_squared * mask).sum()
+        loss = loss.sum()
+        z_squared = (z_squared * valid).sum()
+    # For "none" the per-token losses are kept as-is, and z-loss stays unmasked at
+    # ignored tokens, matching the previous behavior.
 
-    z_loss = z_loss_multiplier * z_squared
-
-    return loss, z_loss
+    return loss, z_loss_multiplier * z_squared
 
 
 _fused_linear_cross_entropy_loss: Callable | None = None

@@ -5,6 +5,29 @@ import torch.nn.functional as F
 from torch import nn
 
 
+@torch.library.custom_op("lobotomy::hyper_gate_scalar_sigmoid", mutates_args=())
+def _scalar_sigmoid(logits: torch.Tensor) -> torch.Tensor:
+    """Materialize a gate before it broadcasts across the residual channels."""
+    return logits.sigmoid()
+
+
+@_scalar_sigmoid.register_fake
+def _fake_scalar_sigmoid(logits):
+    return torch.empty_like(logits)
+
+
+def _save_scalar_sigmoid(ctx, inputs, output):
+    del inputs
+    ctx.save_for_backward(output)
+
+
+def _scalar_sigmoid_backward(ctx, grad):
+    return torch.ops.aten.sigmoid_backward.default(grad, ctx.saved_tensors[0])
+
+
+_scalar_sigmoid.register_autograd(_scalar_sigmoid_backward, setup_context=_save_scalar_sigmoid)
+
+
 class HyperGate(nn.Module):
     """Per-stream gate weights produced from the normalized stream state.
 
@@ -111,9 +134,18 @@ class HyperGate(nn.Module):
     def _activate(self, logits):
         if self.config.activation == "identity":
             return logits
-        if self.config.activation == "sigmoid_x2":
-            return 2 * logits.sigmoid()
-        return logits.sigmoid()
+        if (
+            torch.compiler.is_compiling()
+            and logits.device.type == "npu"
+            and logits.dtype == torch.bfloat16
+            and logits.shape[-2:] == (4, 1)
+        ):
+            # DVM otherwise fuses sigmoid into the stream update after broadcasting,
+            # evaluating it across the full residual width rather than once per gate.
+            gate = _scalar_sigmoid(logits)
+        else:
+            gate = logits.sigmoid()
+        return 2 * gate if self.config.activation == "sigmoid_x2" else gate
 
 
 def _gate_input(normalized, config):
