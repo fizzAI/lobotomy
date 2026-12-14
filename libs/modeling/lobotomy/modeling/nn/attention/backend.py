@@ -117,8 +117,11 @@ class AttentionBackendName(StrEnum):
         the portable implementation refuses those batches. Everywhere else the portable
         implementation is the right starting point.
         """
+        # FIXME: that docstring is incomprehensible
         if resolve().supports_fused_attention:
             return cls.npu_fusion
+        if resolve().supports_flex_attention:
+            return cls.flex
         return cls.torch
 
     def get_class(self) -> type["AttentionBackend"]:
