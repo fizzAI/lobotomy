@@ -55,6 +55,8 @@ class NPUBlockGraph:
         self._replay: nn.Module | None = None
         self._shape: torch.Size | None = None
 
+    # FIXME: we should (somehow?) avoid graphing a custom nn.Sequential() executor
+    # to avoid disconnect between this and the actual transformer impl
     def __call__(self, model: Transformer, h: torch.Tensor) -> torch.Tensor:
         if model.blocks is not self.blocks or not model.training or not h.requires_grad:
             raise RuntimeError("NPU block replay requires the original model in training mode")
