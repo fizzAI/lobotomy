@@ -46,6 +46,13 @@ def report_dry_run(config: "FizzConfig") -> None:
                 f"[b blue]Estimated parameters with VHA folded, without MTP:[/] "
                 f"{folded_without_mtp:,d}"
             )
+    if (distill := config.recipe.distill) is not None:
+        rich.print(
+            f"[b blue]Distillation:[/] teacher={distill.teacher}, loss={distill.loss}, "
+            f"direction={distill.direction}, top_k={distill.top_k}, "
+            f"temperature={distill.temperature:g}, kl_coef={distill.kl_coef:g}, "
+            f"ce_coef={distill.ce_coef:g}"
+        )
     duration = config.trainer.max_duration
     if config.train_module.patch is not None and duration.unit == DurationUnit.epochs:
         rich.print(
@@ -108,6 +115,27 @@ class RuntimeReportCallback(Callback):
                 patch.total_steps * patch.batch_size,
             )
         log.info("Residual activation dtype: %s", getattr(module.model, "residual_dtype", None))
+        if (distillation := getattr(module, "distillation", None)) is not None:
+            teacher = getattr(module, "teacher_model", None)
+            log.info(
+                "Distillation: loss=%s; direction=%s; top_k=%d; temperature=%g; "
+                "kl_coef=%g; ce_coef=%g",
+                distillation.loss,
+                distillation.direction,
+                distillation.top_k,
+                distillation.temperature,
+                distillation.kl_coef,
+                distillation.ce_coef,
+            )
+            if teacher is not None:
+                teacher_dtypes: Counter[str] = Counter()
+                for p in teacher.parameters():
+                    teacher_dtypes[str(p.dtype)] += p.numel()
+                log.info(
+                    "Distillation teacher parameters: %d; by dtype: %s",
+                    sum(teacher_dtypes.values()),
+                    dict(teacher_dtypes),
+                )
         if (mtp := getattr(module.model, "mtp", None)) is not None:
             log.info("MTP: prediction depths=%d; loss weight=%g", mtp.num_layers, mtp.loss_weight)
         for i, group in enumerate(module.optim.param_groups):

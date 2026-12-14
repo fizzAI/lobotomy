@@ -32,6 +32,7 @@ from lobotomy.modeling.nn.transformer import (
 )
 from lobotomy.train.optim.scheduler import Scheduler
 from lobotomy.train.train_module import (
+    DistillationLoss,
     TransformerActivationCheckpointingConfig,
     TransformerActivationCheckpointingMode,
 )
@@ -55,7 +56,7 @@ from .optim import (
     configure_mtp_optimizer,
     configure_residual_gate_optimizer,
 )
-from .recipe import LoopRecipe, Recipe
+from .recipe import DistillRecipe, LoopRecipe, Recipe
 from .reporting import RuntimeReportCallback
 from .runtime import build_train_module, precision_dtypes, validate_runtime
 
@@ -176,6 +177,7 @@ def _derive_from_merged_config(
     _apply_load_strategy(config, overrides, recipe)
     _validate_schedule_free(config, overrides, defaults.optimizer)
     _configure_patch(config, overrides)
+    _validate_distillation(config, overrides)
 
     validate_runtime(config, recipe)
     config.dataset.validate()
@@ -188,6 +190,8 @@ def _resolve_recipe(overrides: Overrides) -> Recipe:
     recipe_base = Recipe()
     if recipe_base.loop is None and recipe_values.under("loop"):
         recipe_base.loop = LoopRecipe()
+    if recipe_base.distill is None and recipe_values.under("distill"):
+        recipe_base.distill = DistillRecipe()
     return merge(recipe_base, recipe_values)
 
 
@@ -196,6 +200,11 @@ def _validate_recipe(recipe: Recipe) -> None:
         raise ValueError(f"Unknown recipe.data.mix: {recipe.data.mix}")
     if recipe.loop is not None and recipe.engram.token_id_map_path:
         raise ValueError("Looped models do not support Engram")
+    if recipe.distill is not None:
+        if not recipe.distill.teacher:
+            raise ValueError("Set --recipe.distill.teacher=PATH to enable distillation")
+        if recipe.loop is not None:
+            raise ValueError("Distillation does not support looped transformers")
 
 
 def _resolve_tokenizer(recipe: Recipe) -> TokenizerConfig:
@@ -450,6 +459,38 @@ def _configure_patch(config: FizzConfig, overrides: Overrides) -> None:
         )
         config.trainer.max_duration = Duration.steps(module.patch.total_steps)
     config.trainer = config.trainer.with_callback("patch_training", PatchTrainingCallback())
+    if config.recipe.distill is not None:
+        raise ValueError("Distillation does not support patch training")
+
+
+def _validate_distillation(config: FizzConfig, overrides: Overrides) -> None:
+    if config.recipe.distill is None:
+        if config.train_module.distillation is not None:
+            raise ValueError("Configure distillation through recipe.distill")
+        if overrides.under("train_module.distillation"):
+            raise ValueError("Configure distillation through recipe.distill")
+        return
+    distillation = config.train_module.distillation
+    if distillation is None:
+        raise ValueError("recipe.distill requires a distillation train module configuration")
+    if config.model.mtp is not None:
+        raise ValueError("Distillation does not support multi-token prediction")
+    if config.model.loop is not None:
+        raise ValueError("Distillation does not support looped transformers")
+    if config.train_module.npu_graph:
+        raise ValueError("Distillation does not support NPU graph replay")
+    if config.train_module.float8_config is not None and config.train_module.float8_config.enabled:
+        raise ValueError("Distillation does not support float8 training")
+    if config.train_module.patch is not None:
+        raise ValueError("Distillation does not support patch training")
+    if (
+        distillation.loss == DistillationLoss.topk_kl
+        and distillation.top_k > config.model.vocab_size
+    ):
+        raise ValueError(
+            f"recipe.distill.top_k ({distillation.top_k}) must not exceed "
+            f"model.vocab_size ({config.model.vocab_size})"
+        )
 
 
 def configure_patch_dataset(

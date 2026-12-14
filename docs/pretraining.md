@@ -306,6 +306,42 @@ next-token training:
   uses a fused Triton patch cross-entropy kernel (see
   [kernel notes](kernels.md#patch-cross-entropy-patch_losspy)).
 
+## Distillation
+
+Fizz can distill a frozen teacher into the training model on the same corpus
+batches used for ordinary pretraining. Enable it with a teacher checkpoint:
+
+```bash
+uv run lobotomy-fizz-pretrain \
+  --recipe.model_shape=350m-v3 \
+  --recipe.distill.teacher=/path/to/teacher-run-or-checkpoint \
+  --recipe.distill.loss=full_kl \
+  --trainer.save_folder=./checkpoints
+```
+
+Options under `recipe.distill`:
+
+| Setting | Meaning |
+| --- | --- |
+| `teacher` | Teacher checkpoint step directory, or run folder; required to enable distillation |
+| `loss` | `full_kl` over the full vocabulary or `topk_kl` over the teacher's top-k tokens |
+| `direction` | `forward` gives KL(teacher || student); `reverse` gives KL(student || teacher) |
+| `top_k` | Number of teacher tokens kept by `topk_kl` (both distributions are renormalized over them) |
+| `temperature` | Temperature applied to both logits before the KL term |
+| `kl_coef` | Weight of the per-token KL term (must be positive) |
+| `ce_coef` | Weight of an optional next-token CE term on the same labels (default 0) |
+
+The teacher's model configuration and tokenizer metadata are read from the
+teacher checkpoint's `config.json`. Teacher and student must have identical
+tokenizer metadata and vocabulary sizes. Teacher weights are loaded and frozen
+on each rank; they are not saved in the student's checkpoints, so resuming needs
+the same teacher path to remain available. The run logs `train/distillation KL`
+separately from `train/CE loss`.
+
+Distillation currently rejects patch training, MTP, looped transformers, NPU
+graph replay, and Float8 training. Full-vocabulary logits are computed in
+bounded chunks and checkpointed during backward.
+
 ## Checkpoints and resuming
 
 Set `trainer.load_path` to choose a checkpoint and `recipe.load_mode` to control

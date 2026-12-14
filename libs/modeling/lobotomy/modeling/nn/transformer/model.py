@@ -1,5 +1,6 @@
 import logging
 from collections import defaultdict
+from collections.abc import Callable
 from contextlib import nullcontext
 from functools import cached_property
 from itertools import chain
@@ -678,6 +679,8 @@ class Transformer(nn.Module):
         return_logits: bool | None = None,
         logits_to_keep: int | torch.Tensor = 0,
         return_hidden_states: bool = False,
+        apply_head_norm: bool = True,
+        hidden_loss: Callable[[torch.Tensor], Any] | None = None,
         compute_mtp: bool | None = None,
         num_loops: int | None = None,
         block_graph: "NPUBlockGraph | None" = None,
@@ -708,6 +711,12 @@ class Transformer(nn.Module):
             with the LM head's final normalization applied when it has one. This is the
             representation the vocabulary projection would consume. Cannot be combined with
             ``labels``.
+        :param apply_head_norm: Apply the LM head's final normalization when
+            ``return_hidden_states`` is true. Set to false to project the hidden states
+            through an LM head directly.
+        :param hidden_loss: Callable applied to the final pre-head hidden states instead of
+            the LM head. It owns the head projection and returns the model output. Cannot be
+            combined with ``labels``, ``return_hidden_states``, or patch training.
         :param compute_mtp: Whether to add the MTP objective. Defaults to enabled during
             training with labels and an MTP config, and disabled during evaluation.
         :param num_loops: The number of iterations of the looped body to run. Only used by
@@ -720,6 +729,15 @@ class Transformer(nn.Module):
             raise ValueError("Input length must be divisible by a positive patch size")
         if return_hidden_states and labels is not None:
             raise ValueError("'return_hidden_states' cannot be combined with 'labels'")
+        if hidden_loss is not None:
+            if labels is not None:
+                raise ValueError("'hidden_loss' cannot be combined with 'labels'")
+            if return_hidden_states:
+                raise ValueError("'hidden_loss' cannot be combined with 'return_hidden_states'")
+            if patch_size != 1:
+                raise NotImplementedError("'hidden_loss' is not compatible with patch training")
+            if self.lm_head is None:
+                raise ValueError("'hidden_loss' requires an LM head")
         raw_patch_ids = None
         if patch_size > 1:
             if self.mtp is not None or self.engrams or self._has_stem:
@@ -877,7 +895,12 @@ class Transformer(nn.Module):
                 h = h.unflatten(-1, (self.hyper_connection.streams, self.d_model))
                 h = h.sum(-2) if self.hyper_connection.read_reduction == "sum" else h.mean(-2)
 
+        if hidden_loss is not None:
+            return hidden_loss(h)
+
         if return_hidden_states:
+            if not apply_head_norm:
+                return h
             # The LM head owns the final normalization, so apply it here to return the
             # representation its vocabulary projection would consume.
             norm = getattr(self.lm_head, "norm", None) if self.lm_head is not None else None

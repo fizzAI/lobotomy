@@ -11,6 +11,7 @@ import torch.distributed.checkpoint.state_dict as dist_cp_sd
 from prejac import ScheduleFreePlusAdamW
 from torch.distributed._composable.replicate import DDP
 from torch.distributed.fsdp import FSDPModule, FullyShardedDataParallel
+from torch.distributed.tensor import DTensor
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data.utils import get_labels, get_patch_labels, split_batch
@@ -21,7 +22,7 @@ from lobotomy.modeling.distributed.parallel import (
     get_dp_process_group,
 )
 from lobotomy.modeling.float8 import Float8Config
-from lobotomy.modeling.nn.lm_head import LMOutputWithLoss
+from lobotomy.modeling.nn.lm_head import LMHead, LMOutputWithLoss
 from lobotomy.modeling.nn.transformer import LoopedTransformer, Transformer
 from lobotomy.modeling.nn.transformer.config import TransformerActivationCheckpointingMode
 from lobotomy.modeling.nn.transformer.parallel import (
@@ -61,6 +62,7 @@ from .common import (
     record_grad_norm,
     total_grad_norm,
 )
+from .distillation import DistillationConfig, DistillationHeadLoss, DistillationLoss
 from .patch import PatchTrainingConfig
 
 if TYPE_CHECKING:
@@ -68,6 +70,62 @@ if TYPE_CHECKING:
     from torch.optim import Optimizer
 
 log = logging.getLogger(__name__)
+
+
+def _validate_distillation_setup(
+    model: Transformer,
+    teacher_model: Transformer | None,
+    config: DistillationConfig,
+    *,
+    patch: PatchTrainingConfig | None,
+    npu_graph: bool,
+    float8_config: Float8Config | None,
+) -> None:
+    if patch is not None:
+        raise OLMoConfigurationError("Distillation does not support patch training")
+    if npu_graph:
+        raise OLMoConfigurationError("Distillation does not support NPU graph replay")
+    if float8_config is not None and float8_config.enabled:
+        raise OLMoConfigurationError("Distillation does not support float8 training")
+    if isinstance(model, LoopedTransformer) or model.mtp is not None:
+        raise OLMoConfigurationError("Distillation does not support looped or MTP students")
+    if teacher_model is None:
+        raise OLMoConfigurationError("Distillation requires a teacher_model")
+    if not isinstance(teacher_model, Transformer):
+        raise OLMoConfigurationError("Distillation teacher must be a Transformer")
+    if any(p.is_meta for p in teacher_model.parameters()):
+        raise OLMoConfigurationError(
+            "Distillation teacher must be materialized with loaded weights"
+        )
+    if isinstance(teacher_model, LoopedTransformer) or teacher_model.mtp is not None:
+        raise OLMoConfigurationError("Distillation does not support looped or MTP teachers")
+    if model.vocab_size != teacher_model.vocab_size:
+        raise OLMoConfigurationError(
+            "Distillation teacher and student must have matching vocabularies"
+        )
+    if not isinstance(model.lm_head, LMHead) or not isinstance(teacher_model.lm_head, LMHead):
+        raise OLMoConfigurationError("Distillation requires standard LM heads")
+    if config.loss == DistillationLoss.topk_kl and config.top_k > model.vocab_size:
+        raise OLMoConfigurationError(
+            f"Distillation top_k ({config.top_k}) exceeds vocab_size ({model.vocab_size})"
+        )
+    if any(isinstance(p, DTensor) for p in teacher_model.parameters()):
+        raise OLMoConfigurationError(
+            "Distillation teacher must be replicated on each rank, not sharded"
+        )
+    if {id(p) for p in model.parameters()} & {id(p) for p in teacher_model.parameters()}:
+        raise OLMoConfigurationError("Distillation teacher must not share parameters with student")
+    student_storage = {
+        (p.device, p.untyped_storage().data_ptr())
+        for p in model.parameters()
+        if not p.is_meta and p.numel()
+    }
+    if any(
+        (p.device, p.untyped_storage().data_ptr()) in student_storage
+        for p in teacher_model.parameters()
+        if p.numel()
+    ):
+        raise OLMoConfigurationError("Distillation teacher must not share storage with student")
 
 
 class TransformerTrainModule(CheckpointStateMixin, TrainModule):
@@ -134,6 +192,8 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         compile_mode: str = "default",
         npu_graph: bool = False,
         patch: PatchTrainingConfig | None = None,
+        distillation: DistillationConfig | None = None,
+        teacher_model: Transformer | None = None,
     ):
         super().__init__()
 
@@ -165,6 +225,22 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
 
         # Build world mesh.
         self.device = device or get_default_device()
+        self.distillation = distillation
+        self.teacher_model: Transformer | None = None
+        if distillation is not None:
+            _validate_distillation_setup(
+                model,
+                teacher_model,
+                distillation,
+                patch=patch,
+                npu_graph=npu_graph,
+                float8_config=float8_config,
+            )
+            assert teacher_model is not None
+            self.teacher_model = teacher_model.to(self.device).eval().requires_grad_(False)
+            self.teacher_model.zero_grad(set_to_none=True)
+        elif teacher_model is not None:
+            raise OLMoConfigurationError("teacher_model requires a distillation config")
         self.world_mesh: DeviceMesh | None = None
         if is_distributed():
             self.world_mesh = build_world_mesh(dp=dp_config, device_type=self.device.type)
@@ -429,6 +505,9 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         # Batch losses to record.
         ce_batch_loss = move_to_device(torch.tensor(0.0), self.device)
         objective_batch_loss = move_to_device(torch.tensor(0.0), self.device)
+        kl_batch_loss: torch.Tensor | None = None
+        if self.distillation is not None:
+            kl_batch_loss = move_to_device(torch.tensor(0.0), self.device)
         z_batch_loss: torch.Tensor | None = None
         if self.z_loss_multiplier is not None:
             z_batch_loss = move_to_device(torch.tensor(0.0), self.device)
@@ -482,21 +561,35 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
                     loop_counts_seen.append(num_loops)
 
                 # Run forward pass, get losses.
-                _, loss, ce_loss, z_loss = self.model_forward(
-                    input_ids,
-                    labels=labels,
-                    ignore_index=self.label_ignore_index,
-                    loss_reduction="sum",
-                    z_loss_multiplier=self.z_loss_multiplier,
-                    loss_div_factor=batch_num_tokens_for_loss,
-                    return_logits=False,
-                    **model_kwargs,
-                )
+                kl_loss: torch.Tensor | None = None
+                if self.distillation is None:
+                    _, loss, ce_loss, z_loss = self.model_forward(
+                        input_ids,
+                        labels=labels,
+                        ignore_index=self.label_ignore_index,
+                        loss_reduction="sum",
+                        z_loss_multiplier=self.z_loss_multiplier,
+                        loss_div_factor=batch_num_tokens_for_loss,
+                        return_logits=False,
+                        **model_kwargs,
+                    )
+                else:
+                    head_loss = self._distillation_head_loss(
+                        input_ids, labels, model_kwargs, batch_num_tokens_for_loss
+                    )
+                    _, loss, ce_loss, z_loss = self.model_forward(
+                        input_ids, hidden_loss=head_loss, **model_kwargs
+                    )
+                    kl_loss = head_loss.kl_loss
+                    assert kl_loss is not None
 
                 # Update the total optimization objective and its logged components.
                 local_ce_loss = get_local_tensor(ce_loss.detach())
                 objective_batch_loss += get_local_tensor(loss.detach())
                 ce_batch_loss += local_ce_loss
+                if kl_loss is not None:
+                    assert kl_batch_loss is not None
+                    kl_batch_loss += get_local_tensor(kl_loss.detach())
                 if num_loops is not None:
                     loop_count_ce_loss = ce_loss_by_loop_count.setdefault(
                         num_loops, move_to_device(torch.tensor(0.0), self.device)
@@ -523,17 +616,28 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         # Record loss metrics.
         if isinstance(self.optim, SkipStepOptimizer):
             # Need to reduce the loss right away for the SkipStepOptimizer.
-            optimizer_losses = torch.stack((ce_batch_loss, objective_batch_loss))
+            components = [ce_batch_loss, objective_batch_loss]
+            if kl_batch_loss is not None:
+                components.append(kl_batch_loss)
+            optimizer_losses = torch.stack(components)
             if is_distributed():
                 optimizer_losses.div_(self._reduce_divide_factor)
                 dist.all_reduce(optimizer_losses)
                 optimizer_losses.div_(self.world_size)
                 optimizer_losses.mul_(self._reduce_divide_factor)
-            ce_batch_loss, objective_batch_loss = optimizer_losses.unbind()
+            ce_batch_loss, objective_batch_loss = optimizer_losses[:2]
+            if kl_batch_loss is not None:
+                kl_batch_loss = optimizer_losses[2]
             self.record_ce_loss(ce_batch_loss)
+            if kl_batch_loss is not None:
+                self.record_metric("distillation KL", kl_batch_loss, namespace="train")
             self.optim.latest_loss = objective_batch_loss
         else:
             self.record_ce_loss(ce_batch_loss, ReduceType.mean)
+            if kl_batch_loss is not None:
+                self.record_metric(
+                    "distillation KL", kl_batch_loss, ReduceType.mean, namespace="train"
+                )
         if z_batch_loss is not None:
             assert self.z_loss_multiplier is not None
             self.record_metric(
@@ -688,6 +792,51 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
 
     def zero_grads(self):
         self.optim.zero_grad(set_to_none=not self._use_stable_grad_buffers)
+
+    def _teacher_hidden_states(
+        self, input_ids: torch.Tensor, model_kwargs: dict[str, Any]
+    ) -> torch.Tensor:
+        if self.teacher_model is None:
+            raise RuntimeError("Distillation teacher is not available")
+        with torch.no_grad(), self._model_forward_context():
+            hidden = self.teacher_model(
+                input_ids,
+                labels=None,
+                compute_mtp=False,
+                return_hidden_states=True,
+                apply_head_norm=False,
+                **model_kwargs,
+            )
+        if not isinstance(hidden, torch.Tensor):
+            raise TypeError("Distillation teacher did not return hidden states")
+        return hidden
+
+    def _distillation_head_loss(
+        self,
+        input_ids: torch.Tensor,
+        labels: torch.Tensor | None,
+        model_kwargs: dict[str, Any],
+        denominator: torch.Tensor | float,
+    ) -> DistillationHeadLoss:
+        if self.distillation is None or self.teacher_model is None:
+            raise RuntimeError("Distillation is not configured")
+        if labels is None:
+            raise RuntimeError("Distillation requires labels")
+        lm_head = self.model.lm_head
+        teacher_lm_head = self.teacher_model.lm_head
+        if not isinstance(lm_head, LMHead) or not isinstance(teacher_lm_head, LMHead):
+            raise OLMoConfigurationError("Distillation requires standard LM heads")
+        return DistillationHeadLoss(
+            student_lm_head=lm_head,
+            teacher_lm_head=teacher_lm_head,
+            teacher_hidden=self._teacher_hidden_states(input_ids, model_kwargs),
+            labels=labels,
+            config=self.distillation,
+            ignore_index=self.label_ignore_index,
+            denominator=denominator,
+            z_loss_multiplier=self.z_loss_multiplier,
+            vocab_size=self.model.vocab_size,
+        )
 
     def model_forward(
         self, input_ids: torch.Tensor, labels: torch.Tensor | None = None, **kwargs

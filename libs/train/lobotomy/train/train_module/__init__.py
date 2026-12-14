@@ -6,6 +6,9 @@ from .train_module import (
     TrainModule,
 )
 from .transformer import (
+    DistillationConfig,
+    DistillationDirection,
+    DistillationLoss,
     PatchTrainingConfig,
     TransformerActivationCheckpointingConfig,
     TransformerActivationCheckpointingMode,
@@ -17,6 +20,9 @@ from .transformer import (
 
 __all__ = [
     "BasicTrainModule",
+    "DistillationConfig",
+    "DistillationDirection",
+    "DistillationLoss",
     "EvalBatchSizeUnit",
     "EvalBatchSpec",
     "PatchTrainingConfig",

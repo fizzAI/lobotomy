@@ -5,10 +5,14 @@ from .config import (
     TransformerDataParallelWrappingStrategy,
     TransformerTrainModuleConfig,
 )
+from .distillation import DistillationConfig, DistillationDirection, DistillationLoss
 from .patch import PatchTrainingConfig
 from .train_module import TransformerTrainModule
 
 __all__ = [
+    "DistillationConfig",
+    "DistillationDirection",
+    "DistillationLoss",
     "PatchTrainingConfig",
     "TransformerActivationCheckpointingConfig",
     "TransformerActivationCheckpointingMode",

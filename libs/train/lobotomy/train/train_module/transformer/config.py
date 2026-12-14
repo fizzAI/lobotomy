@@ -30,6 +30,7 @@ __all__ = [
 if TYPE_CHECKING:
     from .train_module import TransformerTrainModule
 
+from .distillation import DistillationConfig
 from .patch import PatchTrainingConfig
 
 log = logging.getLogger(__name__)
@@ -58,6 +59,8 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
     scheduler: Scheduler | None = None
     patch: PatchTrainingConfig | None = None
     """Optional resolved patch pretraining schedule."""
+    distillation: DistillationConfig | None = None
+    """Optional off-policy KL distillation from a frozen teacher model."""
 
     # Model settings.
 
@@ -89,12 +92,15 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
         self,
         model: Transformer,
         device: torch.device | None = None,
+        *,
+        teacher_model: Transformer | None = None,
     ) -> "TransformerTrainModule":
         """
         Build the train module.
 
         :param model: The :class:`~lobotomy.modeling.nn.transformer.Transformer` model to train.
         :param device: The device to train on.
+        :param teacher_model: Frozen teacher required when :data:`distillation` is set.
         """
         from .train_module import TransformerTrainModule
 
@@ -111,5 +117,6 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
         return TransformerTrainModule(
             model=model,
             device=device,
+            teacher_model=teacher_model,
             **kwargs,
         )

@@ -13,8 +13,8 @@ multiple accelerator backends. It started as a fork of OLMo-core.
   Engram memory, and patch pretraining.
 - **Tokenization**: Streaming tokenization of Hugging Face datasets, including
   text and chat data with tool calls, shard upload, and document-aware packing.
-- **Post-training**: RL (GRPO, GSPO, DAPO) and offline preference optimization
-  (DPO, IPO, SimPO, ORPO, APO-zero).
+- **Post-training**: RL (GRPO, GSPO, DAPO), off-policy KL distillation from a frozen
+  teacher, and offline preference optimization (DPO, IPO, SimPO, ORPO, APO-zero).
 - **Embeddings**: Embedding model training and Sentence Transformers export.
 - **Evaluation**: In-loop evaluation of cross-entropy, bits per byte, and
   long-context retrieval.

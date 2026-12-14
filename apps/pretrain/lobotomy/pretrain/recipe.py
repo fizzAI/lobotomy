@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from lobotomy.config import Config
+from lobotomy.train.train_module import DistillationDirection, DistillationLoss
 
 from .defaults import DEFAULT_DATA_MIX, DEFAULT_MODEL_SHAPE, DEFAULT_PREDOWNLOAD_WORKERS
 
@@ -100,6 +101,20 @@ class RegularizationRecipe(Config):
 
 
 @dataclass
+class DistillRecipe(Config):
+    """Off-policy KL distillation from a frozen teacher checkpoint."""
+
+    teacher: str | None = None
+    """Teacher checkpoint step directory, or a run folder containing step checkpoints."""
+    loss: DistillationLoss = DistillationLoss.full_kl
+    direction: DistillationDirection = DistillationDirection.forward
+    top_k: int = 64
+    temperature: float = 1.0
+    kl_coef: float = 1.0
+    ce_coef: float = 0.0
+
+
+@dataclass
 class Recipe(Config):
     """Presets and coordinated settings, separate from native field overrides."""
 
@@ -120,3 +135,5 @@ class Recipe(Config):
     loop: LoopRecipe | None = None
     """Optional looped transformer replacing the standard dense model; set any loop field
     to enable it, or ``recipe.loop=null`` to disable."""
+    distill: DistillRecipe | None = None
+    """Optional KL distillation from a frozen teacher; set any field to enable it."""

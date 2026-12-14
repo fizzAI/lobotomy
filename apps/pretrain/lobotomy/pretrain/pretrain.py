@@ -6,6 +6,7 @@ from lobotomy.cli import prepare_training_environment, teardown_training_environ
 from lobotomy.cli.callbacks import ConfigSaverCallback
 from lobotomy.data.patch_data_loader import PatchDataLoader
 from lobotomy.io import is_url
+from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.distributed import default_distributed_backend
 from lobotomy.runtime.environment import prepare_cli_environment
 from lobotomy.runtime.random import seed_all
@@ -17,6 +18,7 @@ from .config import (
     prepare_data,
     resolve_patch_schedule,
 )
+from .distill import load_teacher_model
 from .reporting import report_dry_run
 
 
@@ -35,8 +37,13 @@ def main() -> None:
             backend=default_distributed_backend(),
         )
         seed_all(config.init_seed)
+        teacher_model = (
+            load_teacher_model(config, get_default_device())
+            if config.train_module.distillation is not None
+            else None
+        )
         model = config.model.build(init_device="meta")
-        train_module = config.train_module.build(model)
+        train_module = config.train_module.build(model, teacher_model=teacher_model)
         dataset_config = deepcopy(config.dataset)
         loader_config = deepcopy(config.data_loader)
         configure_patch_dataset(config, dataset_config, loader_config)

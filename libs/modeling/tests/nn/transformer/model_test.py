@@ -456,3 +456,46 @@ def test_return_hidden_states_matches_the_lm_head_input():
 
     with pytest.raises(ValueError, match="return_hidden_states"):
         model(input_ids, labels=input_ids, return_hidden_states=True)
+
+
+def test_pre_norm_hidden_states_project_through_lm_head():
+    config = TransformerConfig.llama_like(
+        d_model=16,
+        vocab_size=64,
+        n_layers=2,
+        n_heads=2,
+        feed_forward=FeedForwardConfig(hidden_size=32, bias=False),
+    )
+    model = config.build(init_device="cpu")
+    model.init_weights(device=torch.device("cpu"))
+    input_ids = torch.randint(0, config.vocab_size, (2, 8))
+
+    hidden = model(input_ids, return_hidden_states=True, apply_head_norm=False)
+    torch.testing.assert_close(model.lm_head(hidden), model(input_ids))
+
+
+def test_hidden_loss_receives_pre_head_hidden_states():
+    config = TransformerConfig.llama_like(
+        d_model=16,
+        vocab_size=64,
+        n_layers=2,
+        n_heads=2,
+        feed_forward=FeedForwardConfig(hidden_size=32, bias=False),
+    )
+    model = config.build(init_device="cpu")
+    model.init_weights(device=torch.device("cpu"))
+    input_ids = torch.randint(0, config.vocab_size, (2, 8))
+    expected = model(input_ids, return_hidden_states=True, apply_head_norm=False)
+    seen = {}
+
+    def hidden_loss(hidden):
+        seen["hidden"] = hidden
+        return hidden.sum()
+
+    output = model(input_ids, hidden_loss=hidden_loss)
+    torch.testing.assert_close(seen["hidden"], expected)
+    torch.testing.assert_close(output, expected.sum())
+    with pytest.raises(ValueError, match="hidden_loss"):
+        model(input_ids, labels=input_ids, hidden_loss=hidden_loss)
+    with pytest.raises(ValueError, match="hidden_loss"):
+        model(input_ids, return_hidden_states=True, hidden_loss=hidden_loss)

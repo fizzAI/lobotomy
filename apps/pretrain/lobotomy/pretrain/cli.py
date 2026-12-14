@@ -17,6 +17,8 @@ def get_parser() -> DottedParser:
         "Enable Full/Block AttnRes with --model.attention_residual.block_size=1 (or larger). "
         "Enable multi-token prediction with --model.mtp.num_layers=1 "
         "and --model.mtp.loss_weight=0.3. "
+        "Enable off-policy KL distillation with --recipe.distill.teacher=PATH "
+        "and --recipe.distill.loss=full_kl or topk_kl. "
         "Clamp SwiGLU branches with --model.block.feed_forward.swiglu_limit=10. "
         "Use --dry-run to inspect the complete resolved experiment.",
         epilog=config_help(Recipe(), "recipe"),
