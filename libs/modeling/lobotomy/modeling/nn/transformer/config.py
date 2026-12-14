@@ -17,6 +17,7 @@ from ..attention import (
     AttentionBackendName,
     AttentionConfig,
     AttentionType,
+    GateActivation,
     GateConfig,
     GateGranularity,
     SlidingWindowAttentionConfig,
@@ -1451,6 +1452,27 @@ class TransformerConfig(ModelConfig):
         return cls._qwen3("32B", vocab_size, kwargs)
 
     @classmethod
+    def olmicro_2_7B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
+        """The Olmicro 2.7B hybrid model configuration."""
+        return cls.olmicro_like(
+            d_model=1536,
+            vocab_size=vocab_size,
+            n_layers=30,
+            n_heads=16,
+            n_kv_heads=8,
+            head_dim=128,
+            intermediate_size=12288,
+            linear_num_key_heads=16,
+            linear_num_value_heads=16,
+            linear_key_head_dim=128,
+            linear_value_head_dim=256,
+            linear_conv_kernel_dim=4,
+            embed_scale=math.sqrt(1536),
+            dtype=kwargs.pop("dtype", DType.bfloat16),
+            **kwargs,
+        )
+
+    @classmethod
     def qwen3_5_0_8B(cls, vocab_size: int, **kwargs) -> "TransformerConfig":
         return cls._preset(
             "qwen3_5_like",
@@ -1581,6 +1603,133 @@ class TransformerConfig(ModelConfig):
             lm_head=LMHeadConfig(layer_norm=layer_norm, bias=False, dtype=dtype),
             dtype=dtype,
             tie_word_embeddings=kwargs.pop("tie_word_embeddings", True),
+            **kwargs,
+        )
+
+    @classmethod
+    def olmicro_like(
+        cls,
+        *,
+        d_model: int,
+        vocab_size: int,
+        n_layers: int,
+        n_heads: int,
+        n_kv_heads: int,
+        head_dim: int,
+        intermediate_size: int,
+        linear_num_key_heads: int | None = None,
+        linear_num_value_heads: int | None = None,
+        linear_key_head_dim: int | None = None,
+        linear_value_head_dim: int | None = None,
+        linear_conv_kernel_dim: int = 4,
+        linear_allow_neg_eigval: bool = True,
+        linear_norm_eps: float = 1e-5,
+        layer_types: list[str] | None = None,
+        rms_norm_eps: float = 1e-6,
+        embedding_norm_eps: float = 1e-6,
+        embed_scale: float | None = None,
+        use_attention_gate: bool = True,
+        use_head_qk_norm: bool = True,
+        tie_word_embeddings: bool = False,
+        attn_backend: AttentionBackendName | None = None,
+        dtype: DType = DType.float32,
+        **kwargs,
+    ) -> "TransformerConfig":
+        """Create an Olmicro-like hybrid model configuration.
+
+        Olmicro combines GatedDeltaNet (linear attention) layers with NoPE full
+        attention layers using peri-norm (pre- and post-norm) blocks, full-width
+        elementwise sigmoid attention gating, per-head QK normalization, and an
+        embedding norm after the embedding scale.
+        """
+        linear_num_key_heads = (
+            n_heads if linear_num_key_heads is None else linear_num_key_heads
+        )
+        linear_num_value_heads = (
+            n_heads if linear_num_value_heads is None else linear_num_value_heads
+        )
+        linear_key_head_dim = head_dim if linear_key_head_dim is None else linear_key_head_dim
+        linear_value_head_dim = (
+            2 * linear_key_head_dim if linear_value_head_dim is None else linear_value_head_dim
+        )
+        if layer_types is None:
+            layer_types = [
+                "full_attention" if i % 5 == 4 else "linear_attention" for i in range(n_layers)
+            ]
+            if n_layers > 0 and "full_attention" not in layer_types:
+                layer_types[-1] = "full_attention"
+        if len(layer_types) != n_layers:
+            raise OLMoConfigurationError(
+                f"'layer_types' ({len(layer_types)}) must match 'n_layers' ({n_layers})"
+            )
+        unknown = set(layer_types) - {"linear_attention", "full_attention"}
+        if unknown:
+            raise OLMoConfigurationError(f"Unknown Olmicro layer types: {sorted(unknown)}")
+
+        layer_norm = LayerNormConfig(
+            name=LayerNormType.rms, eps=rms_norm_eps, bias=False, dtype=dtype
+        )
+        feed_forward = FeedForwardConfig(
+            hidden_size=intermediate_size, bias=False, dtype=dtype
+        )
+        gdn_block = TransformerBlockConfig(
+            name=TransformerBlockType.peri_norm,
+            sequence_mixer=GatedDeltaNetConfig(
+                n_heads=linear_num_key_heads,
+                n_v_heads=linear_num_value_heads,
+                head_dim=linear_key_head_dim,
+                expand_v=linear_value_head_dim / linear_key_head_dim,
+                allow_neg_eigval=linear_allow_neg_eigval,
+                conv_size=linear_conv_kernel_dim,
+                norm_eps=linear_norm_eps,
+                dtype=dtype,
+            ),
+            feed_forward=feed_forward.copy(),
+            layer_norm=layer_norm,
+        )
+        attn_block = TransformerBlockConfig(
+            name=TransformerBlockType.peri_norm,
+            sequence_mixer=AttentionConfig(
+                name=AttentionType.default,
+                n_heads=n_heads,
+                n_kv_heads=n_kv_heads,
+                head_dim=head_dim,
+                bias=False,
+                rope=None,
+                gate=(
+                    GateConfig(
+                        granularity=GateGranularity.elementwise,
+                        activation=GateActivation.sigmoid,
+                        full_precision=True,
+                    )
+                    if use_attention_gate
+                    else None
+                ),
+                qk_norm=layer_norm,
+                use_head_qk_norm=use_head_qk_norm,
+                backend=attn_backend,
+                dtype=dtype,
+            ),
+            feed_forward=feed_forward.copy(),
+            layer_norm=layer_norm,
+        )
+        embedding_norm = LayerNormConfig(
+            name=LayerNormType.rms, eps=embedding_norm_eps, bias=False, dtype=dtype
+        )
+        return cls(
+            d_model=d_model,
+            vocab_size=vocab_size,
+            n_layers=n_layers,
+            block={"gdn": gdn_block, "attn": attn_block},
+            block_pattern=[
+                "gdn" if layer_type == "linear_attention" else "attn"
+                for layer_type in layer_types
+            ],
+            lm_head=LMHeadConfig(layer_norm=layer_norm, bias=False, dtype=dtype),
+            embedding_norm=embedding_norm,
+            embed_scale=math.sqrt(d_model) if embed_scale is None else embed_scale,
+            dtype=dtype,
+            tie_word_embeddings=tie_word_embeddings,
             **kwargs,
         )
 

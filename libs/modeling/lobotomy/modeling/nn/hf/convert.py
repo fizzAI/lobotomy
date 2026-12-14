@@ -287,8 +287,141 @@ def _get_hf_model_to_olmo_core_one_to_one_templates(
 def _get_converter_from_hf(model_type: str | None = None) -> StateConverter:
     if model_type == "rambley_v2":
         return _get_rambley_v2_converter(from_hf=True)
+    if model_type == "olmicro":
+        return _get_olmicro_converter()
     mapping_templates = _get_hf_model_to_olmo_core_one_to_one_templates(model_type)
     return StateConverter(mapping_templates)
+
+
+#: Olmicro per-layer weights shared by linear-attention and full-attention layers.
+_OLMICRO_SHARED_LAYER_WEIGHTS: dict[str, str] = {
+    "input_layernorm.weight": "attention_norm.weight",
+    "post_attention_layernorm.weight": "post_attention_norm.weight",
+    "ffn_layernorm.weight": "feed_forward_norm.weight",
+    "post_feedforward_layernorm.weight": "post_feed_forward_norm.weight",
+    "mlp.gate_proj.weight": "feed_forward.w1.weight",
+    "mlp.up_proj.weight": "feed_forward.w3.weight",
+    "mlp.down_proj.weight": "feed_forward.w2.weight",
+}
+
+#: Olmicro weights for full-attention layers.
+_OLMICRO_ATTENTION_LAYER_WEIGHTS: dict[str, str] = {
+    "self_attn.q_proj.weight": "attention.w_q.weight",
+    "self_attn.k_proj.weight": "attention.w_k.weight",
+    "self_attn.v_proj.weight": "attention.w_v.weight",
+    "self_attn.o_proj.weight": "attention.w_out.weight",
+    "self_attn.q_norm.weight": "attention.q_norm.weight",
+    "self_attn.k_norm.weight": "attention.k_norm.weight",
+    "self_attn.attn_gate.weight": "attention.w_g.weight",
+}
+
+#: Olmicro weights for GatedDeltaNet (linear-attention) layers.
+_OLMICRO_LINEAR_ATTENTION_LAYER_WEIGHTS: dict[str, str] = {
+    "linear_attn.q_proj.weight": "attention.w_q.weight",
+    "linear_attn.k_proj.weight": "attention.w_k.weight",
+    "linear_attn.v_proj.weight": "attention.w_v.weight",
+    "linear_attn.a_proj.weight": "attention.w_a.weight",
+    "linear_attn.b_proj.weight": "attention.w_b.weight",
+    "linear_attn.g_proj.weight": "attention.w_g.weight",
+    "linear_attn.o_proj.weight": "attention.w_out.weight",
+    "linear_attn.q_conv1d.weight": "attention.q_conv1d.weight",
+    "linear_attn.k_conv1d.weight": "attention.k_conv1d.weight",
+    "linear_attn.v_conv1d.weight": "attention.v_conv1d.weight",
+    "linear_attn.A_log": "attention.A_log",
+    "linear_attn.dt_bias": "attention.dt_bias",
+    "linear_attn.o_norm.weight": "attention.o_norm.weight",
+}
+
+#: Olmicro per-layer modules shared by both layer types.
+_OLMICRO_SHARED_LAYER_MODULES: dict[str, str] = {
+    "input_layernorm": "attention_norm",
+    "post_attention_layernorm": "post_attention_norm",
+    "ffn_layernorm": "feed_forward_norm",
+    "post_feedforward_layernorm": "post_feed_forward_norm",
+    "mlp": "feed_forward",
+    "mlp.gate_proj": "feed_forward.w1",
+    "mlp.up_proj": "feed_forward.w3",
+    "mlp.down_proj": "feed_forward.w2",
+}
+
+#: Olmicro modules for full-attention layers.
+_OLMICRO_ATTENTION_LAYER_MODULES: dict[str, str] = {
+    "self_attn": "attention",
+    "self_attn.q_proj": "attention.w_q",
+    "self_attn.k_proj": "attention.w_k",
+    "self_attn.v_proj": "attention.w_v",
+    "self_attn.o_proj": "attention.w_out",
+    "self_attn.q_norm": "attention.q_norm",
+    "self_attn.k_norm": "attention.k_norm",
+    "self_attn.attn_gate": "attention.w_g",
+}
+
+#: Olmicro modules for GatedDeltaNet (linear-attention) layers.
+_OLMICRO_LINEAR_ATTENTION_LAYER_MODULES: dict[str, str] = {
+    "linear_attn": "attention",
+    "linear_attn.q_proj": "attention.w_q",
+    "linear_attn.k_proj": "attention.w_k",
+    "linear_attn.v_proj": "attention.w_v",
+    "linear_attn.a_proj": "attention.w_a",
+    "linear_attn.b_proj": "attention.w_b",
+    "linear_attn.g_proj": "attention.w_g",
+    "linear_attn.o_proj": "attention.w_out",
+    "linear_attn.q_conv1d": "attention.q_conv1d",
+    "linear_attn.k_conv1d": "attention.k_conv1d",
+    "linear_attn.v_conv1d": "attention.v_conv1d",
+    "linear_attn.o_norm": "attention.o_norm",
+}
+
+
+def _get_olmicro_converter() -> StateConverter:
+    """Map Olmicro HF weights and modules onto the peri-norm hybrid model.
+
+    Olmicro layers alternate between GatedDeltaNet and full attention, but both
+    layer types share the same OLMo Core prefix. Including templates for both
+    branches is safe because only the keys of the active layer type are present
+    in a checkpoint, and :class:`StateConverter` ignores missing source keys.
+    """
+    templates = [
+        StateMappingTemplate("model.embed_tokens.weight", "embeddings.weight"),
+        StateMappingTemplate("model.embed_norm.weight", "embedding_norm.weight"),
+        StateMappingTemplate("model.norm.weight", "lm_head.norm.weight"),
+        StateMappingTemplate("lm_head.weight", "lm_head.w_out.weight"),
+        StateMappingTemplate("model.embed_tokens", "embeddings", StateType.module),
+        StateMappingTemplate("model.embed_norm", "embedding_norm", StateType.module),
+        StateMappingTemplate("model.norm", "lm_head.norm", StateType.module),
+        StateMappingTemplate("lm_head", "lm_head.w_out", StateType.module),
+        StateMappingTemplate(
+            f"model.layers.{LAYER}", f"blocks.{LAYER}", state_type=StateType.module
+        ),
+    ]
+    for state_type, mappings in (
+        (
+            StateType.weight,
+            (
+                _OLMICRO_SHARED_LAYER_WEIGHTS,
+                _OLMICRO_ATTENTION_LAYER_WEIGHTS,
+                _OLMICRO_LINEAR_ATTENTION_LAYER_WEIGHTS,
+            ),
+        ),
+        (
+            StateType.module,
+            (
+                _OLMICRO_SHARED_LAYER_MODULES,
+                _OLMICRO_ATTENTION_LAYER_MODULES,
+                _OLMICRO_LINEAR_ATTENTION_LAYER_MODULES,
+            ),
+        ),
+    ):
+        for mapping in mappings:
+            templates.extend(
+                StateMappingTemplate(
+                    f"model.layers.{LAYER}.{source}",
+                    f"blocks.{LAYER}.{dest}",
+                    state_type=state_type,
+                )
+                for source, dest in mapping.items()
+            )
+    return StateConverter(templates)
 
 
 @beta_feature

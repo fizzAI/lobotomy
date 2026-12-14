@@ -60,6 +60,7 @@ def _get_transformer_config(
         "olmo3_190m": TransformerConfig.olmo3_190M,
         "olmo3_7b": TransformerConfig.olmo3_7B,
         "olmo3_32b": TransformerConfig.olmo3_32B,
+        "olmicro_2_7b": TransformerConfig.olmicro_2_7B,
         "llama2_271m": TransformerConfig.llama2_271M,
         "llama2_1b": TransformerConfig.llama2_1B,
         "llama2_7b": TransformerConfig.llama2_7B,
@@ -113,6 +114,7 @@ def convert_checkpoint_from_hf(
     device: torch.device | None = None,
     validation_device: torch.device | None = None,
     validation_sliding_window: int | None = None,
+    trust_remote_code: bool = False,
 ) -> None:
     """
     Convert a HF checkpoint to an OLMo core checkpoint.
@@ -134,8 +136,14 @@ def convert_checkpoint_from_hf(
 
     validation_device = validation_device or torch.device("cpu")
 
-    assert isinstance(model_config.block, TransformerBlockConfig)
-    block_entries: list[tuple[str, TransformerBlockConfig]] = [("base block", model_config.block)]
+    if isinstance(model_config.block, dict):
+        block_entries: list[tuple[str, TransformerBlockConfig]] = [
+            (f"block type '{name}'", block_config)
+            for name, block_config in model_config.block.items()
+        ]
+    else:
+        assert isinstance(model_config.block, TransformerBlockConfig)
+        block_entries = [("base block", model_config.block)]
     if model_config.block_overrides:
         block_entries.extend(
             (f"block override {idx}", block_config)
@@ -149,6 +157,7 @@ def convert_checkpoint_from_hf(
             device=device,
             validation_device=validation_device,
             validate=validate,
+            supports_non_attention_mixers=True,
         )
 
     model = model_config.build(init_device="meta")
@@ -169,6 +178,7 @@ def convert_checkpoint_from_hf(
             revision=hf_revision,
             work_dir=work_dir,
             num_embeddings=model.vocab_size,
+            trust_remote_code=trust_remote_code,
         )
 
         model.load_state_dict(model_state_dict)
@@ -206,6 +216,7 @@ def convert_checkpoint_from_hf(
             debug=debug,
             device=validation_device,
             sliding_window=validation_sliding_window,
+            trust_remote_code=trust_remote_code,
         )
         log.info("Validation completed successful")
 
@@ -292,6 +303,12 @@ def load_config(config_path: PathOrStr) -> dict | None:
     default=None,
     help="Override the model's sliding window size during validation.",
 )
+@click.option(
+    "--trust-remote-code",
+    is_flag=True,
+    default=False,
+    help="Allow loading custom HF modeling code, including Olmicro or Rambley v2 models.",
+)
 @click.option("--max-sequence-length", type=int, default=None, help="Deprecated and ignored.")
 @click.option("--model-id", default=None, help="Deprecated and ignored.")
 def main(
@@ -306,6 +323,7 @@ def main(
     device: str | None,
     validation_device: str | None,
     validation_sliding_window: int | None,
+    trust_remote_code: bool,
     max_sequence_length: int | None,
     model_id: str | None,
 ):
@@ -355,6 +373,7 @@ def main(
         device=torch_device,
         validation_device=torch_validation_device or torch_device,
         validation_sliding_window=validation_sliding_window,
+        trust_remote_code=trust_remote_code,
     )
 
 

@@ -170,6 +170,7 @@ def load_hf_model(
         assert (
             file_exists(f"{model_name_or_path}/generation_config.json")
             or file_exists(f"{model_name_or_path}/model.safetensors.index.json")
+            or file_exists(f"{model_name_or_path}/model.safetensors")
             or file_exists(f"{model_name_or_path}/pytorch_model.bin")
         )
 
@@ -181,6 +182,7 @@ def load_hf_model(
         assert (
             file_exists(f"{model_name_or_path}/generation_config.json")
             or file_exists(f"{model_name_or_path}/model.safetensors.index.json")
+            or file_exists(f"{model_name_or_path}/model.safetensors")
             or file_exists(f"{model_name_or_path}/pytorch_model.bin")
         )
     elif repo_exists(str(model_name_or_path)):

@@ -147,6 +147,7 @@ def validate_conversion(
     dtype: DType | None = None,
     device: torch.device | None = None,
     sliding_window: int | None = None,
+    trust_remote_code: bool = False,
 ):
     """Check that a Hugging Face checkpoint and the reference model agree.
 
@@ -163,6 +164,7 @@ def validate_conversion(
             device=device,
             sliding_window=sliding_window,
             hf_revision=hf_revision,
+            trust_remote_code=trust_remote_code,
         )
         state_converter = get_converter_from_hf(getattr(hf_config, "model_type", None))
         source_state, destination_state = hf_state, olmo_core_state
