@@ -257,6 +257,7 @@ class Attention(SequenceMixer):
         if self.kv_cache_manager is not None:
             self.kv_cache_manager.record_leftpad(cache_leftpad)
         # Only the Ascend kernel consumes host-side document endpoints.
+        # FIXME: why is this true? can we unify this behavior?
         backend_kwargs = (
             {"packed_documents": packed_documents}
             if packed_documents is not None and isinstance(self.backend, NPUFusionAttentionBackend)
@@ -567,6 +568,7 @@ class Attention(SequenceMixer):
         return param_flops + attn_flops + conv_flops
 
 
+# FIXME: do these need to be top-level in the attention.attention module?
 class _ExpandHeadMix(torch.autograd.Function):
     """Repeat a head mix along the channel diagonal, which is fixed."""
 
@@ -721,6 +723,7 @@ class VirtualHeadAttention(Attention):
         )
         self._init_mix_weights(generator)
 
+    # FIXME: this function is really weird and has a lot of obscure gating that should possibly be explained and/or configured better
     def _expand_queries(self, q: torch.Tensor, batch_size: int, seq_len: int) -> torch.Tensor:
         q = q.reshape(batch_size, seq_len, self.n_physical_heads, self.head_dim)
         device_type = q.device.type
