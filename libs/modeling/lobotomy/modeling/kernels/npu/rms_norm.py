@@ -243,7 +243,7 @@ def fused_rms_norm(
     width = normalized_shape[0]
     if x.shape[-1] != width:
         raise ValueError(f"last dim {x.shape[-1]} does not match normalized shape {width}")
-    flat = x.reshape(-1, width)
+    flat = x.reshape(-1, width).contiguous()
     if weight is not None:
         weight = weight.reshape(width)
     return _fused_rms_norm_op(flat, width, eps, weight).reshape(x.shape)
