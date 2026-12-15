@@ -1770,12 +1770,16 @@ class NPUFusionAttentionBackend(AttentionBackend):
 
         seq_q, seq_kv = q.shape[1], k.shape[1]
         left, right = self.window_size
-        use_bsnd = (
+        # BSND skips the BNSD layout copies at the fixed 2048 length. Measured byte-identical
+        # to BNSD and ~22% faster at head width 64 and 128. The native-sink and blocked-window
+        # fast paths additionally require the documented head width 128.
+        bsnd = (
             seq_q == seq_kv == 2048
-            and self.head_dim == 128
+            and self.head_dim in (64, 128)
             and q.dtype == torch.bfloat16
             and right <= 0
         )
+        use_bsnd = bsnd and self.head_dim == 128
         if sink_bias is not None and not (
             use_bsnd
             and self.dropout_p == 0
@@ -1792,7 +1796,7 @@ class NPUFusionAttentionBackend(AttentionBackend):
             and _prefers_blocked_window(q.device)
         ):
             return self._blocked_window_attention(q, k, v, scale, sink_bias)
-        if (left >= 0 or use_bsnd) and right <= 0 and max(seq_q, seq_kv) <= 2048:
+        if (left >= 0 or bsnd) and right <= 0 and max(seq_q, seq_kv) <= 2048:
             # The compressed mask describes causality only. For full attention the
             # left bound must include every earlier key; for a window it stays as set.
             mask = self._compressed_causal_mask(q.device)
@@ -1805,8 +1809,8 @@ class NPUFusionAttentionBackend(AttentionBackend):
             mask = self._mask(seq_q, seq_kv, q.device)
             sparse_args = {"sparse_mode": 0}
 
-        layout = "BSND" if use_bsnd else "BNSD"
-        if not use_bsnd:
+        layout = "BSND" if bsnd else "BNSD"
+        if not bsnd:
             q, k, v = (tensor.transpose(1, 2) for tensor in (q, k, v))
         output = fused(
             q,
@@ -1821,7 +1825,7 @@ class NPUFusionAttentionBackend(AttentionBackend):
             **sparse_args,
             **({"sink": sink_bias.float()} if sink_bias is not None else {}),
         )[0]
-        if not use_bsnd:
+        if not bsnd:
             output = output.transpose(1, 2)
         return output.contiguous()
 

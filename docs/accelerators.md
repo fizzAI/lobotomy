@@ -102,12 +102,24 @@ Graph replay requirements and behavior:
 - Microbatch shape must stay constant.
 - Requires BF16 residuals; does not support packed inputs, activation
   checkpointing, autocast, FP8, Engram, or MTP.
-- The first token-phase forward warms up and captures the blocks (wait for
+- The first training forward (in either the patch or token phase) warms up and
+  captures the blocks; the pooled patch residual and the token residual share one
+  shape, so one graph serves both. Wait for
   `Captured ... Ascend blocks for residual shape ...` in the log before
-  measuring throughput).
-- Patch phase, evaluation, embeddings, loss, gradient sync, and optimizer steps
+  measuring throughput.
+- Embedding pooling, evaluation, loss, gradient sync, and optimizer steps
   run outside replay.
 - Checkpoints do not store graphs, and each new process will capture its own graph.
+
+Performance notes on Ascend:
+
+- Patch training predicts several raw tokens per model position from one
+  distribution. On NPU this uses a fused Triton kernel
+  (`lobotomy.modeling.kernels.npu.patch_loss`) instead of the decomposed
+  gather/softmax/scatter autograd path, matching the CUDA `fused_linear` speedup.
+- `npu_fusion` uses the BSND layout (no transposes) at head widths 64 and 128 for
+  fixed 2048-token inputs; the native-sink and blocked-window fast paths still
+  require head width 128.
 
 ### Optional: jemalloc on Linux
 

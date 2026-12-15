@@ -534,7 +534,10 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         for micro_batch_idx, micro_batch in enumerate(micro_batches):
             with self._train_microbatch_context(micro_batch_idx, num_micro_batches):
                 input_ids, labels, model_kwargs = self._prepare_batch(micro_batch)
-                if self._npu_graph is not None and patch_size == 1:
+                # The blocks see the same residual shape in both phases: patch training pools
+                # patch_size raw tokens into one position after embedding, so the captured graph
+                # serves patch and token micro-batches alike. Only the loss differs.
+                if self._npu_graph is not None:
                     model_kwargs["block_graph"] = self._npu_graph
                 if patch_size > 1:
                     model_kwargs["patch_size"] = patch_size

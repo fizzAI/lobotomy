@@ -346,10 +346,17 @@ class LMHead(nn.Module):
 
     def _patch_chunk_loss(self, hidden, targets, *, ignore_index, z_loss_multiplier):
         logits = self.w_out(hidden).float()
-        log_z = torch.logsumexp(logits, dim=-1)
         valid = targets != ignore_index
-        selected = logits.gather(-1, targets.masked_fill(~valid, 0))
-        ce = ((log_z.unsqueeze(-1) - selected) * valid).sum(-1)
+        if logits.device.type == "npu":
+            # One fused pass over the row width instead of a gather, softmax backward and
+            # scatter across the shared distribution (see kernels/npu/patch_loss.py).
+            from lobotomy.modeling.kernels.npu.patch_loss import patch_cross_entropy_sums
+
+            ce, log_z = patch_cross_entropy_sums(logits, targets, ignore_index)
+        else:
+            log_z = torch.logsumexp(logits, dim=-1)
+            selected = logits.gather(-1, targets.masked_fill(~valid, 0))
+            ce = ((log_z.unsqueeze(-1) - selected) * valid).sum(-1)
         z = log_z.square() * valid.sum(-1) * (z_loss_multiplier or 0.0)
         return ce, z
 
