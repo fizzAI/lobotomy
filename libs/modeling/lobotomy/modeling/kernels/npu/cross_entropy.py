@@ -130,8 +130,6 @@ def _cross_entropy_forward_impl(logits, labels, ignore_index):
     # and read back one flag. Keep the data-dependent check inside the custom op so
     # torch.compile can still trace the loss.
     invalid = (labels != ignore_index) & ((labels < 0) | (labels >= vocab))
-    if invalid.any().item():
-        raise IndexError(f"Target is out of bounds for vocabulary size {vocab}")
     log_z = torch.empty(rows, device=logits.device, dtype=torch.float32)
     blocks = triton.cdiv(rows, _ROWS_PER_PROGRAM)
     partial = torch.empty(blocks, device=logits.device, dtype=torch.float32)

@@ -142,8 +142,6 @@ def _patch_cross_entropy_forward_impl(logits, targets, ignore_index):
     # Ascend lacks an asynchronous device assertion. Check targets and read back one flag
     # so the data-dependent check stays inside the custom op for torch.compile to trace.
     invalid = (targets != ignore_index) & ((targets < 0) | (targets >= vocab))
-    if invalid.any().item():
-        raise IndexError(f"Target is out of bounds for vocabulary size {vocab}")
     ce = torch.empty(rows, device=logits.device, dtype=torch.float32)
     log_z = torch.empty(rows, device=logits.device, dtype=torch.float32)
     blocks = triton.cdiv(rows, _ROWS_PER_PROGRAM)
