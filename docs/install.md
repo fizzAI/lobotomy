@@ -120,9 +120,52 @@ PY
 ```
 
 Calling `driver.active.get_current_target()` directly shows initialization errors
-that would otherwise cause Lobotomy to use fallback implementations. If building
-`npu_utils.cpp` fails with a C++20 error, check `CC`. GCC 13 worked on a host
-where the default GCC 9 could not compile the PyTorch headers.
+that would otherwise cause Lobotomy to use fallback implementations.
+
+#### Compiler errors when building Triton (`npu_utils.cpp`)
+
+Triton compiles an `npu_utils.cpp` helper the first time it selects an NPU target,
+and it needs a C++20-capable compiler. On older hosts the default GCC 9 fails:
+
+```
+g++: error: unrecognized command line option '-std=c++20'; did you mean '-std=c++2a'?
+```
+
+Switching to `-std=c++2a` does **not** fix it. GCC 9's C++ standard library predates
+C++20, so it then fails on missing headers:
+
+```
+#error C++20 or later compatible compiler is required to use ATen.
+fatal error: compare: No such file or directory
+```
+
+The fix is to point Triton at a newer GCC. If a newer one is installed (GCC 13
+worked), create a small wrapper and set `CC` to it. The wrapper appends `-std=c++20`
+so Triton's own build flags are honored:
+
+```bash
+# $HOME/cxx13
+#!/bin/sh
+exec /usr/bin/g++-13 "$@" -std=c++20
+```
+
+```bash
+chmod +x "$HOME/cxx13"
+export CC="$HOME/cxx13"
+```
+
+Point `TRITON_CACHE_DIR` and `TORCHINDUCTOR_CACHE_DIR` at fresh directories too, so
+artifacts compiled with the old compiler are not reused:
+
+```bash
+export TRITON_CACHE_DIR=$HOME/cache/triton13
+export TORCHINDUCTOR_CACHE_DIR=$HOME/cache/inductor13
+```
+
+After switching, re-run the Triton target check above. It should print
+`GPUTarget(backend='npu', ...)` and `has_npu_triton()` should return `True`. If the
+NPU tests still fall back to PyTorch, the compiler was not picked up: run
+`$CC --version` to confirm it resolves to the intended binary.
 
 See [Ascend accelerators](accelerators.md#ascend-npus) for attention backends,
 compilation, graph replay and performance tuning.
