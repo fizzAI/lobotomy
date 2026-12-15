@@ -13,6 +13,7 @@ from lobotomy.runtime.accelerator import resolve
 
 from ..buffer_cache import BufferCache
 from ..layer_norm import LayerNorm, LayerNormConfig
+from ..param import mark_hyperball_exempt
 from ..rope import (
     ComplexRotaryEmbedding,
     FusedRotaryEmbedding,
@@ -690,6 +691,7 @@ class VirtualHeadAttention(Attention):
             )
         )
         self.postmix_b = nn.Parameter(torch.empty_like(self.postmix_a))
+        mark_hyperball_exempt(self, "postmix_b")
         self._init_mix_weights()
 
     def _init_mix_weights(self, generator: torch.Generator | None = None) -> None:
@@ -721,7 +723,7 @@ class VirtualHeadAttention(Attention):
         )
         self._init_mix_weights(generator)
 
-    # FIXME: this function is really weird and has a lot of obscure gating 
+    # FIXME: this function is really weird and has a lot of obscure gating
     # that should possibly be explained and/or configured better
     def _expand_queries(self, q: torch.Tensor, batch_size: int, seq_len: int) -> torch.Tensor:
         q = q.reshape(batch_size, seq_len, self.n_physical_heads, self.head_dim)

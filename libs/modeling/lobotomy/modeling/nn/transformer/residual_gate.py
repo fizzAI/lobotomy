@@ -10,6 +10,7 @@ from lobotomy.config import Registrable
 from lobotomy.config.exceptions import OLMoConfigurationError
 
 from ..config import ModuleConfig
+from ..param import mark_hyperball_exempt
 from .init import _apply_init
 
 
@@ -204,6 +205,7 @@ class DynamicSigmoidResidualGate(LoopResidualGate):
             torch.empty(rank, 2 * d_model, device=init_device, dtype=dtype)
         )
         self.up_weight = nn.Parameter(torch.empty(d_model, rank, device=init_device, dtype=dtype))
+        mark_hyperball_exempt(self, "up_weight")
         self.bias = nn.Parameter(torch.empty(d_model, device=init_device, dtype=dtype))
         self.reset_parameters()
 

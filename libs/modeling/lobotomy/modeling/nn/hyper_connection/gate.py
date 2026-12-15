@@ -4,6 +4,8 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from ..param import mark_hyperball_exempt
+
 
 @torch.library.custom_op("lobotomy::hyper_gate_scalar_sigmoid", mutates_args=())
 def _scalar_sigmoid(logits: torch.Tensor) -> torch.Tensor:
@@ -83,12 +85,18 @@ class HyperGate(nn.Module):
                     self.base.fill_(1)
                 else:
                     self.base[self.index % self.streams].fill_(1)
+            if self.base is not None and self.config.activation not in (
+                "identity",
+                "base_plus_tanh",
+            ):
+                mark_hyperball_exempt(self, "base")
             if self.scale is not None:
                 self.scale.fill_(0.01)
         for linear in (self.down, self.projection):
             if linear is not None:
                 if self.config.activation == "base_plus_tanh" and linear is self.projection:
                     nn.init.zeros_(linear.weight)
+                    mark_hyperball_exempt(self, "projection.weight")
                 else:
                     nn.init.normal_(linear.weight, std=std, generator=generator)
 

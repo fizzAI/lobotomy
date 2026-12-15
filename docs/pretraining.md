@@ -203,6 +203,14 @@ torchrun --standalone --nproc-per-node=8 -m lobotomy.pretrain.pretrain \
   --train_module.optim.adam_weight_decay_mode=none
 ```
 
+Zero-initialized matrices, such as the virtual-head postmix projection and the
+dynamic-convolution filter generators, are kept out of the Hyperball projection.
+A zero matrix has no direction on its fixed-norm sphere, so the projection would
+pin it at zero. To apply Hyperball to them anyway, for example after resuming
+from a pretrained checkpoint where they are no longer zero, set
+`train_module.optim.hyperball_exempt_ignore` to a list of parameter-name glob
+patterns.
+
 ### Float8 and MXFP8
 
 Enable float8 training with `train_module.float8_config.enabled=true` (requires

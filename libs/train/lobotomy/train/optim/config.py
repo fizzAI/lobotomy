@@ -18,6 +18,7 @@ from torch import nn
 
 from lobotomy.config import Config, Registrable
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.modeling.nn.param import hyperball_exempt_parameter_names
 from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.dtypes import DType
 from lobotomy.runtime.tensor import move_to_device
@@ -125,6 +126,16 @@ class OptimConfig[Opt: torch.optim.Optimizer](Config, Registrable, metaclass=ABC
     group_overrides: list[OptimGroupOverride] | None = None
     """
     Use this to pull out groups parameters into a separate param groups with their own options.
+    """
+
+    hyperball_exempt_ignore: list[str] | None = None
+    """
+    Parameter name patterns whose Hyperball exemption is ignored.
+
+    Zero-initialized matrices are normally kept out of Hyperball so they can grow from
+    zero. Parameters matching any of these glob patterns follow the group's configured
+    Hyperball mode instead. This is useful when continuing from a checkpoint where those
+    matrices are no longer zero.
     """
 
     compile: bool = False
@@ -248,7 +259,55 @@ class OptimConfig[Opt: torch.optim.Optimizer](Config, Registrable, metaclass=ABC
                 if no_decay:
                     options["weight_decay"] = 0.0
                 groups.append({"params": params, **options})
-        return groups
+        param_names = {id(parameter): name for name, parameter in all_params.items()}
+        exempt_names = hyperball_exempt_parameter_names(model)
+        return self._split_hyperball_exempt(groups, param_names, exempt_names)
+
+    def _split_hyperball_exempt(
+        self,
+        groups: list[dict[str, Any]],
+        param_names: dict[int, str],
+        exempt_names: set[str],
+    ) -> list[dict[str, Any]]:
+        """Keep zero-initialized matrices out of Hyperball groups.
+
+        Hyperball fixes a matrix's Frobenius norm at its initial value, so a matrix
+        that starts at zero would never move. Marked matrices keep their group's
+        algorithm but use no weight decay mode, which preserves a conventional update.
+        """
+        if not param_names:
+            return groups
+
+        result: list[dict[str, Any]] = []
+        for group in groups:
+            mode = group.get("weight_decay_mode", getattr(self, "weight_decay_mode", "adamw"))
+            if mode != "hyperball":
+                result.append(group)
+                continue
+
+            exempt: list[torch.Tensor] = []
+            remaining: list[torch.Tensor] = []
+            for parameter in group["params"]:
+                name = param_names.get(id(parameter))
+                if name is not None and self._is_hyperball_exempt(name, parameter, exempt_names):
+                    exempt.append(parameter)
+                else:
+                    remaining.append(parameter)
+
+            if not exempt:
+                result.append(group)
+                continue
+            if remaining:
+                result.append({**group, "params": remaining})
+            result.append({**group, "params": exempt, "weight_decay_mode": "none"})
+        return result
+
+    def _is_hyperball_exempt(
+        self, name: str, parameter: torch.Tensor, exempt_names: set[str]
+    ) -> bool:
+        if parameter.ndim != 2 or name not in exempt_names:
+            return False
+        return not any(fnmatch(name, pattern) for pattern in self.hyperball_exempt_ignore or ())
 
     @classmethod
     @abstractmethod
@@ -271,7 +330,7 @@ class OptimConfig[Opt: torch.optim.Optimizer](Config, Registrable, metaclass=ABC
 
     def _optimizer_kwargs(self) -> dict[str, Any]:
         kwargs = self.as_dict(exclude_private_fields=True)
-        for key in ("group_overrides", "compile", "fixed_fields"):
+        for key in ("group_overrides", "compile", "fixed_fields", "hyperball_exempt_ignore"):
             kwargs.pop(key)
         return {
             key: value.as_pt() if isinstance(value, DType) else value

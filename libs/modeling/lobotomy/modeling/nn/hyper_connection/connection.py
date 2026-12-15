@@ -9,6 +9,7 @@ from torch import nn
 from lobotomy.runtime.accelerator import resolve
 
 from ...kernels._triton import has_npu_triton
+from ..param import mark_hyperball_exempt
 from ..residual_stream import ResidualConnection
 from . import fusion
 from .gate import HyperGate
@@ -169,6 +170,7 @@ class HyperConnection(ResidualConnection):
                 self.mixer_projection = nn.Linear(
                     in_size, out_size, bias=False, device=init_device, dtype=dtype
                 )
+                mark_hyperball_exempt(self, "mixer_projection.weight")
                 nn.init.zeros_(self.mixer_projection.weight)
 
     def reset_parameters(self, *, generator=None, std=0.02):

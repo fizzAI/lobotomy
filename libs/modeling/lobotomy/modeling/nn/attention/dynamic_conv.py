@@ -8,6 +8,8 @@ from torch import nn
 from lobotomy.config import Config
 from lobotomy.config.exceptions import OLMoConfigurationError
 
+from ..param import mark_hyperball_exempt
+
 
 @dataclass
 class DynamicConvConfig(Config):
@@ -45,6 +47,7 @@ class DynamicShortConv(nn.Module):
         self.proj_out = nn.Parameter(
             torch.empty(config.rank, config.width * channels, dtype=dtype, device=init_device)
         )
+        mark_hyperball_exempt(self, "proj_out")
         self.filter_bias = nn.Parameter(
             torch.empty(config.width, channels, dtype=dtype, device=init_device)
         )
