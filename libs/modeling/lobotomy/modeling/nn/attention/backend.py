@@ -1779,20 +1779,17 @@ class NPUFusionAttentionBackend(AttentionBackend):
             and q.dtype == torch.bfloat16
             and right <= 0
         )
-        use_bsnd = bsnd and self.head_dim == 128
         if sink_bias is not None and not (
-            use_bsnd
+            bsnd
             and self.dropout_p == 0
             and self.window_size in ((-1, -1), (_NPU_WINDOW_BLOCK - 1, 0))
             and _has_fused_sink()
         ):
             return self._portable(qkv, sink_bias=sink_bias, local_k_slice=local_k_slice)
         if (
-            use_bsnd
+            bsnd
             and self.window_size == (_NPU_WINDOW_BLOCK - 1, 0)
             and self.dropout_p == 0.0
-            and self.n_heads == 16
-            and k.shape[2] == 2
             and _prefers_blocked_window(q.device)
         ):
             return self._blocked_window_attention(q, k, v, scale, sink_bias)
