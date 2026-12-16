@@ -5,8 +5,23 @@ import pytest
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers
 
 from lobotomy.tokenize import tokenize_hf_stream as stream
+from lobotomy.tokenize.parquet_source import Cursor
 from lobotomy.tokenize.templating import ChatTemplate, TemplatingConfig
 from lobotomy.tokenize.tokenize_config import TokenizeConfig, parse_config
+
+
+class FakeSource:
+    """Stand-in for :class:`~lobotomy.tokenize.parquet_source.ParquetSource`."""
+
+    def __init__(self, rows):
+        self.rows = list(rows)
+        self.order = [0]
+        self.columns = ["messages"]
+
+    def iter_rows(self, start=None):
+        begin = 0 if start is None else start.stream_row
+        for index in range(begin, len(self.rows)):
+            yield Cursor(0, index + 1, index + 1), self.rows[index]
 
 
 @pytest.fixture
@@ -174,16 +189,16 @@ def test_worker_roundtrip_boundaries_and_resume(adapter, tmp_path, monkeypatch):
         tokenizer=str(tmp_path),
         dest=str(tmp_path / "out"),
         prefix="chat",
-        shuffle_buffer=0,
         min_doc_tokens=1,
         num_workers=1,
         templating=TemplatingConfig(format="chat", parse_reasoning_tags=True),
     )
     monkeypatch.setattr(
-        stream, "load_streaming_dataset", lambda opts: [conversation(), conversation()]
+        stream,
+        "open_source",
+        lambda *args: FakeSource([conversation(), conversation()]),
     )
-    monkeypatch.setattr(stream, "shard_dataset", lambda ds, *args: ds)
-    stream.run_worker(0, 1, cfg)
+    stream.run_worker(0, 1, cfg, stream.WorkerInput(files=["fixture"]))
     shard = next((tmp_path / "out/chat").glob("*.npy"))
     ids = np.memmap(shard, mode="r", dtype=np.uint16)
     assert adapter.token_to_id("<|eos|>") not in ids
@@ -240,20 +255,20 @@ def test_missing_control_token_and_fingerprint(adapter):
         ChatTemplate(adapter, TemplatingConfig(format="chat"))
 
 
-def test_chat_parquet_projection(tmp_path, monkeypatch):
-    import datasets
+def test_chat_parquet_projection(tmp_path):
     import pyarrow as pa
     import pyarrow.parquet as pq
-    from datasets.packaged_modules.parquet.parquet import Parquet
 
     row = conversation()
     path = tmp_path / "train.parquet"
     pq.write_table(pa.Table.from_pylist([{**row, "unused": "metadata"}]), path)
-    builder = Parquet(cache_dir=str(tmp_path / "cache"), data_files={"train": [str(path)]})
-    monkeypatch.setattr(datasets, "load_dataset_builder", lambda *args, **kwargs: builder)
-    cfg = TokenizeConfig(dataset="fixture", templating=TemplatingConfig(format="chat"))
-    assert list(stream.load_streaming_dataset(cfg)) == [row]
-    assert builder.config.columns == ["messages"]
+    cfg = TokenizeConfig(
+        dataset=str(path), split="train", templating=TemplatingConfig(format="chat")
+    )
+    files = stream.parquet_source.discover_files(cfg)
+    source = stream.open_source(cfg, files, 0, 1)
+    assert source.columns == ["messages"]
+    assert [row for _, row in source.iter_rows()] == [conversation()]
 
 
 def test_chat_length_limit_counts_control_tokens(adapter, tmp_path, monkeypatch):
@@ -262,21 +277,21 @@ def test_chat_length_limit_counts_control_tokens(adapter, tmp_path, monkeypatch)
         tokenizer=str(tmp_path),
         dest=str(tmp_path / "out"),
         prefix="chat",
-        shuffle_buffer=0,
         min_doc_tokens=1,
         max_doc_tokens=2,
         templating=TemplatingConfig(format="chat"),
     )
     monkeypatch.setattr(
         stream,
-        "load_streaming_dataset",
-        lambda opts: [
-            {"messages": [{"role": "assistant", "content": "A"}]},
-            {"messages": [{"role": "assistant", "content": ""}]},
-        ],
+        "open_source",
+        lambda *args: FakeSource(
+            [
+                {"messages": [{"role": "assistant", "content": "A"}]},
+                {"messages": [{"role": "assistant", "content": ""}]},
+            ]
+        ),
     )
-    monkeypatch.setattr(stream, "shard_dataset", lambda ds, *args: ds)
-    counters, _ = stream.run_worker(0, 1, cfg)
+    counters, _ = stream.run_worker(0, 1, cfg, stream.WorkerInput(files=["fixture"]))
     assert counters["skipped_long"] == 1
     assert counters["docs_written"] == 1
     shard = next((tmp_path / "out/chat").glob("*.npy"))
@@ -440,29 +455,26 @@ def test_missing_tool_response_token_does_not_break_plain_chat(adapter):
         template.prepare(tool_conversation())
 
 
-def test_tool_rows_stream_and_write_without_masks(adapter, tmp_path, monkeypatch):
+def test_tool_rows_stream_and_write_without_masks(adapter, tmp_path):
     import gzip
 
-    import datasets
     import pyarrow as pa
     import pyarrow.parquet as pq
-    from datasets.packaged_modules.parquet.parquet import Parquet
 
     rows = [tool_conversation(), conversation()]
     path = tmp_path / "tools.parquet"
     pq.write_table(pa.Table.from_pylist(rows), path)
-    builder = Parquet(cache_dir=str(tmp_path / "cache"), data_files={"train": [str(path)]})
-    monkeypatch.setattr(datasets, "load_dataset_builder", lambda *args, **kwargs: builder)
     cfg = TokenizeConfig(
-        dataset="fixture",
+        dataset=str(path),
+        split="train",
         tokenizer=str(tmp_path),
         dest=str(tmp_path / "out"),
         prefix="chat",
-        shuffle_buffer=0,
         min_doc_tokens=1,
         templating=TemplatingConfig(format="chat"),
     )
-    counters, _ = stream.run_worker(0, 1, cfg)
+    work = stream.WorkerInput(files=stream.parquet_source.discover_files(cfg))
+    counters, _ = stream.run_worker(0, 1, cfg, work)
     assert counters["docs_written"] == 2
     shard = next((tmp_path / "out/chat").glob("*.npy"))
     ids = np.memmap(shard, mode="r", dtype=np.uint16)
@@ -479,23 +491,18 @@ def test_tool_rows_stream_and_write_without_masks(adapter, tmp_path, monkeypatch
 def test_invalid_rows_and_interrupted_batch_resume(adapter, tmp_path, monkeypatch):
     from dataclasses import replace
 
-    from datasets import IterableDataset
-
     def row(text):
         return {"messages": [{"role": "assistant", "content": text}]}
 
     rows = [row("A"), row(None), row("B"), row("C"), row(None), row("D")]
-    monkeypatch.setattr(
-        stream,
-        "load_streaming_dataset",
-        lambda opts: IterableDataset.from_generator(lambda: iter(rows)),
-    )
+    source = FakeSource(rows)
+    monkeypatch.setattr(stream, "open_source", lambda *args: source)
+    work = stream.WorkerInput(files=["fixture"])
     cfg = TokenizeConfig(
         dataset="fixture",
         tokenizer=str(tmp_path),
         dest=str(tmp_path / "interrupted"),
         prefix="chat",
-        shuffle_buffer=0,
         min_doc_tokens=1,
         shard_tokens=3,
         encode_batch_size=4,
@@ -510,27 +517,30 @@ def test_invalid_rows_and_interrupted_batch_resume(adapter, tmp_path, monkeypatc
 
     monkeypatch.setattr(stream, "flush_shard", interrupt_second_shard)
     with pytest.raises(OSError, match="upload interrupted"):
-        stream.run_worker(0, 1, cfg)
+        stream.run_worker(0, 1, cfg, work)
     marker = json.loads((tmp_path / "interrupted/chat/part-00-00000.json").read_text())
-    assert marker["rows_consumed"] == 1
+    assert marker["source_cursor"] == {"file_index": 0, "row_offset": 1, "stream_row": 1}
     monkeypatch.setattr(stream, "flush_shard", publish)
-    counters, _ = stream.run_worker(0, 1, cfg)
+    counters, _ = stream.run_worker(0, 1, cfg, work)
     assert counters["skipped_invalid"] == 2
     assert counters["docs_written"] == 3
     baseline = replace(cfg, dest=str(tmp_path / "baseline"))
-    baseline_counters, _ = stream.run_worker(0, 1, baseline)
+    baseline_counters, _ = stream.run_worker(0, 1, baseline, work)
     assert baseline_counters["skipped_invalid"] == 2
     actual = sorted((tmp_path / "interrupted/chat").glob("*.npy"))
     expected = sorted((tmp_path / "baseline/chat").glob("*.npy"))
     assert len(actual) == len(expected) == 4
     assert [p.read_bytes() for p in actual] == [p.read_bytes() for p in expected]
-    assert [json.loads(p.with_suffix(".json").read_text())["rows_consumed"] for p in actual] == [
+    assert [
+        json.loads(p.with_suffix(".json").read_text())["source_cursor"]["stream_row"]
+        for p in actual
+    ] == [
         1,
         3,
         4,
         6,
     ]
-    assert stream.run_worker(0, 1, cfg)[0]["docs_written"] == 0
+    assert stream.run_worker(0, 1, cfg, work)[0]["docs_written"] == 0
 
 
 def test_missing_token_is_still_fatal_in_worker(adapter, tmp_path, monkeypatch):
@@ -539,14 +549,13 @@ def test_missing_token_is_still_fatal_in_worker(adapter, tmp_path, monkeypatch):
     lookup = adapter.token_to_id
     adapter.token_to_id = lambda token: None if token == "<|im_tool_response|>" else lookup(token)
     monkeypatch.setattr(stream, "TokenizerAdapter", lambda identifier: adapter)
-    monkeypatch.setattr(stream, "load_streaming_dataset", lambda opts: [tool_conversation()])
+    monkeypatch.setattr(stream, "open_source", lambda *args: FakeSource([tool_conversation()]))
     cfg = TokenizeConfig(
         dataset="fixture",
         tokenizer=str(tmp_path),
         dest=str(tmp_path / "out"),
         prefix="chat",
-        shuffle_buffer=0,
         templating=TemplatingConfig(format="chat"),
     )
     with pytest.raises(MissingTemplateTokenError, match="im_tool_response"):
-        stream.run_worker(0, 1, cfg)
+        stream.run_worker(0, 1, cfg, stream.WorkerInput(files=["fixture"]))

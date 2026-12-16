@@ -1,5 +1,5 @@
 """
-Stream a HuggingFace dataset, tokenize it, and write OLMo-core numpy shards to a destination root.
+Tokenize a parquet dataset and write OLMo-core numpy shards to a destination root.
 
 The output format is the one described in ``docs/source/guides/data_loading.rst`` and consumed by
 :class:`lobotomy.data.numpy_dataset.NumpyFSLataset` and :mod:`lobotomy.data.composable`:
@@ -28,13 +28,19 @@ supports. Shards are named ``part-<rank>-<index>.npy`` under
 ``preprocessed/<label>/<version>/<tokenizer-dir>/``, which is the layout the ``DataMix``
 manifests use.
 
-Resuming: every marker records how many source rows its shard accounts for plus the run
-fingerprint, so a rerun of the same command checks the fingerprint still matches, skips the rows
-already consumed, and continues numbering shards where the last run stopped. This relies on the
-streamed order being reproducible, which is why ``--tokenize.seed`` and
-``--tokenize.shuffle_buffer`` are part of the fingerprint. For HF buckets, workers stage shards
-locally and one parent uploader batches their files, retries rate limits with visible progress,
-and publishes each marker after its data.
+Sources are read as parquet row groups, one file and one batch at a time, by
+:mod:`lobotomy.tokenize.parquet_source`. That matters because a reader allocates a whole row
+group to produce its first row, so a source with gigabyte row groups costs gigabytes per
+worker regardless of ``--tokenize.parquet_batch_size``. The start of a run logs the largest
+sampled row group and an estimate of per-worker memory, and warns when the worker count does
+not fit in available memory.
+
+Resuming: every marker records the source cursor (file index, row offset, and rows consumed)
+plus the run fingerprint. A rerun checks the fingerprint, restarts from that cursor, and
+continues numbering shards where the last run stopped. The file order and the worker split are
+seeded by ``--tokenize.seed``, so they are part of the fingerprint. For HF buckets, workers
+stage shards locally and one parent uploader batches their files, retries rate limits with
+visible progress, and publishes each marker after its data.
 
 For Rambley, select ``--tokenize.tokenizer_backend=tiktoken`` together with
 ``--tokenize.tokenizer=glossia/Rambley-Tokenizer-v1-16k``. Local exports must contain
@@ -64,6 +70,7 @@ import tempfile
 import threading
 from array import array
 from contextlib import contextmanager, nullcontext, suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -73,6 +80,8 @@ from lobotomy.config.command_line import DottedParser, config_help
 from lobotomy.io import _hf_bucket, is_url, join_path, upload
 from lobotomy.modeling.byte_tokenizer import ByteTokenizer
 from lobotomy.modeling.tokenizer import TokenizerConfig
+from lobotomy.tokenize import parquet_source
+from lobotomy.tokenize.parquet_source import Cursor
 from lobotomy.tokenize.templating import ChatTemplate, MissingTemplateTokenError
 from lobotomy.tokenize.tokenize_config import TokenizeConfig, parse_config
 
@@ -454,104 +463,131 @@ def resolve_dtype(tokenizer: TokenizerConfig, override: str | None) -> Any:
 
 
 ###########################
-## dataset streaming     ##
+## source streaming     ##
 ###########################
 
 
-def load_streaming_dataset(opts: TokenizeConfig):
+def source_columns(opts: TokenizeConfig) -> list[str]:
     """
-    Load ``--tokenize.dataset`` as a streamed iterable dataset, without downloading it.
+    Return the columns a worker needs from the source.
 
     :param opts: Parsed command line options.
 
-    :returns: An ``IterableDataset`` ready to iterate.
+    :returns: The messages column for chat data, otherwise the text fields without repeats.
     """
-    from datasets import load_dataset_builder
-    from datasets.packaged_modules.parquet.parquet import ParquetConfig
+    if opts.templating.format == "chat":
+        return [opts.templating.messages_field]
+    return list(dict.fromkeys(opts.text_fields))
 
-    columns = (
-        [opts.templating.messages_field]
-        if opts.templating.format == "chat"
-        else list(dict.fromkeys(opts.text_fields))
+
+def open_source(
+    opts: TokenizeConfig, files: Sequence[str], rank: int, num_workers: int
+) -> parquet_source.ParquetSource:
+    """
+    Build the parquet row source for one worker.
+
+    :param opts: Parsed command line options.
+    :param files: Parent-resolved source files.
+    :param rank: This worker's index.
+    :param num_workers: Total number of workers.
+
+    :returns: A reader that yields ``(cursor, row)`` pairs.
+    """
+    return parquet_source.ParquetSource(
+        files,
+        source_columns(opts),
+        opts.parquet_batch_size,
+        rank=rank,
+        num_workers=num_workers,
+        mode=opts.shard_mode or "file",
+        seed=opts.seed,
     )
-    kwargs: dict = {}
-    if opts.dataset_config is not None:
-        kwargs["name"] = opts.dataset_config
-    if opts.trust_remote_code:
-        kwargs["trust_remote_code"] = True
-    builder = load_dataset_builder(opts.dataset, **kwargs)
-    if isinstance(builder.config, ParquetConfig):
-        # select_columns() projects after reading; configure the reader itself so unrelated
-        # columns are never decoded. Avoid the default batch of an entire Parquet row group.
-        builder.config.columns = columns
-        builder.config.batch_size = opts.parquet_batch_size
-        log.info(
-            "Parquet reader: columns=%s, batch_size=%d",
-            builder.config.columns,
-            builder.config.batch_size,
-        )
-    ds = builder.as_streaming_dataset(split=opts.split)
-    # Project before filtering, shuffling, or skipping: these operations can rebuild Arrow
-    # tables from Python rows, inferring signed int64 for unrelated uint64 metadata.
-    # Tokenization only needs text, so keep metadata out of those conversions entirely.
-    return ds.select_columns(columns).with_format(None)
 
 
-def shard_dataset(ds, index: int, num_shards: int, mode: str):
+def _ordinal(value: int) -> str:
+    """Return ``1st``, ``2nd``, ``3rd``, and so on."""
+    if 10 <= value % 100 <= 20:
+        return f"{value}th"
+    suffix = {1: "st", 2: "nd", 3: "rd"}.get(value % 10, "th")
+    return f"{value}{suffix}"
+
+
+def choose_shard_mode(opts: TokenizeConfig, num_files: int, num_workers: int) -> str:
     """
-    Restrict a streamed dataset to the ``index``-th of ``num_shards`` disjoint slices.
-
-    ``file`` mode hands each worker a subset of the source files; ``row`` mode has every worker
-    read the whole stream and keep every Nth row. File mode is preferred (each row is read once);
-    row mode is the fallback when the source has fewer files than workers.
-
-    :param ds: The streamed ``IterableDataset``.
-    :param index: This worker's index.
-    :param num_shards: The total number of workers.
-    :param mode: ``"file"`` or ``"row"``.
-
-    :returns: The sharded dataset, or ``ds`` unchanged when ``num_shards`` is 1.
-    """
-    if num_shards <= 1:
-        return ds
-    if mode == "row":
-        return ds.filter(lambda _, idx: idx % num_shards == index, with_indices=True)
-    try:
-        return ds.shard(num_shards=num_shards, index=index)
-    except TypeError:
-        return ds.shard(idx=index, count=num_shards)  # older ``datasets`` argument names
-
-
-def choose_shard_mode(opts: TokenizeConfig, num_workers: int) -> str:
-    """
-    Decide once, for the whole run, how the stream gets split across workers.
-
-    ``datasets`` splits a streamed dataset by source file, which fails when there are fewer files
-    than workers, so the parent probes whether every rank can get a file slice and only then uses
-    file sharding.
+    Decide once, for the whole run, how the file list is split across workers.
 
     :param opts: Parsed command line options.
+    :param num_files: Number of source files.
     :param num_workers: Number of worker processes.
 
-    :returns: ``"file"`` or ``"row"``.
+    :returns: ``"file"`` to give each worker whole files, or ``"row"`` to give every worker
+        the same files and keep every Nth row.
     """
-    if num_workers <= 1 or opts.row_sharding:
-        return "file" if num_workers <= 1 else "row"
-    probe = load_streaming_dataset(opts)
-    try:
-        for rank in range(num_workers):
-            shard_dataset(probe, rank, num_workers, "file")
-    except Exception as e:  # noqa: BLE001 - optional metadata/sharding probe; log and fall back
-        log.warning(
-            "this stream cannot be split into %d file slices (%s: %s), so every worker will read "
-            "the whole stream and keep every %dth row instead",
-            num_workers,
-            type(e).__name__,
-            e,
-            num_workers,
-        )
+    if num_workers <= 1:
+        return "file"
+    if opts.row_sharding:
         return "row"
-    return "file"
+    if num_files >= num_workers:
+        return "file"
+    log.warning(
+        "%d source file(s) for %d workers, so every worker reads every file and keeps every "
+        "%s row; whole-file sharding needs at least one file per worker",
+        num_files,
+        num_workers,
+        _ordinal(num_workers),
+    )
+    return "row"
+
+
+def report_source_memory(
+    opts: TokenizeConfig, files: Sequence[str], num_workers: int
+) -> int | None:
+    """
+    Log the cost of one parquet row group and warn when the workers do not fit in memory.
+
+    :param opts: Parsed command line options.
+    :param files: Source files.
+    :param num_workers: Number of workers that will run concurrently.
+
+    :returns: The estimated peak bytes per worker, or ``None`` when no footer could be read.
+    """
+    stats = parquet_source.sampled_stats(files)
+    if not stats:
+        log.warning("could not read parquet metadata; skipping the memory estimate")
+        return None
+    largest = max(stats, key=lambda item: item.row_group_bytes)
+    dtype_bytes = np.dtype(opts.dtype or "uint16").itemsize
+    per_worker = parquet_source.estimate_worker_bytes(opts, largest.row_group_bytes, dtype_bytes)
+    log.info(
+        "largest sampled parquet row group: %s bytes over %s rows in %s (%.1f GiB uncompressed)",
+        f"{largest.row_group_bytes:,}",
+        f"{largest.row_group_rows:,}",
+        largest.path,
+        largest.row_group_bytes / 2**30,
+    )
+    log.info(
+        "estimated peak memory per worker: %.1f GiB (row group x%.1f + shard buffer + baseline); "
+        "%d worker(s) need about %.1f GiB",
+        per_worker / 2**30,
+        parquet_source.ROW_GROUP_MEMORY_FACTOR,
+        num_workers,
+        per_worker * num_workers / 2**30,
+    )
+    available = parquet_source.available_memory_bytes()
+    if available is None:
+        return per_worker
+    log.info("available memory: %.1f GiB", available / 2**30)
+    if per_worker * num_workers > 0.9 * available:
+        suggested = max(1, int(0.8 * available // per_worker))
+        log.warning(
+            "%d worker(s) at about %.1f GiB each do not fit in the %.1f GiB available; use "
+            "--tokenize.num_workers=%d, or a source whose parquet row groups are smaller",
+            num_workers,
+            per_worker / 2**30,
+            available / 2**30,
+            suggested,
+        )
+    return per_worker
 
 
 def _row_text(row: dict, fields: Sequence[str], separator: str) -> str | None:
@@ -667,7 +703,7 @@ def flush_shard(
     prefix: str,
     rank: int,
     part_index: int,
-    rows_consumed: int,
+    source_cursor: Cursor,
     run_identity: dict,
     sample: tuple[list[int], str] | None = None,
     staging_dir: str | None = None,
@@ -686,8 +722,8 @@ def flush_shard(
     :param prefix: Shard directory, relative to ``dest``.
     :param rank: Worker index, which names this worker's shards.
     :param part_index: This worker's shard number.
-    :param rows_consumed: How many source rows this shard accounts for, which is where a resumed
-        run should skip to.
+    :param source_cursor: Position in the source after the last document in this shard, which
+        is where a resumed run continues.
     :param run_identity: The run fingerprint to record in the marker.
     :param sample: Optional ``(ids, text)`` of the first document, recorded in the marker.
     :param staging_dir: Shared staging root for deferred HF bucket uploads. When omitted, files
@@ -726,7 +762,7 @@ def flush_shard(
                 "part_index": part_index,
                 "num_tokens": num_tokens,
                 "num_docs": int(offsets.shape[0]),
-                "rows_consumed": rows_consumed,
+                "source_cursor": source_cursor.as_dict(),
             }
         )
         if sample is not None:
@@ -923,7 +959,8 @@ def build_run_identity(
         "min_doc_tokens": opts.min_doc_tokens,
         "max_doc_tokens": opts.max_doc_tokens,
         "seed": opts.seed,
-        "shuffle_buffer": opts.shuffle_buffer,
+        "shuffle_files": opts.shuffle_files,
+        "source_format": parquet_source.SOURCE_FORMAT,
         "num_workers": num_workers,
         "shard_mode": opts.shard_mode,
     }
@@ -935,13 +972,12 @@ def load_resume_state(
     rank: int,
     run_identity: dict,
     shard_names: Sequence[str] | None = None,
-) -> tuple[int, int]:
+) -> tuple[int, Cursor | None]:
     """
     Recover where worker ``rank`` stopped, so a rerun continues instead of duplicating.
 
-    Reads this rank's highest-numbered marker, checks its fingerprint matches this run, and skips
-    ahead to the row count that shard recorded. The stream order is reproducible because the
-    shuffle buffer is seeded, so skipping lands on the same row.
+    Reads this rank's highest-numbered marker, checks its fingerprint matches this run, and
+    returns the source cursor that shard recorded.
 
     :param dest: Destination root.
     :param prefix: Shard directory relative to ``dest``.
@@ -949,9 +985,11 @@ def load_resume_state(
     :param run_identity: This run's fingerprint, checked against the stored one.
     :param shard_names: A listing collected by the parent, avoiding one remote listing per worker.
 
-    :returns: A tuple of the next shard index and the number of source rows to skip.
+    :returns: The next shard index and the source cursor to resume from, or ``None`` to start at
+        the beginning.
 
-    :raises RuntimeError: If the existing shards were written with incompatible settings.
+    :raises RuntimeError: If the existing shards were written with incompatible settings or by
+        the previous document-order reader.
     """
     highest_index, highest_marker = -1, None
     names = shard_names if shard_names is not None else _list_shard_dir(dest, prefix)
@@ -961,7 +999,7 @@ def load_resume_state(
             highest_index = int(match.group(2))
             highest_marker = str(join_path(join_path(dest, prefix), name))
     if highest_marker is None:
-        return 0, 0
+        return 0, None
 
     marker = _read_json(highest_marker)
     marker.setdefault("tokenizer_backend", "tokenizers")
@@ -982,14 +1020,23 @@ def load_resume_state(
             f"incompatible data ({detail}). Write to a different --tokenize.version=or "
             "--tokenize.prefix."
         )
-    rows_consumed = int(marker.get("rows_consumed", 0))
+    try:
+        cursor = Cursor.from_dict(marker.get("source_cursor"))
+    except ValueError as e:
+        raise RuntimeError(
+            f"'{highest_marker}' was written by the previous document-order reader, so it "
+            "cannot be resumed by the parquet reader. Write to a different "
+            "--tokenize.version or --tokenize.prefix."
+        ) from e
     log.info(
-        "[rank %d] resuming after part %d at %s source rows",
+        "[rank %d] resuming after part %d at file #%d row %d (%s rows consumed)",
         rank,
         highest_index,
-        f"{rows_consumed:,}",
+        cursor.file_index,
+        cursor.row_offset,
+        f"{cursor.stream_row:,}",
     )
-    return highest_index + 1, rows_consumed
+    return highest_index + 1, cursor
 
 
 ###########################
@@ -1015,25 +1062,46 @@ def configure_logging() -> None:
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
+@dataclass(frozen=True)
+class WorkerInput:
+    """Values the parent resolved once and every worker needs.
+
+    :param files: Source files, already discovered and ordered by the parent.
+    :param shard_names: Existing shard names at the destination, for the resume check. ``None``
+        lists them inside each worker, which is only reasonable for single-worker tests.
+    :param upload_queue: Optional queue for deferred HF bucket uploads.
+    :param upload_failed: Optional event set when the parent uploader fails.
+    :param staging_dir: Optional shared directory for deferred shard files.
+    """
+
+    files: Sequence[str]
+    shard_names: Sequence[str] | None = None
+    upload_queue: Any = None
+    upload_failed: Any = None
+    staging_dir: str | None = None
+
+
+def _peak_rss_mb() -> float:
+    """Return this process's peak resident memory in MiB."""
+    import resource
+
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak / 2**20 if sys.platform == "darwin" else peak / 1024
+
+
 def run_worker(
     rank: int,
     num_workers: int,
     opts: TokenizeConfig,
-    upload_queue: Any = None,
-    upload_failed: Any = None,
-    staging_dir: str | None = None,
-    shard_names: Sequence[str] | None = None,
+    work: WorkerInput,
 ) -> tuple[dict[str, int], list[dict[str, Any]]]:
     """
-    Consume one slice of the stream and write its shards. Intended to run in a worker process.
+    Consume one slice of the source and write its shards. Intended to run in a worker process.
 
-    :param rank: This worker's index, which selects its stream slice and names its shards.
+    :param rank: This worker's index, which selects its source slice and names its shards.
     :param num_workers: Total number of workers.
     :param opts: Parsed command line options.
-    :param upload_queue: Optional queue for deferred HF bucket uploads.
-    :param upload_failed: Optional event set when the parent uploader fails.
-    :param staging_dir: Optional shared directory for deferred shard files.
-    :param shard_names: Existing shard names collected once by the parent.
+    :param work: Parent-resolved files, existing shard names, and upload plumbing.
 
     :returns: The worker's counters and the marker payload of each shard it wrote.
     """
@@ -1065,6 +1133,8 @@ def run_worker(
         run_identity["template_token_ids"] = template.token_ids
         run_identity["document_boundaries"] = "metadata"
 
+    upload_queue = work.upload_queue
+    upload_failed = work.upload_failed
     counters = {
         "docs_written": 0,
         "tokens_written": 0,
@@ -1077,8 +1147,8 @@ def run_worker(
     }
     stats: list[dict[str, Any]] = []
 
-    part_index, rows_to_skip = load_resume_state(
-        opts.dest, opts.prefix, rank, run_identity, shard_names=shard_names
+    part_index, start_cursor = load_resume_state(
+        opts.dest, opts.prefix, rank, run_identity, shard_names=work.shard_names
     )
     log.info(
         "[rank %d] starting at part %d, vocab_size=%d, eos=%d, dtype=%s",
@@ -1089,29 +1159,32 @@ def run_worker(
         np.dtype(dtype).name,
     )
 
-    log.info("[rank %d] loading the dataset", rank)
-    ds = shard_dataset(load_streaming_dataset(opts), rank, num_workers, opts.shard_mode)
-    if opts.shuffle_buffer > 0:
-        # Seeded, so a rerun produces the same order and skipping lands where the last run stopped.
-        ds = ds.shuffle(buffer_size=opts.shuffle_buffer, seed=opts.seed + rank)
-    if rows_to_skip > 0:
-        ds = ds.skip(rows_to_skip)
-    log.info("[rank %d] dataset ready, streaming rows", rank)
+    source = open_source(opts, work.files, rank, num_workers)
+    log.info(
+        "[rank %d] source ready: %d file(s), %s columns, %s sharding, resuming %s",
+        rank,
+        len(source.order),
+        source.columns,
+        opts.shard_mode,
+        "at start"
+        if start_cursor is None
+        else f"at file #{start_cursor.file_index} row {start_cursor.row_offset}",
+    )
 
     builder = ShardBuilder(opts.shard_tokens, dtype)
-    pending: list = []
-    pending_rows: list[int] = []
-    rows_consumed = rows_to_skip
-    rows_processed = rows_to_skip
+    pending: list[str] = []
+    pending_cursors: list[Cursor] = []
+    rows_processed: Cursor | None = start_cursor
+    last_cursor: Cursor | None = start_cursor
     log.info(
-        "[rank %d] starting iteration (shuffle_buffer=%d, encode_batch_size=%d, "
-        "shard_tokens=%d, min_doc=%d, max_doc=%d)",
+        "[rank %d] starting iteration (encode_batch_size=%d, shard_tokens=%d, min_doc=%d, "
+        "max_doc=%d, peak_rss=%.0f MiB)",
         rank,
-        opts.shuffle_buffer,
         opts.encode_batch_size,
         opts.shard_tokens,
         opts.min_doc_tokens,
         opts.max_doc_tokens,
+        _peak_rss_mb(),
     )
 
     def check_uploader() -> None:
@@ -1124,6 +1197,8 @@ def run_worker(
         check_uploader()
         if builder.num_docs == 0:
             return
+        if rows_processed is None:
+            raise RuntimeError("a written shard has no source cursor")
         chunks, offsets = builder.take()
         sample = None
         if opts.store_sample:
@@ -1143,10 +1218,10 @@ def run_worker(
             prefix=opts.prefix,
             rank=rank,
             part_index=part_index,
-            rows_consumed=rows_processed,
+            source_cursor=rows_processed,
             run_identity=run_identity,
             sample=sample,
-            staging_dir=staging_dir,
+            staging_dir=work.staging_dir,
         )
         staged_files = payload.pop("_staged_files", None)
         if staged_files is not None:
@@ -1168,12 +1243,13 @@ def run_worker(
         num_tokens = int(payload["num_tokens"])
         counters["tokens_written"] += num_tokens
         log.info(
-            "[rank %d] %s part %d: %s tokens, %s documents",
+            "[rank %d] %s part %d: %s tokens, %s documents, peak_rss=%.0f MiB",
             rank,
             "staged" if staged_files is not None else "wrote",
             part_index,
             f"{num_tokens:,}",
             f"{offsets.shape[0]:,}",
+            _peak_rss_mb(),
         )
         part_index += 1
 
@@ -1185,8 +1261,8 @@ def run_worker(
             if template is not None
             else adapter.encode_batch(pending, opts.encode_batch_bytes)
         )
-        for source_row, ids in zip(pending_rows, batches, strict=True):
-            rows_processed = source_row
+        for source_cursor, ids in zip(pending_cursors, batches, strict=True):
+            rows_processed = source_cursor
             if len(ids) < opts.min_doc_tokens:
                 counters["skipped_short"] += 1
             elif len(ids) > opts.max_doc_tokens:
@@ -1198,23 +1274,23 @@ def run_worker(
                     flush()
                 if done():
                     pending.clear()
-                    pending_rows.clear()
+                    pending_cursors.clear()
                     return
         pending.clear()
-        pending_rows.clear()
+        pending_cursors.clear()
 
     def done() -> bool:
         return opts.max_examples is not None and counters["docs_written"] >= opts.max_examples
 
     first_row = True
-    for row in ds:
+    for cursor, row in source.iter_rows(start_cursor):
         if upload_failed is not None and counters["rows_seen"] % 1000 == 0:
             check_uploader()
         if first_row:
             log.info("[rank %d] first row received, entering main loop", rank)
             first_row = False
+        last_cursor = cursor
         counters["rows_seen"] += 1
-        rows_consumed += 1
         try:
             text = (
                 template.prepare(row)
@@ -1230,7 +1306,7 @@ def run_worker(
                     "[rank %d] skipping invalid conversation at source row %d "
                     "(%d invalid so far): %s",
                     rank,
-                    rows_consumed,
+                    cursor.stream_row,
                     counters["skipped_invalid"],
                     exc,
                 )
@@ -1239,24 +1315,25 @@ def run_worker(
             counters["skipped_empty"] += 1
             continue
         pending.append(text)
-        pending_rows.append(rows_consumed)
+        pending_cursors.append(cursor)
         if len(pending) >= opts.encode_batch_size:
             encode_pending()
             if done():
                 break
         if counters["rows_seen"] % 5000 == 0:
             log.info(
-                "[rank %d] progress: %d rows, %d docs written, %d shards",
+                "[rank %d] progress: %d rows, %d docs written, %d shards, peak_rss=%.0f MiB",
                 rank,
                 counters["rows_seen"],
                 counters["docs_written"],
                 counters["shards_written"],
+                _peak_rss_mb(),
             )
     if pending and not done():
         encode_pending()
 
     if not done():
-        rows_processed = rows_consumed
+        rows_processed = last_cursor
     flush()
     if (
         upload_queue is not None
@@ -1268,6 +1345,7 @@ def run_worker(
         )
     ):
         raise RuntimeError("parent HF bucket uploader stopped")
+    log.info("[rank %d] finished, peak_rss=%.0f MiB", rank, _peak_rss_mb())
     return counters, stats
 
 
@@ -1414,14 +1492,20 @@ def _worker_failure_message(error: BaseException, before: dict[str, str]) -> str
             ),
             "SIGTERM may also be pool cleanup after another worker died, not the original failure.",
             "",
+            "The run logs the largest sampled parquet row group and an estimate of per-worker",
+            "memory; --tokenize.parquet_batch_size cannot reduce it.",
+            "",
             (
                 "To isolate resource pressure, try --tokenize.num_workers=1 "
-                "--tokenize.shuffle_buffer 0 with a NEW"
+                "with a NEW --tokenize.prefix."
             ),
-            "--tokenize.prefix. Worker count and shuffle settings are part of the resume identity;",
-            "do not change them when resuming existing shards. Rerun unchanged options to resume.",
+            "--tokenize.num_workers is part of the resume identity; do not change it when",
+            "resuming existing shards. Rerun unchanged options to resume.",
         ]
     )
+    available = parquet_source.available_memory_bytes()
+    if available is not None:
+        lines.append(f"Available system memory now: {available / 2**30:.1f} GiB.")
     return "\n".join(lines)
 
 
@@ -1451,6 +1535,7 @@ def _worker_pool(num_workers: int) -> Iterator[cf.ProcessPoolExecutor]:
 def run_workers(
     opts: TokenizeConfig,
     *,
+    files: Sequence[str],
     shard_names: Sequence[str],
     upload_queue: Any = None,
     upload_failed: Any = None,
@@ -1459,18 +1544,10 @@ def run_workers(
     """Run all tokenizer workers and aggregate their counters."""
     resources_before = _container_diagnostics()
     log.info("container resources before workers: %s", resources_before)
+    work = WorkerInput(files, shard_names, upload_queue, upload_failed, staging_dir)
     with _worker_pool(opts.num_workers) as pool:
         futures = [
-            pool.submit(
-                run_worker,
-                rank,
-                opts.num_workers,
-                opts,
-                upload_queue,
-                upload_failed,
-                staging_dir,
-                shard_names,
-            )
+            pool.submit(run_worker, rank, opts.num_workers, opts, work)
             for rank in range(opts.num_workers)
         ]
         totals: dict[str, int] = {}
@@ -1493,7 +1570,7 @@ def run_workers(
 
 
 def main() -> None:
-    """Tokenize a streamed HF dataset into OLMo-core shards at ``--tokenize.dest``."""
+    """Tokenize a parquet dataset into OLMo-core shards at ``--tokenize.dest``."""
     args = get_parser().parse_args()
     opts = finalize_opts(parse_config(args))
     if args.dry_run:
@@ -1503,18 +1580,22 @@ def main() -> None:
         return
     configure_logging()
 
-    # The tokenizer is loaded only inside the workers: the parent must not hold a Rust
-    # ``tokenizers`` object while the pool forks its children (see below).
-    opts.shard_mode = choose_shard_mode(opts, opts.num_workers)
+    # Discovery is one cheap metadata request set, and doing it once keeps the worker pool from
+    # repeating it and lets the memory estimate run before anything large is allocated.
+    files = parquet_source.discover_files(opts)
+    opts.shard_mode = choose_shard_mode(opts, len(files), opts.num_workers)
     log.info(
-        "tokenizer=%s -> %s/%s: %d worker(s) (%s sharding), %d tokens per shard",
+        "tokenizer=%s -> %s/%s: %d worker(s) over %d parquet file(s) (%s sharding), "
+        "%d tokens per shard",
         opts.tokenizer,
         opts.dest,
         opts.prefix,
         opts.num_workers,
+        len(files),
         opts.shard_mode,
         opts.shard_tokens,
     )
+    report_source_memory(opts, files, opts.num_workers)
 
     # One listing is enough for all workers' resume checks. It also prevents a large worker pool
     # from issuing the same HF metadata request concurrently before tokenization even starts.
@@ -1541,6 +1622,7 @@ def main() -> None:
             try:
                 _, all_stats = run_workers(
                     opts,
+                    files=files,
                     shard_names=shard_names,
                     upload_queue=upload_queue,
                     upload_failed=upload_failed,
@@ -1555,7 +1637,7 @@ def main() -> None:
                     raise uploader_error from worker_error
                 raise
     else:
-        _totals, all_stats = run_workers(opts, shard_names=shard_names)
+        _totals, all_stats = run_workers(opts, files=files, shard_names=shard_names)
 
     # The manifest is built from the destination rather than from this run's writes, so a resumed
     # run still describes every shard in the prefix instead of only its own additions.
@@ -1571,7 +1653,10 @@ def main() -> None:
         log.warning("no completed shards found at '%s'", join_path(opts.dest, opts.prefix))
 
     if not all_stats:
-        raise SystemExit("nothing was written; check the filters and the dataset fields")
+        if shards:
+            log.info("nothing new to tokenize; %d shard(s) already complete", len(shards))
+        else:
+            raise SystemExit("nothing was written; check the filters and the dataset fields")
 
 
 if __name__ == "__main__":

@@ -3,6 +3,21 @@
 import pytest
 
 from lobotomy.tokenize import tokenize_hf_stream as tokenize
+from lobotomy.tokenize.parquet_source import Cursor
+
+
+class FakeSource:
+    """Stand-in for :class:`~lobotomy.tokenize.parquet_source.ParquetSource`."""
+
+    def __init__(self, rows):
+        self.rows = list(rows)
+        self.order = list(range(len(self.rows)))
+        self.columns = ["text"]
+
+    def iter_rows(self, start=None):
+        begin = 0 if start is None else start.stream_row
+        for index in range(begin, len(self.rows)):
+            yield Cursor(0, index + 1, index + 1), self.rows[index]
 
 
 def test_local_publish_streams_without_reading_entire_shard(tmp_path, monkeypatch):
@@ -220,7 +235,6 @@ def test_worker_compact_storage_preserves_shards_and_samples(tmp_path, monkeypat
                     "--tokenize.prefix=test/data",
                     "--tokenize.shard_tokens=1000",
                     "--tokenize.max_doc_tokens=900",
-                    "--tokenize.shuffle_buffer=0",
                     "--tokenize.encode_batch_size=3",
                 ]
             )
@@ -237,10 +251,10 @@ def test_worker_compact_storage_preserves_shards_and_samples(tmp_path, monkeypat
     )
     monkeypatch.setattr(
         tokenize,
-        "load_streaming_dataset",
-        lambda opts: [{"text": text} for text in ["600", "600", "2", "901", "500"]],
+        "open_source",
+        lambda *args: FakeSource([{"text": text} for text in ["600", "600", "2", "901", "500"]]),
     )
-    counters, stats = tokenize.run_worker(0, 1, opts)
+    counters, stats = tokenize.run_worker(0, 1, opts, tokenize.WorkerInput(files=["fake"]))
     assert counters["skipped_short"] == counters["skipped_long"] == 1
     assert counters["shards_written"] == 2
     for index, docs in enumerate([[[600] * 600 + [0]] * 2, [[500] * 500 + [0]]]):
@@ -252,53 +266,181 @@ def test_worker_compact_storage_preserves_shards_and_samples(tmp_path, monkeypat
         assert marker["sample_ids"] == docs[0]
         with gzip.open(str(stem) + ".csv.gz", "rt") as f:
             assert f.read() == ("0,601\n601,1202\n" if index == 0 else "0,501\n")
-    assert stats[0]["rows_consumed"] == 2
-    assert stats[1]["rows_consumed"] == 5
+    assert stats[0]["source_cursor"] == {"file_index": 0, "row_offset": 2, "stream_row": 2}
+    assert stats[1]["source_cursor"] == {"file_index": 0, "row_offset": 5, "stream_row": 5}
 
 
-@pytest.mark.parametrize("file_format", ["parquet", "json"])
-def test_stream_reader_projects_columns_and_preserves_rows(tmp_path, monkeypatch, file_format):
-    """Real readers retain row order; only Parquet gets reader-specific configuration."""
-    import json
-    from types import SimpleNamespace
-
-    import datasets
+def _write_rows(path, rows, row_group_size=None):
     import pyarrow as pa
     import pyarrow.parquet as pq
-    from datasets.packaged_modules.json.json import Json
-    from datasets.packaged_modules.parquet.parquet import Parquet
+
+    kwargs = {} if row_group_size is None else {"row_group_size": row_group_size}
+    pq.write_table(pa.Table.from_pylist(rows), path, **kwargs)
+
+
+def test_parquet_source_reads_only_requested_columns_in_order(tmp_path):
+    """Rows arrive in file order with a cursor after each one, and untapped columns are not read."""
+    from lobotomy.tokenize import parquet_source
 
     rows = [{"text": f"document {i}", "metadata": "x" * 1000} for i in range(20)]
-    path = tmp_path / f"train.{file_format}"
-    if file_format == "parquet":
-        pq.write_table(pa.Table.from_pylist(rows), path, row_group_size=20)
-        builder_type = Parquet
-    else:
-        path.write_text("\n".join(json.dumps(row) for row in rows))
-        builder_type = Json
-    builder = builder_type(cache_dir=str(tmp_path / "cache"), data_files={"train": [str(path)]})
-    monkeypatch.setattr(datasets, "load_dataset_builder", lambda *args, **kwargs: builder)
-    opts = SimpleNamespace(
-        templating=tokenize.TokenizeConfig().templating,
-        dataset="local",
-        dataset_config=None,
-        trust_remote_code=False,
-        split="train",
-        text_fields=["text"],
-        parquet_batch_size=3,
+    path = tmp_path / "train.parquet"
+    _write_rows(path, rows, row_group_size=7)
+    source = parquet_source.ParquetSource(
+        [str(path)], ["text"], 3, rank=0, num_workers=1, mode="file", seed=1
     )
-    ds = tokenize.load_streaming_dataset(opts)
-    assert list(ds) == [{"text": row["text"]} for row in rows]
-    if file_format == "parquet":
-        # Inspect actual generated Arrow tables, not just the requested configuration.
-        tables = list(builder._generate_tables([str(path)], row_groups_list=[None]))
-        assert max(len(table) for _, table in tables) <= 3
-        assert all(table.column_names == ["text"] for _, table in tables)
-        # Reader batching must not change seeded shuffle order or resume skipping.
-        expected = list(ds.shuffle(seed=42, buffer_size=5).skip(7))
-        builder.config.batch_size = 9
-        other = builder.as_streaming_dataset(split="train").with_format(None)
-        assert list(other.shuffle(seed=42, buffer_size=5).skip(7)) == expected
+    pairs = list(source.iter_rows())
+    assert [row for _, row in pairs] == [{"text": row["text"]} for row in rows]
+    assert [cursor.row_offset for cursor, _ in pairs] == list(range(1, 21))
+    assert [cursor.stream_row for cursor, _ in pairs] == list(range(1, 21))
+    assert {(cursor.file_index, cursor.row_offset) for cursor, _ in pairs} == {
+        (0, offset) for offset in range(1, 21)
+    }
+
+
+def test_parquet_source_resumes_exactly_from_a_cursor(tmp_path):
+    """Resuming after a written document continues with the next row and skips none."""
+    from lobotomy.tokenize import parquet_source
+
+    rows = [{"text": f"document {i}"} for i in range(20)]
+    path = tmp_path / "train.parquet"
+    _write_rows(path, rows, row_group_size=4)
+    source = parquet_source.ParquetSource(
+        [str(path)], ["text"], 3, rank=0, num_workers=1, mode="file", seed=1
+    )
+    pairs = list(source.iter_rows())
+    for written in (0, 1, 5, 19, 20):
+        start = pairs[written - 1][0] if written else None
+        assert list(source.iter_rows(start)) == pairs[written:]
+
+
+def test_parquet_source_file_sharding_partitions_files(tmp_path):
+    """File mode gives each worker whole files, so together they read every row once."""
+    from lobotomy.tokenize import parquet_source
+
+    paths = []
+    for file_index in range(4):
+        path = tmp_path / f"train-{file_index}.parquet"
+        _write_rows(path, [{"text": f"{file_index}-{row}"} for row in range(6)])
+        paths.append(str(path))
+    per_worker = [
+        list(
+            parquet_source.ParquetSource(
+                paths, ["text"], 2, rank=rank, num_workers=2, mode="file", seed=7
+            ).iter_rows()
+        )
+        for rank in range(2)
+    ]
+    assert all(pairs for pairs in per_worker)
+    texts = [row["text"] for pairs in per_worker for _, row in pairs]
+    assert sorted(texts) == sorted(f"{file}-{row}" for file in range(4) for row in range(6))
+    assert all({cursor.file_index for cursor, _ in pairs} for pairs in per_worker)
+    assert len({cursor.file_index for pairs in per_worker for cursor, _ in pairs}) == 4
+
+
+def test_parquet_source_row_sharding_and_resume(tmp_path):
+    """Row mode splits one file across workers and resumes from a shared cursor."""
+    from lobotomy.tokenize import parquet_source
+
+    rows = [{"text": f"document {i}"} for i in range(11)]
+    path = tmp_path / "train.parquet"
+    _write_rows(path, rows, row_group_size=5)
+    sources = [
+        parquet_source.ParquetSource(
+            [str(path)], ["text"], 2, rank=rank, num_workers=3, mode="row", seed=0
+        )
+        for rank in range(3)
+    ]
+    per_worker = [list(source.iter_rows()) for source in sources]
+    texts = [row["text"] for pairs in per_worker for _, row in pairs]
+    assert sorted(texts) == sorted(row["text"] for row in rows)
+    assert len(texts) == len(set(texts)) == 11
+    started = per_worker[1][2][0]
+    assert list(sources[1].iter_rows(started)) == per_worker[1][3:]
+
+
+@pytest.mark.parametrize(
+    ("num_files", "num_workers", "row_sharding", "expected"),
+    [
+        (6, 2, False, "file"),
+        (2, 2, False, "file"),
+        (1, 2, False, "row"),
+        (1, 2, True, "row"),
+        (6, 2, True, "row"),
+        (6, 1, False, "file"),
+    ],
+)
+def test_shard_mode_choice(num_files, num_workers, row_sharding, expected):
+    """Whole-file sharding needs one file per worker; otherwise rows are interleaved."""
+    from types import SimpleNamespace
+
+    opts = SimpleNamespace(row_sharding=row_sharding)
+    assert tokenize.choose_shard_mode(opts, num_files, num_workers) == expected
+
+
+def test_discover_files_reads_a_local_directory_and_rejects_other_files(tmp_path):
+    """A local path is used directly, so its split is ignored and only parquet is accepted."""
+    import json
+
+    from lobotomy.tokenize import parquet_source
+
+    _write_rows(tmp_path / "b.parquet", [{"text": "b"}])
+    _write_rows(tmp_path / "a.parquet", [{"text": "a"}])
+    (tmp_path / "notes.json").write_text(json.dumps({"text": "not a source"}))
+    opts = tokenize.TokenizeConfig(dataset=str(tmp_path), split="train")
+    assert parquet_source.discover_files(opts) == [
+        str(tmp_path / "a.parquet"),
+        str(tmp_path / "b.parquet"),
+    ]
+    with pytest.raises(RuntimeError, match="not a parquet file"):
+        parquet_source.discover_files(
+            tokenize.TokenizeConfig(dataset=str(tmp_path / "notes.json"), split="train")
+        )
+
+
+def test_file_stats_reports_largest_row_group(tmp_path):
+    """The memory estimate is driven by the largest row group, not by the file size."""
+    from lobotomy.tokenize import parquet_source
+
+    rows = [{"text": "x" * 5000} for _ in range(10)]
+    path = tmp_path / "train.parquet"
+    _write_rows(path, rows, row_group_size=2)
+    stats = parquet_source.file_stats(str(path))
+    single = parquet_source.file_stats(str(path))
+    assert stats == single
+    assert stats.num_rows == 10
+    assert 5_000 < stats.row_group_bytes < 10 * 5_000
+    assert stats.row_group_rows == 2
+
+
+def test_memory_estimate_warns_when_workers_do_not_fit(monkeypatch, caplog):
+    """Four 8 GiB workers on an 8 GiB machine must produce an actionable warning."""
+    from types import SimpleNamespace
+
+    from lobotomy.tokenize import parquet_source
+
+    stats = [parquet_source.RowGroupStats("source.parquet", 4 * 2**30, 1000, 1000)]
+    monkeypatch.setattr(parquet_source, "sampled_stats", lambda files: stats)
+    monkeypatch.setattr(parquet_source, "available_memory_bytes", lambda: 8 * 2**30)
+    opts = SimpleNamespace(dtype=None, shard_tokens=1_000_000, encode_batch_bytes=4_000_000)
+    with caplog.at_level("WARNING"):
+        per_worker = tokenize.report_source_memory(opts, ["source.parquet"], 4)
+    assert per_worker is not None
+    assert "do not fit" in caplog.text
+    assert "--tokenize.num_workers=1" in caplog.text
+
+
+def test_removed_shuffle_buffer_option_is_rejected():
+    """The row shuffle is gone, and its old flag must not silently do nothing."""
+    with pytest.raises(ValueError, match="Unknown configuration field"):
+        tokenize.parse_config(
+            tokenize.get_parser().parse_args(
+                [
+                    "--tokenize.dataset=test",
+                    "--tokenize.dest=/tmp/test",
+                    "--tokenize.shuffle_buffer=0",
+                ]
+            )
+        )
 
 
 def test_dotted_tokenizer_config_and_serialization():
@@ -336,7 +478,7 @@ def test_tokenizer_dry_run_does_not_access_data(monkeypatch):
         ],
     )
     monkeypatch.setattr(
-        tokenize, "load_streaming_dataset", lambda *a: pytest.fail("dataset access")
+        tokenize.parquet_source, "discover_files", lambda *a: pytest.fail("dataset access")
     )
     monkeypatch.setattr(tokenize, "_list_shard_dir", lambda *a: pytest.fail("destination access"))
     monkeypatch.setattr(tokenize, "TokenizerAdapter", lambda *a: pytest.fail("tokenizer load"))
@@ -463,20 +605,18 @@ def test_tiktoken_worker_shards_and_resume(tiktoken_export, monkeypatch):
                     "--tokenize.prefix=test/data",
                     "--tokenize.shard_tokens=1000",
                     "--tokenize.max_doc_tokens=900",
-                    "--tokenize.shuffle_buffer=0",
                 ]
             )
         )
     )
     opts.shard_mode = "file"
-    from datasets import IterableDataset
-
+    work = tokenize.WorkerInput(files=["fake"])
     monkeypatch.setattr(
         tokenize,
-        "load_streaming_dataset",
-        lambda opts: IterableDataset.from_generator(lambda: ({"text": t} for t in texts)),
+        "open_source",
+        lambda *args: FakeSource([{"text": text} for text in texts]),
     )
-    tokenize.run_worker(0, 1, opts)
+    tokenize.run_worker(0, 1, opts, work)
     stem = path / "out/test/data/part-00-00000"
     expected = [
         token
@@ -486,13 +626,14 @@ def test_tiktoken_worker_shards_and_resume(tiktoken_export, monkeypatch):
     assert np.fromfile(str(stem) + ".npy", dtype="uint16").tolist() == expected
     marker = json.loads(stem.with_suffix(".json").read_text())
     assert marker["tokenizer_backend"] == "tiktoken"
-    counters, _ = tokenize.run_worker(0, 1, opts)
+    assert marker["source_cursor"] == {"file_index": 0, "row_offset": 3, "stream_row": 3}
+    counters, _ = tokenize.run_worker(0, 1, opts, work)
     assert counters["shards_written"] == 0
     opts.tokenizer_backend = "tokenizers"
     with pytest.raises(RuntimeError, match="tokenizer_backend"):
-        tokenize.run_worker(0, 1, opts)
+        tokenize.run_worker(0, 1, opts, work)
     opts.tokenizer_backend = "tiktoken"
     metadata = path / "tokenizer.json"
     metadata.write_text(metadata.read_text() + "\n")
     with pytest.raises(RuntimeError, match="tokenizer_fingerprint"):
-        tokenize.run_worker(0, 1, opts)
+        tokenize.run_worker(0, 1, opts, work)

@@ -36,7 +36,7 @@ class TokenizeConfig(Config):
     encode_batch_size: int = 512
     encode_batch_bytes: int = 4 * 1024 * 1024
     parquet_batch_size: int = 256
-    shuffle_buffer: int = 10_000
+    shuffle_files: bool = True
     seed: int = 34521
     num_workers: int = 1
     upload_batch_shards: int = 8

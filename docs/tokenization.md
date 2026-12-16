@@ -18,9 +18,17 @@ uv run lobotomy-fizz-tokenize \
   --tokenize.store_sample=false
 ```
 
-Streaming reads bounded Parquet batches, so it may fetch more rows than the
-requested output count. For a quick test run, use
-`--tokenize.max_examples=100 --tokenize.shuffle_buffer=0`.
+A parquet reader allocates a whole row group to produce its first row, so the run
+logs the largest sampled row group and an estimate of per-worker memory before
+it starts, and warns when `--tokenize.num_workers` does not fit. That cost comes
+from the source layout: `--tokenize.parquet_batch_size` controls only how many
+rows are yielded per batch, and cannot reduce it. For a quick test run, use
+`--tokenize.max_examples=100`.
+
+The tokenizer shuffles the order of source files, seeded by `--tokenize.seed`,
+rather than buffering documents. `--tokenize.shuffle_files=false` keeps the
+source order. Documents are not shuffled within a file, because that would make
+resuming require replaying the buffered window.
 
 ## Chat templating
 
@@ -149,11 +157,12 @@ ID explicitly.
 Rerun the same command with the same destination, prefix/version, worker count,
 tokenizer contents, and templating settings.
 
-- Each worker resumes after its highest uploaded JSON completion marker.
+- Each worker resumes after its highest uploaded JSON completion marker, from
+the source cursor (file index, row offset, and rows consumed) that the marker
+records.
 - Token and CSV files are uploaded before the completion marker, so completed
-  shards are reused and unfinished uploads or uncommitted rows are retried.
-- Workers record the exact processed row at each shard boundary. (Markers from
-  older versions may record the end of an input batch instead, from which the
-  exact row cannot be reconstructed.)
+shards are reused and unfinished uploads or uncommitted rows are retried.
+- Markers written by the previous document-order reader are rejected; to resume
+one of those runs, use the code revision that created it.
 - Changing the tokenizer or template settings fails the fingerprint check; use a
   new output prefix or version instead.

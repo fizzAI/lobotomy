@@ -1,6 +1,7 @@
 import pytest
 
 from lobotomy.modeling.tokenizer import TokenizerConfig
+from lobotomy.tokenize.parquet_source import Cursor
 from lobotomy.tokenize.templating import ChatTemplate, TemplatingConfig
 from lobotomy.tokenize.tokenize_config import TokenizeConfig
 from lobotomy.tokenize.tokenize_hf_stream import (
@@ -46,7 +47,7 @@ def test_byte_adapter_shard_resume_and_template(tmp_path):
         prefix="shards",
         rank=0,
         part_index=0,
-        rows_consumed=1,
+        source_cursor=Cursor(0, 1, 1),
         run_identity=identity,
     )
     assert np.fromfile(tmp_path / "shards/part-00-00000.npy", dtype=np.uint16).tolist() == [
@@ -57,7 +58,7 @@ def test_byte_adapter_shard_resume_and_template(tmp_path):
         111,
         256,
     ]
-    assert load_resume_state(str(tmp_path), "shards", 0, identity) == (1, 1)
+    assert load_resume_state(str(tmp_path), "shards", 0, identity) == (1, Cursor(0, 1, 1))
     altered = dict(identity, tokenizer_fingerprint=TokenizerConfig.bytes().build().fingerprint)
     with pytest.raises(RuntimeError, match="different settings"):
         load_resume_state(str(tmp_path), "shards", 0, altered)
