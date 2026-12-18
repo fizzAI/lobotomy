@@ -600,6 +600,7 @@ class Transformer(nn.Module):
         block_keys: list[str],
         *,
         input_ids: torch.Tensor,
+        token_embeddings: torch.Tensor,
         document_ids: torch.Tensor | None,
         shared_latents: torch.Tensor | None,
         all_block_kwargs: dict[str, Any],
@@ -613,6 +614,7 @@ class Transformer(nn.Module):
         # fixed for the duration of a training run.
         if self.compile_enabled:
             mark_dynamic(h, (0, 1), strict=False)
+            mark_dynamic(token_embeddings, (0, 1), strict=False)
             if self._has_stem:
                 mark_dynamic(input_ids, (0, 1), strict=False)
         for block_key in block_keys:
@@ -637,6 +639,7 @@ class Transformer(nn.Module):
                 h, residual_sources, residual_rms = block(
                     None,
                     input_ids=input_ids,
+                    token_embeddings=token_embeddings,
                     residual_sources=residual_sources,
                     residual_rms=residual_rms,
                     return_rms=True,
@@ -644,7 +647,13 @@ class Transformer(nn.Module):
                     **block_kwargs,
                 )
             else:
-                h = block(h, input_ids=input_ids, **all_block_kwargs, **block_kwargs)
+                h = block(
+                    h,
+                    input_ids=input_ids,
+                    token_embeddings=token_embeddings,
+                    **all_block_kwargs,
+                    **block_kwargs,
+                )
         return h, residual_sources, residual_rms
 
     def _block_segment_context(self, segment_idx: int, block_keys: list[str]):
@@ -830,6 +839,11 @@ class Transformer(nn.Module):
         if self.residual_dtype is not None:
             h = h.to(self.residual_dtype)
 
+        # The embedding of the current position, before any block reads or rewrites the
+        # residual stream. Layers that read it (FiLM-modulated feed-forward) see the same
+        # token embedding regardless of batch composition or caching.
+        token_embeddings = h
+
         if self.hyper_connection is not None:
             h = h.repeat(1, 1, self.hyper_connection.streams)
 
@@ -868,6 +882,7 @@ class Transformer(nn.Module):
                     h,
                     block_keys,
                     input_ids=input_ids,
+                    token_embeddings=token_embeddings,
                     document_ids=document_ids,
                     shared_latents=shared_latents,
                     all_block_kwargs=all_block_kwargs,

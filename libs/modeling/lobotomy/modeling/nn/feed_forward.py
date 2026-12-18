@@ -16,12 +16,15 @@ from lobotomy.runtime.dtypes import DType
 from ..doc_utils import beta_feature
 from ..kernels._triton import has_npu_triton
 from .config import ModuleConfig
+from .param import mark_hyperball_exempt
 
 __all__ = [
     "ActivationFunction",
     "FeedForward",
     "FeedForwardConfig",
     "FeedForwardType",
+    "FiLM",
+    "FiLMConfig",
     "STEMFeedForward",
     "UngatedFeedForward",
 ]
@@ -63,6 +66,137 @@ class ActivationFunction(StrEnum):
         raise NotImplementedError(self)
 
 
+@beta_feature
+@dataclass
+class FiLMConfig(ModuleConfig):
+    """
+    A config for building :class:`FiLM` modulation of a feed-forward module.
+
+    :param rank: The intermediate dimensionality of the modulation map. ``None`` uses one
+        full-rank projection from the embedding to the modulation.
+    """
+
+    rank: int | None = None
+
+    def __post_init__(self):
+        if self.rank is not None and (
+            isinstance(self.rank, bool) or not isinstance(self.rank, int) or self.rank < 1
+        ):
+            raise OLMoConfigurationError("FiLMConfig 'rank' must be a positive integer or None")
+
+    def num_params(self, d_model: int, hidden_size: int) -> int:
+        """
+        The number of parameters the module will have once built.
+
+        :param d_model: The model dimensionality, which is the width of the embedding the
+            modulation reads.
+        :param hidden_size: The width of the feed-forward hidden activation.
+        """
+        out_features = 2 * hidden_size
+        params = out_features
+        if self.rank is None:
+            return params + d_model * out_features
+        return params + self.rank * (d_model + out_features)
+
+    def build(
+        self,
+        d_model: int,
+        hidden_size: int,
+        *,
+        dtype: torch.dtype = torch.float32,
+        init_device: str = "cpu",
+    ) -> "FiLM":
+        """
+        Build the corresponding modulation module.
+
+        :param d_model: The width of the embedding the modulation reads.
+        :param hidden_size: The width of the feed-forward hidden activation.
+        :param dtype: The parameter dtype.
+        :param init_device: The device to initialize the parameters on.
+        """
+        return FiLM(d_model, hidden_size, rank=self.rank, dtype=dtype, init_device=init_device)
+
+
+class FiLM(nn.Module):
+    """
+    Feature-wise linear modulation of a feed-forward hidden activation.
+
+    A projection maps the input embedding of the current position to a scale and shift, one
+    of each per hidden channel: ``hidden * (1 + gamma) + beta``. The projection output is
+    zero at initialization, so the module starts as the unmodulated feed-forward. The
+    factorization's down projection only receives gradient once that output leaves zero.
+
+    The map is a single projection at full rank, or a down/up factorization when ``rank`` is
+    set. It reads only the embedding of the position, so packed documents, cached decoding,
+    and repeated loop passes all produce the same modulation for the same token.
+
+    The projection runs in float32 and the caller casts the result to the activation dtype.
+
+    :param d_model: The width of the embedding the modulation reads.
+    :param hidden_size: The width of the feed-forward hidden activation.
+    :param rank: The intermediate dimensionality of the modulation map. ``None`` uses one
+        full-rank projection.
+    """
+
+    def __init__(
+        self,
+        d_model: int,
+        hidden_size: int,
+        *,
+        rank: int | None = None,
+        dtype: torch.dtype = torch.float32,
+        init_device: str = "cpu",
+    ):
+        super().__init__()
+        self.d_model = d_model
+        self.hidden_size = hidden_size
+        self.rank = rank
+        in_features = d_model if rank is None else rank
+        self.down_weight = (
+            None
+            if rank is None
+            else nn.Parameter(torch.empty(rank, d_model, dtype=dtype, device=init_device))
+        )
+        self.up_weight = nn.Parameter(
+            torch.empty(2 * hidden_size, in_features, dtype=dtype, device=init_device)
+        )
+        self.bias = nn.Parameter(torch.empty(2 * hidden_size, dtype=dtype, device=init_device))
+        # Leave a usable module when the module is constructed directly.
+        # Transformer.init_weights re-initializes it with its own generator.
+        if self.down_weight is not None:
+            nn.init.normal_(self.down_weight, std=d_model**-0.5)
+        self.reset_parameters()
+        # The output projection starts at zero so the modulation starts as an identity, which
+        # only holds if the optimizer may move it away from zero.
+        mark_hyperball_exempt(self, "up_weight")
+
+    def reset_parameters(self, generator: torch.Generator | None = None) -> None:
+        """Initialize an identity modulation, keeping the down projection when there is one."""
+        del generator
+        nn.init.zeros_(self.up_weight)
+        nn.init.zeros_(self.bias)
+
+    def forward(self, token_embeddings: torch.Tensor) -> torch.Tensor:
+        """
+        Map token embeddings to the concatenated ``(gamma, beta)``, shape ``(*, 2 * hidden_size)``.
+        """
+        with torch.autocast(token_embeddings.device.type, enabled=False):
+            hidden = token_embeddings.float()
+            if self.down_weight is not None:
+                hidden = F.linear(hidden, self.down_weight.float())
+            return F.linear(hidden, self.up_weight.float(), self.bias.float())
+
+    def modulate(self, hidden: torch.Tensor, token_embeddings: torch.Tensor | None) -> torch.Tensor:
+        """Apply the scale and shift predicted from ``token_embeddings`` to ``hidden``."""
+        if token_embeddings is None:
+            raise ValueError(
+                "This feed-forward is configured with FiLM modulation, which requires the "
+                "input token embeddings"
+            )
+        gamma, beta = self(token_embeddings).chunk(2, dim=-1)
+        return hidden * (1 + gamma.to(hidden.dtype)) + beta.to(hidden.dtype)
+
+
 class FeedForwardType(StrEnum):
     """
     An enumeration of the different feed-forward / MLP implementations.
@@ -98,6 +232,12 @@ class FeedForwardConfig(ModuleConfig):
     name: FeedForwardType = FeedForwardType.default
     """
     The name of the implementation.
+    """
+    film: FiLMConfig | None = None
+    """
+    Modulate the hidden activation with a scale and shift predicted from the input embedding
+    of each position. ``None`` disables modulation. Not supported by
+    :attr:`FeedForwardType.stem`.
     """
     bias: bool | None = None
     dtype: DType | None = None
@@ -143,6 +283,8 @@ class FeedForwardConfig(ModuleConfig):
             if vocab_size is None:
                 raise OLMoConfigurationError("STEM feed-forward requires vocab_size")
             params += vocab_size * self.hidden_size
+        if self.film is not None:
+            params += self.film.num_params(d_model, self.hidden_size)
 
         return params
 
@@ -166,6 +308,8 @@ class FeedForwardConfig(ModuleConfig):
         kwargs.pop("name")
         offload = kwargs.pop("offload", False)
         dedup = kwargs.pop("dedup", True)
+        # `as_dict` turned the config into a plain mapping; pass the config itself through.
+        kwargs.pop("film", None)
         kwargs.update(d_model=d_model, init_device=init_device)
         if self.dtype is not None:
             kwargs["dtype"] = self.dtype.as_pt()
@@ -181,6 +325,8 @@ class FeedForwardConfig(ModuleConfig):
                     )
                 if self.swiglu_limit is not None:
                     raise OLMoConfigurationError("swiglu_limit is not supported by STEM")
+                if self.film is not None:
+                    raise OLMoConfigurationError("film is not supported by STEM")
                 return STEMFeedForward(
                     vocab_size=vocab_size, offload=offload, dedup=dedup, **kwargs
                 )
@@ -188,6 +334,7 @@ class FeedForwardConfig(ModuleConfig):
                 raise OLMoConfigurationError(
                     "The 'offload' and 'dedup' options are only supported by STEM feed-forward"
                 )
+            kwargs["film"] = self.film
             if self.name == FeedForwardType.default:
                 return FeedForward(**kwargs)
             if self.name == FeedForwardType.ungated:
@@ -220,6 +367,7 @@ class _DenseFeedForward(nn.Module):
         dtype: torch.dtype = torch.float32,
         init_device: str = "cpu",
         activation: ActivationFunction = ActivationFunction.silu,
+        film: FiLMConfig | None = None,
     ):
         super().__init__()
         self.d_model = d_model
@@ -227,6 +375,11 @@ class _DenseFeedForward(nn.Module):
         self.activation = activation
         self.activation_fn = activation.build()
         self.swiglu_limit: float | None = None
+        self.film = (
+            None
+            if film is None
+            else film.build(d_model, hidden_size, dtype=dtype, init_device=init_device)
+        )
         self.w1 = nn.Linear(d_model, hidden_size, bias=bias, dtype=dtype, device=init_device)
         self.w2 = nn.Linear(hidden_size, d_model, bias=bias, dtype=dtype, device=init_device)
 
@@ -236,15 +389,26 @@ class _DenseFeedForward(nn.Module):
         """Map the module input to the hidden state consumed by ``w2``."""
         raise NotImplementedError
 
-    def forward(self, x: torch.Tensor, *, input_ids: torch.Tensor | None = None) -> torch.Tensor:
+    def forward(
+        self,
+        x: torch.Tensor,
+        *,
+        input_ids: torch.Tensor | None = None,
+        token_embeddings: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """
         Run the feed-forward on the input ``x``.
 
         :param x: The input of shape ``(*, d_model)``.
         :param input_ids: Token IDs matching the leading dimensions of ``x``. STEM uses
             them to select table rows; other implementations ignore them.
+        :param token_embeddings: The input embedding of each position, shape
+            ``(*, d_model)``. Required by, and only read by, a FiLM-modulated feed-forward.
         """
-        return self.w2(self.hidden_activation(x, input_ids=input_ids))
+        hidden = self.hidden_activation(x, input_ids=input_ids)
+        if self.film is not None:
+            hidden = self.film.modulate(hidden, token_embeddings)
+        return self.w2(hidden)
 
     def num_flops_per_token(self, seq_len: int) -> int:
         del seq_len
@@ -258,6 +422,8 @@ class FeedForward(_DenseFeedForward):
 
     :param swiglu_limit: Optional finite, positive limit for the SwiGLU gate and linear
         branch. The gate is capped above and the linear branch is clamped symmetrically.
+    :param film: Optional modulation of the hidden activation, conditioned on the input
+        embedding of each position.
     """
 
     gated = True
@@ -272,6 +438,7 @@ class FeedForward(_DenseFeedForward):
         init_device: str = "cpu",
         activation: ActivationFunction = ActivationFunction.silu,
         swiglu_limit: float | None = None,
+        film: FiLMConfig | None = None,
     ):
         if swiglu_limit is not None:
             if not math.isfinite(swiglu_limit) or swiglu_limit <= 0:
@@ -285,6 +452,7 @@ class FeedForward(_DenseFeedForward):
             dtype=dtype,
             init_device=init_device,
             activation=activation,
+            film=film,
         )
         self.swiglu_limit = swiglu_limit
         self.w3 = nn.Linear(d_model, hidden_size, bias=bias, dtype=dtype, device=init_device)
@@ -338,6 +506,8 @@ class UngatedFeedForward(_DenseFeedForward):
 
     :param swiglu_limit: Rejected. Clamping only applies to the SwiGLU gate and linear
         branch.
+    :param film: Optional modulation of the hidden activation, conditioned on the input
+        embedding of each position.
     """
 
     def __init__(
@@ -350,6 +520,7 @@ class UngatedFeedForward(_DenseFeedForward):
         init_device: str = "cpu",
         activation: ActivationFunction = ActivationFunction.silu,
         swiglu_limit: float | None = None,
+        film: FiLMConfig | None = None,
     ):
         if swiglu_limit is not None:
             raise OLMoConfigurationError(
@@ -362,6 +533,7 @@ class UngatedFeedForward(_DenseFeedForward):
             dtype=dtype,
             init_device=init_device,
             activation=activation,
+            film=film,
         )
 
     def hidden_activation(
@@ -556,7 +728,14 @@ class STEMFeedForward(_DenseFeedForward):
         latent = self.table(input_ids)
         return self.activation_fn(gate) * latent.to(gate.dtype)
 
-    def forward(self, x: torch.Tensor, *, input_ids: torch.Tensor | None = None) -> torch.Tensor:
+    def forward(
+        self,
+        x: torch.Tensor,
+        *,
+        input_ids: torch.Tensor | None = None,
+        token_embeddings: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        del token_embeddings  # The table is already conditioned on the token.
         if input_ids is None:
             raise ValueError("STEM feed-forward requires input_ids")
         if not self.offload:

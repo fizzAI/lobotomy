@@ -275,6 +275,11 @@ def get_hf_config(model: Transformer, *, vha_export: str = "unfolded") -> Pretra
             "HF export does not support STEM feed-forward; the checkpoint has no w3 "
             "projection and adds a per-layer token table"
         )
+    if any(block.feed_forward.film is not None for block in blocks):
+        raise NotImplementedError(
+            "HF export does not support FiLM-modulated feed-forward; the checkpoint carries "
+            "modulation parameters the HF model does not implement"
+        )
     first_block = blocks[0]
     if (
         type(first_block) is TransformerBlock

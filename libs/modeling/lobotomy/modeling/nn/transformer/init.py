@@ -177,3 +177,15 @@ class InitMethod(StrEnum):
             # The table replaces the w3 branch output, so its rows are initialized on the
             # scale of an activation rather than a projection weight.
             self.init_embeddings(m.table, d_model=d_model, std=1.0, generator=generator)
+
+        if m.film is not None:
+            # Only the factorization's down projection is random; the output projection stays
+            # at zero so the modulation starts as an identity.
+            m.film.reset_parameters()
+            if m.film.down_weight is not None:
+                _apply_init(
+                    nn.init.normal_,
+                    m.film.down_weight,
+                    std=d_model**-0.5,
+                    generator=generator,
+                )

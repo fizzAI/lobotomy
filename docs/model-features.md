@@ -15,6 +15,7 @@ starting a training run.
 | SwiGLU clamping | `model.block.feed_forward.swiglu_limit=10` (`null` disables) |
 | Ungated MLP | `model.block.feed_forward.name=ungated`, `activation=relu2` |
 | STEM feed-forward | `model.block.feed_forward.name=stem` |
+| FiLM modulation | `model.block.feed_forward.film='{rank: 64}'` (`null` disables) |
 
 - **SwiGLU clamping**: caps the gate before SiLU and clamps the linear branch
   symmetrically: `silu(min(gate, limit)) * clamp(linear, -limit, limit)`. Adds
@@ -28,6 +29,21 @@ starting a training run.
   - `offload=true` keeps the table in CPU memory and copies needed rows on a
     separate CUDA stream; this is inference-only and rejected under DDP/FSDP.
   - Hugging Face export does not support STEM.
+- **FiLM modulation**: scales and shifts the hidden activation per channel with
+  coefficients predicted from the input embedding of the current position:
+  `w2((1 + gamma) * act + beta)` where `(gamma, beta) = film(e)`. The
+  modulation map is zero at initialization, so the model starts identical to an
+  unmodulated one and the film parameters learn away from the identity.
+  - `rank=null` (default) maps the embedding to the modulation with one
+    full-rank projection, costing `2 * d_model * hidden_size` parameters per
+    layer, about two thirds of a SwiGLU MLP. Set `rank` to factorize the map and
+    cut that cost to `rank * (d_model + 2 * hidden_size)`.
+  - The modulation reads only the embedding of its own position, so packed
+    documents, cached decoding, and looped passes all behave the same.
+  - Supported by the dense and ungated MLPs, including MTP depths. Rejected by
+    `stem` feed-forward, `npu_graph`, and Hugging Face export.
+  - The parameters are part of the checkpoint, so enabling or resizing the
+    modulation needs a fresh run or checkpoint conversion.
 
 ## Virtual head attention and dynamic convolutions
 

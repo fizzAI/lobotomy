@@ -7,6 +7,7 @@ from lobotomy.modeling.nn.feed_forward import (
     FeedForward,
     FeedForwardConfig,
     FeedForwardType,
+    FiLMConfig,
     UngatedFeedForward,
 )
 from lobotomy.modeling.utils import record_flops
@@ -268,3 +269,95 @@ def test_stem_dedup_matches_naive_gradients():
     naive(x, input_ids=input_ids).sum().backward()
     dedup(x, input_ids=input_ids).sum().backward()
     torch.testing.assert_close(dedup.table.weight.grad, naive.table.weight.grad)
+
+
+def _film(rank: int | None = None, name: FeedForwardType = FeedForwardType.default):
+    d_model, hidden_size = 16, 32
+    config = FeedForwardConfig(hidden_size=hidden_size, film=FiLMConfig(rank=rank), name=name)
+    return d_model, hidden_size, config, config.build(d_model)
+
+
+@pytest.mark.parametrize("rank", [None, 4])
+@pytest.mark.parametrize("name", [FeedForwardType.default, FeedForwardType.ungated])
+def test_film_starts_as_identity(rank: int | None, name: FeedForwardType):
+    seed_all(0)
+    d_model, _, _, ff = _film(rank, name)
+
+    x = torch.randn(2, 5, d_model)
+    token_embeddings = torch.randn(2, 5, d_model)
+    expected = ff.w2(ff.hidden_activation(x))
+    torch.testing.assert_close(ff(x, token_embeddings=token_embeddings), expected)
+
+
+def test_film_num_params():
+    for rank in (None, 4):
+        d_model, hidden_size, config, ff = _film(rank)
+        assert config.num_params(d_model) == sum(p.numel() for p in ff.parameters())
+        # Two scale/shift values per hidden channel plus the projection.
+        inner = d_model if rank is None else rank
+        expected = 2 * hidden_size * (inner + 1)
+        if rank is not None:
+            expected += rank * d_model
+        assert (
+            config.num_params(d_model)
+            - FeedForwardConfig(hidden_size=hidden_size).num_params(d_model)
+            == expected
+        )
+
+
+def test_film_modulates_per_position():
+    seed_all(0)
+    d_model, _, _, ff = _film(rank=4)
+    with torch.no_grad():
+        ff.film.up_weight.normal_(std=0.1)
+
+    x = torch.randn(2, 5, d_model)
+    token_embeddings = torch.randn(2, 5, d_model)
+    other_embeddings = token_embeddings.clone()
+    other_embeddings[:, 0] += 1.0
+
+    unmodulated = ff.w2(ff.hidden_activation(x))
+    modulated = ff(x, token_embeddings=token_embeddings)
+    assert not torch.allclose(modulated, unmodulated)
+
+    # The modulation reads only the embedding of its own position.
+    changed = ff(x, token_embeddings=other_embeddings)
+    assert not torch.allclose(modulated[:, 0], changed[:, 0])
+    torch.testing.assert_close(modulated[:, 1:], changed[:, 1:])
+
+
+def test_film_requires_token_embeddings():
+    _, _, _, ff = _film()
+    with pytest.raises(ValueError, match="requires the input token embeddings"):
+        ff(torch.randn(1, 3, 16))
+
+
+def test_film_gradients():
+    seed_all(0)
+    d_model, _, _, ff = _film(rank=4)
+    with torch.no_grad():
+        ff.film.up_weight.normal_(std=0.1)
+
+    x = torch.randn(1, 3, d_model)
+    token_embeddings = torch.randn(1, 3, d_model, requires_grad=True)
+    ff(x, token_embeddings=token_embeddings).sum().backward()
+
+    assert ff.film.down_weight is not None
+    assert ff.film.down_weight.grad is not None
+    assert ff.film.down_weight.grad.abs().sum() > 0
+    assert ff.film.up_weight.grad is not None
+    assert token_embeddings.grad is not None
+    assert token_embeddings.grad.abs().sum() > 0
+
+
+def test_film_rejected_for_stem():
+    with pytest.raises(OLMoConfigurationError, match="not supported by STEM"):
+        FeedForwardConfig(hidden_size=32, name=FeedForwardType.stem, film=FiLMConfig()).build(
+            16, vocab_size=11
+        )
+
+
+@pytest.mark.parametrize("rank", [0, -1, 1.5, True])
+def test_invalid_film_rank(rank):
+    with pytest.raises(OLMoConfigurationError, match="positive integer or None"):
+        FiLMConfig(rank=rank)

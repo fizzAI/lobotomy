@@ -1,3 +1,5 @@
+import dataclasses
+
 import pytest
 import torch
 
@@ -6,6 +8,7 @@ from lobotomy.modeling.distributed.checkpoint import (
     save_model_and_optim_state,
 )
 from lobotomy.modeling.distributed.parallel import DataParallelType, build_world_mesh
+from lobotomy.modeling.nn.feed_forward import FiLMConfig
 from lobotomy.modeling.nn.transformer import (
     DynamicSigmoidResidualGateConfig,
     InfiLoopResidualGateConfig,
@@ -291,3 +294,32 @@ def test_muon_adam_decay_override(tied, adam_mode):
                 assert ("hyperball_radius" in optim.state[p]) == (
                     group["weight_decay_mode"] == "hyperball"
                 )
+
+
+@pytest.mark.parametrize("rank", [None, 4])
+def test_film_parameter_groups(rank):
+    """FiLM parameters follow the ordinary matrix/vector split of their block."""
+    config = TransformerConfig.llama_like(
+        d_model=16,
+        vocab_size=32,
+        n_layers=1,
+        n_heads=2,
+        hidden_size_multiple_of=8,
+    )
+    block = dataclasses.replace(
+        config.block,
+        feed_forward=dataclasses.replace(config.block.feed_forward, film=FiLMConfig(rank=rank)),
+    )
+    model = dataclasses.replace(config, block=block).build()
+    model.init_weights()
+
+    categories = MuonConfig().categorize_parameters(model)
+    names = [name for group in categories.values() for name in group]
+    assert len(names) == len(set(names))
+    assert set(names) == {name for name, param in model.named_parameters() if param.requires_grad}
+
+    prefix = "blocks.0.feed_forward.film"
+    assert f"{prefix}.up_weight" in categories["matrix"]
+    assert f"{prefix}.bias" in categories["vector"]
+    if rank is not None:
+        assert f"{prefix}.down_weight" in categories["matrix"]

@@ -65,4 +65,6 @@ class MTPModule(nn.Module):
             ),
             dim=-1,
         )
-        return self.block(self.proj(inputs), **kwargs)
+        # The current token at this depth is the token being predicted, so its embedding
+        # conditions the block the same way the input embedding conditions a backbone block.
+        return self.block(self.proj(inputs), token_embeddings=next_embeddings, **kwargs)

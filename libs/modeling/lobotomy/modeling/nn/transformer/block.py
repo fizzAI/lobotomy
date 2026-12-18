@@ -205,6 +205,7 @@ class TransformerBlock(TransformerBlockBase):
         x: torch.Tensor,
         *,
         input_ids: torch.Tensor | None = None,
+        token_embeddings: torch.Tensor | None = None,
         **kwargs,
     ) -> torch.Tensor:
         h = self._branch(
@@ -223,6 +224,7 @@ class TransformerBlock(TransformerBlockBase):
                     branch_input, self.feed_forward_norm, self.feed_forward_input_dropout
                 ),
                 input_ids=input_ids,
+                token_embeddings=token_embeddings,
             ),
         )
 
@@ -310,7 +312,7 @@ class AttentionResidualTransformerBlock(TransformerBlock):
             **kwargs,
         )
 
-    def _feed_forward_branch(self, h, *, normalized=False, input_ids=None):
+    def _feed_forward_branch(self, h, *, normalized=False, input_ids=None, token_embeddings=None):
         return self._residual_branch(
             h,
             self.feed_forward,
@@ -318,6 +320,7 @@ class AttentionResidualTransformerBlock(TransformerBlock):
             self.feed_forward_residual_stream,
             normalized=normalized,
             input_ids=input_ids,
+            token_embeddings=token_embeddings,
         )
 
     def forward(
@@ -325,6 +328,7 @@ class AttentionResidualTransformerBlock(TransformerBlock):
         x,
         *,
         input_ids=None,
+        token_embeddings=None,
         residual_sources=None,
         residual_rms=None,
         return_rms=False,
@@ -365,7 +369,12 @@ class AttentionResidualTransformerBlock(TransformerBlock):
             output = (
                 self._attention_branch(h, normalized=normalized, **kwargs)
                 if offset == 0
-                else self._feed_forward_branch(h, normalized=normalized, input_ids=input_ids)
+                else self._feed_forward_branch(
+                    h,
+                    normalized=normalized,
+                    input_ids=input_ids,
+                    token_embeddings=token_embeddings,
+                )
             )
             source_dtype = sources[0].dtype
             if isinstance(sources, tuple):
@@ -452,6 +461,7 @@ class LayerNormScaledTransformerBlock(TransformerBlock):
         x: torch.Tensor,
         *,
         input_ids: torch.Tensor | None = None,
+        token_embeddings: torch.Tensor | None = None,
         **kwargs,
     ) -> torch.Tensor:
         scale = self.ln_scale.to(dtype=x.dtype, device=x.device)
@@ -473,6 +483,7 @@ class LayerNormScaledTransformerBlock(TransformerBlock):
                 )
                 * scale,
                 input_ids=input_ids,
+                token_embeddings=token_embeddings,
             ),
         )
 
@@ -489,6 +500,7 @@ class ReorderedNormTransformerBlock(TransformerBlock):
         x: torch.Tensor,
         *,
         input_ids: torch.Tensor | None = None,
+        token_embeddings: torch.Tensor | None = None,
         **kwargs,
     ) -> torch.Tensor:
         h = self._branch(
@@ -500,7 +512,11 @@ class ReorderedNormTransformerBlock(TransformerBlock):
             h,
             self.feed_forward_residual_stream,
             lambda branch_input: self.feed_forward_norm(
-                self.feed_forward(branch_input, input_ids=input_ids)
+                self.feed_forward(
+                    branch_input,
+                    input_ids=input_ids,
+                    token_embeddings=token_embeddings,
+                )
             ),
         )
 
@@ -548,6 +564,7 @@ class PeriNormTransformerBlock(TransformerBlock):
         x: torch.Tensor,
         *,
         input_ids: torch.Tensor | None = None,
+        token_embeddings: torch.Tensor | None = None,
         **kwargs,
     ) -> torch.Tensor:
         h = self._branch(
@@ -561,6 +578,10 @@ class PeriNormTransformerBlock(TransformerBlock):
             h,
             self.feed_forward_residual_stream,
             lambda branch_input: self.post_feed_forward_norm(
-                self.feed_forward(self.feed_forward_norm(branch_input), input_ids=input_ids)
+                self.feed_forward(
+                    self.feed_forward_norm(branch_input),
+                    input_ids=input_ids,
+                    token_embeddings=token_embeddings,
+                )
             ),
         )

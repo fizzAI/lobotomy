@@ -40,6 +40,12 @@ class NPUBlockGraph:
                 raise OLMoConfigurationError(
                     "npu_graph requires dense blocks without token lookups"
                 )
+            if block.feed_forward.film is not None:
+                # The replay runs the blocks on the residual stream alone, so it cannot
+                # supply the token embeddings FiLM reads.
+                raise OLMoConfigurationError(
+                    "npu_graph does not support FiLM-modulated feed-forward"
+                )
             backend = getattr(block.attention, "backend", None)
             if not isinstance(backend, NPUFusionAttentionBackend) or backend.dropout_p:
                 raise OLMoConfigurationError("npu_graph requires npu_fusion without dropout")
