@@ -42,18 +42,22 @@ def _rms_norm_forward(
     X,
     W,
     Y,
+    INV,
     ROWS,
     WIDTH: tl.constexpr,
     BT: tl.constexpr,
     B: tl.constexpr,
     EPS: tl.constexpr,
     HAS_WEIGHT: tl.constexpr,
+    SAVE_INV: tl.constexpr,
 ):
     row = tl.program_id(0) * BT + tl.arange(0, BT)
     col = tl.arange(0, B)
     mask = (row[:, None] < ROWS) & (col[None, :] < WIDTH)
     x = tl.load(X + row[:, None] * WIDTH + col[None, :], mask, 0).to(tl.float32)
     inv = tl.rsqrt(tl.sum(x * x, 1) / WIDTH + EPS)
+    if SAVE_INV:
+        tl.store(INV + row, inv, row < ROWS)
     normalized = x * inv[:, None]
     if HAS_WEIGHT:
         weight = tl.load(W + col, col < WIDTH, 0).to(tl.float32)
@@ -68,12 +72,14 @@ def _rms_norm_backward(
     DY,
     DX,
     PART,
+    INV,
     ROWS,
     WIDTH: tl.constexpr,
     BT: tl.constexpr,
     B: tl.constexpr,
     EPS: tl.constexpr,
     HAS_WEIGHT: tl.constexpr,
+    USE_INV: tl.constexpr,
 ):
     block = tl.program_id(0)
     row = block * BT + tl.arange(0, BT)
@@ -81,7 +87,10 @@ def _rms_norm_backward(
     mask = (row[:, None] < ROWS) & (col[None, :] < WIDTH)
     x = tl.load(X + row[:, None] * WIDTH + col[None, :], mask, 0).to(tl.float32)
     dy = tl.load(DY + row[:, None] * WIDTH + col[None, :], mask, 0).to(tl.float32)
-    inv = tl.rsqrt(tl.sum(x * x, 1) / WIDTH + EPS)
+    if USE_INV:
+        inv = tl.load(INV + row, row < ROWS, 0).to(tl.float32)
+    else:
+        inv = tl.rsqrt(tl.sum(x * x, 1) / WIDTH + EPS)
     n = x * inv[:, None]
     if HAS_WEIGHT:
         weight = tl.load(W + col, col < WIDTH, 0).to(tl.float32)
@@ -114,6 +123,8 @@ def _block_sizes(width: int) -> tuple[int, int]:
 def _rms_norm_forward_impl(x, weight, eps, width):
     rows = x.numel() // width
     y = torch.empty_like(x)
+    inv = torch.empty((rows,), device=x.device, dtype=torch.float32)
+    save_inv = width >= 1024
     bt, _ = _block_sizes(width)
     # The kernel takes a weight pointer even when there is no affine. Give it a
     # dedicated, correctly sized buffer rather than None or an alias of another
@@ -126,17 +137,19 @@ def _rms_norm_forward_impl(x, weight, eps, width):
         x,
         weight_arg,
         y,
+        inv,
         rows,
         width,
         bt,
         triton.next_power_of_2(width),
         eps,
         weight is not None,
+        save_inv,
     )
-    return y
+    return y, inv
 
 
-def _rms_norm_backward_impl(x, weight, dy, eps, width):
+def _rms_norm_backward_impl(x, weight, dy, eps, width, inv, use_inv):
     rows = x.numel() // width
     _, bt = _block_sizes(width)
     # The backward block size differs from the forward one, so it needs its own grid
@@ -154,12 +167,14 @@ def _rms_norm_backward_impl(x, weight, dy, eps, width):
         dy.contiguous(),
         dx,
         partial,
+        inv,
         rows,
         width,
         bt,
         triton.next_power_of_2(width),
         eps,
         weight is not None,
+        use_inv,
     )
     dw = partial.sum(0).to(weight.dtype) if weight is not None else None
     return dx, dw
@@ -168,13 +183,14 @@ def _rms_norm_backward_impl(x, weight, dy, eps, width):
 @npu_op("fused_rms_norm")
 def _fused_rms_norm_op(
     x: torch.Tensor, width: int, eps: float, weight: torch.Tensor | None
-) -> torch.Tensor:
+) -> tuple[torch.Tensor, torch.Tensor]:
     return _rms_norm_forward_impl(x, weight, eps, width)
 
 
 @torch.library.register_fake(_fused_rms_norm_op)
 def _(x, width, eps, weight):
-    return torch.empty_like(x)
+    rows = x.numel() // width
+    return torch.empty_like(x), torch.empty((rows,), device=x.device, dtype=torch.float32)
 
 
 # The backward is its own opaque custom op: AOTAutograd traces the registered autograd
@@ -185,18 +201,22 @@ def _fused_rms_norm_backward_op(
     x: torch.Tensor,
     weight: torch.Tensor,
     dy: torch.Tensor,
+    inv: torch.Tensor,
     eps: float,
     width: int,
     has_weight: bool,
+    use_inv: bool,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    dx, dw = _rms_norm_backward_impl(x, weight if has_weight else None, dy, eps, width)
+    dx, dw = _rms_norm_backward_impl(
+        x, weight if has_weight else None, dy, eps, width, inv, use_inv
+    )
     if dw is None:
         dw = torch.empty(0, device=x.device, dtype=x.dtype)
     return dx, dw
 
 
 @torch.library.register_fake(_fused_rms_norm_backward_op)
-def _(x, weight, dy, eps, width, has_weight):
+def _(x, weight, dy, inv, eps, width, has_weight, use_inv):
     dw = (
         torch.empty(width, device=x.device, dtype=x.dtype)
         if has_weight
@@ -207,16 +227,20 @@ def _(x, weight, dy, eps, width, has_weight):
 
 def _setup_context(ctx, inputs, output):
     x, width, eps, weight = inputs
-    ctx.save_for_backward(x, weight)
+    ctx.save_for_backward(x, weight, output[1])
     ctx.width = width
     ctx.eps = eps
+    ctx.use_inv = width >= 1024
 
 
-def _backward(ctx, grad):
-    x, weight = ctx.saved_tensors
+def _backward(ctx, grad, grad_inv):
+    del grad_inv
+    x, weight, inv = ctx.saved_tensors
     has_weight = weight is not None
     weight_arg = weight if has_weight else torch.empty(0, device=x.device, dtype=x.dtype)
-    dx, dw = _fused_rms_norm_backward_op(x, weight_arg, grad, ctx.eps, ctx.width, has_weight)
+    dx, dw = _fused_rms_norm_backward_op(
+        x, weight_arg, grad, inv, ctx.eps, ctx.width, has_weight, ctx.use_inv
+    )
     return dx, None, None, dw if has_weight else None
 
 
@@ -246,4 +270,5 @@ def fused_rms_norm(
     flat = x.reshape(-1, width).contiguous()
     if weight is not None:
         weight = weight.reshape(width)
-    return _fused_rms_norm_op(flat, width, eps, weight).reshape(x.shape)
+    y, _ = _fused_rms_norm_op(flat, width, eps, weight)
+    return y.reshape(x.shape)

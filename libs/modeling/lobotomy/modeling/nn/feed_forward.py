@@ -214,6 +214,48 @@ class FiLM(nn.Module):
                 beta = F.linear(encoded, self.up_weight[half:].float(), self.bias[half:].float())
         return hidden * (1 + gamma.to(hidden.dtype)) + beta.to(hidden.dtype)
 
+    def project_modulated(
+        self,
+        hidden: torch.Tensor,
+        token_embeddings: torch.Tensor | None,
+        weight: torch.Tensor,
+        bias: torch.Tensor | None,
+    ) -> torch.Tensor | None:
+        """Apply the modulation and a following linear in one BF16 fast path.
+
+        The shift ``beta`` is projected through the linear directly as
+        ``encoded @ (weight @ U_beta)^T`` instead of materializing a full-width
+        ``beta`` tensor. Returns ``None`` when the BF16 path does not apply, so
+        the caller runs the generic modulation path.
+        """
+        if token_embeddings is None:
+            return None
+        if not (
+            token_embeddings.dtype
+            == self.up_weight.dtype
+            == self.bias.dtype
+            == weight.dtype
+            == torch.bfloat16
+            and (self.down_weight is None or self.down_weight.dtype == torch.bfloat16)
+            and (bias is None or bias.dtype == torch.bfloat16)
+        ):
+            return None
+        with torch.autocast(token_embeddings.device.type, enabled=False):
+            encoded = token_embeddings
+            if self.down_weight is not None:
+                encoded = F.linear(encoded, self.down_weight)
+            half = self.hidden_size
+            gamma = F.linear(encoded, self.up_weight[:half], self.bias[:half])
+            beta_weight = self.up_weight[half:]
+            beta_bias = self.bias[half:]
+            folded_weight = weight @ beta_weight
+            folded_bias = weight @ beta_bias
+            if bias is not None:
+                folded_bias = folded_bias + bias
+            scaled = hidden * (1 + gamma)
+            projected = F.linear(scaled, weight)
+            return projected + F.linear(encoded, folded_weight, folded_bias)
+
 
 class FeedForwardType(StrEnum):
     """
@@ -425,6 +467,15 @@ class _DenseFeedForward(nn.Module):
         """
         hidden = self.hidden_activation(x, input_ids=input_ids)
         if self.film is not None:
+            if type(self.w2) is nn.Linear and not (
+                self.w2._forward_hooks  # noqa: SLF001
+                or self.w2._forward_pre_hooks  # noqa: SLF001
+            ):
+                projected = self.film.project_modulated(
+                    hidden, token_embeddings, self.w2.weight, self.w2.bias
+                )
+                if projected is not None:
+                    return projected
             hidden = self.film.modulate(hidden, token_embeddings)
         return self.w2(hidden)
 

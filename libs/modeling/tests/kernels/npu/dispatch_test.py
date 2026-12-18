@@ -28,9 +28,11 @@ def test_npu_kernel_schemas():
             x,
             weight if weight is not None else x.new_empty(0),
             values(64, 1024),
+            torch.empty(64, device="npu", dtype=torch.float32),
             1e-6,
             1024,
             weight is not None,
+            True,
         )
 
     tables = torch.randn(2, 1, 64, 1, 128, device="npu")
