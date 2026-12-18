@@ -16,6 +16,7 @@ _TRAINING_MIXES = (
     DataMix.rambley_16k_pretrain_v1_2,
     DataMix.rambley_16k_pretrain_v2,
     DataMix.rambley_16k_pretrain_v3,
+    DataMix.rambley_16k_pretrain_v4,
     DataMix.rambley_16k_hq_pretrain_v1,
     DataMix.dclm_edu_1b,
     DataMix.openwebtext2,
