@@ -78,9 +78,10 @@ fails to load, backend selection logs a warning and falls back to the device def
 
 When compilation is enabled on Ascend, `NPUAccelerator` defaults to Ascend
 Inductor's DVM backend, setting `TORCHINDUCTOR_NPU_BACKEND=dvm` and `TORCHNPU_PRECOMPILE_THREADS=1`
-unless already set in the environment. Fixed-length `npu_fusion` attention
-compiles; currently, packed attention runs outside the compiled graph
-because document boundaries are variable.
+unless already set in the environment. It also enables `allow_internal_format`
+so ACLNN kernels can keep internal tensor formats between operations.
+Fixed-length `npu_fusion` attention compiles; currently, packed attention runs
+outside the compiled graph because document boundaries are variable.
 
 For single-NPU or DDP training of dropout-free dense models, optional graph
 replay records the compiled transformer blocks and replays them across

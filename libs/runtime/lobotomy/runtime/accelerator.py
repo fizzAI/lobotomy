@@ -560,6 +560,14 @@ class NPUAccelerator(Accelerator):
         # torch-npu itself sets Inductor's compile thread count when DVM loads.
         os.environ.setdefault("TORCHINDUCTOR_NPU_BACKEND", "dvm")
         os.environ.setdefault("TORCHNPU_PRECOMPILE_THREADS", "1")
+        # Let ACLNN ops keep internal formats end to end instead of converting every
+        # result back to ND. Measured slightly faster on 50m-v3 without changing outputs.
+        try:
+            import torch_npu
+
+            torch_npu.npu.config.allow_internal_format = True
+        except (ImportError, AttributeError, RuntimeError):
+            pass
 
     @property
     def module(self) -> Any:
