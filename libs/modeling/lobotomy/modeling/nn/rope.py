@@ -10,7 +10,7 @@ from lobotomy.config import Config, StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
 
 from ..batch import get_document_relative_positions
-from ..kernels._triton import has_npu_triton
+from ..kernels._triton import npu_triton_ready
 from .buffer_cache import BufferCache
 from .config import ModuleConfig
 
@@ -566,7 +566,7 @@ class RotaryEmbedding(RotaryEmbeddingBase):
         if self.full_precision:
             # Keep the FP32 intermediates inside the kernel rather than slicing
             # and concatenating a full FP32 copy of every head on Ascend.
-            if t.device.type == "npu" and has_npu_triton():
+            if t.device.type == "npu" and npu_triton_ready("the fused RoPE"):
                 from ..kernels.npu.rope import try_fused_rope
 
                 rotated = try_fused_rope(t, pos_sin, pos_cos)

@@ -14,7 +14,7 @@ from lobotomy.runtime.accelerator import resolve
 from lobotomy.runtime.dtypes import DType
 
 from ..doc_utils import beta_feature
-from ..kernels._triton import has_npu_triton
+from ..kernels._triton import npu_triton_ready
 from .config import ModuleConfig
 from .param import mark_hyperball_exempt
 
@@ -503,7 +503,7 @@ def _ascend_swiglu(gate: torch.Tensor, linear: torch.Tensor) -> torch.Tensor | N
         or not gate.is_contiguous()
         or not linear.is_contiguous()
         or not 4096 <= gate.numel() < 2**31
-        or not has_npu_triton()
+        or not npu_triton_ready("the fused SwiGLU")
     ):
         return None
     try:

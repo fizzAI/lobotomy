@@ -9,6 +9,12 @@ per-accelerator subpackages:
   (`has_npu_triton()` checks that the active Triton driver targets an NPU,
   rather than just checking whether `triton` imports).
 
+A dispatch site asks `npu_triton_ready(name)` rather than `has_npu_triton()`: the
+answers are the same, but the former logs one warning per kernel when Triton
+cannot run it, and the site then uses the native torch path. Without that, an
+install whose `triton-ascend` is missing or built for another device loses the
+kernels silently, and the only symptom is a slower step.
+
 ## Ascend NPU kernels (`lobotomy.modeling.kernels.npu`)
 
 Ascend kernels are designed around two hardware constraints: a small unified

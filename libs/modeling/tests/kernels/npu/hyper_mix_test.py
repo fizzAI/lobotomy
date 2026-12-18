@@ -63,7 +63,7 @@ def test_scalar_read_falls_back(monkeypatch, fallback):
     if fallback == "layout":
         x = x.transpose(0, 1).contiguous().transpose(0, 1)
     if fallback == "triton":
-        monkeypatch.setattr(fusion, "has_npu_triton", lambda: False)
+        monkeypatch.setattr(fusion, "npu_triton_ready", lambda _kernel: False)
     backend = "torch" if fallback == "backend" else "auto"
     with torch.autocast("npu", dtype=torch.bfloat16, enabled=fallback == "autocast"):
         actual = fusion.read_streams(x, gate, streams=4, reduction="mean", kernel_backend=backend)

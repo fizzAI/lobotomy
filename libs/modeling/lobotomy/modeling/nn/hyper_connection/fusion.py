@@ -22,7 +22,7 @@ tests can substitute them on the kernel module.
 import torch
 from torch import nn
 
-from ...kernels._triton import has_npu_triton
+from ...kernels._triton import npu_triton_ready
 from .config import _IDENTITY_READ_GATE, _IDENTITY_WRITE_GATE
 from .gate import HyperGate
 
@@ -176,7 +176,7 @@ def _ascend_scalar_mix_ready(values, gate):
         and 0 < values.numel() < 2**31
         and values.dtype in (torch.float32, torch.bfloat16)
         and (gate.dtype == torch.float32 or values.dtype == gate.dtype == torch.bfloat16)
-        and has_npu_triton()
+        and npu_triton_ready("the fused hyperconnection mix")
     )
 
 
