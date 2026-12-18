@@ -608,15 +608,11 @@ class Transformer(nn.Module):
         residual_sources: torch.Tensor | tuple[torch.Tensor, ...] | None,
         residual_rms: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor | tuple[torch.Tensor, ...] | None, torch.Tensor | None]:
-        # Mark the segment inputs once instead of on every block. Marking each new residual
-        # tensor forced every block to compile dynamic-shape kernels; leaving later tensors
-        # unmarked lets torch.compile specialize them to the shapes it observes, which are
-        # fixed for the duration of a training run.
-        if self.compile_enabled:
-            mark_dynamic(h, (0, 1), strict=False)
-            mark_dynamic(token_embeddings, (0, 1), strict=False)
-            if self._has_stem:
-                mark_dynamic(input_ids, (0, 1), strict=False)
+        # Keep the block segment inputs static. Training uses fixed token shapes, so
+        # specializing avoids dynamic-shape checks and lets each block pick its fastest
+        # tiling; a different batch or sequence length recompiles the blocks once.
+        if self.compile_enabled and self._has_stem:
+            mark_dynamic(input_ids, (0, 1), strict=False)
         for block_key in block_keys:
             block = self.blocks[block_key]
             block_idx = int(block_key)
@@ -874,7 +870,7 @@ class Transformer(nn.Module):
             if block_graph is not None:
                 if all_block_kwargs or per_block_kwargs:
                     raise ValueError("NPU graph replay requires unpacked inputs without KV caching")
-                h = block_graph(self, h)
+                h = block_graph(self, h, token_embeddings)
                 continue
             h_in = h
             with self._block_segment_context(segment_idx, block_keys):
@@ -923,10 +919,6 @@ class Transformer(nn.Module):
 
         # Get final logits, passing hidden states through when there is no LM head.
         if self.lm_head is not None:
-            if self.compile_enabled:
-                mark_dynamic(h, (0, 1), strict=False)
-                if labels is not None:
-                    mark_dynamic(labels, (0, 1), strict=False)
             if labels is not None:
                 lm_head_kwargs["labels"] = labels
             output = self.lm_head(h, **lm_head_kwargs)

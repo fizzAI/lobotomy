@@ -130,7 +130,8 @@ class FiLM(nn.Module):
     set. It reads only the embedding of the position, so packed documents, cached decoding,
     and repeated loop passes all produce the same modulation for the same token.
 
-    The projection runs in float32 and the caller casts the result to the activation dtype.
+    The projection runs in float32, except that BF16 weights and token embeddings stay in
+    BF16, and the caller casts the result to the activation dtype.
 
     :param d_model: The width of the embedding the modulation reads.
     :param hidden_size: The width of the feed-forward hidden activation.
@@ -193,7 +194,24 @@ class FiLM(nn.Module):
                 "This feed-forward is configured with FiLM modulation, which requires the "
                 "input token embeddings"
             )
-        gamma, beta = self(token_embeddings).chunk(2, dim=-1)
+        with torch.autocast(token_embeddings.device.type, enabled=False):
+            half = self.hidden_size
+            bf16 = (
+                token_embeddings.dtype == self.up_weight.dtype == self.bias.dtype == torch.bfloat16
+                and (self.down_weight is None or self.down_weight.dtype == torch.bfloat16)
+            )
+            if bf16:
+                encoded = token_embeddings
+                if self.down_weight is not None:
+                    encoded = F.linear(encoded, self.down_weight)
+                gamma = F.linear(encoded, self.up_weight[:half], self.bias[:half])
+                beta = F.linear(encoded, self.up_weight[half:], self.bias[half:])
+            else:
+                encoded = token_embeddings.float()
+                if self.down_weight is not None:
+                    encoded = F.linear(encoded, self.down_weight.float())
+                gamma = F.linear(encoded, self.up_weight[:half].float(), self.bias[:half].float())
+                beta = F.linear(encoded, self.up_weight[half:].float(), self.bias[half:].float())
         return hidden * (1 + gamma.to(hidden.dtype)) + beta.to(hidden.dtype)
 
 

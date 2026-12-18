@@ -40,12 +40,6 @@ class NPUBlockGraph:
                 raise OLMoConfigurationError(
                     "npu_graph requires dense blocks without token lookups"
                 )
-            if block.feed_forward.film is not None:
-                # The replay runs the blocks on the residual stream alone, so it cannot
-                # supply the token embeddings FiLM reads.
-                raise OLMoConfigurationError(
-                    "npu_graph does not support FiLM-modulated feed-forward"
-                )
             backend = getattr(block.attention, "backend", None)
             if not isinstance(backend, NPUFusionAttentionBackend) or backend.dropout_p:
                 raise OLMoConfigurationError("npu_graph requires npu_fusion without dropout")
@@ -63,7 +57,12 @@ class NPUBlockGraph:
 
     # FIXME: we should (somehow?) avoid graphing a custom nn.Sequential() executor
     # to avoid disconnect between this and the actual transformer impl
-    def __call__(self, model: Transformer, h: torch.Tensor) -> torch.Tensor:
+    def __call__(
+        self,
+        model: Transformer,
+        h: torch.Tensor,
+        token_embeddings: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         if model.blocks is not self.blocks or not model.training or not h.requires_grad:
             raise RuntimeError("NPU block replay requires the original model in training mode")
         if h.dtype != torch.bfloat16 or h.device.type != "npu":
@@ -72,13 +71,44 @@ class NPUBlockGraph:
             # Capture uses its sample input as a permanent staging buffer. Do not
             # let later replays overwrite an embedding activation needed by autograd.
             sample = h.detach().clone().requires_grad_()
-            self._replay = resolve(h.device).module.make_graphed_callables(
-                nn.Sequential(*self.blocks.values()), (sample,), num_warmup_iters=2
-            )
+            if token_embeddings is not None:
+                sample_te = token_embeddings.detach().clone()
+                if token_embeddings.requires_grad:
+                    sample_te.requires_grad_()
+                self._te_shape = token_embeddings.shape
+                executor = _Blocks(self.blocks)
+                self._replay = resolve(h.device).module.make_graphed_callables(
+                    executor, (sample, sample_te), num_warmup_iters=2
+                )
+            else:
+                self._te_shape = None
+                self._replay = resolve(h.device).module.make_graphed_callables(
+                    nn.Sequential(*self.blocks.values()), (sample,), num_warmup_iters=2
+                )
             self._shape = h.shape
             logging.getLogger(__name__).info(
                 "Captured %d Ascend blocks for residual shape %s", len(self.blocks), h.shape
             )
         if h.shape != self._shape:
             raise ValueError(f"NPU graph expected residual shape {self._shape}, got {h.shape}")
-        return self._replay(h)
+        if self._te_shape is None:
+            return self._replay(h)
+        if token_embeddings is None or token_embeddings.shape != self._te_shape:
+            raise ValueError(
+                f"NPU graph expected token embeddings shape {self._te_shape}, "
+                f"got {None if token_embeddings is None else token_embeddings.shape}"
+            )
+        return self._replay(h, token_embeddings)
+
+
+class _Blocks(nn.Module):
+    """Pass token embeddings to every block so FiLM can read them during replay."""
+
+    def __init__(self, blocks):
+        super().__init__()
+        self.blocks = nn.ModuleList(list(blocks.values()))
+
+    def forward(self, h: torch.Tensor, token_embeddings: torch.Tensor) -> torch.Tensor:
+        for block in self.blocks:
+            h = block(h, token_embeddings=token_embeddings)
+        return h

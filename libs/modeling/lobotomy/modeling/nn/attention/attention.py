@@ -349,19 +349,21 @@ class Attention(SequenceMixer):
 
         # q has shape (batch_size, seq_len, n_heads * head_dim); k and v have
         # (batch_size, seq_len, n_kv_heads * head_dim).
-        q, k, v = self.w_q(x), self.w_k(x), self.w_v(x)
+        q = self._premix_fused_queries(x, B, T)
+        k, v = self.w_k(x), self.w_v(x)
+        if q is None:
+            q = self.w_q(x)
+            if self.clip_qkv is not None:
+                q.clamp_(min=-self.clip_qkv, max=self.clip_qkv)
+                k.clamp_(min=-self.clip_qkv, max=self.clip_qkv)
+                v.clamp_(min=-self.clip_qkv, max=self.clip_qkv)
 
-        if self.clip_qkv is not None:
-            q.clamp_(min=-self.clip_qkv, max=self.clip_qkv)
-            k.clamp_(min=-self.clip_qkv, max=self.clip_qkv)
-            v.clamp_(min=-self.clip_qkv, max=self.clip_qkv)
+            if self.dynamic_conv_q is not None:
+                if any(arg is not None for arg in (cu_doc_lens_q, cu_doc_lens_k, local_k_slice)):
+                    raise RuntimeError("dynamic convolution does not support document masking")
+                q, k, v = self._convolve_qkv(x, q, k, v, cu_doc_lens, cache_leftpad)
 
-        if self.dynamic_conv_q is not None:
-            if any(arg is not None for arg in (cu_doc_lens_q, cu_doc_lens_k, local_k_slice)):
-                raise RuntimeError("dynamic convolution does not support document masking")
-            q, k, v = self._convolve_qkv(x, q, k, v, cu_doc_lens, cache_leftpad)
-
-        q = self._expand_queries(q, B, T)
+            q = self._expand_queries(q, B, T)
 
         if not self.use_head_qk_norm:
             if self.q_norm is not None:
@@ -403,6 +405,18 @@ class Attention(SequenceMixer):
             packed_documents=packed_documents,
         )
 
+        return self._attention_output(att, x, B, T)
+
+    def _premix_fused_queries(
+        self, x: torch.Tensor, batch_size: int, seq_len: int
+    ) -> torch.Tensor | None:
+        """Optionally project and expand queries in one matmul (VHA on NPU)."""
+        del x, batch_size, seq_len
+        return None
+
+    def _attention_output(
+        self, att: torch.Tensor, x: torch.Tensor, batch_size: int, seq_len: int
+    ) -> torch.Tensor:
         att = self._mix_attention(att)
 
         if self.gate is not None:
@@ -416,11 +430,11 @@ class Attention(SequenceMixer):
                 # (batch_size, seq_len, n_heads, head_dim) shape.
                 att = att * gate_values.unsqueeze(-1)
             elif self.gate.granularity == GateGranularity.elementwise:
-                att = att.view(B, T, -1) * gate_values
+                att = att.view(batch_size, seq_len, -1) * gate_values
                 # the following att.view op is redundant (a no-op)
 
         # Fold the heads back into the model width, giving (batch_size, seq_len, d_model).
-        att = att.view(B, T, -1)
+        att = att.view(batch_size, seq_len, -1)
         return self.w_out(att)
 
     def _expand_queries(self, q: torch.Tensor, batch_size: int, seq_len: int) -> torch.Tensor:
@@ -752,17 +766,16 @@ class VirtualHeadAttention(Attention):
         if (
             self.virtual_kernel_backend == "auto"
             and device_type == "npu"
-            and self.virtual_expansion == 2
-            and self.head_dim == 128
             and q.dtype == self.premix.dtype == torch.bfloat16
             and not torch.is_autocast_enabled(device_type)
         ):
             # Build the GQA head groups in their final order. The Ascend einsum path
             # instead transposes the expanded query tensor and its gradient.
             flat = q.flatten(0, 2)
-            first = (flat @ self.premix[0]).reshape_as(q)
-            second = (flat @ self.premix[1]).reshape_as(q)
-            return torch.stack((first, second), dim=2).reshape(batch_size, seq_len, -1)
+            parts = [(flat @ self.premix[g]).reshape_as(q) for g in range(self.virtual_expansion)]
+            if len(parts) == 1:
+                return parts[0].reshape(batch_size, seq_len, -1)
+            return torch.stack(parts, dim=2).reshape(batch_size, seq_len, -1)
         return torch.einsum("btid,gde->btgie", q, self.premix).reshape(batch_size, seq_len, -1)
 
     def _mix_attention(self, att: torch.Tensor) -> torch.Tensor:
@@ -808,6 +821,61 @@ class VirtualHeadAttention(Attention):
         ):
             return 16
         return self.head_dim
+
+    def _premix_fused_queries(
+        self, x: torch.Tensor, batch_size: int, seq_len: int
+    ) -> torch.Tensor | None:
+        if (
+            self.virtual_kernel_backend == "auto"
+            and x.device.type == "npu"
+            and x.dtype == torch.bfloat16
+            and self.w_q.weight.dtype == torch.bfloat16
+            and self.premix.dtype == torch.bfloat16
+            and self.w_q.weight.is_contiguous()
+            and self.premix.is_contiguous()
+            and self.clip_qkv is None
+            and self.dynamic_conv_q is None
+            and not torch.is_autocast_enabled(x.device.type)
+        ):
+            # premix[g] maps a physical head [D] to expansion g [D]. Fold it into
+            # the query projection weight so one matmul replaces w_q + two expansions.
+            w = self.w_q.weight.view(self.n_physical_heads, self.head_dim, -1)
+            weff = torch.matmul(self.premix.transpose(1, 2).unsqueeze(1), w.unsqueeze(0)).reshape(
+                -1, w.shape[-1]
+            )
+            beff = None
+            if self.w_q.bias is not None and self.w_q.bias.dtype == torch.bfloat16:
+                bias = self.w_q.bias.view(self.n_physical_heads, self.head_dim)
+                beff = torch.matmul(bias.unsqueeze(0), self.premix).reshape(-1)
+            return F.linear(x, weff, beff).reshape(batch_size, seq_len, -1)
+        return None
+
+    def _attention_output(
+        self, att: torch.Tensor, x: torch.Tensor, batch_size: int, seq_len: int
+    ) -> torch.Tensor:
+        if (
+            self.gate is None
+            and att.device.type == "npu"
+            and att.dtype == torch.bfloat16
+            and att.is_contiguous()
+            and self.w_out.weight.dtype == torch.bfloat16
+            and self.postmix_a.dtype == torch.bfloat16
+            and self.postmix_b.dtype == torch.bfloat16
+            and self.w_out.weight.is_contiguous()
+            and self.postmix_a.is_contiguous()
+            and self.postmix_b.is_contiguous()
+            and self.postmix_a.shape[0] == att.shape[-2]
+            and self.w_out.in_features == self.n_heads * self.head_dim
+            and not torch.is_autocast_enabled(att.device.type)
+        ):
+            # postmix is linear in the head dimension and w_out is linear over all
+            # heads, so compose them into one [d_model, n_heads * head_dim] weight.
+            w = self.w_out.weight.view(self.w_out.out_features, self.n_heads, self.head_dim)
+            p = torch.matmul(w.permute(0, 2, 1), self.postmix_b)
+            eff = w + torch.matmul(p, self.postmix_a.T).permute(0, 2, 1)
+            out = att.reshape(batch_size, seq_len, self.n_heads * self.head_dim)
+            return F.linear(out, eff.reshape(self.w_out.weight.shape), self.w_out.bias)
+        return super()._attention_output(att, x, batch_size, seq_len)
 
     def num_flops_per_token(self, seq_len: int) -> int:
         mix_params = self.premix.numel() + self.postmix_a.numel() + self.postmix_b.numel()

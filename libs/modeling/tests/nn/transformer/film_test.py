@@ -6,11 +6,12 @@ import json
 import pytest
 import torch
 
-from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.modeling.nn.attention import AttentionBackendName
 from lobotomy.modeling.nn.feed_forward import FiLMConfig
 from lobotomy.modeling.nn.hf.config import get_hf_config
 from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.modeling.nn.transformer.npu_graph import NPUBlockGraph
+from lobotomy.modeling.testing import requires_npu
 
 
 def _config(rank: int | None = None) -> TransformerConfig:
@@ -89,6 +90,14 @@ def test_film_rejected_by_hf_export():
         get_hf_config(_config().build(init_device="meta"))
 
 
-def test_film_rejected_by_npu_graph():
-    with pytest.raises(OLMoConfigurationError, match="FiLM"):
-        NPUBlockGraph(_config().build())
+@requires_npu
+def test_film_supported_by_npu_graph():
+    config = _config()
+    block = dataclasses.replace(
+        config.block,
+        sequence_mixer=dataclasses.replace(
+            config.block.sequence_mixer, backend=AttentionBackendName.npu_fusion
+        ),
+    )
+    model = dataclasses.replace(config, block=block).build(init_device="meta")
+    NPUBlockGraph(model)
