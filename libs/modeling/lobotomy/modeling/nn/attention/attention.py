@@ -313,6 +313,35 @@ class Attention(SequenceMixer):
             **rope_kwargs,
         )
 
+    def _project_kv(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        k_proj, v_proj = self.w_k, self.w_v
+        if (
+            type(k_proj) is nn.Linear
+            and type(v_proj) is nn.Linear
+            and x.device.type == "npu"
+            and x.dtype == torch.bfloat16
+            and not torch.is_autocast_enabled(x.device.type)
+            and not isinstance(k_proj.weight, DTensor)
+            and k_proj.weight.dtype == v_proj.weight.dtype == torch.bfloat16
+            and k_proj.weight.device == v_proj.weight.device == x.device
+            and k_proj.weight.is_contiguous()
+            and v_proj.weight.is_contiguous()
+            and (k_proj.bias is None) == (v_proj.bias is None)
+            and (k_proj.bias is None or (k_proj.bias.dtype == v_proj.bias.dtype == torch.bfloat16))
+            and not any(
+                getattr(module, attr)
+                for module in (k_proj, v_proj)
+                for attr in ("_forward_hooks", "_forward_pre_hooks")
+            )
+        ):
+            # K and V share their input; one wider BF16 projection uses the cube cores
+            # much better than two narrow N=128 projections.
+            weight = torch.cat((k_proj.weight, v_proj.weight), dim=0)
+            bias = torch.cat((k_proj.bias, v_proj.bias), dim=0) if k_proj.bias is not None else None
+            kv = F.linear(x, weight, bias)
+            return kv.split((k_proj.out_features, v_proj.out_features), dim=-1)
+        return k_proj(x), v_proj(x)
+
     def forward(
         self,
         x: torch.Tensor,
@@ -350,7 +379,7 @@ class Attention(SequenceMixer):
         # q has shape (batch_size, seq_len, n_heads * head_dim); k and v have
         # (batch_size, seq_len, n_kv_heads * head_dim).
         q = self._premix_fused_queries(x, B, T)
-        k, v = self.w_k(x), self.w_v(x)
+        k, v = self._project_kv(x)
         if q is None:
             q = self.w_q(x)
             if self.clip_qkv is not None:
