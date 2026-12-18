@@ -247,6 +247,36 @@ def _backward(ctx, grad, grad_inv):
 torch.library.register_autograd("lobotomy::fused_rms_norm", _backward, setup_context=_setup_context)
 
 
+def _native_rms_norm(
+    x: torch.Tensor,
+    width: int,
+    eps: float,
+    weight: torch.Tensor | None,
+) -> torch.Tensor | None:
+    """Use torch-npu's fused BF16 RMS norm for narrow rows when it is faster.
+
+    The native fused operator beats the blocked Triton kernel for widths up to
+    512 on Ascend 910C once backward is included, while wider rows are much
+    slower than the Triton reduction. It also requires a BF16 affine weight.
+    """
+    if (
+        x.device.type != "npu"
+        or x.dtype != torch.bfloat16
+        or weight is None
+        or weight.dtype != torch.bfloat16
+        or width > 512
+    ):
+        return None
+    op = getattr(getattr(torch.ops, "npu", None), "npu_rms_norm", None)
+    if op is None:
+        return None
+    try:
+        output, _ = op(x, weight, eps)
+    except (NotImplementedError, RuntimeError):
+        return None
+    return output
+
+
 def fused_rms_norm(
     x: torch.Tensor,
     normalized_shape: tuple[int, ...],
@@ -270,5 +300,8 @@ def fused_rms_norm(
     flat = x.reshape(-1, width).contiguous()
     if weight is not None:
         weight = weight.reshape(width)
+    native = _native_rms_norm(flat, width, eps, weight)
+    if native is not None:
+        return native.reshape(x.shape)
     y, _ = _fused_rms_norm_op(flat, width, eps, weight)
     return y.reshape(x.shape)

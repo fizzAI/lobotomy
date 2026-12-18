@@ -43,6 +43,10 @@ reduction runs at a small fraction of memory bandwidth and fuses poorly under
   `rms_norm(x.float()).to(bfloat16)` within ~1 BF16 ULP).
 - Saves reciprocal RMS from forward at row widths of 1024 and above, avoiding a
   second reduction in backward; narrower rows recompute it from the input.
+- For narrow BF16 rows with a BF16 affine weight (width up to 512), uses
+  torch-npu's fused `npu_rms_norm` when available: its forward and backward are
+  faster than the Triton block kernel there, while wider rows keep the Triton
+  reduction.
 - Computes affine weight gradients via deterministic per-block partials reduced
   on the host (avoiding non-deterministic atomics).
 
