@@ -899,9 +899,12 @@ class VirtualHeadAttention(Attention):
         ):
             # postmix is linear in the head dimension and w_out is linear over all
             # heads, so compose them into one [d_model, n_heads * head_dim] weight.
+            # The head mix is M = postmix_a @ postmix_b.T applied to the head axis of
+            # the output projection, so no transposes or intermediate rank tensors are
+            # needed to fold it in.
             w = self.w_out.weight.view(self.w_out.out_features, self.n_heads, self.head_dim)
-            p = torch.matmul(w.permute(0, 2, 1), self.postmix_b)
-            eff = w + torch.matmul(p, self.postmix_a.T).permute(0, 2, 1)
+            mix = torch.matmul(self.postmix_a, self.postmix_b.T)
+            eff = w + torch.matmul(mix, w)
             out = att.reshape(batch_size, seq_len, self.n_heads * self.head_dim)
             return F.linear(out, eff.reshape(self.w_out.weight.shape), self.w_out.bias)
         return super()._attention_output(att, x, batch_size, seq_len)
