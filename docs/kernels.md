@@ -41,9 +41,20 @@ reduction runs at a small fraction of memory bandwidth and fuses poorly under
   working tiles fit in the unified buffer.
 - Accumulates in FP32 and rounds outputs back to the input dtype (matching
   `rms_norm(x.float()).to(bfloat16)` within ~1 BF16 ULP).
-- Recomputes reciprocal RMS in backward instead of saving extra forward state.
+- Saves reciprocal RMS from forward at row widths of 1024 and above, avoiding a
+  second reduction in backward; narrower rows recompute it from the input.
 - Computes affine weight gradients via deterministic per-block partials reduced
   on the host (avoiding non-deterministic atomics).
+
+### Fused gate normalization and projection (`gate_norm.py`)
+
+`fused_rms_norm_linear` serves the hyperconnection full-state gate, where the
+normalized residual only feeds a small projection to scalar read/write gates.
+By linearity, the projection runs on the unnormalized residual and the inverse
+RMS scales the tiny output. A read-only reduction kernel computes the inverse
+RMS, and backward folds the RMS derivative into one elementwise kernel over the
+state instead of materializing a full-width normalized copy and a full-width
+projection gradient.
 
 ### Fused full-logits cross-entropy and z-loss (`cross_entropy.py`)
 

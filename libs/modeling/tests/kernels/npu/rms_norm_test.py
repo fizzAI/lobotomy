@@ -77,6 +77,7 @@ def test_hyperconnection_read_matches_native_with_the_fused_gate_norm(monkeypatc
         HyperConnection,
         HyperConnectionConfig,
         connection,
+        fusion,
     )
 
     torch.manual_seed(0)
@@ -90,6 +91,7 @@ def test_hyperconnection_read_matches_native_with_the_fused_gate_norm(monkeypatc
     updated_fused = hc.update(residual, output, handle_fused)
 
     monkeypatch.setattr(connection, "_fused_full_state_rms", lambda *a, **k: None)
+    monkeypatch.setattr(fusion, "gate_projection_fused_ready", lambda *a, **k: False)
     mixed_native, handle_native = hc.read(residual)
     updated_native = hc.update(residual, output, handle_native)
 

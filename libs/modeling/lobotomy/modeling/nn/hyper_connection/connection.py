@@ -203,6 +203,28 @@ class HyperConnection(ResidualConnection):
             mixed, write, passthrough = fused
             return mixed, HyperWrite(write, None, passthrough, residual)
 
+        projections = fusion.run_gate_projection(self, state)
+        if projections is not None:
+            read_projection = self.read_gate.projection
+            write_projection = self.write_gate.projection
+            assert read_projection is not None
+            assert write_projection is not None
+            read_logits, write_logits = projections.split(
+                (read_projection.out_features, write_projection.out_features), dim=-1
+            )
+            gate = self.read_gate(state, projected=read_logits)
+            write = self.write_gate(state, projected=write_logits)
+            mixed = fusion.read_streams(
+                state,
+                gate,
+                streams=config.streams,
+                reduction=config.read_reduction,
+                kernel_backend=config.kernel_backend,
+            )
+            if self.stream_weight is None:
+                mixed = mixed.to(state.dtype)
+            return mixed, HyperWrite(write, None)
+
         normalized, values = gate_features(
             state,
             config=config,

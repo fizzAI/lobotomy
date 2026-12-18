@@ -27,6 +27,63 @@ from .config import _IDENTITY_READ_GATE, _IDENTITY_WRITE_GATE
 from .gate import HyperGate
 
 
+def gate_projection_fused_ready(connection, residual) -> bool:
+    """Whether the full-state gate norm and projection can run as one kernel."""
+    config = connection.config
+    read, write = connection.read_gate, connection.write_gate
+    if not combined_gate_ready(connection, residual):
+        return False
+    return (
+        residual.device.type == "npu"
+        and residual.dtype == torch.bfloat16
+        and residual.is_contiguous()
+        and config.kernel_backend == "auto"
+        and config.gate_norm == "full_state_rms"
+        and config.read_norm == "none"
+        and connection.stream_weight is None
+        and config.mixer.kind == "identity"
+        and connection.mixer_base is None
+        and connection.mixer_projection is None
+        and config.read.context == "all_streams"
+        and config.write.context == "all_streams"
+        and type(read) is HyperGate
+        and type(write) is HyperGate
+        and "forward" not in read.__dict__
+        and "forward" not in write.__dict__
+        and read.down is None
+        and write.down is None
+        and read.projection.weight.dtype == torch.bfloat16
+        and write.projection.weight.dtype == torch.bfloat16
+        and read.projection.weight.is_contiguous()
+        and write.projection.weight.is_contiguous()
+        and not torch.is_autocast_enabled(residual.device.type)
+        and not _any_local_hooks(read, write, read.projection, write.projection)
+        and not _global_hooks_installed()
+        and npu_triton_ready("the fused hyperconnection gate projection")
+    )
+
+
+def run_gate_projection(connection, state):
+    """Project the normalized full state through the combined read/write gates.
+
+    Returns the concatenated gate logits shaped like ``state`` with the last two
+    dimensions replaced by ``2 * streams``, or ``None`` when the fused path does
+    not apply.
+    """
+    if not gate_projection_fused_ready(connection, state):
+        return None
+    try:
+        from ...kernels.npu.gate_norm import fused_rms_norm_linear
+    except ImportError:
+        return None
+    read, write = connection.read_gate, connection.write_gate
+    weights = torch.cat((read.projection.weight, write.projection.weight), dim=0)
+    width = state.shape[-2] * state.shape[-1]
+    flat = state.reshape(-1, width)
+    logits = fused_rms_norm_linear(flat, weights, connection.config.eps)
+    return logits.reshape(*state.shape[:-2], weights.shape[0])
+
+
 def combined_gate_ready(connection, residual) -> bool:
     """Whether the read and write gate projections can run as one matmul."""
     read, write = connection.read_gate, connection.write_gate
