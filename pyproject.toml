@@ -16,6 +16,7 @@ dev = [
     "eval",
     "io",
     "modeling",
+    "optimizer",
     "runtime",
     "train",
     "utils",
@@ -42,6 +43,7 @@ data = { workspace = true }
 eval = { workspace = true }
 io = { workspace = true }
 modeling = { workspace = true }
+optimizer = { workspace = true }
 runtime = { workspace = true }
 train = { workspace = true }
 utils = { workspace = true }

@@ -1,13 +1,12 @@
 from dataclasses import dataclass
 
-from prejac import (
+from lobotomy.optimizer import (
     ScheduleFreeAdamW,
     ScheduleFreeOptimizer,
     ScheduleFreePlusAdamW,
     WeightDecayMode,
     schedule_free_adamw_step,
 )
-
 from lobotomy.runtime.dtypes import DType
 
 from .config import OptimConfig
@@ -25,7 +24,7 @@ __all__ = [
 @OptimConfig.register("schedule_free_adamw")
 @dataclass
 class ScheduleFreeAdamWConfig(OptimConfig[ScheduleFreeAdamW]):
-    """Configuration class for building :class:`prejac.ScheduleFreeAdamW`."""
+    """Configuration class for building :class:`lobotomy.optimizer.ScheduleFreeAdamW`."""
 
     lr: float = 0.0025
     """The peak value of the linear warmup schedule."""
@@ -80,7 +79,7 @@ class ScheduleFreeAdamWConfig(OptimConfig[ScheduleFreeAdamW]):
 @OptimConfig.register("schedule_free_plus_adamw")
 @dataclass
 class ScheduleFreePlusAdamWConfig(ScheduleFreeAdamWConfig):
-    """Configuration for adaptive :class:`prejac.ScheduleFreePlusAdamW`."""
+    """Configuration for adaptive :class:`lobotomy.optimizer.ScheduleFreePlusAdamW`."""
 
     lr: float = 1.0
     """Multiplier for the adaptive step size."""

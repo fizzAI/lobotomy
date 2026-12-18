@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from prejac import Lion, SkipStepLion, WeightDecayMode, lion_step
+from lobotomy.optimizer import Lion, SkipStepLion, WeightDecayMode, lion_step
 
 from .config import OptimConfig
 
@@ -10,7 +10,7 @@ __all__ = ["Lion", "LionConfig", "SkipStepLion", "SkipStepLionConfig", "lion_ste
 @OptimConfig.register("lion")
 @dataclass
 class LionConfig(OptimConfig[Lion]):
-    """Configuration class for building :class:`prejac.Lion`."""
+    """Configuration class for building :class:`lobotomy.optimizer.Lion`."""
 
     lr: float = 1e-4
     betas: tuple[float, float] = (0.9, 0.99)
@@ -27,7 +27,7 @@ class LionConfig(OptimConfig[Lion]):
 @OptimConfig.register("skip_step_lion")
 @dataclass
 class SkipStepLionConfig(OptimConfig[SkipStepLion]):
-    """Configuration class for building :class:`prejac.SkipStepLion`."""
+    """Configuration class for building :class:`lobotomy.optimizer.SkipStepLion`."""
 
     lr: float = 1e-4
     betas: tuple[float, float] = (0.9, 0.99)

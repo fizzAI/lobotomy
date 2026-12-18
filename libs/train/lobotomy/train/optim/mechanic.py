@@ -4,10 +4,10 @@ from dataclasses import dataclass
 from typing import Any
 
 import torch
-from prejac import MechanicAdamW as PrejacMechanicAdamW
-from prejac import MechanicMuon as PrejacMechanicMuon
-from prejac import MechanicOptimizer, WeightDecayMode
 
+from lobotomy.optimizer import MechanicAdamW as PrejacMechanicAdamW
+from lobotomy.optimizer import MechanicMuon as PrejacMechanicMuon
+from lobotomy.optimizer import MechanicOptimizer, WeightDecayMode
 from lobotomy.runtime.dtypes import DType
 
 from .config import OptimConfig

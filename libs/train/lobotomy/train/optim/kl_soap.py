@@ -3,16 +3,16 @@ from inspect import signature
 from types import SimpleNamespace
 from typing import Any, Literal
 
-import prejac
 import torch
-from prejac import SkipStepKLSOAP as PrejacSkipStepKLSOAP
-from prejac import WeightDecayMode, kl_soap_step
-from prejac.optimizers.adamw import _run_adamw_optimizer_step
-from prejac.optimizers.kl_soap import _run_kl_soap_optimizer_step
-from prejac.runtime.distributed import is_dtensor
-from prejac.runtime.step import with_closure
 
+import lobotomy.optimizer
 from lobotomy.config.exceptions import OLMoConfigurationError
+from lobotomy.optimizer import SkipStepKLSOAP as PrejacSkipStepKLSOAP
+from lobotomy.optimizer import WeightDecayMode, kl_soap_step
+from lobotomy.optimizer.optimizers.adamw import _run_adamw_optimizer_step
+from lobotomy.optimizer.optimizers.kl_soap import _run_kl_soap_optimizer_step
+from lobotomy.optimizer.runtime.distributed import is_dtensor
+from lobotomy.optimizer.runtime.step import with_closure
 from lobotomy.runtime.dtypes import DType
 
 from .config import OptimConfig
@@ -34,7 +34,7 @@ class _RoutedKLSOAP(torch.optim.Optimizer):
             algorithm = group.setdefault("algorithm", "kl_soap")
             if algorithm == "kl_soap":
                 # Prejac exposes its parameter checks only on the class itself.
-                prejac.KLSOAP._validate_parameters(group["params"])  # noqa: SLF001
+                lobotomy.optimizer.KLSOAP._validate_parameters(group["params"])  # noqa: SLF001
             elif algorithm == "adamw":
                 for p in group["params"]:
                     if is_dtensor(p):
@@ -75,7 +75,7 @@ class _RoutedKLSOAP(torch.optim.Optimizer):
                 )
 
 
-class KLSOAP(_RoutedKLSOAP, prejac.KLSOAP):
+class KLSOAP(_RoutedKLSOAP, lobotomy.optimizer.KLSOAP):
     """Prejac KL-SOAP with optional ``algorithm='adamw'`` auxiliary groups."""
 
     @with_closure

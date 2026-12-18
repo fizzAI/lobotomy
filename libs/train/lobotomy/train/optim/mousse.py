@@ -2,7 +2,8 @@ from dataclasses import dataclass
 from typing import Literal
 
 import torch
-from prejac import Mousse, WeightDecayMode
+
+from lobotomy.optimizer import Mousse, WeightDecayMode
 
 from .config import MatrixAwareOptimConfig, OptimConfig, OptimGroupOverride
 from .muon import MuonAdjustLRStrategy
@@ -14,7 +15,7 @@ __all__ = ["Mousse", "MousseConfig"]
 @dataclass
 class MousseConfig(MatrixAwareOptimConfig[Mousse]):
     """
-    Configuration class for building :class:`prejac.Mousse`.
+    Configuration class for building :class:`lobotomy.optimizer.Mousse`.
 
     Hidden matrices use curvature-aware Muon updates. Embeddings, output heads,
     and vectors use AdamW, with no weight decay on embeddings. Supports ordinary

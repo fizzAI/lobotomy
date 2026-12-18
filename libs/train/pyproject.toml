@@ -12,7 +12,7 @@ dependencies = [
     "data",
     "numpy",
     "torch>=2.6.0",
-    "prejac @ git+https://cgit.allura.moe/git/fizz/prejac.git@0abaead908680ba34e28dc3262ab71b225dda949",
+    "optimizer",
 ]
 requires-python = ">=3.12"
 
@@ -24,9 +24,6 @@ testing = ["io"]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-[tool.hatch.metadata]
-allow-direct-references = true
-
 [tool.uv.sources]
 io = { workspace = true }
 utils = { workspace = true }
@@ -34,6 +31,7 @@ config = { workspace = true }
 runtime = { workspace = true }
 modeling = { workspace = true }
 data = { workspace = true }
+optimizer = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["lobotomy"]

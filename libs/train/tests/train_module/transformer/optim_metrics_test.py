@@ -2,8 +2,8 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
-from prejac import MechanicOptimizer, ScheduleFreePlusOptimizer
 
+from lobotomy.optimizer import MechanicOptimizer, ScheduleFreePlusOptimizer
 from lobotomy.train.common import MetricMergeStrategy
 from lobotomy.train.train_module.transformer import (
     TransformerTrainModule,

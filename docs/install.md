@@ -83,13 +83,12 @@ PyTorch. Each editable package needs its own `-e` flag:
 uv pip install cached-path dataclass-extensions pyyaml rich transformers safetensors \
     huggingface_hub tqdm bettermap importlib_resources requests urllib3 click packaging \
     tokenizers 'filelock<4' pytest pytest-xdist
-uv pip install "prejac @ git+https://cgit.allura.moe/git/fizz/prejac.git@0abaead908680ba34e28dc3262ab71b225dda949"
 
 # Optional: in-loop evaluation and W&B logging
 uv pip install torchmetrics 'datasets>=5.1.0' wandb
 
 for p in libs/utils libs/io libs/config libs/runtime libs/modeling libs/data libs/eval \
-         libs/train libs/cli libs/experiments apps/pretrain apps/tokenize apps/hf \
+         libs/optimizer libs/train libs/cli libs/experiments apps/pretrain apps/tokenize apps/hf \
          apps/preference apps/embedding apps/rl; do
   uv pip install --no-deps -e "$p"
 done

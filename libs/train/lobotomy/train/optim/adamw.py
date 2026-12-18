@@ -1,8 +1,8 @@
 from dataclasses import dataclass
 
 import torch
-from prejac import SkipStepAdamW, WeightDecayMode, adamw_step
 
+from lobotomy.optimizer import SkipStepAdamW, WeightDecayMode, adamw_step
 from lobotomy.runtime.dtypes import DType
 
 from .config import OptimConfig
@@ -31,7 +31,7 @@ class AdamWConfig(OptimConfig[torch.optim.AdamW]):
 @OptimConfig.register("skip_step_adamw")
 @dataclass
 class SkipStepAdamWConfig(OptimConfig[SkipStepAdamW]):
-    """Configuration class for building :class:`prejac.SkipStepAdamW`."""
+    """Configuration class for building :class:`lobotomy.optimizer.SkipStepAdamW`."""
 
     lr: float = 1e-3
     betas: tuple[float, float] = (0.9, 0.999)

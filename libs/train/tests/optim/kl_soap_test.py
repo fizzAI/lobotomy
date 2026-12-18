@@ -2,7 +2,6 @@ import copy
 
 import pytest
 import torch
-from prejac import KLSOAP, SkipStepKLSOAP
 
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.distributed.checkpoint import (
@@ -11,6 +10,7 @@ from lobotomy.modeling.distributed.checkpoint import (
 )
 from lobotomy.modeling.nn.transformer import TransformerConfig
 from lobotomy.modeling.testing import DEVICES
+from lobotomy.optimizer import KLSOAP, SkipStepKLSOAP
 from lobotomy.runtime.dtypes import DType
 from lobotomy.train.optim import (
     KLSOAPConfig,

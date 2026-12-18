@@ -41,7 +41,7 @@ def build_transformer_model() -> Transformer:
 
 @pytest.mark.parametrize("aux_lr", [None, 0.001, 0.0])
 def test_muon_config_to_optim(aux_lr):
-    from prejac import Muon
+    from lobotomy.optimizer import Muon
 
     config = MuonConfig().merge([f"aux_lr={aux_lr if aux_lr is not None else 'null'}"])
 

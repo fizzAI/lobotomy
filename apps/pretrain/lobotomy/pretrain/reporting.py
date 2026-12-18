@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING, ClassVar
 
 import rich
 import torch
-from prejac.algorithms.muon import muon_lr_adjust_ratio
 
 from lobotomy.cli.callbacks import Callback
 from lobotomy.cli.common import DurationUnit
+from lobotomy.optimizer.algorithms.muon import muon_lr_adjust_ratio
 
 if TYPE_CHECKING:
     from .config import FizzConfig

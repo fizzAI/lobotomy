@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any, Literal
 import torch
 import torch.distributed as dist
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
-from prejac import ScheduleFreePlusAdamW
 from torch.distributed._composable.replicate import DDP
 from torch.distributed.fsdp import FSDPModule, FullyShardedDataParallel
 from torch.distributed.tensor import DTensor
@@ -30,6 +29,7 @@ from lobotomy.modeling.nn.transformer.parallel import (
     TransformerDataParallelConfig,
     parallelize_model,
 )
+from lobotomy.optimizer import ScheduleFreePlusAdamW
 from lobotomy.runtime.accelerator import resolve
 from lobotomy.runtime.device import (
     get_default_device,

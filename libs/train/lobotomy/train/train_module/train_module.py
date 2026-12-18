@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Any
 import torch
 import torch.distributed as dist
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
-from prejac import ScheduleFreePlusOptimizer
 from torch import nn
 from torch.distributed.checkpoint.metadata import Metadata
 from torch.distributed.checkpoint.stateful import Stateful
@@ -16,6 +15,7 @@ from lobotomy.config import StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data.utils import get_labels, split_batch
 from lobotomy.modeling.nn.functional.cross_entropy_loss import cross_entropy_loss
+from lobotomy.optimizer import ScheduleFreePlusOptimizer
 from lobotomy.runtime.distributed import get_local_tensor, get_world_size, is_distributed
 from lobotomy.runtime.tensor import move_to_device
 from lobotomy.train.optim import ScheduleFreeOptimizer, SkipStepOptimizer

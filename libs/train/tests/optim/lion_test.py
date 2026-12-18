@@ -1,9 +1,9 @@
 import pytest
 import torch
-from prejac import Lion
 from torch import nn
 
 from lobotomy.modeling.testing import DEVICES
+from lobotomy.optimizer import Lion
 from lobotomy.train.optim import LionConfig
 
 

@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from prejac import NoOpOptimizer
+from lobotomy.optimizer import NoOpOptimizer
 
 from .config import OptimConfig
 
@@ -10,7 +10,7 @@ __all__ = ["NoOpConfig", "NoOpOptimizer"]
 @OptimConfig.register("noop")
 @dataclass
 class NoOpConfig(OptimConfig[NoOpOptimizer]):
-    """Configuration class for building :class:`prejac.NoOpOptimizer`."""
+    """Configuration class for building :class:`lobotomy.optimizer.NoOpOptimizer`."""
 
     rolling_interval_length: int = 128
     """The rolling window used to compute loss and gradient-norm statistics."""

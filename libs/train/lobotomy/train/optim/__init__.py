@@ -1,4 +1,4 @@
-from prejac import SkipStepOptimizer
+from lobotomy.optimizer import SkipStepOptimizer
 
 from .adam import AdamConfig
 from .adamw import AdamWConfig, SkipStepAdamW, SkipStepAdamWConfig

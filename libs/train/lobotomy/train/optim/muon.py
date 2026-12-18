@@ -3,7 +3,6 @@ from dataclasses import dataclass
 from typing import Literal
 
 import torch
-from prejac import Muon, WeightDecayMode
 from torch.distributed.device_mesh import DeviceMesh
 
 from lobotomy.config import StrEnum
@@ -14,6 +13,7 @@ from lobotomy.modeling.distributed.parallel import (
     get_world_mesh,
 )
 from lobotomy.modeling.nn.transformer import Transformer
+from lobotomy.optimizer import Muon, WeightDecayMode
 
 from .config import MatrixAwareOptimConfig, OptimConfig, OptimGroupOverride
 
@@ -35,7 +35,7 @@ class MuonAdjustLRStrategy(StrEnum):
 @dataclass
 class MuonConfig(MatrixAwareOptimConfig):
     """
-    Configuration class for building a :class:`prejac.Muon` optimizer.
+    Configuration class for building a :class:`lobotomy.optimizer.Muon` optimizer.
 
     Muon internally runs standard SGD-momentum, and then performs an orthogonalization post-
     processing step, in which each 2D parameter's update is replaced with the nearest orthogonal

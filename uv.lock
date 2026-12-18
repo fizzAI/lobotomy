@@ -22,6 +22,7 @@ members = [
     "io",
     "lobotomy",
     "modeling",
+    "optimizer",
     "preference",
     "pretrain",
     "rl",
@@ -1645,6 +1646,7 @@ dev = [
     { name = "hf" },
     { name = "io" },
     { name = "modeling" },
+    { name = "optimizer" },
     { name = "preference" },
     { name = "pretrain" },
     { name = "pyrefly" },
@@ -1671,6 +1673,7 @@ dev = [
     { name = "hf", editable = "apps/hf" },
     { name = "io", editable = "libs/io" },
     { name = "modeling", editable = "libs/modeling" },
+    { name = "optimizer", editable = "libs/optimizer" },
     { name = "preference", editable = "apps/preference" },
     { name = "pretrain", editable = "apps/pretrain" },
     { name = "pyrefly", specifier = ">=1.5.0" },
@@ -2476,6 +2479,17 @@ wheels = [
 ]
 
 [[package]]
+name = "optimizer"
+version = "0.1.0"
+source = { editable = "libs/optimizer" }
+dependencies = [
+    { name = "torch" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "torch", specifier = ">=2.8" }]
+
+[[package]]
 name = "packaging"
 version = "26.3"
 source = { registry = "https://pypi.org/simple" }
@@ -2599,14 +2613,6 @@ requires-dist = [
 provides-extras = ["wandb"]
 
 [[package]]
-name = "prejac"
-version = "0.1.0"
-source = { git = "https://cgit.allura.moe/git/fizz/prejac.git?rev=0abaead908680ba34e28dc3262ab71b225dda949#0abaead908680ba34e28dc3262ab71b225dda949" }
-dependencies = [
-    { name = "torch" },
-]
-
-[[package]]
 name = "pretrain"
 version = "0.1.0"
 source = { editable = "apps/pretrain" }
@@ -2617,7 +2623,7 @@ dependencies = [
     { name = "experiments" },
     { name = "io" },
     { name = "modeling" },
-    { name = "prejac" },
+    { name = "optimizer" },
     { name = "rich" },
     { name = "runtime" },
     { name = "torch" },
@@ -2654,7 +2660,7 @@ requires-dist = [
     { name = "huggingface-hub", marker = "extra == 'hf'", specifier = ">=1.30.0" },
     { name = "io", editable = "libs/io" },
     { name = "modeling", editable = "libs/modeling" },
-    { name = "prejac", git = "https://cgit.allura.moe/git/fizz/prejac.git?rev=0abaead908680ba34e28dc3262ab71b225dda949" },
+    { name = "optimizer", editable = "libs/optimizer" },
     { name = "rich" },
     { name = "runtime", editable = "libs/runtime" },
     { name = "tokenizers", marker = "extra == 'hf'", specifier = ">=0.23.3" },
@@ -4135,7 +4141,7 @@ dependencies = [
     { name = "io" },
     { name = "modeling" },
     { name = "numpy" },
-    { name = "prejac" },
+    { name = "optimizer" },
     { name = "runtime" },
     { name = "torch" },
     { name = "utils" },
@@ -4154,7 +4160,7 @@ requires-dist = [
     { name = "io", marker = "extra == 'testing'", editable = "libs/io" },
     { name = "modeling", editable = "libs/modeling" },
     { name = "numpy" },
-    { name = "prejac", git = "https://cgit.allura.moe/git/fizz/prejac.git?rev=0abaead908680ba34e28dc3262ab71b225dda949" },
+    { name = "optimizer", editable = "libs/optimizer" },
     { name = "runtime", editable = "libs/runtime" },
     { name = "torch", specifier = ">=2.6.0" },
     { name = "utils", editable = "libs/utils" },

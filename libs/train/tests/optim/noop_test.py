@@ -1,9 +1,9 @@
 import pytest
 import torch
-from prejac import NoOpOptimizer
 from torch import nn
 
 from lobotomy.modeling.testing import DEVICES
+from lobotomy.optimizer import NoOpOptimizer
 from lobotomy.train.optim import NoOpConfig, SkipStepAdamWConfig
 
 

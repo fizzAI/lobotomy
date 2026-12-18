@@ -6,13 +6,13 @@ from typing import Any
 
 import torch
 import torch.distributed.checkpoint.state_dict as dist_cp_sd
-from prejac import MechanicOptimizer, ScheduleFreePlusOptimizer
 from torch import nn
 from torch.distributed.checkpoint.metadata import Metadata
 from torch.distributed.tensor import DTensor
 
 from lobotomy.modeling.distributed.checkpoint import prune_state_dict, swap_param_keys
 from lobotomy.modeling.nn.transformer.legacy import legacy_key_mapping
+from lobotomy.optimizer import MechanicOptimizer, ScheduleFreePlusOptimizer
 from lobotomy.train.optim import SkipStepOptimizer
 
 log = logging.getLogger(__name__)

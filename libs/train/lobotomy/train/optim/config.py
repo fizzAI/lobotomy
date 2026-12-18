@@ -11,14 +11,14 @@ from typing import (
 )
 
 import torch
-from prejac import MechanicOptimizer as PrejacMechanicOptimizer
-from prejac import ScheduleFreeOptimizer as PrejacScheduleFreeOptimizer
-from prejac import SkipStepOptimizer as PrejacSkipStepOptimizer
 from torch import nn
 
 from lobotomy.config import Config, Registrable
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.param import hyperball_exempt_parameter_names
+from lobotomy.optimizer import MechanicOptimizer as PrejacMechanicOptimizer
+from lobotomy.optimizer import ScheduleFreeOptimizer as PrejacScheduleFreeOptimizer
+from lobotomy.optimizer import SkipStepOptimizer as PrejacSkipStepOptimizer
 from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.dtypes import DType
 from lobotomy.runtime.tensor import move_to_device

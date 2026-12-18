@@ -2,14 +2,14 @@ import copy
 
 import pytest
 import torch
-from prejac import MechanicAdamW as PrejacMechanicAdamW
-from prejac import MechanicMuon as PrejacMechanicMuon
 
 from lobotomy.modeling.distributed.checkpoint import (
     load_model_and_optim_state,
     save_model_and_optim_state,
 )
 from lobotomy.modeling.nn.transformer import TransformerConfig
+from lobotomy.optimizer import MechanicAdamW as PrejacMechanicAdamW
+from lobotomy.optimizer import MechanicMuon as PrejacMechanicMuon
 from lobotomy.runtime.dtypes import DType
 from lobotomy.train.optim import (
     MechanicAdamWConfig,

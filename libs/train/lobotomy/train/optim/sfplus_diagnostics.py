@@ -3,9 +3,10 @@
 import math
 
 import torch
-from prejac import ScheduleFreePlusAdamW
-from prejac.algorithms.adam import adam_direction, update_adam_moments
-from prejac.runtime.distributed import get_local_tensor, global_abs_sum, global_dot
+
+from lobotomy.optimizer import ScheduleFreePlusAdamW
+from lobotomy.optimizer.algorithms.adam import adam_direction, update_adam_moments
+from lobotomy.optimizer.runtime.distributed import get_local_tensor, global_abs_sum, global_dot
 
 
 def _movement(norm_sq: float, delta_sq: float, inner: float) -> dict[str, float]:

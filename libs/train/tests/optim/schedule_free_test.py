@@ -3,7 +3,6 @@ import math
 
 import pytest
 import torch
-from prejac import ScheduleFreeAdamW
 from torch import nn
 
 from lobotomy.modeling.distributed.checkpoint import (
@@ -11,6 +10,7 @@ from lobotomy.modeling.distributed.checkpoint import (
     save_model_and_optim_state,
 )
 from lobotomy.modeling.testing import DEVICES
+from lobotomy.optimizer import ScheduleFreeAdamW
 from lobotomy.train.optim import ScheduleFreeAdamWConfig, ScheduleFreePlusAdamWConfig
 
 
