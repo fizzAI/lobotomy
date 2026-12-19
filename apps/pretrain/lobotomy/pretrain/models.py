@@ -58,7 +58,7 @@ MODEL_SHAPES: dict[str, dict[str, Any]] = {
     "150m-v3.1": {
         "d_model": 768,
         "n_layers": 23,
-        "n_heads": 16,
+        "n_heads": 8,
         "n_kv_heads": 2,
         "head_dim": 64,
         "hidden_size_multiplier": 0.9375,  # resolves to FFN width 2560 (2.5x d_model)
