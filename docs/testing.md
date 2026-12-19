@@ -100,7 +100,7 @@ Tool configuration notes:
   headers) and formatter/layout conflicts. Per-file ignores cover test fixtures,
   standalone scripts, and Triton kernels.
 - **Pyrefly**: configured in `pyrefly.toml` at the repository root. Optional
-  extras (`triton`, `fla`, `torchao`, `wandb`, `comet_ml`) are listed in
+  extras (`triton`, `fla`, `torchao`, `wandb`, `comet_ml`, `swanlab`) are listed in
   `ignore-missing-imports` so type checking works on a base install.
 - **Import style**: place imports of workspace packages (`lobotomy.*`) at the
   top of a module. Keep imports of optional or slow third-party packages

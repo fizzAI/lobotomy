@@ -24,7 +24,7 @@ uv sync --package pretrain --extra hf --extra wandb
 
 | Package | Available extras |
 | --- | --- |
-| `cli`, `pretrain` | `eval`, `comet`, `hf`, `wandb` |
+| `cli`, `pretrain` | `eval`, `comet`, `hf`, `wandb`, `swanlab` |
 | `experiments`, `rl` | `hf`, `wandb` |
 | `preference` | `wandb` |
 | `embedding` | `wandb`, `export` (Sentence Transformers export) |

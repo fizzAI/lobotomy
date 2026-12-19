@@ -24,6 +24,7 @@ comet = ["comet_ml"]
 eval = ["eval"]
 hf = ["huggingface_hub>=1.30.0", "datasets>=5.1.0", "tokenizers>=0.23.3", "transformers>=5.21.0"]
 wandb = ["wandb"]
+swanlab = ["swanlab"]
 
 [project.scripts]
 lobotomy-fizz-pretrain = "lobotomy.pretrain.pretrain:main"

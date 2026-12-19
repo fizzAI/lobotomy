@@ -15,6 +15,7 @@ ignore-missing-imports = [
     "fla",
     "flash_attn_npu",
     "flash_attn_npu_3",
+    "swanlab",
     "tests",
     "torch_npu",
     "torchao",
