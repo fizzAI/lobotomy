@@ -133,13 +133,10 @@ def _validate_gem_setup(
     model: Transformer,
     config: GemConfig,
     *,
-    patch: PatchTrainingConfig | None,
     distillation: DistillationConfig | None,
 ) -> None:
     if distillation is not None:
         raise OLMoConfigurationError("GEM cannot be combined with distillation")
-    if patch is not None:
-        raise OLMoConfigurationError("GEM does not support patch training")
     if model.mtp is not None:
         raise OLMoConfigurationError("GEM does not support multi-token prediction")
     if not isinstance(model.lm_head, LMHead):
@@ -269,7 +266,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             raise OLMoConfigurationError("teacher_model requires a distillation config")
         self.gem = gem
         if gem is not None:
-            _validate_gem_setup(model, gem, patch=patch, distillation=distillation)
+            _validate_gem_setup(model, gem, distillation=distillation)
         self.world_mesh: DeviceMesh | None = None
         if is_distributed():
             self.world_mesh = build_world_mesh(dp=dp_config, device_type=self.device.type)
@@ -469,12 +466,12 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         # the accelerator instead of on the host.
         batch = move_to_device(batch, self.device)
 
-        patch_size = (
-            self.patch.size
-            if self.patch is not None
+        patch_phase = (
+            self.patch is not None
             and (self.trainer.global_step + int(dry_run)) <= self.patch.patch_steps
-            else 1
         )
+        patch_size = self.patch.size if self.patch is not None and patch_phase else 1
+        gem_active = self.gem is not None and not patch_phase
         # Generate labels.
         if "labels" not in batch:
             batch["labels"] = (
@@ -538,7 +535,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         if self.distillation is not None:
             kl_batch_loss = move_to_device(torch.tensor(0.0), self.device)
         gem_batch_loss: torch.Tensor | None = None
-        if self.gem is not None:
+        if gem_active:
             gem_batch_loss = move_to_device(torch.tensor(0.0), self.device)
         z_batch_loss: torch.Tensor | None = None
         if self.z_loss_multiplier is not None:
@@ -598,7 +595,23 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
                 # Run forward pass, get losses.
                 kl_loss: torch.Tensor | None = None
                 gem_loss: torch.Tensor | None = None
-                if self.distillation is None and self.gem is None:
+                if self.distillation is not None:
+                    head_loss = self._distillation_head_loss(
+                        input_ids, labels, model_kwargs, batch_num_tokens_for_loss
+                    )
+                    _, loss, ce_loss, z_loss = self.model_forward(
+                        input_ids, hidden_loss=head_loss, **model_kwargs
+                    )
+                    kl_loss = head_loss.kl_loss
+                    assert kl_loss is not None
+                elif gem_active:
+                    gem_head_loss = self._gem_head_loss(labels, batch_num_tokens_for_loss)
+                    _, loss, ce_loss, z_loss = self.model_forward(
+                        input_ids, hidden_loss=gem_head_loss, **model_kwargs
+                    )
+                    gem_loss = gem_head_loss.gem_loss
+                    assert gem_loss is not None
+                else:
                     _, loss, ce_loss, z_loss = self.model_forward(
                         input_ids,
                         labels=labels,
@@ -609,22 +622,6 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
                         return_logits=False,
                         **model_kwargs,
                     )
-                elif self.distillation is not None:
-                    head_loss = self._distillation_head_loss(
-                        input_ids, labels, model_kwargs, batch_num_tokens_for_loss
-                    )
-                    _, loss, ce_loss, z_loss = self.model_forward(
-                        input_ids, hidden_loss=head_loss, **model_kwargs
-                    )
-                    kl_loss = head_loss.kl_loss
-                    assert kl_loss is not None
-                else:
-                    gem_head_loss = self._gem_head_loss(labels, batch_num_tokens_for_loss)
-                    _, loss, ce_loss, z_loss = self.model_forward(
-                        input_ids, hidden_loss=gem_head_loss, **model_kwargs
-                    )
-                    gem_loss = gem_head_loss.gem_loss
-                    assert gem_loss is not None
 
                 # Update the total optimization objective and its logged components.
                 local_ce_loss = get_local_tensor(ce_loss.detach())

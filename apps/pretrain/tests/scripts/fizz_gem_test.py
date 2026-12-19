@@ -48,8 +48,6 @@ def test_gem_config_and_validation():
         build_config(options("--train_module.gem.top_k=8"))
     with pytest.raises(ValueError, match="multi-token"):
         gem_config("--model.mtp.num_layers=1", "--model.mtp.loss_weight=0.1")
-    with pytest.raises(ValueError, match="patch"):
-        gem_config("--recipe.patch.size=2", "--recipe.patch.frac=0.5")
     with pytest.raises(ValueError, match="distillation"):
         gem_config("--recipe.distill.teacher=/tmp/teacher")
     with pytest.raises(ValueError, match="top_k"):
@@ -82,3 +80,47 @@ def test_gem_train_batch(monkeypatch):
     )
     assert torch.isfinite(output.loss).all()
     torch.testing.assert_close(output.loss, output.ce_loss)
+
+
+def test_gem_patch_training_runs_only_in_token_phase(monkeypatch):
+    monkeypatch.setenv("WORLD_SIZE", "1")
+    config = build_config(
+        options(
+            "--recipe.gem.top_k=8",
+            "--recipe.gem.coef=0.5",
+            "--recipe.patch.size=2",
+            "--recipe.patch.frac=0.5",
+            "--data_loader.global_batch_size=16",
+            "--trainer.max_duration.value=10",
+            "--trainer.max_duration.unit=steps",
+        )
+    )
+    patch = config.train_module.patch
+    assert patch is not None
+    assert patch.patch_steps > 0
+    assert patch.token_steps > 0
+    module = config.train_module.build(
+        config.model.build(init_device="meta"), device=torch.device("cpu")
+    )
+    trainer = Mock(max_steps=patch.total_steps, global_step=1)
+    module._trainer = trainer
+
+    module.zero_grads()
+    module.train_batch({"input_ids": torch.randint(0, 32, (2, 8 * patch.size))})
+    patch_metrics = {c.args[0] for c in trainer.record_metric.call_args_list}
+    assert "GEM loss" not in patch_metrics
+    assert all(
+        torch.isfinite(p.grad).all() for p in module.model.parameters() if p.grad is not None
+    )
+
+    trainer.record_metric.reset_mock()
+    trainer.global_step = patch.patch_steps + 1
+    module.zero_grads()
+    module.train_batch({"input_ids": torch.randint(0, 32, (2, 8))})
+    token_metrics = {c.args[0]: c.args[1] for c in trainer.record_metric.call_args_list}
+    assert "GEM loss" in token_metrics
+    assert torch.isfinite(token_metrics["GEM loss"])
+    assert token_metrics["GEM loss"] > 0
+    assert all(
+        torch.isfinite(p.grad).all() for p in module.model.parameters() if p.grad is not None
+    )

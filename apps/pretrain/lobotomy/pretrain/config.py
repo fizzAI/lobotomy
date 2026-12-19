@@ -506,8 +506,6 @@ def _validate_gem(config: FizzConfig, overrides: Overrides) -> None:
         raise ValueError("recipe.gem requires a GEM train module configuration")
     if config.model.mtp is not None:
         raise ValueError("GEM does not support multi-token prediction")
-    if config.train_module.patch is not None:
-        raise ValueError("GEM does not support patch training")
     if config.train_module.distillation is not None:
         raise ValueError("GEM cannot be combined with distillation")
     if gem.top_k > config.model.vocab_size:

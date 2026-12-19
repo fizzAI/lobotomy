@@ -371,8 +371,9 @@ state while vocabulary embeddings continue to be trained by cross entropy. The r
 `train/GEM loss` separately from `train/CE loss`.
 
 GEM computes logits in bounded checkpointed chunks so it does not require materializing
-full micro-batch logits. It cannot be combined with distillation, multi-token prediction,
-or patch pretraining. `top_k` must not exceed the model vocabulary size.
+full micro-batch logits. In a patch-plus-token run, GEM is inactive during the patch phase
+and activates for the token phase. It cannot be combined with distillation or
+multi-token prediction. `top_k` must not exceed the model vocabulary size.
 
 ## Checkpoints and resuming
 
