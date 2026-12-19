@@ -4,6 +4,7 @@ from lobotomy.runtime.dtypes import DType
 from lobotomy.train.optim import (
     CosWithWarmup,
     FOAMConfig,
+    KLFOAMConfig,
     KLSOAPConfig,
     MechanicAdamWConfig,
     MechanicMuonConfig,
@@ -14,6 +15,7 @@ from lobotomy.train.optim import (
     ScheduleFreeAdamWConfig,
     ScheduleFreePlusAdamWConfig,
     SkipStepAdamWConfig,
+    SkipStepKLFOAMConfig,
     SkipStepKLSOAPConfig,
 )
 from lobotomy.train.optim.scheduler import Scheduler
@@ -38,6 +40,8 @@ OPTIMIZERS = (
     "kl_soap",
     "skip_step_kl_soap",
     "foam",
+    "kl_foam",
+    "skip_step_kl_foam",
 )
 
 
@@ -134,6 +138,11 @@ def build_optim(optim_variant: str) -> tuple[OptimConfig, Scheduler | None]:
 
     if optim_variant == "foam":
         optim = FOAMConfig(aux_lr=DEFAULT_LR, dtype=DType.float32)
+        return optim, CosWithWarmup(warmup=DEFAULT_WARMUP_STEPS)
+
+    if optim_variant in ("kl_foam", "skip_step_kl_foam"):
+        kl_foam_class = KLFOAMConfig if optim_variant == "kl_foam" else SkipStepKLFOAMConfig
+        optim = kl_foam_class(aux_lr=DEFAULT_LR, dtype=DType.float32)
         return optim, CosWithWarmup(warmup=DEFAULT_WARMUP_STEPS)
 
     raise ValueError(f"Unknown train_module.optim.type: {optim_variant}; choose from {OPTIMIZERS}")

@@ -15,9 +15,11 @@ from .algorithms import (
 )
 from .optimizers import (
     FOAM,
+    KLFOAM,
     KLSOAP,
     SOAP,
     AdamW,
+    FoamMode,
     Lion,
     MechanicAdamW,
     MechanicMuon,
@@ -33,6 +35,7 @@ from .optimizers import (
     ScheduleFreePlusOptimizer,
     SkipStepAdamW,
     SkipStepFOAM,
+    SkipStepKLFOAM,
     SkipStepKLSOAP,
     SkipStepLion,
     SkipStepMuon,
@@ -51,9 +54,11 @@ from .optimizers import (
 
 __all__ = [
     "FOAM",
+    "KLFOAM",
     "KLSOAP",
     "SOAP",
     "AdamW",
+    "FoamMode",
     "Lion",
     "MechanicAdamW",
     "MechanicMuon",
@@ -70,6 +75,7 @@ __all__ = [
     "ScheduleFreePlusOptimizer",
     "SkipStepAdamW",
     "SkipStepFOAM",
+    "SkipStepKLFOAM",
     "SkipStepKLSOAP",
     "SkipStepLion",
     "SkipStepMuon",

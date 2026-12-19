@@ -91,3 +91,67 @@ def test_foam_adam_decay_override(adam_mode):
         assert group["weight_decay_mode"] == expected_mode
         if expected_mode == "none":
             assert group["weight_decay"] == 0.0
+
+
+@pytest.mark.parametrize("mode", ["full_kl", "partial_kl"])
+def test_kl_foam_config_and_checkpoint(mode):
+    from lobotomy.train.optim import KLFOAMConfig, SkipStepKLFOAMConfig
+
+    config = KLFOAMConfig(
+        mode=mode,
+        dtype="float32",
+        preconditioner_dtype="float32",
+        aux_lr=0.001,
+        precondition_frequency=2,
+        tolerance=0.0,
+    )
+    config = OptimConfig.from_dict({"type": "kl_foam", **config.as_dict()})
+    assert isinstance(config, KLFOAMConfig)
+    assert config.mode == mode
+
+    model = TransformerConfig.llama_like(
+        d_model=16,
+        vocab_size=32,
+        n_layers=1,
+        n_heads=2,
+        hidden_size_multiple_of=8,
+        tie_word_embeddings=True,
+    ).build()
+    optim = config.build(model)
+    for group in optim.param_groups:
+        assert group["mode"] == mode
+        if group["algorithm"] == "adamw":
+            assert group["lr"] == config.aux_lr
+    step(optim, model)
+    matrix = next(
+        param
+        for group in optim.param_groups
+        if group["algorithm"] == "foam"
+        for param in group["params"]
+        if param.ndim == 2
+    )
+    assert ("foam_raw_trace" in optim.state[matrix]) == (mode == "partial_kl")
+
+    saved_model = copy.deepcopy(model.state_dict())
+    saved_optim = copy.deepcopy(optim.state_dict())
+    step(optim, model)
+    expected = copy.deepcopy(model.state_dict())
+    model.load_state_dict(saved_model)
+    restored = config.build(model)
+    restored.load_state_dict(saved_optim)
+    step(restored, model)
+    for name, parameter in model.state_dict().items():
+        torch.testing.assert_close(parameter, expected[name])
+
+    skip_config = SkipStepKLFOAMConfig(mode=mode, precondition_frequency=2)
+    skip_config = OptimConfig.from_dict({"type": "skip_step_kl_foam", **skip_config.as_dict()})
+    assert isinstance(skip_config, SkipStepKLFOAMConfig)
+    skip_optim = skip_config.build(model)
+    assert type(skip_optim).__name__ == "SkipStepKLFOAM"
+    assert skip_optim.rolling_interval_length == 128
+
+
+def step(optimizer, model):
+    optimizer.zero_grad(set_to_none=True)
+    model(torch.tensor([[1, 2, 3, 4]])).sum().backward()
+    optimizer.step()

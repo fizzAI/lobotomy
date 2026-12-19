@@ -9,7 +9,12 @@ from typing import TYPE_CHECKING, Any
 import torch
 from torch.optim.optimizer import Optimizer
 
-from ..algorithms.foam import foam_step, init_foam_state
+from ..algorithms.foam import (
+    FoamMode,
+    foam_step,
+    init_foam_state,
+    normalize_foam_mode,
+)
 from ..algorithms.weight_decay import (
     WeightDecayMode,
     normalize_weight_decay_groups,
@@ -50,6 +55,7 @@ def _validate_foam_group(group: Mapping[str, Any]) -> None:
     tolerance = group["tolerance"]
     if not math.isfinite(tolerance) or tolerance < 0.0:
         raise ValueError(f"tolerance must be finite and >= 0, got {tolerance}.")
+    normalize_foam_mode(group.get("mode", "foam"))
     algorithm = group.get("algorithm", "foam")
     if algorithm not in ("foam", "adamw"):
         raise ValueError(f"Unsupported FOAM group algorithm: {algorithm!r}")
@@ -103,6 +109,7 @@ def _foam_defaults(
     precondition_frequency: int,
     tolerance: float,
     weight_decay_mode: WeightDecayMode,
+    mode: FoamMode,
 ) -> dict[str, Any]:
     defaults = {
         "lr": lr,
@@ -112,6 +119,7 @@ def _foam_defaults(
         "precondition_frequency": precondition_frequency,
         "tolerance": tolerance,
         "weight_decay_mode": normalize_weight_decay_mode(weight_decay_mode),
+        "mode": normalize_foam_mode(mode),
     }
     _validate_foam_group(defaults)
     return defaults
@@ -163,6 +171,7 @@ def _run_foam_optimizer_step(optimizer, *, step_factor: StepFactor = 1.0) -> Non
                     dtype=optimizer.dtype,
                     preconditioner_dtype=optimizer.preconditioner_dtype,
                     step_key="_foam_step",
+                    mode=group["mode"],
                 )
             foam_step(
                 local_p,
@@ -176,6 +185,7 @@ def _run_foam_optimizer_step(optimizer, *, step_factor: StepFactor = 1.0) -> Non
                 tolerance=group["tolerance"],
                 weight_decay_mode=group["weight_decay_mode"],
                 step_factor=step_factor,
+                mode=group["mode"],
             )
 
     adam_groups = [group for group in optimizer.param_groups if group.get("algorithm") == "adamw"]
@@ -218,6 +228,7 @@ class FOAM(Optimizer):
         dtype: torch.dtype | None = None,
         preconditioner_dtype: torch.dtype | None = None,
         weight_decay_mode: WeightDecayMode = "adamw",
+        mode: FoamMode = "foam",
     ) -> None:
         defaults = _foam_defaults(
             lr=lr,
@@ -227,6 +238,7 @@ class FOAM(Optimizer):
             precondition_frequency=precondition_frequency,
             tolerance=tolerance,
             weight_decay_mode=weight_decay_mode,
+            mode=mode,
         )
         super().__init__(params, defaults)
         normalize_weight_decay_groups(self.param_groups)
@@ -266,6 +278,7 @@ class SkipStepFOAM(SkipStepOptimizer):
         dtype: torch.dtype | None = None,
         preconditioner_dtype: torch.dtype | None = None,
         weight_decay_mode: WeightDecayMode = "adamw",
+        mode: FoamMode = "foam",
     ) -> None:
         defaults = _foam_defaults(
             lr=lr,
@@ -275,6 +288,7 @@ class SkipStepFOAM(SkipStepOptimizer):
             precondition_frequency=precondition_frequency,
             tolerance=tolerance,
             weight_decay_mode=weight_decay_mode,
+            mode=mode,
         )
         super().__init__(
             params,
@@ -304,4 +318,85 @@ class SkipStepFOAM(SkipStepOptimizer):
         _run_foam_optimizer_step(self, step_factor=1.0)
 
 
-__all__ = ["FOAM", "SkipStepFOAM", "foam_step"]
+class KLFOAM(FOAM):
+    """FOAM with KL-Shampoo covariance estimation.
+
+    Defaults to ``mode='full_kl'``, which jointly estimates the input-side
+    covariance and both factored second-moment vectors from the restricted
+    KL-Shampoo stationary conditions. ``mode='partial_kl'`` uses the
+    KL-weighted covariance with FOAM's original second-moment estimation and
+    a separate raw gradient-trace EMA.
+    """
+
+    def __init__(
+        self,
+        params,
+        lr: float = 2.5e-3,
+        betas: tuple[float, float] = (0.95, 0.95),
+        eps: float = 1e-8,
+        weight_decay: float = 1e-2,
+        precondition_frequency: int = 10,
+        tolerance: float = 0.1,
+        dtype: torch.dtype | None = None,
+        preconditioner_dtype: torch.dtype | None = None,
+        weight_decay_mode: WeightDecayMode = "adamw",
+        mode: FoamMode = "full_kl",
+    ) -> None:
+        super().__init__(
+            params,
+            lr=lr,
+            betas=betas,
+            eps=eps,
+            weight_decay=weight_decay,
+            precondition_frequency=precondition_frequency,
+            tolerance=tolerance,
+            dtype=dtype,
+            preconditioner_dtype=preconditioner_dtype,
+            weight_decay_mode=weight_decay_mode,
+            mode=mode,
+        )
+
+
+class SkipStepKLFOAM(SkipStepFOAM):
+    """KL-FOAM with loss/gradient-norm spike step skipping."""
+
+    def __init__(
+        self,
+        params,
+        lr: float = 2.5e-3,
+        betas: tuple[float, float] = (0.95, 0.95),
+        eps: float = 1e-8,
+        weight_decay: float = 1e-2,
+        precondition_frequency: int = 10,
+        tolerance: float = 0.1,
+        rolling_interval_length: int = 128,
+        sigma_factor: int = 6,
+        dtype: torch.dtype | None = None,
+        preconditioner_dtype: torch.dtype | None = None,
+        weight_decay_mode: WeightDecayMode = "adamw",
+        mode: FoamMode = "full_kl",
+    ) -> None:
+        super().__init__(
+            params,
+            lr=lr,
+            betas=betas,
+            eps=eps,
+            weight_decay=weight_decay,
+            precondition_frequency=precondition_frequency,
+            tolerance=tolerance,
+            rolling_interval_length=rolling_interval_length,
+            sigma_factor=sigma_factor,
+            dtype=dtype,
+            preconditioner_dtype=preconditioner_dtype,
+            weight_decay_mode=weight_decay_mode,
+            mode=mode,
+        )
+
+
+__all__ = [
+    "FOAM",
+    "KLFOAM",
+    "SkipStepFOAM",
+    "SkipStepKLFOAM",
+    "foam_step",
+]

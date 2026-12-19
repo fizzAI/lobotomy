@@ -250,7 +250,7 @@ Supported values for `train_module.optim.type`:
 - `muon`
 - `mousse`
 - `kl_soap`, `skip_step_kl_soap`
-- `foam`
+- `foam`, `kl_foam`, `skip_step_kl_foam`
 - `mechanic_adamw`, `mechanic_muon`
 - `schedule_free_adamw`, `schedule_free_plus_adamw`
 
@@ -270,10 +270,11 @@ Optimizer-specific notes:
   `.mechanic_betas`, `.mechanic_eps`, and `.store_delta`.
 - **KL-SOAP**: supports execution options `train_module.optim.batch_size`,
   `.factor_workers`, and `.cache_momentum`.
-- **FOAM**: one-sided factored preconditioning for hidden matrices with AdamW for
-  embeddings, output heads, and vectors. `precondition_frequency` sets the
+- **FOAM / KL-FOAM**: one-sided factored preconditioning for hidden matrices with
+  AdamW for embeddings, output heads, and vectors. `precondition_frequency` sets the
   eigendecomposition interval and `tolerance` skips refreshes when the input factor is
-  already close to diagonal.
+  already close to diagonal. `kl_foam` defaults to `mode=full_kl`; set
+  `train_module.optim.mode=partial_kl` for the partial KL ablation.
 
 ## Learning-rate schedules
 

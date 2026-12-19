@@ -1,13 +1,20 @@
-"""Factored One-sided Adam-Moment (FOAM) preconditioning for matrix parameters.
+"""Factored One-sided Adam-Moment preconditioning for matrix parameters.
 
 FOAM keeps only the input-side K-FAC factor, rotates gradients into its
 eigenbasis, and represents the rotated second moment as a trace-normalized
 outer product of bias-corrected row and column means.
+
+The optional partial and full KL-FOAM modes replace the input-side covariance
+estimate with the restricted KL-Shampoo stationary condition
+``R = E[G^T diag(r)^-1 G] / m``. The full variant also estimates the two
+factored second-moment vectors jointly from the KL stationary conditions,
+which removes the trace-matching scalar.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+import math
+from typing import TYPE_CHECKING, Literal, cast
 
 import torch
 
@@ -16,6 +23,17 @@ from .weight_decay import WeightDecayMode, apply_decay, with_hyperball
 
 if TYPE_CHECKING:
     from collections.abc import MutableMapping
+
+FoamMode = Literal["foam", "partial_kl", "full_kl"]
+_FOAM_MODES = ("foam", "partial_kl", "full_kl")
+
+
+def normalize_foam_mode(mode: str) -> FoamMode:
+    """Validate and normalize a FOAM covariance-estimation mode."""
+    if mode not in _FOAM_MODES:
+        choices = ", ".join(repr(item) for item in _FOAM_MODES)
+        raise ValueError(f"Unknown FOAM mode: {mode!r}. Choose from {choices}.")
+    return cast("FoamMode", mode)
 
 
 def _state_tensor(state: MutableMapping[str, object], key: str) -> torch.Tensor:
@@ -37,12 +55,14 @@ def init_foam_state(
     dtype: torch.dtype | None = None,
     preconditioner_dtype: torch.dtype | None = None,
     step_key: str = "_foam_step",
+    mode: FoamMode = "foam",
 ) -> None:
     """Initialize FOAM state for a matrix parameter ``p`` of shape ``(m, n)``."""
     if p.ndim != 2:
         raise ValueError(f"Matrix-only FOAM requires a 2D parameter, got shape {tuple(p.shape)}.")
     if p.numel() == 0:
         raise ValueError("FOAM requires nonempty matrix parameters.")
+    mode = normalize_foam_mode(mode)
 
     state_dtype = dtype or p.dtype
     if preconditioner_dtype is None:
@@ -70,6 +90,10 @@ def init_foam_state(
         device=p.device,
         dtype=preconditioner_dtype,
     )
+    if mode == "partial_kl":
+        # Partial KL-FOAM keeps FOAM's original trace normalization, but the
+        # KL-weighted covariance no longer tracks the unweighted Gram trace.
+        state["foam_raw_trace"] = torch.zeros((), device=p.device, dtype=preconditioner_dtype)
     state[step_key] = 0
 
 
@@ -106,6 +130,188 @@ def foam_off_diagonal_ratio(covariance: torch.Tensor, orthogonal: torch.Tensor) 
     return float((torch.linalg.matrix_norm(off_diagonal) / norm).detach().item())
 
 
+def _refresh_foam_basis(
+    covariance: torch.Tensor,
+    orthogonal: torch.Tensor,
+    state: MutableMapping[str, object],
+    *,
+    step: int,
+    precondition_frequency: int,
+    tolerance: float,
+) -> torch.Tensor:
+    if step % precondition_frequency != 0:
+        return orthogonal
+    # A zero tolerance refreshes at every scheduled interval, even when the
+    # current basis already diagonalizes the factor.
+    if tolerance == 0.0 or foam_off_diagonal_ratio(covariance, orthogonal) > tolerance:
+        orthogonal = _foam_eigenbasis(covariance)
+        state["foam_input_orthogonal"] = orthogonal
+    return orthogonal
+
+
+def _factor_inverse(values: torch.Tensor, eps: float) -> torch.Tensor:
+    floor = eps if eps > 0.0 else torch.finfo(values.dtype).tiny
+    return values.clamp_min(floor).reciprocal()
+
+
+def _factors_initialized(row_moment: torch.Tensor, column_moment: torch.Tensor) -> bool:
+    if float(row_moment.detach().abs().sum().item()) <= 0.0:
+        return False
+    if float(column_moment.detach().abs().sum().item()) <= 0.0:
+        return False
+    return bool(
+        torch.isfinite(row_moment).all().item() and torch.isfinite(column_moment).all().item()
+    )
+
+
+def _gauge_normalize_full(
+    row_moment: torch.Tensor,
+    column_moment: torch.Tensor,
+    covariance: torch.Tensor,
+) -> None:
+    """Fix the joint scale ambiguity by setting the mean output factor to one.
+
+    The gauge transform ``r -> g r``, ``c -> c / g``, ``R -> R / g`` leaves
+    both the reconstructed second moment and every KL update unchanged.
+    """
+    compute_dtype = torch.float64 if covariance.dtype == torch.float64 else torch.float32
+    mean_row = row_moment.to(dtype=compute_dtype).mean()
+    value = float(mean_row.detach().item())
+    if not math.isfinite(value) or value <= 0.0:
+        return
+    row_moment.div_(mean_row.to(dtype=row_moment.dtype))
+    column_moment.mul_(mean_row.to(dtype=column_moment.dtype))
+    covariance.mul_(mean_row.to(dtype=covariance.dtype))
+
+
+def _update_standard_foam_factor(
+    gradient: torch.Tensor,
+    covariance: torch.Tensor,
+    orthogonal: torch.Tensor,
+    state: MutableMapping[str, object],
+    *,
+    beta2: float,
+    step: int,
+    precondition_frequency: int,
+    tolerance: float,
+    step_factor: StepFactor,
+) -> torch.Tensor:
+    covariance.lerp_(gradient.T @ gradient, step_factor * (1.0 - beta2))
+    return _refresh_foam_basis(
+        covariance,
+        orthogonal,
+        state,
+        step=step,
+        precondition_frequency=precondition_frequency,
+        tolerance=tolerance,
+    )
+
+
+def _update_partial_kl_factor(
+    gradient: torch.Tensor,
+    covariance: torch.Tensor,
+    orthogonal: torch.Tensor,
+    row_moment: torch.Tensor,
+    state: MutableMapping[str, object],
+    *,
+    beta2: float,
+    step: int,
+    eps: float,
+    precondition_frequency: int,
+    tolerance: float,
+    step_factor: StepFactor,
+    previous_bias_correction: float,
+) -> torch.Tensor:
+    rows = gradient.shape[0]
+    if float(row_moment.detach().abs().sum().item()) > 0.0:
+        previous_rows = row_moment.to(dtype=covariance.dtype) / previous_bias_correction
+    else:
+        # Output-row energies are invariant to the input-side rotation, so the
+        # current row means provide a well-scaled warm start on first use.
+        previous_rows = gradient.square().mean(dim=1)
+    inverse_rows = _factor_inverse(previous_rows, eps)
+    weighted = gradient * inverse_rows.unsqueeze(1)
+    covariance.lerp_(weighted.T @ weighted / rows, step_factor * (1.0 - beta2))
+    return _refresh_foam_basis(
+        covariance,
+        orthogonal,
+        state,
+        step=step,
+        precondition_frequency=precondition_frequency,
+        tolerance=tolerance,
+    )
+
+
+def _update_full_kl_factors(
+    gradient: torch.Tensor,
+    covariance: torch.Tensor,
+    orthogonal: torch.Tensor,
+    row_moment: torch.Tensor,
+    column_moment: torch.Tensor,
+    state: MutableMapping[str, object],
+    *,
+    beta2: float,
+    step: int,
+    eps: float,
+    precondition_frequency: int,
+    tolerance: float,
+    step_factor: StepFactor,
+    previous_bias_correction: float,
+) -> torch.Tensor:
+    rows = gradient.shape[0]
+    weight = step_factor * (1.0 - beta2)
+    fresh = not _factors_initialized(row_moment, column_moment)
+    if fresh:
+        # Warm-start from unweighted row statistics normalized to mean one.
+        row_energy = gradient.square().mean(dim=1)
+        mean_row_energy = row_energy.mean()
+        mean_value = float(mean_row_energy.detach().item())
+        if mean_value > 0.0 and math.isfinite(mean_value):
+            previous_rows = row_energy / mean_row_energy
+        else:
+            previous_rows = torch.ones_like(row_energy)
+        inverse_rows = _factor_inverse(previous_rows, eps)
+        weighted = gradient * inverse_rows.unsqueeze(1)
+        covariance.lerp_(weighted.T @ weighted / rows, weight)
+        orthogonal = _refresh_foam_basis(
+            covariance,
+            orthogonal,
+            state,
+            step=step,
+            precondition_frequency=precondition_frequency,
+            tolerance=tolerance,
+        )
+        rotated_gradient = gradient @ orthogonal
+        squared = rotated_gradient.square()
+        column_target = (squared * inverse_rows.unsqueeze(1)).mean(dim=0)
+        inverse_columns = _factor_inverse(column_target, eps)
+        row_target = (squared * inverse_columns.unsqueeze(0)).mean(dim=1)
+    else:
+        previous_rows = row_moment.to(dtype=covariance.dtype) / previous_bias_correction
+        previous_columns = column_moment.to(dtype=covariance.dtype) / previous_bias_correction
+        inverse_rows = _factor_inverse(previous_rows, eps)
+        inverse_columns = _factor_inverse(previous_columns, eps)
+        weighted = gradient * inverse_rows.unsqueeze(1)
+        covariance.lerp_(weighted.T @ weighted / rows, weight)
+        orthogonal = _refresh_foam_basis(
+            covariance,
+            orthogonal,
+            state,
+            step=step,
+            precondition_frequency=precondition_frequency,
+            tolerance=tolerance,
+        )
+        rotated_gradient = gradient @ orthogonal
+        squared = rotated_gradient.square()
+        row_target = (squared * inverse_columns.unsqueeze(0)).mean(dim=1)
+        column_target = (squared * inverse_rows.unsqueeze(1)).mean(dim=0)
+
+    row_moment.lerp_(row_target.to(dtype=row_moment.dtype), weight)
+    column_moment.lerp_(column_target.to(dtype=column_moment.dtype), weight)
+    _gauge_normalize_full(row_moment, column_moment, covariance)
+    return orthogonal
+
+
 def update_foam_factor(
     grad: torch.Tensor,
     state: MutableMapping[str, object],
@@ -116,18 +322,21 @@ def update_foam_factor(
     tolerance: float,
     step_factor: StepFactor = 1.0,
 ) -> None:
-    """Update the input-side factor and refresh its eigenbasis when required."""
+    """Update the original FOAM input-side factor and refresh its eigenbasis."""
     covariance = _state_tensor(state, "foam_input_covariance")
     orthogonal = _state_tensor(state, "foam_input_orthogonal")
     gradient = grad.to(dtype=covariance.dtype)
-    covariance.lerp_(gradient.T @ gradient, step_factor * (1.0 - beta2))
-
-    if step % precondition_frequency != 0:
-        return
-    # A zero tolerance refreshes at every scheduled interval, even when the
-    # current basis already diagonalizes the factor.
-    if tolerance == 0.0 or foam_off_diagonal_ratio(covariance, orthogonal) > tolerance:
-        state["foam_input_orthogonal"] = _foam_eigenbasis(covariance)
+    _update_standard_foam_factor(
+        gradient,
+        covariance,
+        orthogonal,
+        state,
+        beta2=beta2,
+        step=step,
+        precondition_frequency=precondition_frequency,
+        tolerance=tolerance,
+        step_factor=step_factor,
+    )
 
 
 def foam_direction(
@@ -140,41 +349,89 @@ def foam_direction(
     precondition_frequency: int,
     tolerance: float,
     step_factor: StepFactor = 1.0,
+    mode: FoamMode = "foam",
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Update FOAM state and return its parameter-space update direction.
 
     ``step`` is the one-based FOAM step. The returned denominator is the
-    bias-corrected, trace-matched second-moment square root plus ``eps``.
+    bias-corrected second-moment square root plus ``eps``. ``mode='full_kl'``
+    uses the restricted KL-Shampoo stationary conditions for both the input
+    covariance and the factored second moments. ``mode='partial_kl'`` uses the
+    KL-weighted covariance while retaining FOAM's original second-moment
+    estimation and trace normalization.
     """
     if step < 1:
         raise ValueError(f"FOAM step must be one-based and >= 1, got {step}.")
+    mode = normalize_foam_mode(mode)
 
     beta1, beta2 = betas
-    update_foam_factor(
-        grad,
-        state,
-        beta2=beta2,
-        step=step,
-        precondition_frequency=precondition_frequency,
-        tolerance=tolerance,
-        step_factor=step_factor,
-    )
-
-    orthogonal = _state_tensor(state, "foam_input_orthogonal")
     covariance = _state_tensor(state, "foam_input_covariance")
+    orthogonal = _state_tensor(state, "foam_input_orthogonal")
     moment1 = _state_tensor(state, "moment1_ema")
     row_moment = _state_tensor(state, "foam_row_second_moment")
     column_moment = _state_tensor(state, "foam_column_second_moment")
+    gradient = grad.to(dtype=covariance.dtype)
+    weight = step_factor * (1.0 - beta2)
+    previous_bias_correction = 1.0 - beta2 ** (step - 1) if step > 1 else 1.0
+
+    if mode == "foam":
+        orthogonal = _update_standard_foam_factor(
+            gradient,
+            covariance,
+            orthogonal,
+            state,
+            beta2=beta2,
+            step=step,
+            precondition_frequency=precondition_frequency,
+            tolerance=tolerance,
+            step_factor=step_factor,
+        )
+    elif mode == "partial_kl":
+        orthogonal = _update_partial_kl_factor(
+            gradient,
+            covariance,
+            orthogonal,
+            row_moment,
+            state,
+            beta2=beta2,
+            step=step,
+            eps=eps,
+            precondition_frequency=precondition_frequency,
+            tolerance=tolerance,
+            step_factor=step_factor,
+            previous_bias_correction=previous_bias_correction,
+        )
+    else:
+        orthogonal = _update_full_kl_factors(
+            gradient,
+            covariance,
+            orthogonal,
+            row_moment,
+            column_moment,
+            state,
+            beta2=beta2,
+            step=step,
+            eps=eps,
+            precondition_frequency=precondition_frequency,
+            tolerance=tolerance,
+            step_factor=step_factor,
+            previous_bias_correction=previous_bias_correction,
+        )
 
     moment1.lerp_(grad.to(dtype=moment1.dtype), step_factor * (1.0 - beta1))
 
-    rotated_gradient = grad.to(dtype=covariance.dtype) @ orthogonal
-    squared = rotated_gradient.to(dtype=row_moment.dtype).square()
-    row_second_moment = squared.mean(dim=1)
-    column_second_moment = squared.mean(dim=0)
-    second_moment_weight = step_factor * (1.0 - beta2)
-    row_moment.lerp_(row_second_moment, second_moment_weight)
-    column_moment.lerp_(column_second_moment, second_moment_weight)
+    if mode != "full_kl":
+        rotated_gradient = gradient @ orthogonal
+        squared = rotated_gradient.to(dtype=row_moment.dtype).square()
+        row_moment.lerp_(squared.mean(dim=1), weight)
+        column_moment.lerp_(squared.mean(dim=0), weight)
+        if mode == "partial_kl":
+            if "foam_raw_trace" not in state:
+                state["foam_raw_trace"] = torch.zeros(
+                    (), device=covariance.device, dtype=covariance.dtype
+                )
+            raw_trace = _state_tensor(state, "foam_raw_trace")
+            raw_trace.lerp_(gradient.square().sum().to(dtype=raw_trace.dtype), weight)
 
     bias_correction1, bias_correction2 = adam_bias_corrections(betas, step)
     compute_dtype = orthogonal.dtype
@@ -182,14 +439,25 @@ def foam_direction(
     corrected_columns = column_moment.to(dtype=compute_dtype) / bias_correction2
     corrected_moment = (moment1.to(dtype=compute_dtype) @ orthogonal) / bias_correction1
 
-    normalizer = corrected_rows.abs().sum() * corrected_columns.abs().sum()
-    safe_normalizer = torch.where(normalizer > 0, normalizer, torch.ones_like(normalizer))
-    trace = covariance.trace().to(dtype=compute_dtype)
-    scale = torch.where(normalizer > 0, trace / safe_normalizer, torch.zeros_like(trace))
+    if mode == "full_kl":
+        rotated_second_moment = corrected_rows.unsqueeze(1) * corrected_columns.unsqueeze(0)
+    else:
+        normalizer = corrected_rows.abs().sum() * corrected_columns.abs().sum()
+        safe_normalizer = torch.where(normalizer > 0, normalizer, torch.ones_like(normalizer))
+        if mode == "partial_kl":
+            if "foam_raw_trace" not in state:
+                state["foam_raw_trace"] = torch.zeros(
+                    (), device=covariance.device, dtype=covariance.dtype
+                )
+            trace = _state_tensor(state, "foam_raw_trace").to(dtype=compute_dtype)
+        else:
+            trace = covariance.trace().to(dtype=compute_dtype)
+        scale = torch.where(normalizer > 0, trace / safe_normalizer, torch.zeros_like(trace))
+        rotated_second_moment = scale * corrected_rows.unsqueeze(1) * corrected_columns.unsqueeze(0)
 
-    rotated_second_moment = scale * corrected_rows.unsqueeze(1) * corrected_columns.unsqueeze(0)
     denominator = rotated_second_moment.sqrt().add_(eps)
-    rotated_direction = corrected_moment.div(denominator)
+    safe_denominator = torch.where(denominator > 0, denominator, torch.ones_like(denominator))
+    rotated_direction = corrected_moment.div(safe_denominator)
     direction = (rotated_direction @ orthogonal.T).to(dtype=moment1.dtype)
     return direction, denominator
 
@@ -208,6 +476,7 @@ def foam_step(
     tolerance: float,
     weight_decay_mode: WeightDecayMode = "adamw",
     step_factor: StepFactor = 1.0,
+    mode: FoamMode = "foam",
 ) -> bool:
     """Apply one FOAM update to ``p`` using initialized ``state``.
 
@@ -231,6 +500,7 @@ def foam_step(
         precondition_frequency=precondition_frequency,
         tolerance=tolerance,
         step_factor=step_factor,
+        mode=mode,
     )
 
     apply_decay(
@@ -249,9 +519,11 @@ def foam_step(
 
 
 __all__ = [
+    "FoamMode",
     "foam_direction",
     "foam_off_diagonal_ratio",
     "foam_step",
     "init_foam_state",
+    "normalize_foam_mode",
     "update_foam_factor",
 ]
