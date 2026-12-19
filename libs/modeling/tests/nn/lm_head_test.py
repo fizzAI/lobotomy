@@ -3,11 +3,25 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from lobotomy.modeling.nn.layer_norm import LayerNormConfig
 from lobotomy.modeling.nn.lm_head import LMHeadConfig, LMHeadType, LMLossImplementation
 from lobotomy.modeling.testing import requires_gpu
 from lobotomy.modeling.utils import record_flops
 from lobotomy.runtime.dtypes import DType
 from lobotomy.runtime.random import seed_all
+
+
+def test_lm_head_return_hidden_returns_post_norm_input():
+    head = LMHeadConfig(layer_norm=LayerNormConfig()).build(
+        d_model=16, vocab_size=32, init_device="cpu"
+    )
+    inputs = torch.randn(2, 4, 16)
+    logits = head(inputs)
+    projected_logits, hidden = head(inputs, return_hidden=True)
+    torch.testing.assert_close(projected_logits, logits)
+    torch.testing.assert_close(hidden, head.norm(inputs))
+    with pytest.raises(ValueError, match="return_hidden"):
+        head(inputs, labels=torch.zeros(2, 4, dtype=torch.long), return_hidden=True)
 
 
 def test_lm_head_builder_config():

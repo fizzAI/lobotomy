@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from .train_module import TransformerTrainModule
 
 from .distillation import DistillationConfig
+from .gem import GemConfig
 from .patch import PatchTrainingConfig
 
 log = logging.getLogger(__name__)
@@ -61,6 +62,8 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
     """Optional resolved patch pretraining schedule."""
     distillation: DistillationConfig | None = None
     """Optional off-policy KL distillation from a frozen teacher model."""
+    gem: GemConfig | None = None
+    """Optional GEM embedding-mixture alignment regularization."""
 
     # Model settings.
 

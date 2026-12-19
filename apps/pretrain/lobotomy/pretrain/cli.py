@@ -19,6 +19,8 @@ def get_parser() -> DottedParser:
         "and --model.mtp.loss_weight=0.3. "
         "Enable off-policy KL distillation with --recipe.distill.teacher=PATH "
         "and --recipe.distill.loss=full_kl or topk_kl. "
+        "Enable GEM alignment regularization with --recipe.gem.top_k=64 "
+        "and --recipe.gem.coef=0.1. "
         "Clamp SwiGLU branches with --model.block.feed_forward.swiglu_limit=10. "
         "Use --dry-run to inspect the complete resolved experiment.",
         epilog=config_help(Recipe(), "recipe"),

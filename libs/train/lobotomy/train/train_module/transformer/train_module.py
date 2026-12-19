@@ -63,6 +63,7 @@ from .common import (
     total_grad_norm,
 )
 from .distillation import DistillationConfig, DistillationHeadLoss, DistillationLoss
+from .gem import GemConfig, GemHeadLoss
 from .patch import PatchTrainingConfig
 
 if TYPE_CHECKING:
@@ -128,6 +129,29 @@ def _validate_distillation_setup(
         raise OLMoConfigurationError("Distillation teacher must not share storage with student")
 
 
+def _validate_gem_setup(
+    model: Transformer,
+    config: GemConfig,
+    *,
+    patch: PatchTrainingConfig | None,
+    distillation: DistillationConfig | None,
+) -> None:
+    if distillation is not None:
+        raise OLMoConfigurationError("GEM cannot be combined with distillation")
+    if patch is not None:
+        raise OLMoConfigurationError("GEM does not support patch training")
+    if model.mtp is not None:
+        raise OLMoConfigurationError("GEM does not support multi-token prediction")
+    if not isinstance(model.lm_head, LMHead):
+        raise OLMoConfigurationError("GEM requires a standard LM head")
+    if model.embeddings is None:
+        raise OLMoConfigurationError("GEM requires vocabulary embeddings")
+    if config.top_k > model.vocab_size:
+        raise OLMoConfigurationError(
+            f"GEM top_k ({config.top_k}) exceeds vocab_size ({model.vocab_size})"
+        )
+
+
 class TransformerTrainModule(CheckpointStateMixin, TrainModule):
     """
     A :class:`TrainModule` for any :class:`~lobotomy.modeling.nn.transformer.Transformer` model
@@ -157,6 +181,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
     :param autocast_precision: Enable AMP with this data type.
     :param max_grad_norm: Clip gradient norms to this value.
     :param patch: Optional patch objective and phase schedule.
+    :param gem: Optional GEM embedding-mixture alignment regularization.
     :param scheduler: Optional learning rate scheduler for the optimizer.
     :param device: The device to train on.
     :param state_dict_save_opts: Can be used to override the state dict options used
@@ -193,6 +218,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         npu_graph: bool = False,
         patch: PatchTrainingConfig | None = None,
         distillation: DistillationConfig | None = None,
+        gem: GemConfig | None = None,
         teacher_model: Transformer | None = None,
     ):
         super().__init__()
@@ -241,6 +267,9 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             self.teacher_model.zero_grad(set_to_none=True)
         elif teacher_model is not None:
             raise OLMoConfigurationError("teacher_model requires a distillation config")
+        self.gem = gem
+        if gem is not None:
+            _validate_gem_setup(model, gem, patch=patch, distillation=distillation)
         self.world_mesh: DeviceMesh | None = None
         if is_distributed():
             self.world_mesh = build_world_mesh(dp=dp_config, device_type=self.device.type)
@@ -508,6 +537,9 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         kl_batch_loss: torch.Tensor | None = None
         if self.distillation is not None:
             kl_batch_loss = move_to_device(torch.tensor(0.0), self.device)
+        gem_batch_loss: torch.Tensor | None = None
+        if self.gem is not None:
+            gem_batch_loss = move_to_device(torch.tensor(0.0), self.device)
         z_batch_loss: torch.Tensor | None = None
         if self.z_loss_multiplier is not None:
             z_batch_loss = move_to_device(torch.tensor(0.0), self.device)
@@ -565,7 +597,8 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
 
                 # Run forward pass, get losses.
                 kl_loss: torch.Tensor | None = None
-                if self.distillation is None:
+                gem_loss: torch.Tensor | None = None
+                if self.distillation is None and self.gem is None:
                     _, loss, ce_loss, z_loss = self.model_forward(
                         input_ids,
                         labels=labels,
@@ -576,7 +609,7 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
                         return_logits=False,
                         **model_kwargs,
                     )
-                else:
+                elif self.distillation is not None:
                     head_loss = self._distillation_head_loss(
                         input_ids, labels, model_kwargs, batch_num_tokens_for_loss
                     )
@@ -585,6 +618,13 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
                     )
                     kl_loss = head_loss.kl_loss
                     assert kl_loss is not None
+                else:
+                    gem_head_loss = self._gem_head_loss(labels, batch_num_tokens_for_loss)
+                    _, loss, ce_loss, z_loss = self.model_forward(
+                        input_ids, hidden_loss=gem_head_loss, **model_kwargs
+                    )
+                    gem_loss = gem_head_loss.gem_loss
+                    assert gem_loss is not None
 
                 # Update the total optimization objective and its logged components.
                 local_ce_loss = get_local_tensor(ce_loss.detach())
@@ -593,6 +633,9 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
                 if kl_loss is not None:
                     assert kl_batch_loss is not None
                     kl_batch_loss += get_local_tensor(kl_loss.detach())
+                if gem_loss is not None:
+                    assert gem_batch_loss is not None
+                    gem_batch_loss += get_local_tensor(gem_loss.detach())
                 if num_loops is not None:
                     loop_count_ce_loss = ce_loss_by_loop_count.setdefault(
                         num_loops, move_to_device(torch.tensor(0.0), self.device)
@@ -622,6 +665,8 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             components = [ce_batch_loss, objective_batch_loss]
             if kl_batch_loss is not None:
                 components.append(kl_batch_loss)
+            if gem_batch_loss is not None:
+                components.append(gem_batch_loss)
             optimizer_losses = torch.stack(components)
             if is_distributed():
                 optimizer_losses.div_(self._reduce_divide_factor)
@@ -629,11 +674,17 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
                 optimizer_losses.div_(self.world_size)
                 optimizer_losses.mul_(self._reduce_divide_factor)
             ce_batch_loss, objective_batch_loss = optimizer_losses[:2]
+            index = 2
             if kl_batch_loss is not None:
-                kl_batch_loss = optimizer_losses[2]
+                kl_batch_loss = optimizer_losses[index]
+                index += 1
+            if gem_batch_loss is not None:
+                gem_batch_loss = optimizer_losses[index]
             self.record_ce_loss(ce_batch_loss)
             if kl_batch_loss is not None:
                 self.record_metric("distillation KL", kl_batch_loss, namespace="train")
+            if gem_batch_loss is not None:
+                self.record_metric("GEM loss", gem_batch_loss, namespace="train")
             self.optim.latest_loss = objective_batch_loss
         else:
             self.record_ce_loss(ce_batch_loss, ReduceType.mean)
@@ -641,6 +692,8 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
                 self.record_metric(
                     "distillation KL", kl_batch_loss, ReduceType.mean, namespace="train"
                 )
+            if gem_batch_loss is not None:
+                self.record_metric("GEM loss", gem_batch_loss, ReduceType.mean, namespace="train")
         if z_batch_loss is not None:
             assert self.z_loss_multiplier is not None
             self.record_metric(
@@ -835,6 +888,31 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             teacher_hidden=self._teacher_hidden_states(input_ids, model_kwargs),
             labels=labels,
             config=self.distillation,
+            ignore_index=self.label_ignore_index,
+            denominator=denominator,
+            z_loss_multiplier=self.z_loss_multiplier,
+            vocab_size=self.model.vocab_size,
+        )
+
+    def _gem_head_loss(
+        self,
+        labels: torch.Tensor | None,
+        denominator: torch.Tensor | float,
+    ) -> GemHeadLoss:
+        if self.gem is None:
+            raise RuntimeError("GEM is not configured")
+        if labels is None:
+            raise RuntimeError("GEM requires labels")
+        lm_head = self.model.lm_head
+        if not isinstance(lm_head, LMHead):
+            raise OLMoConfigurationError("GEM requires a standard LM head")
+        if self.model.embeddings is None:
+            raise OLMoConfigurationError("GEM requires vocabulary embeddings")
+        return GemHeadLoss(
+            lm_head=lm_head,
+            embedding=self.model.embeddings,
+            labels=labels,
+            config=self.gem,
             ignore_index=self.label_ignore_index,
             denominator=denominator,
             z_loss_multiplier=self.z_loss_multiplier,

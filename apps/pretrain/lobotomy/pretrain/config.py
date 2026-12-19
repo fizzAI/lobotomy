@@ -56,7 +56,7 @@ from .optim import (
     configure_mtp_optimizer,
     configure_residual_gate_optimizer,
 )
-from .recipe import DistillRecipe, LoopRecipe, Recipe
+from .recipe import DistillRecipe, GemRecipe, LoopRecipe, Recipe
 from .reporting import RuntimeReportCallback
 from .runtime import build_train_module, precision_dtypes, validate_runtime
 
@@ -178,6 +178,7 @@ def _derive_from_merged_config(
     _validate_schedule_free(config, overrides, defaults.optimizer)
     _configure_patch(config, overrides)
     _validate_distillation(config, overrides)
+    _validate_gem(config, overrides)
 
     validate_runtime(config, recipe)
     config.dataset.validate()
@@ -190,6 +191,8 @@ def _resolve_recipe(overrides: Overrides) -> Recipe:
     recipe_base = Recipe()
     if recipe_base.loop is None and recipe_values.under("loop"):
         recipe_base.loop = LoopRecipe()
+    if recipe_base.gem is None and recipe_values.under("gem"):
+        recipe_base.gem = GemRecipe()
     if recipe_base.distill is None and recipe_values.under("distill"):
         recipe_base.distill = DistillRecipe()
     return merge(recipe_base, recipe_values)
@@ -490,6 +493,27 @@ def _validate_distillation(config: FizzConfig, overrides: Overrides) -> None:
         raise ValueError(
             f"recipe.distill.top_k ({distillation.top_k}) must not exceed "
             f"model.vocab_size ({config.model.vocab_size})"
+        )
+
+
+def _validate_gem(config: FizzConfig, overrides: Overrides) -> None:
+    if config.recipe.gem is None:
+        if config.train_module.gem is not None or overrides.under("train_module.gem"):
+            raise ValueError("Configure GEM through recipe.gem")
+        return
+    gem = config.train_module.gem
+    if gem is None:
+        raise ValueError("recipe.gem requires a GEM train module configuration")
+    if config.model.mtp is not None:
+        raise ValueError("GEM does not support multi-token prediction")
+    if config.train_module.patch is not None:
+        raise ValueError("GEM does not support patch training")
+    if config.train_module.distillation is not None:
+        raise ValueError("GEM cannot be combined with distillation")
+    if gem.top_k > config.model.vocab_size:
+        raise ValueError(
+            f"recipe.gem.top_k ({gem.top_k}) must not exceed model.vocab_size "
+            f"({config.model.vocab_size})"
         )
 
 

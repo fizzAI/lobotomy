@@ -195,7 +195,8 @@ class LMHead(nn.Module):
         loss_div_factor: torch.Tensor | float | None = None,
         return_logits: bool | None = None,
         logits_to_keep: int | torch.Tensor = 0,
-    ) -> torch.Tensor | LMOutputWithLoss:
+        return_hidden: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor] | LMOutputWithLoss:
         """
         Applies the language modeling (LM) head to the input hidden states.
 
@@ -213,11 +214,17 @@ class LMHead(nn.Module):
             using ordinary cross-entropy instead of fused linear loss when necessary.
         :param logits_to_keep: If nonzero, restricts computation to the last N positions (if int)
             or to specific positions (if tensor).
+        :param return_hidden: When ``labels`` is ``None``, return a ``(logits, hidden)`` pair
+            where ``hidden`` is the post-normalization representation the output projection
+            consumes.
 
         :returns: If ``labels`` is ``None``, returns the logits tensor of shape
-            ``(batch_size, seq_len, vocab_size)``. If ``labels`` is provided, returns an
+            ``(batch_size, seq_len, vocab_size)``, or the logits and post-normalization hidden
+            states when ``return_hidden`` is true. If ``labels`` is provided, returns an
             ``LMOutputWithLoss`` named tuple containing the loss and optionally the logits.
         """
+        if return_hidden and labels is not None:
+            raise ValueError("'return_hidden=True' is only valid when 'labels' is None")
         B = x.shape[0]
 
         h = self.norm(x) if self.norm is not None else x
@@ -236,7 +243,8 @@ class LMHead(nn.Module):
         if labels is None:
             if return_logits is False:
                 raise RuntimeError("'return_logits=False' is only valid when 'labels' is provided")
-            return self.w_out(h)
+            projected_logits = self.w_out(h)
+            return (projected_logits, h) if return_hidden else projected_logits
 
         if labels.ndim == 3:
             return self._patch_forward(

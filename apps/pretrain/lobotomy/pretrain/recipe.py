@@ -101,6 +101,14 @@ class RegularizationRecipe(Config):
 
 
 @dataclass
+class GemRecipe(Config):
+    """GEM embedding-mixture alignment regularization."""
+
+    top_k: int = 64
+    coef: float = 0.1
+
+
+@dataclass
 class DistillRecipe(Config):
     """Off-policy KL distillation from a frozen teacher checkpoint."""
 
@@ -135,5 +143,7 @@ class Recipe(Config):
     loop: LoopRecipe | None = None
     """Optional looped transformer replacing the standard dense model; set any loop field
     to enable it, or ``recipe.loop=null`` to disable."""
+    gem: GemRecipe | None = None
+    """Optional GEM alignment regularization; set any field to enable it."""
     distill: DistillRecipe | None = None
     """Optional KL distillation from a frozen teacher; set any field to enable it."""

@@ -350,6 +350,30 @@ Distillation currently rejects patch training, MTP, looped transformers, NPU
 graph replay, and Float8 training. Full-vocabulary logits are computed in
 bounded chunks and checkpointed during backward.
 
+## GEM regularization
+
+GEM regularizes the post-normalization hidden state consumed by the LM head toward the
+expected vocabulary embedding under the model's own top-k predictive distribution:
+
+```bash
+uv run lobotomy-fizz-pretrain \
+  --recipe.model_shape=350m-v3 \
+  --recipe.gem.top_k=64 \
+  --recipe.gem.coef=0.1 \
+  --trainer.save_folder=./checkpoints
+```
+
+For each unmasked position, the top `top_k` logits are renormalized into mixture weights
+and combined with the input embedding rows to form the target. The mean squared distance
+between the post-normalization hidden state and that target is scaled by `coef` (λ) and
+added to cross entropy. The target is detached, so GEM gradients flow through the hidden
+state while vocabulary embeddings continue to be trained by cross entropy. The run logs
+`train/GEM loss` separately from `train/CE loss`.
+
+GEM computes logits in bounded checkpointed chunks so it does not require materializing
+full micro-batch logits. It cannot be combined with distillation, multi-token prediction,
+or patch pretraining. `top_k` must not exceed the model vocabulary size.
+
 ## Checkpoints and resuming
 
 Set `trainer.load_path` to choose a checkpoint and `recipe.load_mode` to control

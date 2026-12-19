@@ -53,6 +53,8 @@ def report_dry_run(config: "FizzConfig") -> None:
             f"temperature={distill.temperature:g}, kl_coef={distill.kl_coef:g}, "
             f"ce_coef={distill.ce_coef:g}"
         )
+    if (gem := config.recipe.gem) is not None:
+        rich.print(f"[b blue]GEM:[/] top_k={gem.top_k}, coef={gem.coef:g}")
     duration = config.trainer.max_duration
     if config.train_module.patch is not None and duration.unit == DurationUnit.epochs:
         rich.print(
@@ -136,6 +138,8 @@ class RuntimeReportCallback(Callback):
                     sum(teacher_dtypes.values()),
                     dict(teacher_dtypes),
                 )
+        if (gem := getattr(module, "gem", None)) is not None:
+            log.info("GEM: top_k=%d; coef=%g", gem.top_k, gem.coef)
         if (mtp := getattr(module.model, "mtp", None)) is not None:
             log.info("MTP: prediction depths=%d; loss weight=%g", mtp.num_layers, mtp.loss_weight)
         for i, group in enumerate(module.optim.param_groups):

@@ -9,6 +9,7 @@ from lobotomy.runtime.dtypes import DType
 from lobotomy.train.optim import KLSOAPConfig, MousseConfig, SkipStepKLSOAPConfig
 from lobotomy.train.train_module import (
     DistillationConfig,
+    GemConfig,
     TransformerDataParallelConfig,
     TransformerDataParallelWrappingStrategy,
     TransformerTrainModuleConfig,
@@ -70,6 +71,9 @@ def build_train_module(recipe: Recipe, sequence_length: int, optimizer: str):
             kl_coef=recipe.distill.kl_coef,
             ce_coef=recipe.distill.ce_coef,
         )
+    gem = None
+    if recipe.gem is not None:
+        gem = GemConfig(top_k=recipe.gem.top_k, coef=recipe.gem.coef)
     return TransformerTrainModuleConfig(
         rank_microbatch_size=DEFAULT_MICROBATCH_TOKENS,
         max_sequence_length=sequence_length,
@@ -83,6 +87,7 @@ def build_train_module(recipe: Recipe, sequence_length: int, optimizer: str):
         z_loss_multiplier=DEFAULT_Z_LOSS_MULTIPLIER,
         max_grad_norm=MAX_GRAD_NORM,
         distillation=distillation,
+        gem=gem,
     )
 
 

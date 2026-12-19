@@ -1741,6 +1741,7 @@ def test_rambley_command_preserves_effective_configuration():
     # Newly optional fields preserve the historical behavior when unset.
     expected["train_module"]["optim"]["aux_lr"] = None
     expected["train_module"]["patch"] = None
+    expected["train_module"]["gem"] = None
     expected["model"]["hyper_connection"] = None
     expected["model"]["loop"] = None
     expected["model"]["block"]["sequence_mixer"]["dynamic_conv"] = None
