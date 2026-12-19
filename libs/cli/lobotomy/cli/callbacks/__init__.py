@@ -18,6 +18,7 @@ from .patch_training import PatchTrainingCallback
 from .profiler import ProfilerCallback
 from .sequence_length_scheduler import SequenceLengthSchedulerCallback
 from .speed_monitor import SpeedMonitorCallback
+from .swanlab import SwanLabCallback
 from .wandb import WandBCallback
 
 __all__ = [
@@ -38,6 +39,7 @@ __all__ = [
     "ProfilerCallback",
     "SequenceLengthSchedulerCallback",
     "SpeedMonitorCallback",
+    "SwanLabCallback",
     "WandBCallback",
 ]
 

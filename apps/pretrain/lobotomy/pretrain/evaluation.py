@@ -8,7 +8,7 @@ from lobotomy.cli.callbacks import (
     DownstreamEvaluatorCallbackConfig,
     LMEvaluatorCallbackConfig,
     ProfilerCallback,
-    WandBCallback,
+    WandBCallback, SwanLabCallback,
 )
 from lobotomy.cli.eval.task_groups import TASK_GROUPS
 from lobotomy.data import TokenizerConfig
@@ -78,6 +78,14 @@ def build_trainer(
                 cancel_check_interval=10,
                 enabled=True,
             ),
+        )
+        .with_callback(
+            "swanlab",
+            SwanLabCallback(
+                name=None,
+                cancel_check_interval=10,
+                enabled=False
+            )
         )
     )
 
