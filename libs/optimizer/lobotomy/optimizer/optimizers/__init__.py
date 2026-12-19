@@ -1,6 +1,7 @@
 """Public optimizer implementations."""
 
 from .adamw import AdamW, SkipStepAdamW, adamw_step
+from .foam import FOAM, SkipStepFOAM, foam_step
 from .kl_soap import KLSOAP, SkipStepKLSOAP, kl_soap_step
 from .lion import Lion, SkipStepLion, lion_step
 from .mechanic import MechanicAdamW, MechanicMuon, MechanicOptimizer
@@ -25,6 +26,7 @@ from .skip_step import SkipStepOptimizer
 from .soap import SOAP, SkipStepSOAP, soap_step
 
 __all__ = [
+    "FOAM",
     "KLSOAP",
     "SOAP",
     "AdamW",
@@ -42,12 +44,14 @@ __all__ = [
     "ScheduleFreePlusAdamW",
     "ScheduleFreePlusOptimizer",
     "SkipStepAdamW",
+    "SkipStepFOAM",
     "SkipStepKLSOAP",
     "SkipStepLion",
     "SkipStepMuon",
     "SkipStepOptimizer",
     "SkipStepSOAP",
     "adamw_step",
+    "foam_step",
     "kl_soap_step",
     "lion_step",
     "mousse_step",

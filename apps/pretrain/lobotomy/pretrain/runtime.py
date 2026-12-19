@@ -6,7 +6,12 @@ from lobotomy.modeling.distributed.parallel import DataParallelType
 from lobotomy.modeling.float8 import Float8Config
 from lobotomy.modeling.nn.attention import AttentionBackendName, AttentionConfig, AttentionType
 from lobotomy.runtime.dtypes import DType
-from lobotomy.train.optim import KLSOAPConfig, MousseConfig, SkipStepKLSOAPConfig
+from lobotomy.train.optim import (
+    FOAMConfig,
+    KLSOAPConfig,
+    MousseConfig,
+    SkipStepKLSOAPConfig,
+)
 from lobotomy.train.train_module import (
     DistillationConfig,
     GemConfig,
@@ -115,10 +120,12 @@ def validate_runtime(config, recipe: Recipe) -> None:
         raise ValueError(
             f"{mode.upper()} configuration conflicts with recipe.parallelism or recipe.precision"
         )
-    if mode == "fsdp" and isinstance(tm.optim, (MousseConfig, KLSOAPConfig, SkipStepKLSOAPConfig)):
+    if mode == "fsdp" and isinstance(
+        tm.optim, (FOAMConfig, MousseConfig, KLSOAPConfig, SkipStepKLSOAPConfig)
+    ):
         raise ValueError(
-            "FSDP does not support the mousse, kl_soap, or skip_step_kl_soap optimizers; "
-            "use a supported optimizer such as muon, or recipe.parallelism=ddp"
+            "FSDP does not support the foam, mousse, kl_soap, or skip_step_kl_soap "
+            "optimizers; use a supported optimizer such as muon, or recipe.parallelism=ddp"
         )
     blocks = (
         [config.model.block]

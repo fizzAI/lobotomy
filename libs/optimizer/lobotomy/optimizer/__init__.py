@@ -14,6 +14,7 @@ from .algorithms import (
     zeropower_via_newtonschulz5,
 )
 from .optimizers import (
+    FOAM,
     KLSOAP,
     SOAP,
     AdamW,
@@ -31,12 +32,14 @@ from .optimizers import (
     ScheduleFreePlusAdamW,
     ScheduleFreePlusOptimizer,
     SkipStepAdamW,
+    SkipStepFOAM,
     SkipStepKLSOAP,
     SkipStepLion,
     SkipStepMuon,
     SkipStepOptimizer,
     SkipStepSOAP,
     adamw_step,
+    foam_step,
     kl_soap_step,
     lion_step,
     mousse_step,
@@ -47,6 +50,7 @@ from .optimizers import (
 )
 
 __all__ = [
+    "FOAM",
     "KLSOAP",
     "SOAP",
     "AdamW",
@@ -65,6 +69,7 @@ __all__ = [
     "ScheduleFreePlusAdamW",
     "ScheduleFreePlusOptimizer",
     "SkipStepAdamW",
+    "SkipStepFOAM",
     "SkipStepKLSOAP",
     "SkipStepLion",
     "SkipStepMuon",
@@ -75,6 +80,7 @@ __all__ = [
     "adamw_step",
     "apply_decay",
     "decoupled_decay",
+    "foam_step",
     "gram_newton_schulz",
     "hyperball_update",
     "kl_soap_step",

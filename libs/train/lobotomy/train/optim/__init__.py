@@ -9,6 +9,7 @@ from .config import (
     OptimConfig,
     OptimGroupOverride,
 )
+from .foam import FOAM, FOAMConfig
 from .kl_soap import KLSOAP, KLSOAPConfig, SkipStepKLSOAP, SkipStepKLSOAPConfig
 from .lion import Lion, LionConfig, SkipStepLion, SkipStepLionConfig
 from .mechanic import (
@@ -43,6 +44,7 @@ from .scheduler import (
 
 __all__ = [
     "AIR",
+    "FOAM",
     "INITIAL_LR_FIELD",
     "KLSOAP",
     "LR_FIELD",
@@ -52,6 +54,7 @@ __all__ = [
     "ConstantScheduler",
     "ConstantWithWarmup",
     "CosWithWarmup",
+    "FOAMConfig",
     "FractionationScheduler",
     "KLSOAPConfig",
     "LinearWithWarmup",
