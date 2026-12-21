@@ -29,6 +29,8 @@ from transformers.modeling_outputs import (
 
 from .config_rambley_v2 import RambleyV2Config
 
+_ZERO_CENTRED_SILU_OFFSET = 1.15
+
 
 def compute_rotary_parameters(base, dim, hope_length=None, scaling=None, device=None):
     """Return inverse frequencies and Q/K magnitude scaling with a fixed HoPE mask.
@@ -431,7 +433,13 @@ class RambleyV2Attention(nn.Module):
             gate = self.gate_proj(x)
             if cfg["gate_full_precision"]:
                 gate = gate.float()
-            gate = gate.sigmoid().to(output.dtype)
+            if cfg["gate_activation"] == "silu":
+                gate = F.silu(gate + _ZERO_CENTRED_SILU_OFFSET)
+            elif cfg["gate_activation"] == "sigmoid":
+                gate = gate.sigmoid()
+            else:
+                raise ValueError(f"Unsupported attention gate activation: {cfg['gate_activation']}")
+            gate = gate.to(output.dtype)
             output = (
                 output * gate.unsqueeze(-1)
                 if cfg["gate"] == "headwise"

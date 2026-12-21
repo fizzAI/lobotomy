@@ -104,6 +104,7 @@ class RambleyV2Config(PretrainedConfig):
             "use_attention_sink": False,
             "clip_qkv": None,
             "gate": None,
+            "gate_activation": None,
             "gate_full_precision": False,
             "rope_theta": rope_theta,
             "rope_scaling": rope_scaling,
@@ -146,6 +147,11 @@ class RambleyV2Config(PretrainedConfig):
                 film_rank = film["rank"]
                 if film_rank is not None and (type(film_rank) is not int or film_rank < 1):
                     raise ValueError("film rank must be a positive integer or None")
+            if cfg.get("gate") is not None and cfg.get("gate_activation") not in (
+                "sigmoid",
+                "silu",
+            ):
+                raise ValueError("Unsupported attention gate activation")
             expansion = cfg.get("virtual_expansion")
             rank = cfg.get("postmix_rank")
             if expansion is not None and (

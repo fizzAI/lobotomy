@@ -179,6 +179,7 @@ def _get_rambley_v2_hf_config(
             "use_attention_sink": att.sink_bias is not None,
             "clip_qkv": att.clip_qkv,
             "gate": str(att.gate.granularity) if att.gate is not None else None,
+            "gate_activation": str(att.gate.activation) if att.gate is not None else None,
             "gate_full_precision": att.gate.full_precision if att.gate is not None else False,
             "rope_theta": rope.theta if rope is not None else None,
             "rope_scaling": scaling_config,

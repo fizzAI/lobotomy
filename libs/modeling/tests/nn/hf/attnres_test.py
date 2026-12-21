@@ -191,7 +191,8 @@ def test_hope_yarn_export_and_cached_generation(tmp_path, factor):
 
 
 @pytest.mark.parametrize(
-    "variant", ["rope", "no_rope", "head_qk_norm", "no_qk_norm", "mixed", "ungated_mlp"]
+    "variant",
+    ["rope", "no_rope", "head_qk_norm", "no_qk_norm", "mixed", "ungated_mlp", "silu_gate"],
 )
 def test_configurable_attention_variants(variant):
     """One modeling class reproduces position encodings, norms, and per-layer overrides."""
@@ -208,6 +209,8 @@ def test_configurable_attention_variants(variant):
     elif variant == "ungated_mlp":
         config.block.feed_forward.name = FeedForwardType.ungated
         config.block.feed_forward.activation = ActivationFunction.relu2
+    elif variant == "silu_gate":
+        att.gate = GateConfig(granularity="headwise", activation="silu")
     else:
         assert isinstance(config.block, TransformerBlockConfig)
         override = deepcopy(config.block)
