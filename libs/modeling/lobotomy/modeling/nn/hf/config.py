@@ -175,6 +175,7 @@ def _get_rambley_v2_hf_config(
             "gated": ff.gated,
             "activation": activation,
             "swiglu_limit": ff.swiglu_limit,
+            "film": None if ff.film is None else {"rank": ff.film.rank},
             "use_attention_sink": att.sink_bias is not None,
             "clip_qkv": att.clip_qkv,
             "gate": str(att.gate.granularity) if att.gate is not None else None,
@@ -275,17 +276,13 @@ def get_hf_config(model: Transformer, *, vha_export: str = "unfolded") -> Pretra
             "HF export does not support STEM feed-forward; the checkpoint has no w3 "
             "projection and adds a per-layer token table"
         )
-    if any(block.feed_forward.film is not None for block in blocks):
-        raise NotImplementedError(
-            "HF export does not support FiLM-modulated feed-forward; the checkpoint carries "
-            "modulation parameters the HF model does not implement"
-        )
     first_block = blocks[0]
     if (
         type(first_block) is TransformerBlock
         or model.final_attention_residual is not None
         or model.hyper_connection is not None
         or model.mtp_modules
+        or any(block.feed_forward.film is not None for block in blocks)
         or any(
             isinstance(block.attention, Attention)
             and (block.attention.gate is not None or block.attention.sink_bias is not None)

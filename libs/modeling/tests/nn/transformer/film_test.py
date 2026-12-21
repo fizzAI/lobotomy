@@ -7,21 +7,38 @@ import pytest
 import torch
 
 from lobotomy.modeling.nn.attention import AttentionBackendName
-from lobotomy.modeling.nn.feed_forward import FeedForward, FiLMConfig
+from lobotomy.modeling.nn.feed_forward import (
+    ActivationFunction,
+    FeedForward,
+    FeedForwardType,
+    FiLMConfig,
+)
+from lobotomy.modeling.nn.hf import (
+    RambleyV2Config,
+    RambleyV2ForCausalLM,
+    convert_state_from_hf,
+    convert_state_to_hf,
+)
 from lobotomy.modeling.nn.hf.config import get_hf_config
-from lobotomy.modeling.nn.transformer import TransformerConfig
+from lobotomy.modeling.nn.transformer import MTPConfig, TransformerConfig
 from lobotomy.modeling.nn.transformer.npu_graph import NPUBlockGraph
 from lobotomy.modeling.testing import requires_npu
 
 
-def _config(rank: int | None = None) -> TransformerConfig:
+def _config(
+    rank: int | None = None, name: FeedForwardType = FeedForwardType.default
+) -> TransformerConfig:
     config = TransformerConfig.llama_like(
         d_model=32, vocab_size=64, n_layers=2, n_heads=2, hidden_size_multiple_of=8
     )
-    block = dataclasses.replace(
-        config.block,
-        feed_forward=dataclasses.replace(config.block.feed_forward, film=FiLMConfig(rank=rank)),
+    feed_forward = dataclasses.replace(
+        config.block.feed_forward, film=FiLMConfig(rank=rank)
     )
+    if name == FeedForwardType.ungated:
+        feed_forward = dataclasses.replace(
+            feed_forward, name=name, activation=ActivationFunction.relu2
+        )
+    block = dataclasses.replace(config.block, feed_forward=feed_forward)
     return dataclasses.replace(config, block=block)
 
 
@@ -85,9 +102,75 @@ def test_film_config_roundtrip():
     assert restored.block.feed_forward.film == FiLMConfig(rank=4)
 
 
-def test_film_rejected_by_hf_export():
-    with pytest.raises(NotImplementedError, match="FiLM"):
-        get_hf_config(_config().build(init_device="meta"))
+@pytest.mark.parametrize("rank", [4, None])
+@pytest.mark.parametrize("name", [FeedForwardType.default, FeedForwardType.ungated])
+@pytest.mark.parametrize("mtp_layers", [0, 1])
+def test_film_hf_export(rank, name, mtp_layers):
+    config = _config(rank, name)
+    if mtp_layers:
+        config = dataclasses.replace(config, mtp=MTPConfig(num_layers=mtp_layers))
+    model = config.build()
+    model.init_weights()
+    with torch.no_grad():
+        for block in [*model.blocks.values(), *(m.block for m in model.mtp_modules.values())]:
+            film = block.feed_forward.film
+            assert film is not None
+            film.up_weight.normal_(std=0.1)
+            film.bias.normal_(std=0.1)
+    model.eval()
+
+    hf_config = get_hf_config(model)
+    assert hf_config.model_type == "rambley_v2"
+    assert all(cfg["film"] == {"rank": rank} for cfg in hf_config.block_configs)
+    assert all(cfg["block"]["film"] == {"rank": rank} for cfg in hf_config.mtp_configs)
+    hf_state = convert_state_to_hf(hf_config, model.state_dict())
+    roundtrip = convert_state_from_hf(hf_config, hf_state, model_type="rambley_v2")
+    assert roundtrip.keys() == model.state_dict().keys()
+    for key, value in model.state_dict().items():
+        torch.testing.assert_close(roundtrip[key], value)
+
+    hf_model = RambleyV2ForCausalLM(hf_config).eval()
+    hf_model.load_state_dict(hf_state, strict=True)
+    input_ids = torch.randint(0, 64, (2, 8))
+    with torch.no_grad():
+        torch.testing.assert_close(
+            hf_model(input_ids, use_cache=False).logits,
+            model(input_ids),
+            rtol=1e-5,
+            atol=1e-6,
+        )
+    if mtp_layers:
+        hidden = torch.randn(2, 5, config.d_model)
+        embeds = torch.randn(2, 5, config.d_model)
+        positions = torch.arange(5)[None]
+        with torch.no_grad():
+            for index, module in hf_model.mtp_modules.items():
+                torch.testing.assert_close(
+                    module(hidden, embeds, positions),
+                    model.mtp_modules[index](hidden, embeds),
+                    rtol=1e-5,
+                    atol=1e-6,
+                )
+
+
+@pytest.mark.parametrize(
+    "film",
+    [
+        {"rank": 0},
+        {"rank": True},
+        {"rank": 2, "extra": 1},
+        {"rank": 2.0},
+        "full",
+    ],
+)
+def test_film_hf_config_rejects_invalid_rank(film):
+    config = _config().build(init_device="meta")
+    hf_config = get_hf_config(config)
+    block_configs = [dict(cfg, film=film) for cfg in hf_config.block_configs]
+    with pytest.raises(ValueError, match="film"):
+        RambleyV2Config(
+            **{**hf_config.to_dict(), "block_configs": block_configs}
+        )
 
 
 @requires_npu

@@ -40,8 +40,10 @@ starting a training run.
     cut that cost to `rank * (d_model + 2 * hidden_size)`.
   - The modulation reads only the embedding of its own position, so packed
     documents, cached decoding, and looped passes all behave the same.
-  - Supported by the dense and ungated MLPs, including MTP depths and `npu_graph`
-    replay. Rejected by `stem` feed-forward and Hugging Face export.
+  - Supported by the dense and ungated MLPs, including MTP depths, `npu_graph`
+    replay, and Hugging Face export through the Rambley v2 modeling files
+    (default pre-norm and attention-residual blocks). Rejected by `stem`
+    feed-forward and hybrid Hugging Face export.
   - The parameters are part of the checkpoint, so enabling or resizing the
     modulation needs a fresh run or checkpoint conversion.
 

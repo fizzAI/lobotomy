@@ -98,6 +98,7 @@ class RambleyV2Config(PretrainedConfig):
             "qk_norm": True,
             "use_head_qk_norm": False,
             "swiglu_limit": None,
+            "film": None,
             "gated": True,
             "activation": "silu",
             "use_attention_sink": False,
@@ -138,6 +139,13 @@ class RambleyV2Config(PretrainedConfig):
                     raise ValueError("swiglu_limit requires the silu activation")
                 if not isinstance(limit, (int, float)) or not 0 < limit < float("inf"):
                     raise ValueError("swiglu_limit must be finite and positive")
+            film = cfg.get("film")
+            if film is not None:
+                if not isinstance(film, dict) or set(film) != {"rank"}:
+                    raise ValueError("film must be None or a mapping with only a rank")
+                film_rank = film["rank"]
+                if film_rank is not None and (type(film_rank) is not int or film_rank < 1):
+                    raise ValueError("film rank must be a positive integer or None")
             expansion = cfg.get("virtual_expansion")
             rank = cfg.get("postmix_rank")
             if expansion is not None and (

@@ -442,8 +442,96 @@ class RambleyV2Attention(nn.Module):
         )
 
 
+class RambleyV2FiLM(nn.Module):
+    """Feature-wise linear modulation of a feed-forward hidden activation."""
+
+    def __init__(self, config, cfg):
+        super().__init__()
+        self.d_model = config.hidden_size
+        self.hidden_size = cfg["hidden_size"]
+        self.rank = cfg["film"]["rank"]
+        in_features = self.d_model if self.rank is None else self.rank
+        self.down_weight = (
+            None
+            if self.rank is None
+            else nn.Parameter(torch.empty(self.rank, self.d_model))
+        )
+        self.up_weight = nn.Parameter(torch.empty(2 * self.hidden_size, in_features))
+        self.bias = nn.Parameter(torch.empty(2 * self.hidden_size))
+        if self.down_weight is not None:
+            nn.init.normal_(self.down_weight, std=self.d_model**-0.5)
+        self.reset_parameters()
+
+    def reset_parameters(self):
+        """Initialize an identity modulation, keeping the down projection when there is one."""
+        nn.init.zeros_(self.up_weight)
+        nn.init.zeros_(self.bias)
+
+    def forward(self, token_embeddings):
+        """Map token embeddings to the concatenated ``(gamma, beta)``."""
+        with torch.autocast(token_embeddings.device.type, enabled=False):
+            hidden = token_embeddings.float()
+            if self.down_weight is not None:
+                hidden = F.linear(hidden, self.down_weight.float())
+            return F.linear(hidden, self.up_weight.float(), self.bias.float())
+
+    def modulate(self, hidden, token_embeddings):
+        """Apply the scale and shift predicted from ``token_embeddings`` to ``hidden``."""
+        if token_embeddings is None:
+            raise ValueError(
+                "This feed-forward is configured with FiLM modulation, which requires the "
+                "input token embeddings"
+            )
+        with torch.autocast(token_embeddings.device.type, enabled=False):
+            half = self.hidden_size
+            bf16 = (
+                token_embeddings.dtype == self.up_weight.dtype == self.bias.dtype == torch.bfloat16
+                and (self.down_weight is None or self.down_weight.dtype == torch.bfloat16)
+            )
+            if bf16:
+                encoded = token_embeddings
+                if self.down_weight is not None:
+                    encoded = F.linear(encoded, self.down_weight)
+                gamma = F.linear(encoded, self.up_weight[:half], self.bias[:half])
+                beta = F.linear(encoded, self.up_weight[half:], self.bias[half:])
+            else:
+                encoded = token_embeddings.float()
+                if self.down_weight is not None:
+                    encoded = F.linear(encoded, self.down_weight.float())
+                gamma = F.linear(encoded, self.up_weight[:half].float(), self.bias[:half].float())
+                beta = F.linear(encoded, self.up_weight[half:].float(), self.bias[half:].float())
+        return hidden * (1 + gamma.to(hidden.dtype)) + beta.to(hidden.dtype)
+
+    def project_modulated(self, hidden, token_embeddings, weight, bias):
+        """Apply modulation and a following linear in one BF16 path when possible."""
+        if token_embeddings is None:
+            return None
+        if not (
+            token_embeddings.dtype
+            == self.up_weight.dtype
+            == self.bias.dtype
+            == weight.dtype
+            == torch.bfloat16
+            and (self.down_weight is None or self.down_weight.dtype == torch.bfloat16)
+            and (bias is None or bias.dtype == torch.bfloat16)
+        ):
+            return None
+        with torch.autocast(token_embeddings.device.type, enabled=False):
+            encoded = token_embeddings
+            if self.down_weight is not None:
+                encoded = F.linear(encoded, self.down_weight)
+            half = self.hidden_size
+            gamma = F.linear(encoded, self.up_weight[:half], self.bias[:half])
+            folded_weight = weight @ self.up_weight[half:]
+            folded_bias = weight @ self.bias[half:]
+            if bias is not None:
+                folded_bias = folded_bias + bias
+            projected = F.linear(hidden * (1 + gamma), weight)
+            return projected + F.linear(encoded, folded_weight, folded_bias)
+
+
 class RambleyV2MLP(nn.Module):
-    """Dense feed-forward with an optional gate branch and activation limit.
+    """Dense feed-forward with an optional gate branch, activation limit, and FiLM.
 
     Ungated blocks keep ``gate_proj`` as their only input projection and omit ``up_proj``,
     so a single state-dict layout covers both kinds of block.
@@ -459,11 +547,12 @@ class RambleyV2MLP(nn.Module):
             nn.Linear(config.hidden_size, cfg["hidden_size"], bias=False) if self.gated else None
         )
         self.limit = cfg["swiglu_limit"]
+        self.film = RambleyV2FiLM(config, cfg) if cfg.get("film") is not None else None
 
     def _activate(self, x):
         return F.relu(x).square() if self.activation == "relu2" else F.silu(x)
 
-    def forward(self, x):
+    def forward(self, x, token_embeddings=None):
         """Apply the configured activation, clamp when enabled, then the down projection."""
         x = x.to(self.gate_proj.weight.dtype)
         gate = self.gate_proj(x)
@@ -476,6 +565,17 @@ class RambleyV2MLP(nn.Module):
             h = self._activate(gate) * linear
         else:
             h = self._activate(gate)
+        if self.film is not None:
+            if not (
+                self.down_proj._forward_hooks  # noqa: SLF001
+                or self.down_proj._forward_pre_hooks  # noqa: SLF001
+            ):
+                projected = self.film.project_modulated(
+                    h, token_embeddings, self.down_proj.weight, self.down_proj.bias
+                )
+                if projected is not None:
+                    return projected
+            h = self.film.modulate(h, token_embeddings)
         return self.down_proj(h)
 
 
@@ -787,6 +887,7 @@ class RambleyV2DecoderLayer(nn.Module):
         is_causal,
         cache,
         output_attentions=False,
+        token_embeddings=None,
     ):
         """Apply attention and MLP branches and update the depth residual sources."""
         if self.post_norm:
@@ -794,7 +895,7 @@ class RambleyV2DecoderLayer(nn.Module):
                 x, position_embeddings, attention_mask, is_causal, cache, output_attentions
             )
             x = x + self.post_attention_layernorm(branch)
-            x = x + self.post_feedforward_layernorm(self.mlp(x))
+            x = x + self.post_feedforward_layernorm(self.mlp(x, token_embeddings))
             return x, None, weights
         if self.attention_hc is not None:
             mixed, injection, matrix = self.attention_hc(x)
@@ -810,7 +911,8 @@ class RambleyV2DecoderLayer(nn.Module):
             mixed, injection, matrix = self.feed_forward_hc(x)
             x = self.feed_forward_hc.update(
                 x,
-                self.mlp(self.post_attention_layernorm(mixed)) * self.cfg["alphas"][1],
+                self.mlp(self.post_attention_layernorm(mixed), token_embeddings)
+                * self.cfg["alphas"][1],
                 injection,
                 matrix,
             )
@@ -828,7 +930,7 @@ class RambleyV2DecoderLayer(nn.Module):
         x, sources = self._add_residual(x, sources, branch, 0)
         if sources is not None:
             x = self.feed_forward_residual(sources)
-        branch = self.mlp(self.post_attention_layernorm(x))
+        branch = self.mlp(self.post_attention_layernorm(x), token_embeddings)
         x, sources = self._add_residual(x, sources, branch, 1)
         return x, sources, weights
 
@@ -891,6 +993,7 @@ class RambleyV2MTPModule(nn.Module):
             mask,
             is_causal,
             cache,
+            token_embeddings=next_embeddings,
         )
         return hidden
 
@@ -914,6 +1017,8 @@ class RambleyV2PreTrainedModel(PreTrainedModel):
         elif isinstance(module, RambleyV2AttentionResidual):
             nn.init.zeros_(module.query)
             nn.init.ones_(module.key_scale)
+        elif isinstance(module, RambleyV2FiLM):
+            module.reset_parameters()
         elif isinstance(module, RambleyV2Attention):
             if module.sink_bias is not None:
                 nn.init.zeros_(module.sink_bias)
@@ -1062,10 +1167,15 @@ class RambleyV2Model(RambleyV2PreTrainedModel):
             )
             for cfg in {cfg["window"]: cfg for cfg in self.config.block_configs}.values()
         }
+        token_embeddings = x
         if self.config.gated_residual is not None:
             if self.config.residual_dtype is not None:
-                x = x.to(getattr(torch, self.config.residual_dtype))
-            x = x.repeat(1, 1, self.config.gated_residual["num_streams"])
+                token_embeddings = token_embeddings.to(
+                    getattr(torch, self.config.residual_dtype)
+                )
+            x = token_embeddings.repeat(1, 1, self.config.gated_residual["num_streams"])
+        else:
+            x = token_embeddings
         sources = x.unsqueeze(0) if self.final_attention_residual is not None else None
         all_hidden_states: tuple[torch.Tensor, ...] | None = () if output_hidden_states else None
         all_attentions: tuple[torch.Tensor, ...] | None = () if output_attentions else None
@@ -1081,6 +1191,7 @@ class RambleyV2Model(RambleyV2PreTrainedModel):
                 is_causal,
                 cache,
                 output_attentions,
+                token_embeddings=token_embeddings,
             )
             if all_attentions is not None:
                 all_attentions += (weights,)

@@ -766,6 +766,7 @@ def _get_rambley_v2_converter(*, from_hf: bool = False) -> StateConverter:
         f"blocks.{LAYER}",
         f"blocks.{LAYER}.attention",
         f"blocks.{LAYER}.feed_forward",
+        f"blocks.{LAYER}.feed_forward.film",
         f"blocks.{LAYER}.attention_norm",
         f"blocks.{LAYER}.feed_forward_norm",
         f"blocks.{LAYER}.attention_residual",
@@ -872,6 +873,14 @@ def _get_rambley_v2_converter(*, from_hf: bool = False) -> StateConverter:
         template(f"{module}.{name}", f"{hf_module_name(module)}.{name}")
         for module in (f"blocks.{LAYER}.attention", f"mtp_modules.{LAYER}.block.attention")
         for name in ("premix", "postmix_a", "postmix_b")
+    )
+    templates.extend(
+        template(f"{module}.{name}", f"{hf_module_name(module)}.{name}")
+        for module in (
+            f"blocks.{LAYER}.feed_forward.film",
+            f"mtp_modules.{LAYER}.block.feed_forward.film",
+        )
+        for name in ("down_weight", "up_weight", "bias")
     )
     return StateConverter(templates)
 

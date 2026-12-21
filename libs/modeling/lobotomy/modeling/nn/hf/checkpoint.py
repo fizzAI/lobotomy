@@ -342,6 +342,11 @@ def save_hf_hybrid_model(
 
     if any(isinstance(module, VirtualHeadAttention) for module in model.modules()):
         raise NotImplementedError("VHA export is not supported for hybrid models")
+    if any(
+        getattr(getattr(block, "feed_forward", None), "film", None) is not None
+        for block in model.blocks.values()
+    ):
+        raise NotImplementedError("FiLM export is not supported for hybrid models")
 
     layer_types = get_hybrid_layer_types(model)
     hf_config = get_hybrid_hf_config(model, layer_types, max_seq_len=max_sequence_length)
