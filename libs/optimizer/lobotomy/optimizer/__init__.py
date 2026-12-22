@@ -1,4 +1,4 @@
-"""Schedule-free and adaptive optimizers."""
+"""Optimizers and update algorithms."""
 
 from __future__ import annotations
 
@@ -29,10 +29,6 @@ from .optimizers import (
     MuonAdjustLRStrategy,
     NoOpOptimizer,
     PoLoRA,
-    ScheduleFreeAdamW,
-    ScheduleFreeOptimizer,
-    ScheduleFreePlusAdamW,
-    ScheduleFreePlusOptimizer,
     SkipStepAdamW,
     SkipStepFOAM,
     SkipStepKLFOAM,
@@ -48,7 +44,6 @@ from .optimizers import (
     mousse_step,
     muon_adamw_step,
     muon_step,
-    schedule_free_adamw_step,
     soap_step,
 )
 
@@ -69,10 +64,6 @@ __all__ = [
     "NoOpOptimizer",
     "OrthogonalizationMethod",
     "PoLoRA",
-    "ScheduleFreeAdamW",
-    "ScheduleFreeOptimizer",
-    "ScheduleFreePlusAdamW",
-    "ScheduleFreePlusOptimizer",
     "SkipStepAdamW",
     "SkipStepFOAM",
     "SkipStepKLFOAM",
@@ -94,7 +85,6 @@ __all__ = [
     "mousse_step",
     "muon_adamw_step",
     "muon_step",
-    "schedule_free_adamw_step",
     "soap_step",
     "standard_newton_schulz",
     "zeropower_via_newtonschulz5",

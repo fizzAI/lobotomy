@@ -1,7 +1,7 @@
 [project]
 name = "optimizer"
 version = "0.1.0"
-description = "Schedule-free and adaptive optimizers for lobotomy: AdamW, Muon, Mousse, SOAP, KL-SOAP, Mechanic, and their step-skipping variants."
+description = "Adaptive optimizers for lobotomy: AdamW, Muon, Mousse, SOAP, KL-SOAP, Mechanic, and their step-skipping variants."
 authors = []
 dependencies = [
     "torch>=2.8",

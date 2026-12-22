@@ -25,17 +25,6 @@ from lobotomy.optimizer.optimizers import muon as muon_module
 from lobotomy.optimizer.optimizers.adamw import AdamW, adamw_step, adamw_step_foreach
 from lobotomy.optimizer.optimizers.lion import Lion, lion_step, lion_step_foreach
 from lobotomy.optimizer.optimizers.muon import Muon
-from lobotomy.optimizer.optimizers.schedule_free import adamw as sf_adamw_module
-from lobotomy.optimizer.optimizers.schedule_free import base as sf_base_module
-from lobotomy.optimizer.optimizers.schedule_free.adamw import (
-    ScheduleFreeAdamW,
-    schedule_free_adamw_step,
-    schedule_free_adamw_step_foreach,
-)
-from lobotomy.optimizer.optimizers.schedule_free.base import (
-    update_schedule_free_iterates,
-    update_schedule_free_iterates_foreach,
-)
 
 _SHAPES = [(3, 4), (5,), (2, 2, 3)]
 # Distinct matrix shapes keep Muon orthogonalization unbatched so runs with
@@ -175,96 +164,6 @@ def test_lion_step_foreach_matches_single_tensor(weight_decay_mode: str) -> None
         _assert_same_tensor(actual, expected)
 
 
-@pytest.mark.parametrize("update_query_point", [True, False])
-def test_schedule_free_adamw_step_foreach_matches_single_tensor(
-    update_query_point: bool,
-) -> None:
-    torch.manual_seed(2)
-    grads = [torch.randn(shape, dtype=torch.float64) for shape in _SHAPES]
-    iterates = [
-        tuple(torch.randn(shape, dtype=torch.float64) for _ in range(3)) for shape in _SHAPES
-    ]
-    single_iterates = [tuple(t.clone() for t in triple) for triple in iterates]
-    batch_iterates = [tuple(t.clone() for t in triple) for triple in iterates]
-    single_states = _adam_states([item[0] for item in single_iterates])
-    batch_states = _adam_states([item[0] for item in batch_iterates])
-
-    for step in (1, 2, 3):
-        for (query, base, average), grad, state in zip(single_iterates, grads, single_states):
-            schedule_free_adamw_step(
-                query,
-                grad,
-                alpha=_LR,
-                weight_decay=_WEIGHT_DECAY,
-                betas=_BETAS,
-                eps=_EPS,
-                step=step,
-                c=1.0 / (step + 1),
-                sf_beta=0.9,
-                moment1_ema=state["moment1_ema"],
-                moment2_ema=state["moment2_ema"],
-                z=base,
-                x=average,
-                update_query_point=update_query_point,
-            )
-        schedule_free_adamw_step_foreach(
-            [item[0] for item in batch_iterates],
-            grads,
-            alpha=_LR,
-            weight_decay=_WEIGHT_DECAY,
-            betas=_BETAS,
-            eps=_EPS,
-            step=step,
-            c=1.0 / (step + 1),
-            sf_beta=0.9,
-            moment1_ema=[state["moment1_ema"] for state in batch_states],
-            moment2_ema=[state["moment2_ema"] for state in batch_states],
-            z=[item[1] for item in batch_iterates],
-            x=[item[2] for item in batch_iterates],
-            update_query_point=update_query_point,
-        )
-
-    for actual_triple, expected_triple in zip(batch_iterates, single_iterates):
-        for actual, expected in zip(actual_triple, expected_triple):
-            _assert_same_tensor(actual, expected)
-    for actual, expected in zip(batch_states, single_states):
-        _assert_same_state(actual, expected)
-
-
-@pytest.mark.parametrize("update_query_point", [True, False])
-def test_update_schedule_free_iterates_foreach_matches_single_tensor(
-    update_query_point: bool,
-) -> None:
-    torch.manual_seed(3)
-    iterates = [
-        tuple(torch.randn(shape, dtype=torch.float64) for _ in range(3)) for shape in _SHAPES
-    ]
-    single = [tuple(t.clone() for t in triple) for triple in iterates]
-    batch = [tuple(t.clone() for t in triple) for triple in iterates]
-
-    for query, base, average in single:
-        update_schedule_free_iterates(
-            query,
-            base,
-            average,
-            averaging_weight=0.25,
-            beta=0.9,
-            update_query_point=update_query_point,
-        )
-    update_schedule_free_iterates_foreach(
-        [item[0] for item in batch],
-        [item[1] for item in batch],
-        [item[2] for item in batch],
-        averaging_weight=0.25,
-        beta=0.9,
-        update_query_point=update_query_point,
-    )
-
-    for actual_triple, expected_triple in zip(batch, single):
-        for actual, expected in zip(actual_triple, expected_triple):
-            _assert_same_tensor(actual, expected)
-
-
 # ---------------------------------------------------------------------------
 # (2) Batched optimizer loops vs one-parameter-at-a-time batches
 # ---------------------------------------------------------------------------
@@ -355,38 +254,6 @@ def test_muon_optimizer_batches_match_singleton_batches(
 ) -> None:
     batched_params, batched_state = _run_muon_loop(False, monkeypatch, weight_decay_mode)
     singleton_params, singleton_state = _run_muon_loop(True, monkeypatch, weight_decay_mode)
-    for actual, expected in zip(batched_params, singleton_params):
-        _assert_same_tensor(actual, expected)
-    for actual, expected in zip(batched_state, singleton_state):
-        _assert_same_state(actual, expected)
-
-
-def _run_schedule_free_loop(singleton: bool, monkeypatch):
-    if singleton:
-        _force_singleton_batches(monkeypatch, sf_adamw_module, sf_base_module)
-    torch.manual_seed(11)
-    params = [torch.nn.Parameter(torch.randn(shape, dtype=torch.float64)) for shape in _SHAPES]
-    optimizer = ScheduleFreeAdamW(
-        params, lr=_LR, betas=_BETAS, eps=_EPS, weight_decay=_WEIGHT_DECAY
-    )
-    for step in range(6):
-        optimizer.set_train_mode()
-        for index, p in enumerate(params):
-            p.grad = (
-                None if _grad_missing(index, step) else torch.randn(p.shape, dtype=torch.float64)
-            )
-        optimizer.step()
-        if step == 3:
-            optimizer.set_eval_mode()
-    optimizer.set_eval_mode()
-    return params, [dict(optimizer.state[p]) for p in params]
-
-
-def test_schedule_free_optimizer_batches_match_singleton_batches(
-    monkeypatch,
-) -> None:
-    batched_params, batched_state = _run_schedule_free_loop(False, monkeypatch)
-    singleton_params, singleton_state = _run_schedule_free_loop(True, monkeypatch)
     for actual, expected in zip(batched_params, singleton_params):
         _assert_same_tensor(actual, expected)
     for actual, expected in zip(batched_state, singleton_state):

@@ -221,7 +221,7 @@ def loop_patch_config(*overrides):
     )
 
 
-@pytest.mark.parametrize("optimizer", ["skip_step_adamw", "schedule_free_plus_adamw"])
+@pytest.mark.parametrize("optimizer", ["skip_step_adamw"])
 @pytest.mark.parametrize("gated_ffn", [None, "default"])
 def test_fizz_patch_forward_and_transition(optimizer, gated_ffn):
     overrides = []

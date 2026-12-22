@@ -121,9 +121,8 @@ residual stream:
 - `dynamic_sigmoid`: low-rank MLP computing per-token/channel acceptance
   (default rank 16, initial acceptance 0.5).
 
-Gate parameters use the auxiliary AdamW group and are excluded from weight decay
-by schedule-free optimizers. Changing gate types changes the parameter set and
-requires a fresh run or checkpoint conversion.
+Gate parameters use the auxiliary AdamW group. Changing gate types changes the
+parameter set and requires a fresh run or checkpoint conversion.
 
 ## Learned attention sinks
 

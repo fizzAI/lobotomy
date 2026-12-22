@@ -19,8 +19,6 @@ from lobotomy.optimizer import (
     MechanicAdamW,
     MechanicMuon,
     Muon,
-    ScheduleFreeAdamW,
-    ScheduleFreePlusAdamW,
     SkipStepMuon,
 )
 from lobotomy.optimizer.runtime.distributed import is_dtensor
@@ -30,13 +28,9 @@ _OPTIMIZER_STATE_KEYS = {
     AdamW: ("moment1_ema", "moment2_ema"),
     Lion: ("moment1_ema",),
     Muon: ("momentum_buffer",),
-    ScheduleFreeAdamW: ("x", "z", "moment1_ema", "moment2_ema"),
-    ScheduleFreePlusAdamW: ("x", "z", "moment1_ema", "moment2_ema"),
     MechanicAdamW: ("reference", "delta"),
     MechanicMuon: ("reference", "delta"),
 }
-
-_SCHEDULER_FREE = (ScheduleFreeAdamW, ScheduleFreePlusAdamW)
 
 
 class MatrixModel(torch.nn.Module):
@@ -90,13 +84,9 @@ def check_ddp(device, optimizer_type):
             for replica in replicas[1:]:
                 torch.testing.assert_close(replica, replicas[0], rtol=0, atol=0)
         radius = base["hyperball_radius"]
-        if optimizer_type in _SCHEDULER_FREE:
-            # Only Schedule-Free's base iterate is projected; it stays FP32.
-            assert math.isclose(state["z"].norm().item(), radius, rel_tol=2e-6)
-        else:
-            # BF16 parameters round the projection; the norm stays at the
-            # radius up to one BF16 rounding of each element.
-            assert math.isclose(weight.float().norm().item(), radius, rel_tol=2e-2)
+        # BF16 parameters round the projection; the norm stays at the
+        # radius up to one BF16 rounding of each element.
+        assert math.isclose(weight.float().norm().item(), radius, rel_tol=2e-2)
 
 
 def check_dtensor(device, mesh, optimizer_type):
@@ -133,25 +123,15 @@ def check_dtensor(device, mesh, optimizer_type):
             initial.float().norm().item(),
             rel_tol=2e-6,
         )
-        if optimizer_type is ScheduleFreePlusAdamW:
-            assert math.isclose(optimizer.polyak_eta, reference.polyak_eta, rel_tol=2e-6), (
-                step,
-                optimizer.polyak_eta,
-                reference.polyak_eta,
-            )
 
     saved = copy.deepcopy(optimizer.state_dict())
     restored_parameter = torch.nn.Parameter(distribute_tensor(initial.clone(), mesh, [Shard(0)]))
     restored = _make_optimizer(optimizer_type, [restored_parameter])
     restored.load_state_dict(saved)
-    if hasattr(restored, "train"):
-        # Schedule-Free's train/eval swap restores the trained query iterate.
-        restored.train()
-    else:
-        # Optimizer checkpoints exclude parameters; reload the trained weights
-        # as a model reload would.
-        with torch.no_grad():
-            restored_parameter.copy_(parameter.detach())
+    # Optimizer checkpoints exclude parameters; reload the trained weights
+    # as a model reload would.
+    with torch.no_grad():
+        restored_parameter.copy_(parameter.detach())
     torch.testing.assert_close(
         restored_parameter.full_tensor(), parameter.full_tensor(), rtol=0, atol=0
     )
@@ -261,8 +241,6 @@ def main():
             AdamW,
             Lion,
             Muon,
-            ScheduleFreeAdamW,
-            ScheduleFreePlusAdamW,
             MechanicAdamW,
             MechanicMuon,
         )

@@ -68,7 +68,6 @@ configuration.
 | Scheduler | `train_module.scheduler.type=linear_with_warmup`, `cos_with_warmup`, `air`, `wsd`, `constant_with_warmup`, `constant`, `fractionation` |
 | Learning rate / decay | `train_module.optim.lr`, `.weight_decay`, `.weight_decay_mode` |
 | Scheduled warmup | `train_module.scheduler.warmup=2500` |
-| Schedule-free warmup | `train_module.optim.warmup_steps=2500` |
 | Z-loss | `train_module.z_loss_multiplier=0.0` |
 
 **Execution, checkpoints, and logging**
@@ -181,7 +180,7 @@ Batch sizes are specified in **tokens**:
 - Smaller compatible microbatches accumulate gradients to maintain the same
   global batch size.
 
-FSDP supports AdamW, schedule-free, Muon, and Mechanic optimizers (including
+FSDP supports AdamW, Muon, and Mechanic optimizers (including
 Hyperball). Mousse and KL-SOAP require single-device or DDP execution and are
 rejected under FSDP.
 
@@ -252,13 +251,9 @@ Supported values for `train_module.optim.type`:
 - `kl_soap`, `skip_step_kl_soap`
 - `foam`, `kl_foam`, `skip_step_kl_foam`
 - `mechanic_adamw`, `mechanic_muon`
-- `schedule_free_adamw`, `schedule_free_plus_adamw`
 
 Optimizer-specific notes:
 
-- **Schedule-free**: manages its own schedule and rejects external schedulers.
-  Its averaging warmup defaults to `2 * train_module.optim.warmup_steps`
-  (override with `.c_warmup_steps`).
 - **Muon / Mousse**: configure Adam fallback decay with
   `train_module.optim.adam_weight_decay_mode` (`none` disables both weight decay
   and Hyperball projection for Adam parameter groups). Hyperball requires full

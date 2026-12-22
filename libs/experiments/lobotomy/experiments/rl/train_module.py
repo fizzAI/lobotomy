@@ -24,7 +24,7 @@ from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.distributed import get_world_size
 from lobotomy.runtime.dtypes import DType
 from lobotomy.runtime.tensor import move_to_device
-from lobotomy.train.optim import OptimConfig, ScheduleFreeOptimizer, SkipStepOptimizer
+from lobotomy.train.optim import OptimConfig, SkipStepOptimizer
 from lobotomy.train.optim.scheduler import Scheduler
 from lobotomy.train.train_module import (
     BasicTrainModule,
@@ -252,10 +252,8 @@ class RLTrainModule(BasicTrainModule):
                     part.clear_inference_cache()
             model.get_rope_buffers(config.max_sequence_length, device=self.device)
         optim = config.optim.build(model)
-        if isinstance(optim, (ScheduleFreeOptimizer, SkipStepOptimizer)):
-            raise OLMoConfigurationError(
-                "RL does not yet support schedule-free or skip-step optimizers"
-            )
+        if isinstance(optim, SkipStepOptimizer):
+            raise OLMoConfigurationError("RL does not yet support skip-step optimizers")
         super().__init__(
             model,
             optim,

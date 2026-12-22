@@ -32,7 +32,13 @@ from lobotomy.pretrain.config import build_config, prepare_data
 from lobotomy.pretrain.recipe import Recipe
 from lobotomy.pretrain.reporting import RuntimeReportCallback
 from lobotomy.runtime.dtypes import DType
-from lobotomy.train.optim import AIR, FractionationScheduler, SchedulerUnits
+from lobotomy.train.optim import (
+    AIR,
+    CosWithWarmup,
+    FractionationScheduler,
+    MuonConfig,
+    SchedulerUnits,
+)
 
 
 def options(*args):
@@ -67,8 +73,6 @@ def test_air_scheduler_in_fizz():
     for peak in (0.02, 0.001):
         group = {"lr": peak}
         assert cfg.scheduler.set_lr(group, trainer) == pytest.approx(peak * 0.2)
-    with pytest.raises(ValueError, match="Schedule-free optimizers"):
-        build_config(options("--recipe.data.mix=dclm_edu_1b", "--train_module.scheduler.type=air"))
 
 
 @pytest.mark.parametrize("precision", ["bf16-mixed", "fp32", "bf16-native"])
@@ -76,8 +80,6 @@ def test_air_scheduler_in_fizz():
     "optimizer",
     [
         "skip_step_adamw",
-        "schedule_free_adamw",
-        "schedule_free_plus_adamw",
         "muon",
         "mousse",
         "mechanic_adamw",
@@ -128,15 +130,6 @@ def test_mtp_fizz_training(precision, optimizer, monkeypatch):
     metrics = {c.args[0]: c.args[1] for c in trainer.record_metric.call_args_list}
     assert metrics["MTP loss"] > 0
     assert "MTP depth 2 CE loss" in metrics
-    if optimizer.startswith("schedule_free"):
-        norm_ids = {
-            id(p)
-            for name, p in module.model.mtp_modules.named_parameters()
-            if name.endswith(("hidden_norm.weight", "embedding_norm.weight"))
-        }
-        for group in module.optim.param_groups:
-            if any(id(p) in norm_ids for p in group["params"]):
-                assert group["weight_decay"] == 0
     module.optim_step()
     assert not torch.equal(before, module.model.mtp_modules["0"].proj.weight)
     eval_output = module.eval_batch(
@@ -457,10 +450,6 @@ def test_looped_fizz_training(monkeypatch):
     trainer = Mock(max_steps=1000, global_step=100)
     module._trainer = trainer
     gate = module.model.loop_residual_gate
-    gate_ids = {id(p) for p in gate.parameters()}
-    for group in module.optim.param_groups:
-        if any(id(p) in gate_ids for p in group["params"]):
-            assert group["weight_decay"] == 0
     module.zero_grads()
     module.train_batch({"input_ids": torch.randint(0, 32, (2, 8))})
     for p in gate.parameters():
@@ -588,7 +577,7 @@ def test_ungated_relu2_override():
 
 @pytest.mark.parametrize("attention", ["default_swa", "default_noswa"])
 @pytest.mark.parametrize("precision", ["bf16-mixed", "fp32", "bf16-native"])
-@pytest.mark.parametrize("optimizer", ["schedule_free_plus_adamw", "muon", "mousse"])
+@pytest.mark.parametrize("optimizer", ["muon", "mousse"])
 def test_attention_sink_fizz_training(precision, attention, optimizer, monkeypatch):
     """Train sink biases through native Fizz overrides in every precision recipe."""
     monkeypatch.setenv("WORLD_SIZE", "1")
@@ -623,10 +612,6 @@ def test_attention_sink_fizz_training(precision, attention, optimizer, monkeypat
         assert sink.dtype == cfg.model.dtype.as_pt()
         torch.testing.assert_close(sink, torch.zeros_like(sink))
     optim = cfg.train_module.optim.build(model)
-    if hasattr(optim, "set_total_steps"):
-        optim.set_total_steps(1000)
-    if hasattr(optim, "train"):
-        optim.train()
     assert {p.dtype for p in model.parameters()} == {cfg.model.dtype.as_pt()}
     batch = torch.randint(0, 32, (2, 8))
     with torch.autocast("cpu", dtype=torch.bfloat16, enabled=precision == "bf16-mixed"):
@@ -641,28 +626,6 @@ def test_attention_sink_fizz_training(precision, attention, optimizer, monkeypat
     for sink in sinks:
         assert sink.abs().sum() > 0
         assert any(sink is p for group in optim.param_groups for p in group["params"])
-
-
-@pytest.mark.parametrize("optimizer", ["schedule_free_adamw", "schedule_free_plus_adamw"])
-def test_schedule_free_attention_residual_groups(optimizer):
-    """Keep AttnRes exclusions when enabled while ordinary models build without them."""
-    cfg = build_config(
-        options(
-            f"--train_module.optim.type={optimizer}",
-            "--model.attention_residual.block_size=4",
-            "--model.n_layers=2",
-            "--model.block.sequence_mixer.backend=torch",
-        )
-    )
-    model = cfg.model.build(init_device="meta")
-    groups = cfg.train_module.optim.build_groups(model)
-    residual_params = {
-        id(p) for name, p in model.named_parameters() if ".query" in name or ".key_scale" in name
-    }
-    assert residual_params
-    for group in groups:
-        if any(id(p) in residual_params for p in group["params"]):
-            assert group["weight_decay"] == 0.0
 
 
 def test_attention_sink_fizz_default_backend():
@@ -821,8 +784,6 @@ def test_fsdp_rambley_batch_settings(monkeypatch, world_size, microbatch):
         "mechanic_adamw",
         "mechanic_muon",
         "skip_step_adamw",
-        "schedule_free_adamw",
-        "schedule_free_plus_adamw",
     ],
 )
 def test_shared_optimizer_options(optimizer):
@@ -836,7 +797,7 @@ def test_shared_optimizer_options(optimizer):
     )
     assert cfg.optim.lr == 0.003
     assert cfg.optim.betas == (0.9, 0.98)
-    assert (cfg.scheduler is None) == optimizer.startswith("schedule_free")
+    assert isinstance(cfg.scheduler, CosWithWarmup)
 
 
 @pytest.mark.parametrize("optimizer", ["muon", "mousse"])
@@ -935,18 +896,6 @@ def test_fractionation_fizz_token_units_and_defaults():
     assert cfg.scheduler.set_lr(group, trainer) == 0.0
     trainer.global_train_tokens_seen = 9000
     assert cfg.scheduler.set_lr(group, trainer) == pytest.approx(0.01)
-
-
-@pytest.mark.parametrize("optimizer", ["schedule_free_adamw", "schedule_free_plus_adamw"])
-def test_fractionation_fizz_rejects_schedule_free(optimizer):
-    """Fractionation follows the same external-scheduler restriction as other schedules."""
-    with pytest.raises(ValueError, match="Schedule-free optimizers manage their own schedule"):
-        build_config(
-            options(
-                f"--train_module.optim.type={optimizer}",
-                "--train_module.scheduler.type=fractionation",
-            )
-        )
 
 
 @pytest.mark.parametrize("optimizer", ["mechanic_adamw", "mechanic_muon"])
@@ -1287,7 +1236,7 @@ def test_weight_decay_mode_cli(optimizer, mode):
     assert cfg.train_module.optim.weight_decay_mode == mode
 
 
-def test_schedule_free_weight_decay_mode_cli():
+def test_default_weight_decay_mode_cli():
     config = build_config(options("--train_module.optim.weight_decay_mode=hyperball"), [])
     assert config.train_module.optim.weight_decay_mode == "hyperball"
 
@@ -1426,6 +1375,7 @@ def test_engram_cli_selection(selector, expected, precision, dtype):
     cfg = build_config(
         options(
             *selector,
+            "--train_module.optim.type=skip_step_adamw",
             f"--recipe.precision={precision}",
             *(
                 [
@@ -1545,6 +1495,7 @@ def test_engram_matrix_optimizer_update(variant, optimizer):
 def test_shared_engram_cli_and_precision():
     cfg = build_config(
         options(
+            "--train_module.optim.type=skip_step_adamw",
             "--model.engram.type=tensorized",
             "--model.engram.share_factors=true",
             "--model.engram.layers=[2,5,8,11,12]",
@@ -1559,7 +1510,12 @@ def test_shared_engram_cli_and_precision():
     assert cfg.train_module.optim.group_overrides[-1].params == ["engram_factors.factors.*.weight"]
     assert cfg.model.build(init_device="meta").num_params == cfg.model.num_params
     hashed = build_config(
-        options("--model.engram.type=hashed", "--model.engram.share_factors=true"), []
+        options(
+            "--train_module.optim.type=skip_step_adamw",
+            "--model.engram.type=hashed",
+            "--model.engram.share_factors=true",
+        ),
+        [],
     )
     assert hashed.model.engram.share_factors
     assert hashed.train_module.optim.group_overrides[-1].params == [
@@ -1725,8 +1681,6 @@ def test_rambley_command_preserves_effective_configuration():
     expected = migrate_config(expected)
     expected["model"]["block"]["name"] = "default"
     expected["train_module"]["optim"]["embedding_weight_decay"] = 0.0
-    expected["train_module"]["sfplus_diagnostics_interval"] = 0
-    expected["train_module"]["sfplus_diagnostics_prediction_tokens"] = 0
     # The disabled Comet callback no longer inherits the W&B run name.
     expected["trainer"]["callbacks"]["comet"]["name"] = None
     expected["model"]["attention_residual"] = None
@@ -1796,7 +1750,6 @@ def test_rambley_command_preserves_effective_configuration():
         "--model.typo=1",
         "--trainer.callbacks.lm_evaluator.eval_interval=100",
         "--dataset.sequence_length=0",
-        "--train_module.optim.warmup_steps=-1",
     ],
 )
 def test_invalid_configuration_fails_without_side_effects(monkeypatch, override):
@@ -2013,17 +1966,15 @@ def test_downloads_reject_custom_paths_and_tokenizers():
             build_config(options("--recipe.download.train=true", override))
 
 
-def test_schedule_free_warmup_and_scheduler_selection():
-    config = build_config(options("--train_module.optim.warmup_steps=42"))
-    assert config.train_module.optim.c_warmup_steps == 84
-    assert config.train_module.scheduler is None
-    with pytest.raises(ValueError, match="own schedule"):
-        build_config(options("--train_module.scheduler.type=linear_with_warmup"))
-    config = build_config(
-        options("--train_module.optim.type=muon", "--train_module.scheduler.type=constant")
-    )
+def test_default_optimizer_and_scheduler_selection():
+    from lobotomy.pretrain.defaults import DEFAULT_WARMUP_STEPS
+
+    config = build_config(options())
+    assert isinstance(config.train_module.optim, MuonConfig)
+    assert isinstance(config.train_module.scheduler, CosWithWarmup)
+    assert config.train_module.scheduler.warmup == DEFAULT_WARMUP_STEPS
+    config = build_config(options("--train_module.scheduler.type=constant"))
     assert config.train_module.scheduler.get_lr(0.02, 50, 100) == 0.02
-    assert not hasattr(config.train_module.optim, "sf_beta")
 
 
 def test_dry_run_runner_and_cleanup(monkeypatch):
@@ -2058,16 +2009,11 @@ def test_dry_run_runner_and_cleanup(monkeypatch):
         "mechanic_adamw",
         "mechanic_muon",
         "skip_step_adamw",
-        "schedule_free_adamw",
-        "schedule_free_plus_adamw",
     ],
 )
 @pytest.mark.parametrize("scheduler", ["cos_with_warmup", "linear_with_warmup"])
 def test_optimizer_defaults_and_scheduler_curve(optimizer, scheduler):
     args = [f"--train_module.optim.type={optimizer}"]
-    if optimizer.startswith("schedule_free"):
-        assert build_config(options(*args)).train_module.scheduler is None
-        return
     config = build_config(
         options(
             *args,

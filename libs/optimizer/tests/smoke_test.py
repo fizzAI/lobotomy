@@ -7,7 +7,6 @@ from lobotomy.optimizer import (
     Lion,
     Muon,
     NoOpOptimizer,
-    ScheduleFreeAdamW,
     SkipStepAdamW,
     SkipStepMuon,
 )
@@ -54,23 +53,6 @@ def test_skip_step_muon():
     optim.step()
     optim.zero_grad()
     assert optim.step_skipped.item() == 0.0
-
-
-def test_schedule_free_adamw():
-    model = nn.Linear(4, 2)
-    optim = ScheduleFreeAdamW(model.parameters(), lr=1.0, sf_beta=0.9, warmup_steps=5)
-    optim.set_total_steps(100)
-    for _ in range(10):
-        optim.train()
-        x = torch.randn(8, 4)
-        y = model(x).sum()
-        optim.latest_loss = y
-        y.backward()
-        optim.latest_grad_norm = torch.tensor(1.0)
-        optim.step()
-        model.zero_grad()
-    optim.eval()
-    assert not optim.train_mode
 
 
 def test_lion():

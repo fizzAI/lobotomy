@@ -53,10 +53,6 @@ class TransformerTrainModuleConfig(TrainModuleConfig):
 
     optim: OptimConfig
     max_grad_norm: float | None = None
-    sfplus_diagnostics_interval: int = 0
-    """Sample SF+ Adam denominator and iterate diagnostics every N trainer steps; 0 disables."""
-    sfplus_diagnostics_prediction_tokens: int = 0
-    """Also compare predictions on this many prefix tokens per rank; 0 disables extra forwards."""
     scheduler: Scheduler | None = None
     patch: PatchTrainingConfig | None = None
     """Optional resolved patch pretraining schedule."""

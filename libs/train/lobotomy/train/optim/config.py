@@ -17,7 +17,6 @@ from lobotomy.config import Config, Registrable
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.modeling.nn.param import hyperball_exempt_parameter_names
 from lobotomy.optimizer import MechanicOptimizer as PrejacMechanicOptimizer
-from lobotomy.optimizer import ScheduleFreeOptimizer as PrejacScheduleFreeOptimizer
 from lobotomy.optimizer import SkipStepOptimizer as PrejacSkipStepOptimizer
 from lobotomy.runtime.device import get_default_device
 from lobotomy.runtime.dtypes import DType
@@ -49,59 +48,12 @@ def _strip_prejac_running_stats(optim: torch.optim.Optimizer, state_dict: dict[s
             state.pop(key, None)
 
 
-def _prepare_prejac_checkpoint_state(
-    optim: torch.optim.Optimizer, args: tuple[Any, ...], kwargs: dict[str, Any]
-) -> None:
-    """Allow PyTorch distributed checkpointing to initialize schedule-free state."""
-    del args, kwargs
-    if not isinstance(optim, PrejacScheduleFreeOptimizer) or optim.state:
-        return
-    if optim.latest_loss is not None or any(
-        float(group.get("lr", 0.0)) != 0.0 for group in optim.param_groups
-    ):
-        return
-
-    # PyTorch initializes empty optimizer state by temporarily setting each LR to zero and taking
-    # a zero-gradient step. Prejac requires group LRs to match peak_lr, so prepare that state here.
-    # Prejac's scheduler state is private, and these markers keep the values the dummy step
-    # overwrites so that _restore_prejac_peak_lr can put them back.
-    optim._olmo_checkpoint_peak_lr = optim.peak_lr  # noqa: SLF001  # type: ignore[missing-attribute]
-    optim.peak_lr = 0.0
-
-    # When anneal_steps=-1, _compute_beta_tilde needs _total_steps to be set.
-    # Save and set a placeholder so the dummy step doesn't fail.
-    if getattr(optim, "anneal_steps", 0) == -1 and getattr(optim, "_total_steps", None) is None:
-        optim._olmo_checkpoint_total_steps = optim._total_steps  # noqa: SLF001  # type: ignore[missing-attribute]
-        optim._total_steps = 1  # noqa: SLF001  # type: ignore[missing-attribute]
-
-    for group in optim.param_groups:
-        for param in group["params"]:
-            if param.requires_grad:
-                optim._init_state(param, group)  # noqa: SLF001  # type: ignore[missing-attribute]
-
-
-def _restore_prejac_peak_lr(
-    optim: torch.optim.Optimizer, args: tuple[Any, ...], kwargs: dict[str, Any]
-) -> None:
-    """Restore the peak LR after distributed checkpoint state initialization."""
-    del args, kwargs
-    if hasattr(optim, "_olmo_checkpoint_peak_lr"):
-        optim.peak_lr = optim._olmo_checkpoint_peak_lr  # noqa: SLF001  # type: ignore[missing-attribute]
-        del optim._olmo_checkpoint_peak_lr  # noqa: SLF001  # type: ignore[missing-attribute]
-    if hasattr(optim, "_olmo_checkpoint_total_steps"):
-        optim._total_steps = optim._olmo_checkpoint_total_steps  # noqa: SLF001  # type: ignore[missing-attribute]
-        del optim._olmo_checkpoint_total_steps  # noqa: SLF001  # type: ignore[missing-attribute]
-
-
 def _register_prejac_hooks(optim: torch.optim.Optimizer) -> None:
     if isinstance(optim, PrejacSkipStepOptimizer):
         # Prejac's rolling-stat buffers contain lists, which PyTorch's flattened optimizer state
         # format cannot encode. OLMo-core did not checkpoint these statistics before the prejac
         # migration, so omit them while retaining all parameter and optimizer-global state.
         optim.register_state_dict_post_hook(_strip_prejac_running_stats)
-    if isinstance(optim, PrejacScheduleFreeOptimizer):
-        optim.register_step_pre_hook(_prepare_prejac_checkpoint_state)
-        optim.register_step_post_hook(_restore_prejac_peak_lr)
 
 
 @dataclass

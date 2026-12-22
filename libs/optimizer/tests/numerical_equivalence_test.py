@@ -1,9 +1,9 @@
-"""Compare optimizer variants and fixed Schedule-Free updates to references."""
+"""Compare optimizer variants to references."""
 
 import pytest
 import torch
 
-from lobotomy.optimizer import Lion, Muon, ScheduleFreeAdamW, SkipStepLion, SkipStepMuon
+from lobotomy.optimizer import Lion, Muon, SkipStepLion, SkipStepMuon
 
 
 @pytest.mark.parametrize(
@@ -38,38 +38,3 @@ def test_skip_variant_matches_regular_when_no_spikes(
         skip.step()
         assert skip.step_skipped.item() == 0.0
         torch.testing.assert_close(skip_parameter, regular_parameter)
-
-
-def test_fixed_schedule_free_matches_three_iterate_reference() -> None:
-    parameter = torch.nn.Parameter(torch.tensor([1.0, -2.0]))
-    optimizer = ScheduleFreeAdamW(
-        [parameter],
-        lr=0.1,
-        betas=(0.0, 0.0),
-        eps=1e-8,
-        weight_decay=0.0,
-        sf_beta=0.5,
-        sf_beta_max=0.5,
-        weight_lr_power=0.0,
-    )
-    base = parameter.detach().clone()
-    average = base.clone()
-
-    for step, gradient in enumerate(
-        (
-            torch.tensor([1.0, -2.0]),
-            torch.tensor([-3.0, 4.0]),
-            torch.tensor([0.5, -0.25]),
-        ),
-        start=1,
-    ):
-        parameter.grad = gradient.clone()
-        base.addcdiv_(gradient, gradient.abs().add(1e-8), value=-0.1)
-        average.lerp_(base, 1 / step)
-        query = average.lerp(base, 0.5)
-
-        optimizer.step()
-
-        torch.testing.assert_close(optimizer.state[parameter]["z"], base)
-        torch.testing.assert_close(optimizer.state[parameter]["x"], average)
-        torch.testing.assert_close(parameter, query)

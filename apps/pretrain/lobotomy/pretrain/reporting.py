@@ -167,9 +167,7 @@ class RuntimeReportCallback(Callback):
                 peak_lr,
                 peak_lr * min(scales),
                 peak_lr * max(scales),
-                group.get(
-                    "weight_decay_mode", "adamc" if "ScheduleFree" in algorithm else "unspecified"
-                ),
+                group.get("weight_decay_mode", "unspecified"),
                 group.get("weight_decay"),
                 group.get("betas"),
             )
@@ -185,7 +183,7 @@ class RuntimeReportCallback(Callback):
         log.info("Optimizer tensor-state dtypes before training: %s", self._state_dtypes())
         log.info(
             "Schedule: %s; gradient clipping: %s",
-            module.scheduler or "optimizer-managed",
+            module.scheduler or "none",
             module.max_grad_norm,
         )
 

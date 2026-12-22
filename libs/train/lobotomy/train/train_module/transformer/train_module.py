@@ -29,7 +29,6 @@ from lobotomy.modeling.nn.transformer.parallel import (
     TransformerDataParallelConfig,
     parallelize_model,
 )
-from lobotomy.optimizer import ScheduleFreePlusAdamW
 from lobotomy.runtime.accelerator import resolve
 from lobotomy.runtime.device import (
     get_default_device,
@@ -48,9 +47,8 @@ from lobotomy.runtime.logging import (
 from lobotomy.runtime.tensor import (
     move_to_device,
 )
-from lobotomy.train.optim import OptimConfig, ScheduleFreeOptimizer, SkipStepOptimizer
+from lobotomy.train.optim import OptimConfig, SkipStepOptimizer
 from lobotomy.train.optim.scheduler import Scheduler
-from lobotomy.train.optim.sfplus_diagnostics import SFPlusDiagnostics, prediction_metrics
 
 from ...common import ReduceType
 from ..train_module import EvalBatchSpec, TrainModule
@@ -166,8 +164,6 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         .. note:: This must evenly divide into the global batch size by a factor of the data
             parallel world size. If this is less than the global batch divided by the data
             parallel world size then gradient accumulation is used.
-    :param sfplus_diagnostics_interval: Log SF+ Adam diagnostics every N trainer steps; 0 disables.
-    :param sfplus_diagnostics_prediction_tokens: Length of the optional standalone prediction probe.
     :param max_sequence_length: The maximum expected sequence length during training and evaluation.
     :param compile_model: Whether to compile to the model.
     :param compile_mode: Mode passed to :func:`torch.compile` for model regions.
@@ -203,8 +199,6 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         z_loss_multiplier: float | None = None,
         autocast_precision: torch.dtype | None = None,
         max_grad_norm: float | None = None,
-        sfplus_diagnostics_interval: int = 0,
-        sfplus_diagnostics_prediction_tokens: int = 0,
         scheduler: Scheduler | None = None,
         device: torch.device | None = None,
         state_dict_save_opts: dist_cp_sd.StateDictOptions | None = None,
@@ -221,18 +215,6 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         super().__init__()
 
         # Validate some options.
-        if sfplus_diagnostics_interval < 0 or sfplus_diagnostics_prediction_tokens < 0:
-            raise OLMoConfigurationError("SF+ diagnostic settings must be non-negative")
-        if sfplus_diagnostics_prediction_tokens and not sfplus_diagnostics_interval:
-            raise OLMoConfigurationError(
-                "Prediction diagnostics require an SF+ diagnostics interval"
-            )
-        if sfplus_diagnostics_prediction_tokens and float8_config and float8_config.enabled:
-            raise OLMoConfigurationError("Prediction diagnostics require a dense, non-FP8 model")
-        self.sfplus_diagnostics_interval = sfplus_diagnostics_interval
-        self.sfplus_diagnostics_prediction_tokens = sfplus_diagnostics_prediction_tokens
-        self._sfplus_probe_input: torch.Tensor | None = None
-
         if rank_microbatch_size % max_sequence_length != 0:
             raise OLMoConfigurationError(
                 f"'rank_microbatch_size' ({rank_microbatch_size:,d} tokens) must be divisible by "
@@ -346,20 +328,11 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         # Build optimizer(s).
         log.info("Building optimizer...")
         self.optim: Optimizer = optim.build(self.model, strict=True)
-        self._sfplus_diagnostics: SFPlusDiagnostics | None = None
-        if sfplus_diagnostics_interval:
-            if not isinstance(self.optim, ScheduleFreePlusAdamW):
-                raise OLMoConfigurationError("SF+ diagnostics require schedule_free_plus_adamw")
-            self._sfplus_diagnostics = SFPlusDiagnostics(self.model, self.optim)
 
     def reset_patch_optimizer(self) -> None:
         """Start token training with fresh optimizer state and the current training weights."""
         self._set_model_mode("train")
         self.optim = self._optim_config.build(self.model, strict=True)
-        if isinstance(self.optim, ScheduleFreeOptimizer):
-            self.optim.train()
-        if self._sfplus_diagnostics is not None:
-            self._sfplus_diagnostics = SFPlusDiagnostics(self.model, self.optim)
 
     @property
     def dp_process_group(self) -> dist.ProcessGroup | None:
@@ -572,17 +545,6 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
                     model_kwargs["patch_size"] = patch_size
                     if (mask := model_kwargs.get("attention_mask")) is not None:
                         model_kwargs["patch_mask"] = mask.bool()
-                if (
-                    not dry_run
-                    and micro_batch_idx == 0
-                    and self._sample_sfplus_diagnostics()
-                    and self.sfplus_diagnostics_prediction_tokens
-                ):
-                    # Standalone prefix probe: intentionally does not replay packing metadata.
-                    self._sfplus_probe_input = (
-                        input_ids[:1, : self.sfplus_diagnostics_prediction_tokens].detach().clone()
-                    )
-
                 num_loops = (
                     self.model.sample_num_loops(loop_generator)
                     if loop_generator is not None
@@ -756,20 +718,10 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             )
 
     def optim_step(self):
-        if isinstance(self.optim, ScheduleFreeOptimizer):
-            total_steps = self.trainer.max_steps
-            if self.patch is not None:
-                total_steps = (
-                    self.patch.token_steps
-                    if self.trainer.global_step > self.patch.patch_steps
-                    else self.patch.patch_steps
-                )
-            self.optim.set_total_steps(total_steps)
-
         # Maybe clip gradients.
         if self.max_grad_norm is not None:
             grad_norm = self._clip_grad_norm(self.max_grad_norm)
-            record_grad_norm(self.trainer, [self.optim], grad_norm, self.max_grad_norm)
+            record_grad_norm(self.trainer, [self.optim], grad_norm)
 
         # Maybe adjust learning rate.
         if self.scheduler is not None:
@@ -780,27 +732,12 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
                 scheduler_view=self._scheduler_view(),
             )
 
-        # Instrument the actual, accumulated and clipped production gradient.
-        diagnostic = self._sfplus_diagnostics if self._sample_sfplus_diagnostics() else None
-        diagnostic_ready = diagnostic is not None and diagnostic.before_step()
-        probe_before = self._sfplus_probe_logits() if diagnostic_ready else None
-
         # Step optimizer.
         self.optim.step()
-        if diagnostic_ready:
-            assert diagnostic is not None
-            for name, value in diagnostic.after_step().items():
-                self.record_metric(name, value, reduce_type=None, namespace="optim/sfplus")
         for metric_name, metric_value in optimizer_step_metrics(self.optim).items():
             self.record_metric(metric_name, metric_value, namespace="optim")
 
         self.model.post_optim_step()
-        if probe_before is not None:
-            probe_after = self._sfplus_probe_logits()
-            assert probe_after is not None
-            for name, value in prediction_metrics(probe_before, probe_after).items():
-                self.record_metric(name, value, ReduceType.mean, namespace="optim/sfplus")
-        self._sfplus_probe_input = None
 
     def _scheduler_view(self):
         """The trainer the scheduler reads, rebased onto the token phase after patching."""
@@ -819,29 +756,6 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
             if token_phase
             else self.patch.patch_tokens,
         )
-
-    def _sample_sfplus_diagnostics(self) -> bool:
-        return bool(
-            self.sfplus_diagnostics_interval
-            and self.trainer.global_step % self.sfplus_diagnostics_interval == 0
-        )
-
-    @torch.no_grad()
-    def _sfplus_probe_logits(self) -> torch.Tensor | None:
-        if self._sfplus_probe_input is None:
-            return None
-        # Preserve RNG and all module modes, and never swap optimizer x/y states.
-        modes = [(module, module.training) for module in self.model.modules()]
-        devices = resolve(self.device).fork_rng_devices(self.device)
-        try:
-            with torch.random.fork_rng(devices=devices):
-                self.model.eval()
-                logits = self.model_forward(self._sfplus_probe_input)
-                assert isinstance(logits, torch.Tensor)
-                return get_local_tensor(logits).detach().float().clone()
-        finally:
-            for module, mode in modes:
-                module.training = mode
 
     def zero_grads(self):
         self.optim.zero_grad(set_to_none=not self._use_stable_grad_buffers)
@@ -989,21 +903,8 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
     def _get_state_dict(
         self, sd_options: dist_cp_sd.StateDictOptions, optim: bool = True
     ) -> dict[str, Any]:
-        has_train_eval_swap = isinstance(self.optim, ScheduleFreeOptimizer)
-        was_train = has_train_eval_swap and self.optim.train_mode
-        if has_train_eval_swap:
-            # Save the model at the evaluation point x, not the query point z/y.
-            self.optim.eval()
-        try:
-            model_state_dict = dist_cp_sd.get_model_state_dict(self.model, options=sd_options)
-            if has_train_eval_swap:
-                model_state_dict = {key: value.clone() for key, value in model_state_dict.items()}
-        finally:
-            if was_train:
-                self.optim.train()
-
         state_dict: dict[str, Any] = {
-            "model": model_state_dict,
+            "model": dist_cp_sd.get_model_state_dict(self.model, options=sd_options),
         }
         if optim:
             state_dict["optim"] = dist_cp_sd.get_optimizer_state_dict(
@@ -1035,12 +936,8 @@ class TransformerTrainModule(CheckpointStateMixin, TrainModule):
         if self._model_mode != mode:
             if mode == "train":
                 self.model.train()
-                if isinstance(self.optim, ScheduleFreeOptimizer):
-                    self.optim.train()
             elif mode == "eval":
                 self.model.eval()
-                if isinstance(self.optim, ScheduleFreeOptimizer):
-                    self.optim.eval()
             else:
                 raise ValueError(f"Invalid model mode: {mode}")
             self._model_mode = mode

@@ -13,7 +13,6 @@ from lobotomy.optimizer import (
     MechanicMuon,
     MechanicOptimizer,
     Muon,
-    ScheduleFreeAdamW,
     SkipStepAdamW,
 )
 
@@ -324,7 +323,7 @@ def test_invalid_tuner_configuration(options, match):
 
 def test_rejects_incompatible_bases_and_sparse_gradients():
     p = torch.nn.Parameter(torch.ones(2))
-    for base in (ScheduleFreeAdamW([p]), torch.optim.LBFGS([p]), MechanicAdamW([p])):
+    for base in (torch.optim.LBFGS([p]), MechanicAdamW([p])):
         with pytest.raises(ValueError, match="first-order"):
             MechanicOptimizer(base)
     with pytest.raises(ValueError, match="differentiable"):

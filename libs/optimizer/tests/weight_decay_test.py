@@ -6,11 +6,7 @@ import pytest
 import torch
 
 from lobotomy.optimizer import Lion, Muon, SkipStepAdamW, SkipStepMuon
-from lobotomy.optimizer.algorithms.weight_decay import (
-    apply_decay,
-    decoupled_decay,
-    separate_iterate_adamc_decay,
-)
+from lobotomy.optimizer.algorithms.weight_decay import apply_decay, decoupled_decay
 from lobotomy.optimizer.optimizers.adamw import adamw_step
 from lobotomy.optimizer.optimizers.muon import muon_step
 
@@ -22,17 +18,6 @@ def test_decoupled_decay_uses_one_power_of_lr() -> None:
     decoupled_decay(parameter, lr=0.123, weight_decay=0.456)
 
     torch.testing.assert_close(parameter, initial * (1 - 0.123 * 0.456))
-
-
-def test_adamc_decay_updates_a_distinct_target_from_the_query() -> None:
-    query = torch.tensor([2.0, 3.0])
-    initial_target = torch.tensor([0.5, -0.25])
-    target = initial_target.clone()
-
-    separate_iterate_adamc_decay(query, target, alpha=0.5, weight_decay=0.1)
-
-    torch.testing.assert_close(target, initial_target - 0.5**2 * 0.1 * query)
-    torch.testing.assert_close(query, torch.tensor([2.0, 3.0]))
 
 
 @pytest.mark.parametrize(

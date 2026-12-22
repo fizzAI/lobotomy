@@ -62,68 +62,6 @@ def adamc_decay(
     p.mul_(1 - step_factor * (((lr * lr) / max_lr) * weight_decay))
 
 
-def separate_iterate_adamc_decay(
-    query: torch.Tensor,
-    target: torch.Tensor,
-    alpha: float,
-    weight_decay: float,
-) -> None:
-    """
-    Apply AdamC decay to ``target`` using ``query`` and step size ``alpha``.
-
-    Schedule-free optimizers pass their distinct query and base iterates. For a
-    conventional optimizer those iterates coincide; :func:`apply_decay` handles
-    that case without requiring additional optimizer state.
-    """
-    target.add_(query, alpha=-(alpha * alpha * weight_decay))
-
-
-def separate_iterate_adamc_decay_foreach(
-    queries: list[torch.Tensor],
-    targets: list[torch.Tensor],
-    alpha: float,
-    weight_decay: float,
-) -> None:
-    """
-    Multi-tensor :func:`separate_iterate_adamc_decay`.
-
-    Mutates each tensor in ``targets``.
-    """
-    if not targets:
-        return
-    torch._foreach_add_(targets, queries, alpha=-(alpha * alpha * weight_decay))
-
-
-def separate_iterate_decay(
-    query: torch.Tensor,
-    target: torch.Tensor,
-    alpha: float,
-    weight_decay: float,
-    mode: str,
-) -> None:
-    """Decay a Schedule-Free base iterate using its query point."""
-    normalize_weight_decay_mode(mode)
-    if mode == "adamc":
-        separate_iterate_adamc_decay(query, target, alpha, weight_decay)
-    elif mode == "adamw":
-        target.add_(query, alpha=-(alpha * weight_decay))
-
-
-def separate_iterate_decay_foreach(
-    queries: list[torch.Tensor],
-    targets: list[torch.Tensor],
-    alpha: float,
-    weight_decay: float,
-    mode: str,
-) -> None:
-    """Multi-tensor decay with a selectable Schedule-Free decay rule."""
-    normalize_weight_decay_mode(mode)
-    if mode == "adamc":
-        separate_iterate_adamc_decay_foreach(queries, targets, alpha, weight_decay)
-    elif mode == "adamw" and targets:
-        torch._foreach_add_(targets, queries, alpha=-(alpha * weight_decay))
-
-
 def apply_decay(
     p: torch.Tensor,
     *,

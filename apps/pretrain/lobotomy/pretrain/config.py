@@ -50,12 +50,6 @@ from .defaults import DEFAULT_OPTIMIZER, DEFAULT_SEQUENCE_LENGTH, DEFAULT_WARMUP
 from .engram import configure_engram, configure_engram_optimizer
 from .evaluation import build_trainer
 from .models import build_model, build_residual_gate
-from .optim import (
-    configure_attention_residual_optimizer,
-    configure_gated_residual_optimizer,
-    configure_mtp_optimizer,
-    configure_residual_gate_optimizer,
-)
 from .recipe import DistillRecipe, GemRecipe, LoopRecipe, Recipe
 from .reporting import RuntimeReportCallback
 from .runtime import build_train_module, precision_dtypes, validate_runtime
@@ -107,7 +101,6 @@ class _RecipeDefaults:
     work_dir: str
     data_root: str
     eval_root: str
-    optimizer: str
 
 
 def build_config(args: CliArgs, overrides: list[str] | None = None) -> FizzConfig:
@@ -149,7 +142,7 @@ def _build_recipe_defaults(
             recipe, tokenizer, eval_root, DEFAULT_SEQUENCE_LENGTH, save_folder, work_dir
         ),
     )
-    _apply_scheduler(config, overrides, optimizer)
+    _apply_scheduler(config, overrides)
     _apply_optional_model_parts(config, overrides)
     _apply_activation_checkpointing(config, overrides)
     config.trainer = config.trainer.with_callback(
@@ -158,7 +151,7 @@ def _build_recipe_defaults(
             expected_parameter_dtype=str(precision_dtypes(recipe.precision)[0].as_pt())
         ),
     )
-    return config, _RecipeDefaults(work_dir, data_root, eval_root, optimizer)
+    return config, _RecipeDefaults(work_dir, data_root, eval_root)
 
 
 def _derive_from_merged_config(
@@ -172,10 +165,9 @@ def _derive_from_merged_config(
     _apply_vocab_size(config, overrides)
     _apply_engram_defaults(config, overrides)
     configure_engram(recipe, config.model, config.dataset.tokenizer)
-    _configure_optimizer_groups(config, overrides)
+    configure_engram_optimizer(config)
     _apply_eval_callback_defaults(config, overrides, seq_len, work_dir)
     _apply_load_strategy(config, overrides, recipe)
-    _validate_schedule_free(config, overrides, defaults.optimizer)
     _configure_patch(config, overrides)
     _validate_distillation(config, overrides)
     _validate_gem(config, overrides)
@@ -244,12 +236,10 @@ def _resolve_data_roots(recipe: Recipe, work_dir: str) -> tuple[str, str]:
     return data_root, eval_root
 
 
-def _apply_scheduler(config: FizzConfig, overrides: Overrides, optimizer: str) -> None:
+def _apply_scheduler(config: FizzConfig, overrides: Overrides) -> None:
     scheduler = overrides.pop("train_module.scheduler.type")
     if scheduler is None:
         return
-    if optimizer.startswith("schedule_free"):
-        raise ValueError("Schedule-free optimizers manage their own schedule")
     scheduler_class = Scheduler.get_registered_class(scheduler)
     defaults = {"type": scheduler}
     if "warmup" in {f.name for f in fields(scheduler_class)}:
@@ -388,15 +378,6 @@ def _apply_engram_defaults(config: FizzConfig, overrides: Overrides) -> None:
         config.model.engram.padding_token_id = tokenizer.pad_token_id
 
 
-def _configure_optimizer_groups(config: FizzConfig, overrides: Overrides) -> None:
-    if not overrides.under("train_module.optim.group_overrides"):
-        configure_attention_residual_optimizer(config)
-        configure_gated_residual_optimizer(config)
-        configure_mtp_optimizer(config)
-        configure_residual_gate_optimizer(config)
-    configure_engram_optimizer(config)
-
-
 def _apply_eval_callback_defaults(
     config: FizzConfig, overrides: Overrides, seq_len: int, work_dir: str
 ) -> None:
@@ -420,15 +401,6 @@ def _apply_load_strategy(config: FizzConfig, overrides: Overrides, recipe: Recip
     _derived(config, overrides, "trainer.load_strategy", LoadStrategy.always)
     _derived(config, overrides, "trainer.load_trainer_state", recipe.load_mode == "resume")
     _derived(config, overrides, "trainer.load_optim_state", recipe.load_mode != "weights")
-
-
-def _validate_schedule_free(config: FizzConfig, overrides: Overrides, optimizer: str) -> None:
-    if not optimizer.startswith("schedule_free"):
-        return
-    if config.train_module.scheduler is not None:
-        raise ValueError("Schedule-free optimizers manage their own schedule")
-    if not overrides.at("train_module.optim.c_warmup_steps"):
-        config.train_module.optim.c_warmup_steps = 2 * config.train_module.optim.warmup_steps
 
 
 def _configure_patch(config: FizzConfig, overrides: Overrides) -> None:

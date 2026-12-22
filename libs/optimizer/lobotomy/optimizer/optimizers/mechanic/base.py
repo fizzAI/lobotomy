@@ -11,7 +11,6 @@ from torch.optim import Optimizer
 from ...algorithms.hyperball import hyperball_projection_jvp, project_hyperball_query
 from ...algorithms.mechanic import DEFAULT_MECHANIC_BETAS, mechanic_tuner_step
 from ...runtime.distributed import global_norm, is_dtensor
-from ..schedule_free.base import ScheduleFreeOptimizer
 from ..skip_step import SkipStepOptimizer
 
 
@@ -71,8 +70,8 @@ class MechanicOptimizer(Optimizer):
     additionally saves the unprojected norm and applied scale as scalars, since
     projection removes the radial information needed to recover displacement.
 
-    Schedule-Free, LBFGS, and differentiable optimizers cannot be composed
-    with this cumulative-update transformation.
+    LBFGS and differentiable optimizers cannot be composed with this
+    cumulative-update transformation.
     """
 
     def __init__(
@@ -87,9 +86,7 @@ class MechanicOptimizer(Optimizer):
     ) -> None:
         if not isinstance(base_optimizer, Optimizer):
             raise TypeError("base_optimizer must be a torch.optim.Optimizer instance.")
-        if isinstance(
-            base_optimizer, (MechanicOptimizer, ScheduleFreeOptimizer, torch.optim.LBFGS)
-        ):
+        if isinstance(base_optimizer, (MechanicOptimizer, torch.optim.LBFGS)):
             raise ValueError(
                 "Mechanic requires an unwrapped single-gradient first-order optimizer."
             )

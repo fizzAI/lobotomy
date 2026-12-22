@@ -1,5 +1,4 @@
 import logging
-import math
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
 from typing import Any
@@ -12,7 +11,7 @@ from torch.distributed.tensor import DTensor
 
 from lobotomy.modeling.distributed.checkpoint import prune_state_dict, swap_param_keys
 from lobotomy.modeling.nn.transformer.legacy import legacy_key_mapping
-from lobotomy.optimizer import MechanicOptimizer, ScheduleFreePlusOptimizer
+from lobotomy.optimizer import MechanicOptimizer
 from lobotomy.train.optim import SkipStepOptimizer
 
 log = logging.getLogger(__name__)
@@ -126,8 +125,6 @@ def optimizer_step_metrics(optim: torch.optim.Optimizer) -> dict[str, Any]:
         metrics["mechanic scale"] = optim.scale
     if isinstance(optim, SkipStepOptimizer):
         metrics["step skipped"] = optim.step_skipped
-    if isinstance(optim, ScheduleFreePlusOptimizer):
-        metrics.update(optim.polyak_metrics())
     return metrics
 
 
@@ -168,7 +165,6 @@ def record_grad_norm(
     trainer,
     optimizers: Sequence[torch.optim.Optimizer],
     grad_norm: torch.Tensor,
-    max_grad_norm: float,
 ) -> None:
     """Report the gradient norm and hand it to the optimizers that adapt their step to it."""
     # NOTE: grad norm is already reduced over ranks, so we set `reduce_type` to `None`.
@@ -179,8 +175,6 @@ def record_grad_norm(
             if grad_norm_value is None:
                 grad_norm_value = float(grad_norm)
             optim.latest_grad_norm = grad_norm_value
-            if isinstance(optim, ScheduleFreePlusOptimizer) and math.isfinite(grad_norm_value):
-                optim.latest_gradient_scale = min(1.0, max_grad_norm / (grad_norm_value + 1e-6))
 
 
 def apply_scheduler(

@@ -1,7 +1,6 @@
 """Frobenius-normalized steps with a fixed-radius base iterate.
 
-Implements Equation 1 of https://arxiv.org/abs/2606.16899. Schedule-Free
-uses this as its base optimizer; its averages are deliberately not projected.
+Implements Equation 1 of https://arxiv.org/abs/2606.16899.
 """
 
 from __future__ import annotations

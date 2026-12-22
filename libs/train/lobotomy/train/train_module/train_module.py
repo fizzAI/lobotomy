@@ -15,10 +15,9 @@ from lobotomy.config import StrEnum
 from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.data.utils import get_labels, split_batch
 from lobotomy.modeling.nn.functional.cross_entropy_loss import cross_entropy_loss
-from lobotomy.optimizer import ScheduleFreePlusOptimizer
 from lobotomy.runtime.distributed import get_local_tensor, get_world_size, is_distributed
 from lobotomy.runtime.tensor import move_to_device
-from lobotomy.train.optim import ScheduleFreeOptimizer, SkipStepOptimizer
+from lobotomy.train.optim import SkipStepOptimizer
 
 from ..common import MetricMergeStrategy, ReduceType, get_inputs_for_loss
 
@@ -301,20 +300,8 @@ class BasicTrainModule(TrainModule):
     def state_dict(self, *, optim: bool | None = None) -> dict[str, Any]:
         sd_options = dist_cp_sd.StateDictOptions(full_state_dict=False, cpu_offload=True)
 
-        has_train_eval_swap = isinstance(self.optim, ScheduleFreeOptimizer)
-        was_train = has_train_eval_swap and self.optim.train_mode
-        if has_train_eval_swap:
-            self.optim.eval()
-        try:
-            model_state_dict = dist_cp_sd.get_model_state_dict(self.model, options=sd_options)
-            if has_train_eval_swap:
-                model_state_dict = {key: value.clone() for key, value in model_state_dict.items()}
-        finally:
-            if was_train:
-                self.optim.train()
-
         state_dict: dict[str, Any] = {
-            "model": model_state_dict,
+            "model": dist_cp_sd.get_model_state_dict(self.model, options=sd_options),
         }
         if optim is not False:
             state_dict["optim"] = dist_cp_sd.get_optimizer_state_dict(
@@ -336,8 +323,6 @@ class BasicTrainModule(TrainModule):
 
     def train_batch(self, batch: dict[str, Any], dry_run: bool = False):
         self.model.train()
-        if isinstance(self.optim, ScheduleFreeOptimizer):
-            self.optim.train()
 
         # Move tensors to the right device.
         batch = move_to_device(batch, self.trainer.device)
@@ -417,8 +402,6 @@ class BasicTrainModule(TrainModule):
                 "'num_loops' requires a looped model and a train module that supports it"
             )
         self.model.eval()
-        if isinstance(self.optim, ScheduleFreeOptimizer):
-            self.optim.eval()
         batch = move_to_device(batch, self.trainer.device)
         with torch.no_grad():
             logits = self.model_forward(batch)
@@ -433,9 +416,6 @@ class BasicTrainModule(TrainModule):
         return logits, loss
 
     def optim_step(self):
-        if isinstance(self.optim, ScheduleFreeOptimizer):
-            self.optim.set_total_steps(self.trainer.max_steps)
-
         # Maybe clip gradients.
         if self.max_grad_norm is not None:
             grad_norm = nn.utils.clip_grad_norm_(self.model.parameters(), self.max_grad_norm)
@@ -446,10 +426,6 @@ class BasicTrainModule(TrainModule):
 
             if isinstance(self.optim, SkipStepOptimizer):
                 self.optim.latest_grad_norm = float(grad_norm)
-            if isinstance(self.optim, ScheduleFreePlusOptimizer) and torch.isfinite(grad_norm):
-                self.optim.latest_gradient_scale = min(
-                    1.0, self.max_grad_norm / (float(grad_norm) + 1e-6)
-                )
 
         # Step optimizer.
         self.optim.step()

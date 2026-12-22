@@ -29,13 +29,6 @@ from .mechanic import (
 from .mousse import Mousse, MousseConfig
 from .muon import MuonConfig
 from .noop import NoOpConfig, NoOpOptimizer
-from .schedule_free import (
-    ScheduleFreeAdamW,
-    ScheduleFreeAdamWConfig,
-    ScheduleFreeOptimizer,
-    ScheduleFreePlusAdamW,
-    ScheduleFreePlusAdamWConfig,
-)
 from .scheduler import (
     AIR,
     WSD,
@@ -83,11 +76,6 @@ __all__ = [
     "OptimConfig",
     "OptimGroupOverride",
     "PowerLR",
-    "ScheduleFreeAdamW",
-    "ScheduleFreeAdamWConfig",
-    "ScheduleFreeOptimizer",
-    "ScheduleFreePlusAdamW",
-    "ScheduleFreePlusAdamWConfig",
     "Scheduler",
     "SchedulerUnits",
     "SkipStepAdamW",

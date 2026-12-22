@@ -22,13 +22,6 @@ from .muon import (
 )
 from .noop import NoOpOptimizer
 from .polora import PoLoRA
-from .schedule_free import (
-    ScheduleFreeAdamW,
-    ScheduleFreeOptimizer,
-    ScheduleFreePlusAdamW,
-    ScheduleFreePlusOptimizer,
-    schedule_free_adamw_step,
-)
 from .skip_step import SkipStepOptimizer
 from .soap import SOAP, SkipStepSOAP, soap_step
 
@@ -48,10 +41,6 @@ __all__ = [
     "MuonAdjustLRStrategy",
     "NoOpOptimizer",
     "PoLoRA",
-    "ScheduleFreeAdamW",
-    "ScheduleFreeOptimizer",
-    "ScheduleFreePlusAdamW",
-    "ScheduleFreePlusOptimizer",
     "SkipStepAdamW",
     "SkipStepFOAM",
     "SkipStepKLFOAM",
@@ -67,6 +56,5 @@ __all__ = [
     "mousse_step",
     "muon_adamw_step",
     "muon_step",
-    "schedule_free_adamw_step",
     "soap_step",
 ]

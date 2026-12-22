@@ -196,8 +196,6 @@ def validate_runtime(config, recipe: Recipe) -> None:
         raise ValueError("recipe.load_mode requires trainer.load_path")
     if recipe.download.workers < 1 or recipe.download.batch_size < 1:
         raise ValueError("recipe.download workers and batch_size must be positive")
-    if getattr(tm.optim, "warmup_steps", 0) < 0 or getattr(tm.optim, "c_warmup_steps", 0) < 0:
-        raise ValueError("train_module.optim warmup steps must be nonnegative")
     for name in ("lm_evaluator", "downstream_evaluator"):
         callback = config.trainer.callbacks.get(name)
         if (
