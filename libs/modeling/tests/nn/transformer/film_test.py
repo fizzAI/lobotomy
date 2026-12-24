@@ -26,14 +26,14 @@ from lobotomy.modeling.testing import requires_npu
 
 
 def _config(
-    rank: int | None = None, name: FeedForwardType = FeedForwardType.default
+    rank: int | None = None,
+    name: FeedForwardType = FeedForwardType.default,
+    n: int = 1,
 ) -> TransformerConfig:
     config = TransformerConfig.llama_like(
         d_model=32, vocab_size=64, n_layers=2, n_heads=2, hidden_size_multiple_of=8
     )
-    feed_forward = dataclasses.replace(
-        config.block.feed_forward, film=FiLMConfig(rank=rank)
-    )
+    feed_forward = dataclasses.replace(config.block.feed_forward, film=FiLMConfig(rank=rank, n=n))
     if name == FeedForwardType.ungated:
         feed_forward = dataclasses.replace(
             feed_forward, name=name, activation=ActivationFunction.relu2
@@ -96,17 +96,18 @@ def test_film_state_dict_keys():
 
 
 def test_film_config_roundtrip():
-    config = _config(rank=4)
+    config = _config(rank=4, n=4)
     serialized = json.loads(json.dumps(config.as_dict(json_safe=True, include_class_name=True)))
     restored = TransformerConfig.from_dict(serialized)
-    assert restored.block.feed_forward.film == FiLMConfig(rank=4)
+    assert restored.block.feed_forward.film == FiLMConfig(rank=4, n=4)
 
 
+@pytest.mark.parametrize("n", [1, 4])
 @pytest.mark.parametrize("rank", [4, None])
 @pytest.mark.parametrize("name", [FeedForwardType.default, FeedForwardType.ungated])
 @pytest.mark.parametrize("mtp_layers", [0, 1])
-def test_film_hf_export(rank, name, mtp_layers):
-    config = _config(rank, name)
+def test_film_hf_export(rank, name, mtp_layers, n):
+    config = _config(rank, name, n)
     if mtp_layers:
         config = dataclasses.replace(config, mtp=MTPConfig(num_layers=mtp_layers))
     model = config.build()
@@ -121,8 +122,8 @@ def test_film_hf_export(rank, name, mtp_layers):
 
     hf_config = get_hf_config(model)
     assert hf_config.model_type == "rambley_v2"
-    assert all(cfg["film"] == {"rank": rank} for cfg in hf_config.block_configs)
-    assert all(cfg["block"]["film"] == {"rank": rank} for cfg in hf_config.mtp_configs)
+    assert all(cfg["film"] == {"rank": rank, "n": n} for cfg in hf_config.block_configs)
+    assert all(cfg["block"]["film"] == {"rank": rank, "n": n} for cfg in hf_config.mtp_configs)
     hf_state = convert_state_to_hf(hf_config, model.state_dict())
     roundtrip = convert_state_from_hf(hf_config, hf_state, model_type="rambley_v2")
     assert roundtrip.keys() == model.state_dict().keys()
@@ -156,21 +157,25 @@ def test_film_hf_export(rank, name, mtp_layers):
 @pytest.mark.parametrize(
     "film",
     [
-        {"rank": 0},
-        {"rank": True},
-        {"rank": 2, "extra": 1},
-        {"rank": 2.0},
+        {"rank": 0, "n": 1},
+        {"rank": True, "n": 1},
+        {"rank": 2, "n": 0},
+        {"rank": 2, "n": -1},
+        {"rank": 2, "n": True},
+        {"rank": 2, "n": 1.0},
+        {"rank": 2},
+        {"n": 1},
+        {"rank": 2, "n": 1, "extra": 1},
+        {"rank": 2.0, "n": 1},
         "full",
     ],
 )
-def test_film_hf_config_rejects_invalid_rank(film):
+def test_film_hf_config_rejects_invalid_film(film):
     config = _config().build(init_device="meta")
     hf_config = get_hf_config(config)
     block_configs = [dict(cfg, film=film) for cfg in hf_config.block_configs]
     with pytest.raises(ValueError, match="film"):
-        RambleyV2Config(
-            **{**hf_config.to_dict(), "block_configs": block_configs}
-        )
+        RambleyV2Config(**{**hf_config.to_dict(), "block_configs": block_configs})
 
 
 @requires_npu
@@ -186,15 +191,16 @@ def test_film_supported_by_npu_graph():
     NPUBlockGraph(model)
 
 
+@pytest.mark.parametrize("n", [1, 4])
 @pytest.mark.parametrize("rank", [8, None])
-def test_film_projects_dense_shift_equivalently(rank):
+def test_film_projects_dense_shift_equivalently(rank, n):
     torch.manual_seed(0)
     ff = FeedForward(
         d_model=16,
         hidden_size=24,
         bias=True,
         dtype=torch.bfloat16,
-        film=FiLMConfig(rank=rank),
+        film=FiLMConfig(rank=rank, n=n),
     )
     with torch.no_grad():
         ff.film.up_weight.normal_(std=0.2)

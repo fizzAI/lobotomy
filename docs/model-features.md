@@ -15,7 +15,7 @@ starting a training run.
 | SwiGLU clamping | `model.block.feed_forward.swiglu_limit=10` (`null` disables) |
 | Ungated MLP | `model.block.feed_forward.name=ungated`, `activation=relu2` |
 | STEM feed-forward | `model.block.feed_forward.name=stem` |
-| FiLM modulation | `model.block.feed_forward.film='{rank: 64}'` (`null` disables) |
+| FiLM modulation | `model.block.feed_forward.film='{rank: 64, n: 1}'` (`null` disables) |
 
 - **SwiGLU clamping**: caps the gate before SiLU and clamps the linear branch
   symmetrically: `silu(min(gate, limit)) * clamp(linear, -limit, limit)`. Adds
@@ -30,22 +30,26 @@ starting a training run.
     separate CUDA stream; this is inference-only and rejected under DDP/FSDP.
   - Hugging Face export does not support STEM.
 - **FiLM modulation**: scales and shifts the hidden activation per channel with
-  coefficients predicted from the input embedding of the current position:
-  `w2((1 + gamma) * act + beta)` where `(gamma, beta) = film(e)`. The
-  modulation map is zero at initialization, so the model starts identical to an
-  unmodulated one and the film parameters learn away from the identity.
-  - `rank=null` (default) maps the embedding to the modulation with one
-    full-rank projection, costing `2 * d_model * hidden_size` parameters per
-    layer, about two thirds of a SwiGLU MLP. Set `rank` to factorize the map and
-    cut that cost to `rank * (d_model + 2 * hidden_size)`.
-  - The modulation reads only the embedding of its own position, so packed
-    documents, cached decoding, and looped passes all behave the same.
+  coefficients predicted from the input embeddings of the current position and
+  up to `n - 1` preceding positions:
+  `w2((1 + gamma) * act + beta)` where `(gamma, beta) = film(e_{t-n+1}, ..., e_t)`.
+  The modulation map is zero at initialization, so the model starts identical to
+  an unmodulated one and the film parameters learn away from the identity.
+  - `rank=null` (default) maps the windowed embedding to the modulation with one
+    full-rank projection, costing `2 * n * d_model * hidden_size` matrix
+    parameters per layer, about two thirds of a SwiGLU MLP when `n=1`. Set
+    `rank` to factorize the map and cut that cost to
+    `rank * (n * d_model + 2 * hidden_size)`.
+  - `n` sets the historical window size and defaults to `1`, which reads only
+    the current token embedding. For larger values, the embedding window is
+    ordered oldest to newest and zero-padded before the start of the sequence.
+    Cached decoding is not supported for `n > 1` yet.
   - Supported by the dense and ungated MLPs, including MTP depths, `npu_graph`
     replay, and Hugging Face export through the Rambley v2 modeling files
     (default pre-norm and attention-residual blocks). Rejected by `stem`
     feed-forward and hybrid Hugging Face export.
   - The parameters are part of the checkpoint, so enabling or resizing the
-    modulation needs a fresh run or checkpoint conversion.
+    modulation or its window needs a fresh run or checkpoint conversion.
 
 ## Virtual head attention and dynamic convolutions
 

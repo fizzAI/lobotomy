@@ -450,6 +450,21 @@ class RambleyV2Attention(nn.Module):
         )
 
 
+def _film_window(token_embeddings, n):
+    """Concatenate the current embedding with the ``n - 1`` preceding sequence embeddings."""
+    if n == 1:
+        return token_embeddings
+    seq_len = token_embeddings.shape[-2]
+    padding = token_embeddings.new_zeros(
+        (*token_embeddings.shape[:-2], n - 1, token_embeddings.shape[-1])
+    )
+    padded = torch.cat((padding, token_embeddings), dim=-2)
+    return torch.cat(
+        [padded[..., start : start + seq_len, :] for start in range(n)],
+        dim=-1,
+    )
+
+
 class RambleyV2FiLM(nn.Module):
     """Feature-wise linear modulation of a feed-forward hidden activation."""
 
@@ -458,16 +473,16 @@ class RambleyV2FiLM(nn.Module):
         self.d_model = config.hidden_size
         self.hidden_size = cfg["hidden_size"]
         self.rank = cfg["film"]["rank"]
-        in_features = self.d_model if self.rank is None else self.rank
+        self.n = cfg["film"]["n"]
+        input_size = self.d_model * self.n
+        in_features = input_size if self.rank is None else self.rank
         self.down_weight = (
-            None
-            if self.rank is None
-            else nn.Parameter(torch.empty(self.rank, self.d_model))
+            None if self.rank is None else nn.Parameter(torch.empty(self.rank, input_size))
         )
         self.up_weight = nn.Parameter(torch.empty(2 * self.hidden_size, in_features))
         self.bias = nn.Parameter(torch.empty(2 * self.hidden_size))
         if self.down_weight is not None:
-            nn.init.normal_(self.down_weight, std=self.d_model**-0.5)
+            nn.init.normal_(self.down_weight, std=input_size**-0.5)
         self.reset_parameters()
 
     def reset_parameters(self):
@@ -475,8 +490,12 @@ class RambleyV2FiLM(nn.Module):
         nn.init.zeros_(self.up_weight)
         nn.init.zeros_(self.bias)
 
+    def _window(self, token_embeddings):
+        return _film_window(token_embeddings, self.n)
+
     def forward(self, token_embeddings):
         """Map token embeddings to the concatenated ``(gamma, beta)``."""
+        token_embeddings = self._window(token_embeddings)
         with torch.autocast(token_embeddings.device.type, enabled=False):
             hidden = token_embeddings.float()
             if self.down_weight is not None:
@@ -490,6 +509,7 @@ class RambleyV2FiLM(nn.Module):
                 "This feed-forward is configured with FiLM modulation, which requires the "
                 "input token embeddings"
             )
+        token_embeddings = self._window(token_embeddings)
         with torch.autocast(token_embeddings.device.type, enabled=False):
             half = self.hidden_size
             bf16 = (
@@ -514,6 +534,7 @@ class RambleyV2FiLM(nn.Module):
         """Apply modulation and a following linear in one BF16 path when possible."""
         if token_embeddings is None:
             return None
+        token_embeddings = self._window(token_embeddings)
         if not (
             token_embeddings.dtype
             == self.up_weight.dtype

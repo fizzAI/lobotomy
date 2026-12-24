@@ -66,6 +66,25 @@ class ActivationFunction(StrEnum):
         raise NotImplementedError(self)
 
 
+def _film_window(token_embeddings: torch.Tensor, n: int) -> torch.Tensor:
+    """Concatenate the current embedding with the ``n - 1`` preceding sequence embeddings.
+
+    The sequence axis is the second-to-last dimension. Positions before the start of the
+    sequence receive zero embeddings, and the concatenation is ordered oldest to newest.
+    """
+    if n == 1:
+        return token_embeddings
+    seq_len = token_embeddings.shape[-2]
+    padding = token_embeddings.new_zeros(
+        (*token_embeddings.shape[:-2], n - 1, token_embeddings.shape[-1])
+    )
+    padded = torch.cat((padding, token_embeddings), dim=-2)
+    return torch.cat(
+        [padded[..., start : start + seq_len, :] for start in range(n)],
+        dim=-1,
+    )
+
+
 @beta_feature
 @dataclass
 class FiLMConfig(ModuleConfig):
@@ -74,15 +93,21 @@ class FiLMConfig(ModuleConfig):
 
     :param rank: The intermediate dimensionality of the modulation map. ``None`` uses one
         full-rank projection from the embedding to the modulation.
+    :param n: The number of token embeddings in the conditioning window, including the
+        current position and the ``n - 1`` preceding positions. The FiLM input width and
+        parameter count grow with ``n``.
     """
 
     rank: int | None = None
+    n: int = 1
 
     def __post_init__(self):
         if self.rank is not None and (
             isinstance(self.rank, bool) or not isinstance(self.rank, int) or self.rank < 1
         ):
             raise OLMoConfigurationError("FiLMConfig 'rank' must be a positive integer or None")
+        if isinstance(self.n, bool) or not isinstance(self.n, int) or self.n < 1:
+            raise OLMoConfigurationError("FiLMConfig 'n' must be a positive integer")
 
     def num_params(self, d_model: int, hidden_size: int) -> int:
         """
@@ -93,10 +118,11 @@ class FiLMConfig(ModuleConfig):
         :param hidden_size: The width of the feed-forward hidden activation.
         """
         out_features = 2 * hidden_size
+        input_size = d_model * self.n
         params = out_features
         if self.rank is None:
-            return params + d_model * out_features
-        return params + self.rank * (d_model + out_features)
+            return params + input_size * out_features
+        return params + self.rank * (input_size + out_features)
 
     def build(
         self,
@@ -114,21 +140,31 @@ class FiLMConfig(ModuleConfig):
         :param dtype: The parameter dtype.
         :param init_device: The device to initialize the parameters on.
         """
-        return FiLM(d_model, hidden_size, rank=self.rank, dtype=dtype, init_device=init_device)
+        return FiLM(
+            d_model,
+            hidden_size,
+            rank=self.rank,
+            n=self.n,
+            dtype=dtype,
+            init_device=init_device,
+        )
 
 
 class FiLM(nn.Module):
     """
     Feature-wise linear modulation of a feed-forward hidden activation.
 
-    A projection maps the input embedding of the current position to a scale and shift, one
-    of each per hidden channel: ``hidden * (1 + gamma) + beta``. The projection output is
-    zero at initialization, so the module starts as the unmodulated feed-forward. The
-    factorization's down projection only receives gradient once that output leaves zero.
+    A projection maps the input embeddings of the current position and up to ``n - 1``
+    preceding positions to a scale and shift, one of each per hidden channel:
+    ``hidden * (1 + gamma) + beta``. The projection output is zero at initialization, so
+    the module starts as the unmodulated feed-forward. The factorization's down projection
+    only receives gradient once that output leaves zero.
 
     The map is a single projection at full rank, or a down/up factorization when ``rank`` is
-    set. It reads only the embedding of the position, so packed documents, cached decoding,
-    and repeated loop passes all produce the same modulation for the same token.
+    set. With ``n = 1`` the modulation reads only the embedding of the current position.
+    With larger ``n`` it reads the current embedding and the preceding sequence positions,
+    zero-padded before the start of the sequence. Cached decoding is not supported for
+    historical windows yet.
 
     The projection runs in float32, except that BF16 weights and token embeddings stay in
     BF16, and the caller casts the result to the activation dtype.
@@ -137,6 +173,8 @@ class FiLM(nn.Module):
     :param hidden_size: The width of the feed-forward hidden activation.
     :param rank: The intermediate dimensionality of the modulation map. ``None`` uses one
         full-rank projection.
+    :param n: The number of token embeddings in the conditioning window, including the
+        current position.
     """
 
     def __init__(
@@ -145,6 +183,7 @@ class FiLM(nn.Module):
         hidden_size: int,
         *,
         rank: int | None = None,
+        n: int = 1,
         dtype: torch.dtype = torch.float32,
         init_device: str = "cpu",
     ):
@@ -152,11 +191,13 @@ class FiLM(nn.Module):
         self.d_model = d_model
         self.hidden_size = hidden_size
         self.rank = rank
-        in_features = d_model if rank is None else rank
+        self.n = n
+        input_size = d_model * n
+        in_features = input_size if rank is None else rank
         self.down_weight = (
             None
             if rank is None
-            else nn.Parameter(torch.empty(rank, d_model, dtype=dtype, device=init_device))
+            else nn.Parameter(torch.empty(rank, input_size, dtype=dtype, device=init_device))
         )
         self.up_weight = nn.Parameter(
             torch.empty(2 * hidden_size, in_features, dtype=dtype, device=init_device)
@@ -165,7 +206,7 @@ class FiLM(nn.Module):
         # Leave a usable module when the module is constructed directly.
         # Transformer.init_weights re-initializes it with its own generator.
         if self.down_weight is not None:
-            nn.init.normal_(self.down_weight, std=d_model**-0.5)
+            nn.init.normal_(self.down_weight, std=input_size**-0.5)
         self.reset_parameters()
         # The output projection starts at zero so the modulation starts as an identity, which
         # only holds if the optimizer may move it away from zero.
@@ -177,10 +218,14 @@ class FiLM(nn.Module):
         nn.init.zeros_(self.up_weight)
         nn.init.zeros_(self.bias)
 
+    def _window(self, token_embeddings: torch.Tensor) -> torch.Tensor:
+        return _film_window(token_embeddings, self.n)
+
     def forward(self, token_embeddings: torch.Tensor) -> torch.Tensor:
         """
         Map token embeddings to the concatenated ``(gamma, beta)``, shape ``(*, 2 * hidden_size)``.
         """
+        token_embeddings = self._window(token_embeddings)
         with torch.autocast(token_embeddings.device.type, enabled=False):
             hidden = token_embeddings.float()
             if self.down_weight is not None:
@@ -194,6 +239,7 @@ class FiLM(nn.Module):
                 "This feed-forward is configured with FiLM modulation, which requires the "
                 "input token embeddings"
             )
+        token_embeddings = self._window(token_embeddings)
         with torch.autocast(token_embeddings.device.type, enabled=False):
             half = self.hidden_size
             bf16 = (
@@ -230,6 +276,7 @@ class FiLM(nn.Module):
         """
         if token_embeddings is None:
             return None
+        token_embeddings = self._window(token_embeddings)
         if not (
             token_embeddings.dtype
             == self.up_weight.dtype
@@ -295,8 +342,8 @@ class FeedForwardConfig(ModuleConfig):
     """
     film: FiLMConfig | None = None
     """
-    Modulate the hidden activation with a scale and shift predicted from the input embedding
-    of each position. ``None`` disables modulation. Not supported by
+    Modulate the hidden activation with a scale and shift predicted from the input embeddings
+    of the current and preceding positions. ``None`` disables modulation. Not supported by
     :attr:`FeedForwardType.stem`.
     """
     bias: bool | None = None
@@ -492,7 +539,7 @@ class FeedForward(_DenseFeedForward):
     :param swiglu_limit: Optional finite, positive limit for the SwiGLU gate and linear
         branch. The gate is capped above and the linear branch is clamped symmetrically.
     :param film: Optional modulation of the hidden activation, conditioned on the input
-        embedding of each position.
+        embeddings of the current and preceding positions.
     """
 
     gated = True
@@ -576,7 +623,7 @@ class UngatedFeedForward(_DenseFeedForward):
     :param swiglu_limit: Rejected. Clamping only applies to the SwiGLU gate and linear
         branch.
     :param film: Optional modulation of the hidden activation, conditioned on the input
-        embedding of each position.
+        embeddings of the current and preceding positions.
     """
 
     def __init__(

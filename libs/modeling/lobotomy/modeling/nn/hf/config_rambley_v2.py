@@ -142,11 +142,14 @@ class RambleyV2Config(PretrainedConfig):
                     raise ValueError("swiglu_limit must be finite and positive")
             film = cfg.get("film")
             if film is not None:
-                if not isinstance(film, dict) or set(film) != {"rank"}:
-                    raise ValueError("film must be None or a mapping with only a rank")
+                if not isinstance(film, dict) or set(film) != {"rank", "n"}:
+                    raise ValueError("film must be None or a mapping with rank and n")
                 film_rank = film["rank"]
                 if film_rank is not None and (type(film_rank) is not int or film_rank < 1):
                     raise ValueError("film rank must be a positive integer or None")
+                film_n = film["n"]
+                if type(film_n) is not int or film_n < 1:
+                    raise ValueError("film n must be a positive integer")
             if cfg.get("gate") is not None and cfg.get("gate_activation") not in (
                 "sigmoid",
                 "silu",

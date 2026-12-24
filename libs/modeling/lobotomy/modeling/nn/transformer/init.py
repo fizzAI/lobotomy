@@ -186,6 +186,6 @@ class InitMethod(StrEnum):
                 _apply_init(
                     nn.init.normal_,
                     m.film.down_weight,
-                    std=d_model**-0.5,
+                    std=m.film.down_weight.shape[1] ** -0.5,
                     generator=generator,
                 )

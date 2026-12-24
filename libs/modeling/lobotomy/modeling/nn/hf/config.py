@@ -175,7 +175,7 @@ def _get_rambley_v2_hf_config(
             "gated": ff.gated,
             "activation": activation,
             "swiglu_limit": ff.swiglu_limit,
-            "film": None if ff.film is None else {"rank": ff.film.rank},
+            "film": None if ff.film is None else {"rank": ff.film.rank, "n": ff.film.n},
             "use_attention_sink": att.sink_bias is not None,
             "clip_qkv": att.clip_qkv,
             "gate": str(att.gate.granularity) if att.gate is not None else None,
