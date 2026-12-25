@@ -28,8 +28,10 @@ def _reference_foam(
     eps,
     precondition_frequency,
     tolerance,
+    correct_trace_bias=True,
+    refresh_column_moments=True,
 ):
-    """Literal Algorithm 1 implementation without the trace-scale shortcuts."""
+    """Literal Algorithm 1 implementation with optional bias and basis fixes."""
     beta1, beta2 = betas
     rows, cols = initial.shape
     weight = initial.clone()
@@ -41,24 +43,35 @@ def _reference_foam(
 
     for step, grad in enumerate(grads, start=1):
         covariance = beta2 * covariance + (1.0 - beta2) * (grad.T @ grad)
+        refreshed_eigenvalues = None
         if step % precondition_frequency == 0:
             rotated = orthogonal.T @ covariance @ orthogonal
             off_diagonal = rotated - torch.diag(torch.diag(rotated))
             norm = torch.linalg.matrix_norm(rotated)
             ratio = 0.0 if norm == 0 else (torch.linalg.matrix_norm(off_diagonal) / norm).item()
             if tolerance == 0.0 or ratio > tolerance:
-                _, orthogonal = torch.linalg.eigh(covariance)
+                refreshed_eigenvalues, orthogonal = torch.linalg.eigh(
+                    covariance + 1e-30 * torch.eye(cols, dtype=initial.dtype)
+                )
 
         moment = beta1 * moment + (1.0 - beta1) * grad
         rotated_grad = grad @ orthogonal
         rotated_moment = moment @ orthogonal
         row_moment = beta2 * row_moment + (1.0 - beta2) * rotated_grad.square().mean(dim=1)
-        column_moment = beta2 * column_moment + (1.0 - beta2) * rotated_grad.square().mean(dim=0)
+        if refresh_column_moments and refreshed_eigenvalues is not None:
+            column_moment = refreshed_eigenvalues.clamp_min(0) / rows
+        else:
+            column_moment = beta2 * column_moment + (1.0 - beta2) * rotated_grad.square().mean(
+                dim=0
+            )
         corrected_moment = rotated_moment / (1.0 - beta1**step)
         corrected_rows = row_moment / (1.0 - beta2**step)
         corrected_columns = column_moment / (1.0 - beta2**step)
         normalizer = corrected_rows.abs().sum() * corrected_columns.abs().sum()
-        scale = covariance.trace() / normalizer if normalizer > 0 else torch.tensor(0.0)
+        trace = covariance.trace()
+        if correct_trace_bias:
+            trace = trace / (1.0 - beta2**step)
+        scale = trace / normalizer if normalizer > 0 else torch.tensor(0.0)
         second_moment = scale * corrected_rows.unsqueeze(1) * corrected_columns.unsqueeze(0)
         rotated_direction = corrected_moment / (second_moment.sqrt() + eps)
         weight = weight - lr * (rotated_direction @ orthogonal.T)
@@ -150,6 +163,117 @@ def test_foam_matches_literal_algorithm_across_basis_refreshes() -> None:
         atol=1e-12,
         rtol=1e-12,
     )
+
+
+def test_foam_flags_preserve_previous_behavior() -> None:
+    torch.manual_seed(2)
+    grads = [torch.randn(2, 3, dtype=torch.float64) for _ in range(5)]
+    for correct_trace_bias in (True, False):
+        for refresh_column_moments in (True, False):
+            parameter = _matrix_parameter(torch.float64)
+            initial = parameter.detach().clone()
+            optimizer = FOAM(
+                [parameter],
+                lr=0.1,
+                betas=(0.7, 0.8),
+                eps=1e-6,
+                weight_decay=0.0,
+                precondition_frequency=2,
+                tolerance=0.0,
+                dtype=torch.float64,
+                preconditioner_dtype=torch.float64,
+                correct_trace_bias=correct_trace_bias,
+                refresh_column_moments=refresh_column_moments,
+            )
+            for grad in grads:
+                parameter.grad = grad
+                optimizer.step()
+            expected = _reference_foam(
+                initial,
+                grads,
+                lr=0.1,
+                betas=(0.7, 0.8),
+                eps=1e-6,
+                precondition_frequency=2,
+                tolerance=0.0,
+                correct_trace_bias=correct_trace_bias,
+                refresh_column_moments=refresh_column_moments,
+            )
+            torch.testing.assert_close(parameter, expected, rtol=1e-11, atol=1e-11)
+
+
+def test_foam_refreshed_column_moments_use_covariance_eigenvalues() -> None:
+    gradient = torch.tensor(
+        [[1.0, 0.2, 0.1], [0.2, 0.5, 0.3], [0.1, 0.3, 0.7]],
+        dtype=torch.float64,
+    )
+    parameter = torch.nn.Parameter(torch.zeros(3, 3, dtype=torch.float64))
+    optimizer = FOAM(
+        [parameter],
+        lr=0.01,
+        betas=(0.0, 0.5),
+        weight_decay=0.0,
+        precondition_frequency=1,
+        tolerance=0.0,
+        dtype=torch.float64,
+        preconditioner_dtype=torch.float64,
+        refresh_column_moments=True,
+    )
+    parameter.grad = gradient
+    optimizer.step()
+    state = optimizer.state[parameter]
+    covariance = state["foam_input_covariance"] + 1e-30 * torch.eye(3, dtype=torch.float64)
+    eigenvalues = torch.linalg.eigvalsh(covariance)
+    torch.testing.assert_close(
+        state["foam_column_second_moment"],
+        eigenvalues.clamp_min(0) / gradient.shape[0],
+        rtol=1e-12,
+        atol=1e-12,
+    )
+    rotated = gradient @ state["foam_input_orthogonal"]
+    torch.testing.assert_close(
+        state["foam_row_second_moment"],
+        0.5 * rotated.square().mean(dim=1),
+        rtol=1e-12,
+        atol=1e-12,
+    )
+
+
+def test_foam_tolerance_skip_keeps_column_moment_ema() -> None:
+    gradient = torch.tensor([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=torch.float64)
+    parameter = torch.nn.Parameter(torch.zeros(2, 3, dtype=torch.float64))
+    optimizer = FOAM(
+        [parameter],
+        lr=0.01,
+        betas=(0.0, 0.5),
+        weight_decay=0.0,
+        precondition_frequency=1,
+        tolerance=1.0,
+        dtype=torch.float64,
+        preconditioner_dtype=torch.float64,
+        refresh_column_moments=True,
+    )
+    parameter.grad = gradient
+    optimizer.step()
+    state = optimizer.state[parameter]
+    rotated = gradient @ state["foam_input_orthogonal"]
+    torch.testing.assert_close(
+        state["foam_column_second_moment"],
+        0.5 * rotated.square().mean(dim=0),
+        rtol=1e-12,
+        atol=1e-12,
+    )
+
+
+def test_foam_rejects_column_refresh_for_kl_modes() -> None:
+    with pytest.raises(ValueError, match="refresh_column_moments"):
+        FOAM(
+            [_matrix_parameter(torch.float64)],
+            mode="partial_kl",
+            refresh_column_moments=True,
+        )
+    # The default resolves to the previous behavior for KL modes.
+    FOAM([_matrix_parameter(torch.float64)], mode="partial_kl")
 
 
 def test_foam_trace_match_and_rank_one_second_moment() -> None:
@@ -267,6 +391,34 @@ def test_foam_checkpoint_restores_state_and_continues_identically() -> None:
         else:
             assert restored_state[key] == value
 
+    parameter.grad = torch.full_like(parameter, 0.3)
+    restored_parameter.grad = parameter.grad.clone()
+    optimizer.step()
+    restored.step()
+    torch.testing.assert_close(restored_parameter, parameter)
+
+
+def test_foam_old_checkpoint_groups_get_new_option_defaults() -> None:
+    parameter = _matrix_parameter(torch.float32)
+    optimizer = FOAM(
+        [parameter],
+        lr=0.02,
+        weight_decay=0.0,
+        precondition_frequency=2,
+        tolerance=0.0,
+    )
+    parameter.grad = torch.ones_like(parameter)
+    optimizer.step()
+
+    checkpoint = copy.deepcopy(optimizer.state_dict())
+    for group in checkpoint["param_groups"]:
+        group.pop("correct_trace_bias", None)
+        group.pop("refresh_column_moments", None)
+    restored_parameter = torch.nn.Parameter(parameter.detach().clone())
+    restored = FOAM([restored_parameter], lr=1.0)
+    restored.load_state_dict(checkpoint)
+    assert restored.param_groups[0]["correct_trace_bias"] is True
+    assert restored.param_groups[0]["refresh_column_moments"] is True
     parameter.grad = torch.full_like(parameter, 0.3)
     restored_parameter.grad = parameter.grad.clone()
     optimizer.step()

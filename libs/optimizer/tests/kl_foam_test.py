@@ -36,6 +36,7 @@ def _reference_partial_kl(
     eps,
     precondition_frequency,
     tolerance,
+    correct_trace_bias=True,
 ):
     beta1, beta2 = betas
     rows, cols = initial.shape
@@ -70,7 +71,8 @@ def _reference_partial_kl(
         corrected_columns = column_moment / (1.0 - beta2**step)
         corrected_moment = (moment @ orthogonal) / (1.0 - beta1**step)
         normalizer = corrected_rows.abs().sum() * corrected_columns.abs().sum()
-        scale = raw_trace / normalizer if normalizer > 0 else torch.tensor(0.0)
+        trace = raw_trace / (1.0 - beta2**step) if correct_trace_bias else raw_trace
+        scale = trace / normalizer if normalizer > 0 else torch.tensor(0.0)
         second_moment = scale * corrected_rows[:, None] * corrected_columns[None, :]
         rotated_direction = corrected_moment / (second_moment.sqrt() + eps)
         weight = weight - lr * (rotated_direction @ orthogonal.T)
@@ -187,6 +189,41 @@ def test_partial_kl_foam_matches_literal_algorithm() -> None:
     torch.testing.assert_close(state["foam_input_covariance"], expected[3])
     torch.testing.assert_close(state["foam_input_orthogonal"], expected[4])
     torch.testing.assert_close(state["foam_raw_trace"], expected[5])
+
+
+def test_partial_kl_foam_trace_bias_ablation() -> None:
+    torch.manual_seed(4)
+    grads = [torch.randn(3, 4, dtype=torch.float64) for _ in range(5)]
+    for correct_trace_bias in (True, False):
+        parameter = _matrix()
+        initial = parameter.detach().clone()
+        optimizer = FOAM(
+            [parameter],
+            lr=0.1,
+            betas=(0.7, 0.85),
+            eps=1e-10,
+            weight_decay=0.0,
+            precondition_frequency=2,
+            tolerance=0.0,
+            dtype=torch.float64,
+            preconditioner_dtype=torch.float64,
+            mode="partial_kl",
+            correct_trace_bias=correct_trace_bias,
+        )
+        for grad in grads:
+            parameter.grad = grad
+            optimizer.step()
+        expected = _reference_partial_kl(
+            initial,
+            grads,
+            lr=0.1,
+            betas=(0.7, 0.85),
+            eps=1e-10,
+            precondition_frequency=2,
+            tolerance=0.0,
+            correct_trace_bias=correct_trace_bias,
+        )
+        torch.testing.assert_close(parameter, expected[0], rtol=1e-11, atol=1e-11)
 
 
 def test_full_kl_foam_matches_literal_algorithm() -> None:

@@ -36,6 +36,26 @@ def _validate_betas(betas: tuple[float, float]) -> None:
         raise ValueError(f"betas must contain two values in [0, 1), got {betas}.")
 
 
+def _resolve_refresh_column_moments(mode: FoamMode, value: bool | None) -> bool:
+    if value is None:
+        return mode == "foam"
+    if not isinstance(value, bool):
+        raise TypeError("refresh_column_moments must be a boolean.")
+    if value and mode != "foam":
+        raise ValueError("refresh_column_moments is only supported for mode='foam'")
+    return value
+
+
+def _ensure_foam_group_defaults(optimizer: Optimizer) -> None:
+    for group in optimizer.param_groups:
+        mode = group.setdefault("mode", "foam")
+        group.setdefault("correct_trace_bias", True)
+        group.setdefault(
+            "refresh_column_moments",
+            _resolve_refresh_column_moments(normalize_foam_mode(mode), None),
+        )
+
+
 def _validate_foam_group(group: Mapping[str, Any]) -> None:
     lr = group["lr"]
     if not math.isfinite(lr) or lr < 0.0:
@@ -55,7 +75,15 @@ def _validate_foam_group(group: Mapping[str, Any]) -> None:
     tolerance = group["tolerance"]
     if not math.isfinite(tolerance) or tolerance < 0.0:
         raise ValueError(f"tolerance must be finite and >= 0, got {tolerance}.")
-    normalize_foam_mode(group.get("mode", "foam"))
+    mode = normalize_foam_mode(group.get("mode", "foam"))
+    correct_trace_bias = group.get("correct_trace_bias", True)
+    if not isinstance(correct_trace_bias, bool):
+        raise TypeError("correct_trace_bias must be a boolean.")
+    refresh_column_moments = group.get("refresh_column_moments", mode == "foam")
+    if not isinstance(refresh_column_moments, bool):
+        raise TypeError("refresh_column_moments must be a boolean.")
+    if refresh_column_moments and mode != "foam":
+        raise ValueError("refresh_column_moments is only supported for mode='foam'")
     algorithm = group.get("algorithm", "foam")
     if algorithm not in ("foam", "adamw"):
         raise ValueError(f"Unsupported FOAM group algorithm: {algorithm!r}")
@@ -110,7 +138,10 @@ def _foam_defaults(
     tolerance: float,
     weight_decay_mode: WeightDecayMode,
     mode: FoamMode,
+    correct_trace_bias: bool = True,
+    refresh_column_moments: bool | None = None,
 ) -> dict[str, Any]:
+    normalized_mode = normalize_foam_mode(mode)
     defaults = {
         "lr": lr,
         "betas": betas,
@@ -119,13 +150,18 @@ def _foam_defaults(
         "precondition_frequency": precondition_frequency,
         "tolerance": tolerance,
         "weight_decay_mode": normalize_weight_decay_mode(weight_decay_mode),
-        "mode": normalize_foam_mode(mode),
+        "mode": normalized_mode,
+        "correct_trace_bias": correct_trace_bias,
+        "refresh_column_moments": _resolve_refresh_column_moments(
+            normalized_mode, refresh_column_moments
+        ),
     }
     _validate_foam_group(defaults)
     return defaults
 
 
 def _restore_foam_dtypes(optimizer: Optimizer, state_dict: dict) -> None:
+    _ensure_foam_group_defaults(optimizer)
     saved_state = state_dict.get("state", {})
     for saved_group, group in zip(state_dict["param_groups"], optimizer.param_groups, strict=False):
         for saved_id, parameter in zip(saved_group["params"], group["params"], strict=False):
@@ -140,6 +176,7 @@ def _restore_foam_dtypes(optimizer: Optimizer, state_dict: dict) -> None:
 
 def _run_foam_optimizer_step(optimizer, *, step_factor: StepFactor = 1.0) -> None:
     normalize_weight_decay_groups(optimizer.param_groups)
+    _ensure_foam_group_defaults(optimizer)
     for group in optimizer.param_groups:
         _validate_foam_group(group)
     _validate_routed_parameters(optimizer.param_groups)
@@ -186,6 +223,8 @@ def _run_foam_optimizer_step(optimizer, *, step_factor: StepFactor = 1.0) -> Non
                 weight_decay_mode=group["weight_decay_mode"],
                 step_factor=step_factor,
                 mode=group["mode"],
+                correct_trace_bias=group["correct_trace_bias"],
+                refresh_column_moments=group["refresh_column_moments"],
             )
 
     adam_groups = [group for group in optimizer.param_groups if group.get("algorithm") == "adamw"]
@@ -229,6 +268,8 @@ class FOAM(Optimizer):
         preconditioner_dtype: torch.dtype | None = None,
         weight_decay_mode: WeightDecayMode = "adamw",
         mode: FoamMode = "foam",
+        correct_trace_bias: bool = True,
+        refresh_column_moments: bool | None = None,
     ) -> None:
         defaults = _foam_defaults(
             lr=lr,
@@ -239,6 +280,8 @@ class FOAM(Optimizer):
             tolerance=tolerance,
             weight_decay_mode=weight_decay_mode,
             mode=mode,
+            correct_trace_bias=correct_trace_bias,
+            refresh_column_moments=refresh_column_moments,
         )
         super().__init__(params, defaults)
         normalize_weight_decay_groups(self.param_groups)
@@ -279,6 +322,8 @@ class SkipStepFOAM(SkipStepOptimizer):
         preconditioner_dtype: torch.dtype | None = None,
         weight_decay_mode: WeightDecayMode = "adamw",
         mode: FoamMode = "foam",
+        correct_trace_bias: bool = True,
+        refresh_column_moments: bool | None = None,
     ) -> None:
         defaults = _foam_defaults(
             lr=lr,
@@ -289,6 +334,8 @@ class SkipStepFOAM(SkipStepOptimizer):
             tolerance=tolerance,
             weight_decay_mode=weight_decay_mode,
             mode=mode,
+            correct_trace_bias=correct_trace_bias,
+            refresh_column_moments=refresh_column_moments,
         )
         super().__init__(
             params,
@@ -341,6 +388,8 @@ class KLFOAM(FOAM):
         preconditioner_dtype: torch.dtype | None = None,
         weight_decay_mode: WeightDecayMode = "adamw",
         mode: FoamMode = "full_kl",
+        correct_trace_bias: bool = True,
+        refresh_column_moments: bool | None = None,
     ) -> None:
         super().__init__(
             params,
@@ -354,6 +403,8 @@ class KLFOAM(FOAM):
             preconditioner_dtype=preconditioner_dtype,
             weight_decay_mode=weight_decay_mode,
             mode=mode,
+            correct_trace_bias=correct_trace_bias,
+            refresh_column_moments=refresh_column_moments,
         )
 
 
@@ -375,6 +426,8 @@ class SkipStepKLFOAM(SkipStepFOAM):
         preconditioner_dtype: torch.dtype | None = None,
         weight_decay_mode: WeightDecayMode = "adamw",
         mode: FoamMode = "full_kl",
+        correct_trace_bias: bool = True,
+        refresh_column_moments: bool | None = None,
     ) -> None:
         super().__init__(
             params,
@@ -390,6 +443,8 @@ class SkipStepKLFOAM(SkipStepFOAM):
             preconditioner_dtype=preconditioner_dtype,
             weight_decay_mode=weight_decay_mode,
             mode=mode,
+            correct_trace_bias=correct_trace_bias,
+            refresh_column_moments=refresh_column_moments,
         )
 
 

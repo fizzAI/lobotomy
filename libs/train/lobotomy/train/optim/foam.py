@@ -3,6 +3,7 @@ from typing import Literal
 
 import torch
 
+from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.optimizer import FOAM, KLFOAM, SkipStepKLFOAM, WeightDecayMode
 from lobotomy.runtime.dtypes import DType
 
@@ -73,6 +74,32 @@ class _FOAMConfig:
     vectors using the restricted KL-Shampoo stationary conditions.
     """
 
+    correct_trace_bias: bool = True
+    """Divide the trace-matching scalar by the second-moment bias correction.
+
+    Applies to standard FOAM and partial KL-FOAM. Full KL-FOAM does not use
+    trace normalization, so this flag has no effect there.
+    """
+
+    refresh_column_moments: bool = True
+    """Reconstruct column second moments from refreshed covariance eigenvalues.
+
+    This reconstruction is defined only for standard FOAM (``mode='foam'``),
+    where the covariance is the unweighted Gram EMA. Partial and full KL-FOAM
+    use different covariance definitions, so this option is unsupported there.
+    """
+
+    def __post_init__(self, *args):
+        del args
+        if not isinstance(self.correct_trace_bias, bool):
+            raise OLMoConfigurationError("correct_trace_bias must be a boolean")
+        if not isinstance(self.refresh_column_moments, bool):
+            raise OLMoConfigurationError("refresh_column_moments must be a boolean")
+        if self.refresh_column_moments and self.mode != "foam":
+            raise OLMoConfigurationError(
+                "refresh_column_moments is only supported for mode='foam'"
+            )
+
     def _optimizer_kwargs(self) -> dict:
         options = super()._optimizer_kwargs()  # type: ignore[missing-attribute]
         options.pop("aux_lr")
@@ -134,6 +161,8 @@ class KLFOAMConfig(_FOAMConfig, MatrixAwareOptimConfig[KLFOAM]):
     """
 
     mode: Literal["foam", "partial_kl", "full_kl"] = "full_kl"
+    refresh_column_moments: bool = False
+    """Column-moment reconstruction is unsupported for KL-FOAM modes."""
 
     @classmethod
     def optimizer(cls) -> type[KLFOAM]:
@@ -147,6 +176,8 @@ class SkipStepKLFOAMConfig(_FOAMConfig, MatrixAwareOptimConfig[SkipStepKLFOAM]):
     """KL-FOAM configuration with loss/gradient-norm spike step skipping."""
 
     mode: Literal["foam", "partial_kl", "full_kl"] = "full_kl"
+    refresh_column_moments: bool = False
+    """Column-moment reconstruction is unsupported for KL-FOAM modes."""
     rolling_interval_length: int = 128
     """The rolling window used to compute loss and gradient-norm statistics."""
 

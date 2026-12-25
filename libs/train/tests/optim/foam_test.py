@@ -18,6 +18,8 @@ def test_foam_config_and_checkpoint(tied, dtype, aux_lr):
         tolerance=0.05,
         weight_decay_mode="adamw",
     )
+    assert config.correct_trace_bias is True
+    assert config.refresh_column_moments is True
     config = OptimConfig.from_dict({"type": "foam", **config.as_dict()})
     assert isinstance(config, FOAMConfig)
     assert config.merge(["lr=0.03"]).lr == 0.03
@@ -149,6 +151,33 @@ def test_kl_foam_config_and_checkpoint(mode):
     skip_optim = skip_config.build(model)
     assert type(skip_optim).__name__ == "SkipStepKLFOAM"
     assert skip_optim.rolling_interval_length == 128
+
+
+def test_foam_config_trace_and_column_moment_options():
+    from lobotomy.config.exceptions import OLMoConfigurationError
+    from lobotomy.train.optim import KLFOAMConfig, SkipStepKLFOAMConfig
+
+    config = FOAMConfig(correct_trace_bias=False, refresh_column_moments=False)
+    assert config.correct_trace_bias is False
+    assert config.refresh_column_moments is False
+    assert config.merge(["correct_trace_bias=true"]).correct_trace_bias is True
+
+    for config_cls in (KLFOAMConfig, SkipStepKLFOAMConfig):
+        kl = config_cls()
+        assert kl.correct_trace_bias is True
+        assert kl.refresh_column_moments is False
+        with pytest.raises(OLMoConfigurationError, match="refresh_column_moments"):
+            config_cls(mode="partial_kl", refresh_column_moments=True)
+        config_cls(mode="partial_kl", refresh_column_moments=False)
+
+
+@pytest.mark.parametrize("mode", ["partial_kl", "full_kl"])
+def test_foam_config_rejects_column_refresh_for_kl_mode(mode):
+    from lobotomy.config.exceptions import OLMoConfigurationError
+
+    with pytest.raises(OLMoConfigurationError, match="refresh_column_moments"):
+        FOAMConfig(mode=mode, refresh_column_moments=True)
+    FOAMConfig(mode=mode, refresh_column_moments=False)
 
 
 def step(optimizer, model):
