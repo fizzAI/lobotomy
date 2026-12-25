@@ -32,6 +32,8 @@ class NPUBlockGraph:
             or model.final_attention_residual is not None
         ):
             raise OLMoConfigurationError("npu_graph requires a plain dense transformer stack")
+        if model.ple_embeddings is not None:
+            raise OLMoConfigurationError("npu_graph does not support per-layer embeddings")
         backends = []
         for block in model.blocks.values():
             if type(block) is not TransformerBlock or not isinstance(

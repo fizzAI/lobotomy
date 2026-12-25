@@ -400,6 +400,9 @@ class MatrixAwareOptimConfig[Opt: torch.optim.Optimizer](OptimConfig):
             if component == "loop_residual_gate":
                 categories["vector"].append(name)
                 continue
+            if component == "ple_embeddings":
+                categories["embed" if param.ndim == 2 else "vector"].append(name)
+                continue
             if component in ("engrams", "engram_factors"):
                 if ".tables." in name or ".factors." in name:
                     category = "embed"

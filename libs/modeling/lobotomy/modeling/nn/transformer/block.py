@@ -16,6 +16,7 @@ from ..hyper_connection import HyperConnection, HyperConnectionConfig
 from ..layer_norm import LayerNormConfig
 from ..residual_stream import ResidualConnection, ResidualStream
 from .config import TransformerDataParallelWrappingStrategy
+from .ple import PLEProjection
 
 
 class TransformerBlockBase(nn.Module):
@@ -194,6 +195,29 @@ class TransformerBlock(TransformerBlockBase):
             init_device=init_device,
             dtype=self.feed_forward.w1.weight.dtype if hyper_connection is not None else None,
         )
+        self.ple_proj: PLEProjection | None = None
+
+    def set_ple_projection(
+        self,
+        *,
+        rank: int,
+        dtype: torch.dtype | None = None,
+        init_device: str = "cpu",
+    ) -> None:
+        """Attach this block's PLE projection."""
+        self.ple_proj = PLEProjection(
+            self.d_model, rank, dtype=dtype, device=init_device
+        )
+
+    def _add_ple(
+        self, output: torch.Tensor, ple_embeddings: torch.Tensor | None
+    ) -> torch.Tensor:
+        """Add this block's projected PLE contribution to its MLP branch output."""
+        if self.ple_proj is None:
+            return output
+        if ple_embeddings is None:
+            raise ValueError("This block requires PLE embeddings for its PLE projection")
+        return output + self.ple_proj(ple_embeddings).to(output.dtype)
 
     def _branch(self, state: torch.Tensor, residual: ResidualConnection, branch) -> torch.Tensor:
         """Run ``branch`` between the two halves of its residual connection."""
@@ -206,6 +230,7 @@ class TransformerBlock(TransformerBlockBase):
         *,
         input_ids: torch.Tensor | None = None,
         token_embeddings: torch.Tensor | None = None,
+        ple_embeddings: torch.Tensor | None = None,
         **kwargs,
     ) -> torch.Tensor:
         h = self._branch(
@@ -219,12 +244,15 @@ class TransformerBlock(TransformerBlockBase):
         return self._branch(
             h,
             self.feed_forward_residual_stream,
-            lambda branch_input: self.feed_forward(
-                self.branch_input(
-                    branch_input, self.feed_forward_norm, self.feed_forward_input_dropout
+            lambda branch_input: self._add_ple(
+                self.feed_forward(
+                    self.branch_input(
+                        branch_input, self.feed_forward_norm, self.feed_forward_input_dropout
+                    ),
+                    input_ids=input_ids,
+                    token_embeddings=token_embeddings,
                 ),
-                input_ids=input_ids,
-                token_embeddings=token_embeddings,
+                ple_embeddings,
             ),
         )
 
@@ -252,7 +280,8 @@ class TransformerBlock(TransformerBlockBase):
     def num_flops_per_token(self, seq_len: int) -> int:
         attn_flops = self.attention.num_flops_per_token(seq_len)
         ff_flops = self.feed_forward.num_flops_per_token(seq_len)
-        return attn_flops + ff_flops
+        ple_flops = 0 if self.ple_proj is None else self.ple_proj.num_flops_per_token(seq_len)
+        return attn_flops + ff_flops + ple_flops
 
 
 class AttentionResidualTransformerBlock(TransformerBlock):
@@ -462,6 +491,7 @@ class LayerNormScaledTransformerBlock(TransformerBlock):
         *,
         input_ids: torch.Tensor | None = None,
         token_embeddings: torch.Tensor | None = None,
+        ple_embeddings: torch.Tensor | None = None,
         **kwargs,
     ) -> torch.Tensor:
         scale = self.ln_scale.to(dtype=x.dtype, device=x.device)
@@ -477,13 +507,16 @@ class LayerNormScaledTransformerBlock(TransformerBlock):
         return self._branch(
             h,
             self.feed_forward_residual_stream,
-            lambda branch_input: self.feed_forward(
-                self.branch_input(
-                    branch_input, self.feed_forward_norm, self.feed_forward_input_dropout
-                )
-                * scale,
-                input_ids=input_ids,
-                token_embeddings=token_embeddings,
+            lambda branch_input: self._add_ple(
+                self.feed_forward(
+                    self.branch_input(
+                        branch_input, self.feed_forward_norm, self.feed_forward_input_dropout
+                    )
+                    * scale,
+                    input_ids=input_ids,
+                    token_embeddings=token_embeddings,
+                ),
+                ple_embeddings,
             ),
         )
 
@@ -501,6 +534,7 @@ class ReorderedNormTransformerBlock(TransformerBlock):
         *,
         input_ids: torch.Tensor | None = None,
         token_embeddings: torch.Tensor | None = None,
+        ple_embeddings: torch.Tensor | None = None,
         **kwargs,
     ) -> torch.Tensor:
         h = self._branch(
@@ -511,12 +545,15 @@ class ReorderedNormTransformerBlock(TransformerBlock):
         return self._branch(
             h,
             self.feed_forward_residual_stream,
-            lambda branch_input: self.feed_forward_norm(
-                self.feed_forward(
-                    branch_input,
-                    input_ids=input_ids,
-                    token_embeddings=token_embeddings,
-                )
+            lambda branch_input: self._add_ple(
+                self.feed_forward_norm(
+                    self.feed_forward(
+                        branch_input,
+                        input_ids=input_ids,
+                        token_embeddings=token_embeddings,
+                    )
+                ),
+                ple_embeddings,
             ),
         )
 
@@ -565,6 +602,7 @@ class PeriNormTransformerBlock(TransformerBlock):
         *,
         input_ids: torch.Tensor | None = None,
         token_embeddings: torch.Tensor | None = None,
+        ple_embeddings: torch.Tensor | None = None,
         **kwargs,
     ) -> torch.Tensor:
         h = self._branch(
@@ -577,11 +615,14 @@ class PeriNormTransformerBlock(TransformerBlock):
         return self._branch(
             h,
             self.feed_forward_residual_stream,
-            lambda branch_input: self.post_feed_forward_norm(
-                self.feed_forward(
-                    self.feed_forward_norm(branch_input),
-                    input_ids=input_ids,
-                    token_embeddings=token_embeddings,
-                )
+            lambda branch_input: self._add_ple(
+                self.post_feed_forward_norm(
+                    self.feed_forward(
+                        self.feed_forward_norm(branch_input),
+                        input_ids=input_ids,
+                        token_embeddings=token_embeddings,
+                    )
+                ),
+                ple_embeddings,
             ),
         )

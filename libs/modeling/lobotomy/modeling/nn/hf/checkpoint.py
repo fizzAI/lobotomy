@@ -342,6 +342,8 @@ def save_hf_hybrid_model(
 
     if any(isinstance(module, VirtualHeadAttention) for module in model.modules()):
         raise NotImplementedError("VHA export is not supported for hybrid models")
+    if getattr(model, "ple_embeddings", None) is not None:
+        raise NotImplementedError("HF export does not support per-layer embeddings")
     if any(
         getattr(getattr(block, "feed_forward", None), "film", None) is not None
         for block in model.blocks.values()

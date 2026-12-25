@@ -62,6 +62,7 @@ from .extras import build_transformer_extra
 from .init import InitMethod, init_linear
 from .legacy import migrate_state_dict
 from .mtp import MTPModule
+from .ple import PerLayerEmbeddingConfig, PLEProjection
 
 if TYPE_CHECKING:
     from lobotomy.modeling.metrics import ReduceType
@@ -139,6 +140,7 @@ class Transformer(nn.Module):
         attention_residual: AttentionResidualConfig | None = None,
         hyper_connection: HyperConnectionConfig | None = None,
         mtp: MTPConfig | None = None,
+        ple: PerLayerEmbeddingConfig | None = None,
     ):
         super().__init__()
 
@@ -168,6 +170,12 @@ class Transformer(nn.Module):
             attention_residual.__post_init__()
             if engram is not None:
                 raise OLMoConfigurationError("Attention residuals do not support Engram")
+            if ple is not None:
+                raise OLMoConfigurationError(
+                    "Per-layer embeddings are not supported with attention residuals"
+                )
+        if ple is not None:
+            ple.__post_init__()
         self.final_attention_residual = (
             AttentionResidual(
                 d_model,
@@ -200,6 +208,17 @@ class Transformer(nn.Module):
             block_pattern=block_pattern,
             block_overrides=block_overrides,
         )
+        self.ple_config = ple
+        self.ple_layers: tuple[int, ...] = (
+            ()
+            if ple is None
+            else ple.resolve_layers(n_layers=n_layers, block_configs=block_configs)
+        )
+        self.ple_embeddings = (
+            None
+            if ple is None
+            else nn.Embedding(vocab_size, ple.rank, dtype=dtype, device=init_device)
+        )
 
         self.engrams = nn.ModuleDict()
         self.engram_factors: nn.Module | None = None
@@ -212,18 +231,22 @@ class Transformer(nn.Module):
 
         self.blocks = nn.ModuleDict()
         for block_idx in range(n_layers):
-            self.blocks[str(block_idx)] = self._validate_block(
-                block_configs[block_idx].build(
-                    d_model=d_model,
-                    block_idx=block_idx,
-                    n_layers=n_layers,
-                    vocab_size=vocab_size,
-                    init_device=init_device,
-                    cache=cache,
-                    attention_residual=attention_residual,
-                    hyper_connection=hyper_connection,
-                )
+            block = block_configs[block_idx].build(
+                d_model=d_model,
+                block_idx=block_idx,
+                n_layers=n_layers,
+                vocab_size=vocab_size,
+                init_device=init_device,
+                cache=cache,
+                attention_residual=attention_residual,
+                hyper_connection=hyper_connection,
             )
+            if block_idx in self.ple_layers:
+                assert ple is not None
+                cast("TransformerBlock", block).set_ple_projection(
+                    rank=ple.rank, dtype=dtype, init_device=init_device
+                )
+            self.blocks[str(block_idx)] = self._validate_block(block)
         self.lm_head = lm_head.build(
             d_model=d_model, vocab_size=vocab_size, init_device=init_device
         )
@@ -286,6 +309,7 @@ class Transformer(nn.Module):
         self.__dict__.pop("num_params", None)
         self.__dict__.pop("num_non_embedding_params", None)
         self.__dict__.pop("num_stem_embedding_params", None)
+        self.__dict__.pop("num_ple_embedding_params", None)
         _ = self.num_params
         _ = self.num_non_embedding_params
 
@@ -479,7 +503,31 @@ class Transformer(nn.Module):
                 generator=generator,
             )
 
+        if self.ple_embeddings is not None:
+            self.init_method.init_embeddings(
+                self.ple_embeddings,
+                d_model=self.d_model,
+                std=(
+                    self.embedding_init_std
+                    if self.embedding_init_std is not None
+                    else self.init_std
+                ),
+                generator=generator,
+            )
+
         return generator
+
+    def _pool_patch_embeddings(
+        self,
+        embeddings: torch.Tensor,
+        patch_size: int,
+        patch_mask: torch.Tensor | None,
+    ) -> torch.Tensor:
+        pooled = embeddings.reshape(embeddings.shape[0], -1, patch_size, embeddings.shape[-1])
+        if patch_mask is None:
+            return pooled.mean(2)
+        mask = move_to_device(patch_mask, self.device).reshape(*pooled.shape[:3], 1)
+        return (pooled * mask).sum(2) / mask.sum(2).clamp_min(1)
 
     def _prepare_packed_attention(
         self,
@@ -601,6 +649,7 @@ class Transformer(nn.Module):
         *,
         input_ids: torch.Tensor,
         token_embeddings: torch.Tensor,
+        ple_embeddings: torch.Tensor | None = None,
         document_ids: torch.Tensor | None,
         shared_latents: torch.Tensor | None,
         all_block_kwargs: dict[str, Any],
@@ -643,12 +692,18 @@ class Transformer(nn.Module):
                     **block_kwargs,
                 )
             else:
+                ple_kwargs = (
+                    {"ple_embeddings": ple_embeddings}
+                    if self.ple_embeddings is not None
+                    else {}
+                )
                 h = block(
                     h,
                     input_ids=input_ids,
                     token_embeddings=token_embeddings,
                     **all_block_kwargs,
                     **block_kwargs,
+                    **ple_kwargs,
                 )
         return h, residual_sources, residual_rms
 
@@ -815,22 +870,28 @@ class Transformer(nn.Module):
         )
 
         # Get embeddings, or pass through a precomputed embedding tensor.
+        ple_embeddings: torch.Tensor | None = None
         if input_embeddings is not None:
+            if self.ple_embeddings is not None:
+                raise NotImplementedError(
+                    "Per-layer embeddings require token IDs, not precomputed input embeddings"
+                )
             h = move_to_device(input_embeddings, self.device)
         else:
             embedding_ids = raw_patch_ids if raw_patch_ids is not None else input_ids
             h = self.embeddings(embedding_ids) if self.embeddings is not None else input_ids
             if raw_patch_ids is not None:
-                h = h.reshape(h.shape[0], -1, patch_size, h.shape[-1])
-                if patch_mask is None:
-                    h = h.mean(2)
-                else:
-                    mask = move_to_device(patch_mask, self.device).reshape(*h.shape[:3], 1)
-                    h = (h * mask).sum(2) / mask.sum(2).clamp_min(1)
+                h = self._pool_patch_embeddings(h, patch_size, patch_mask)
             if self.embeddings is not None and self.embed_scale is not None:
                 h = h * self.embed_scale
             if self.embedding_norm is not None:
                 h = self.embedding_norm(h)
+            if self.ple_embeddings is not None:
+                ple_embeddings = self.ple_embeddings(embedding_ids)
+                if raw_patch_ids is not None:
+                    ple_embeddings = self._pool_patch_embeddings(
+                        ple_embeddings, patch_size, patch_mask
+                    )
 
         if self.residual_dtype is not None:
             h = h.to(self.residual_dtype)
@@ -868,6 +929,10 @@ class Transformer(nn.Module):
         # Run each block segment.
         for segment_idx, block_keys in enumerate(self._block_segments(num_loops=num_loops)):
             if block_graph is not None:
+                if self.ple_embeddings is not None:
+                    raise NotImplementedError(
+                        "Per-layer embeddings are not supported with NPU graph replay"
+                    )
                 if all_block_kwargs or per_block_kwargs:
                     raise ValueError("NPU graph replay requires unpacked inputs without KV caching")
                 h = block_graph(self, h, token_embeddings)
@@ -879,6 +944,7 @@ class Transformer(nn.Module):
                     block_keys,
                     input_ids=input_ids,
                     token_embeddings=token_embeddings,
+                    ple_embeddings=ple_embeddings,
                     document_ids=document_ids,
                     shared_latents=shared_latents,
                     all_block_kwargs=all_block_kwargs,
@@ -994,6 +1060,8 @@ class Transformer(nn.Module):
         if self.lm_head is not None:
             modules_to_ignore.add("lm_head.w_out")
         for name, module in self.named_modules():
+            if isinstance(module, PLEProjection):
+                modules_to_ignore.add(name)
             if isinstance(module, (HyperConnection, StreamRead)):
                 modules_to_ignore.update(
                     f"{name}.{child_name}"
@@ -1203,6 +1271,10 @@ class Transformer(nn.Module):
             # Embedding params are not needed for backwards computation.
             cast("FSDPModule", self.embeddings).set_unshard_in_backward(False)
 
+        if self.ple_embeddings is not None:
+            fully_shard(self.ple_embeddings, **fsdp_config)
+            cast("FSDPModule", self.ple_embeddings).set_unshard_in_backward(False)
+
         if wrapping_strategy != TransformerDataParallelWrappingStrategy.blocks:
             if self.embedding_norm is not None and self.mtp is None:
                 fully_shard(self.embedding_norm, **fsdp_config)
@@ -1308,8 +1380,18 @@ class Transformer(nn.Module):
         )
 
     @cached_property
+    def num_ple_embedding_params(self) -> int:
+        """The total number of PLE token-table parameters."""
+        return 0 if self.ple_embeddings is None else self.ple_embeddings.weight.numel()
+
+    @cached_property
     def num_non_embedding_params(self) -> int:
-        return self.num_params - self.embeddings.weight.numel() - self.num_stem_embedding_params
+        return (
+            self.num_params
+            - self.embeddings.weight.numel()
+            - self.num_stem_embedding_params
+            - self.num_ple_embedding_params
+        )
 
     def load_state_dict(
         self, state_dict: dict[str, torch.Tensor], strict: bool = True, assign: bool = False

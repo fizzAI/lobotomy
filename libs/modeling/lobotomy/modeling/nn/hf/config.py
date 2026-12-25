@@ -270,6 +270,8 @@ except ImportError:
 def get_hf_config(model: Transformer, *, vha_export: str = "unfolded") -> PretrainedConfig:
     if vha_export not in ("folded", "unfolded", "fold-premix", "fold-postmix"):
         raise ValueError("vha_export must be unfolded, folded, fold-premix, or fold-postmix")
+    if getattr(model, "ple_embeddings", None) is not None:
+        raise NotImplementedError("HF export does not support per-layer embeddings")
 
     blocks = list(model.blocks.values())
     if any(isinstance(block.feed_forward, STEMFeedForward) for block in blocks):
@@ -535,6 +537,8 @@ def get_hybrid_hf_config(
     :param layer_types: Per-layer type list from :func:`get_hybrid_layer_types`.
     :param max_seq_len: Maximum sequence length for ``max_position_embeddings``.
     """
+    if getattr(model, "ple_embeddings", None) is not None:
+        raise NotImplementedError("HF export does not support per-layer embeddings")
     blocks = list(model.blocks.values())
 
     attn_block: TransformerBlock | None = None

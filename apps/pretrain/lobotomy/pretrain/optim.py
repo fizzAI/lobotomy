@@ -16,6 +16,7 @@ from lobotomy.train.optim import (
     SkipStepKLFOAMConfig,
     SkipStepKLSOAPConfig,
 )
+from lobotomy.train.optim.config import MatrixAwareOptimConfig
 from lobotomy.train.optim.scheduler import Scheduler
 
 from .defaults import (
@@ -107,3 +108,21 @@ def build_optim(optim_variant: str) -> tuple[OptimConfig, Scheduler | None]:
         return optim, CosWithWarmup(warmup=DEFAULT_WARMUP_STEPS)
 
     raise ValueError(f"Unknown train_module.optim.type: {optim_variant}; choose from {OPTIMIZERS}")
+
+
+def configure_ple_optimizer(config) -> None:
+    """Exclude the PLE token table from weight decay on plain optimizers."""
+    if config.model.ple is None:
+        return
+    config.model.ple.__post_init__()
+    optim = config.train_module.optim
+    if isinstance(optim, MatrixAwareOptimConfig):
+        return
+    if isinstance(optim, (KLSOAPConfig, SkipStepKLSOAPConfig)) and (
+        optim.aux_lr is not None or optim.adam_weight_decay_mode is not None
+    ):
+        return
+    config.train_module.optim.group_overrides = [
+        *(config.train_module.optim.group_overrides or []),
+        OptimGroupOverride(params=["ple_embeddings.weight"], opts={"weight_decay": 0.0}),
+    ]

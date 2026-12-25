@@ -29,6 +29,7 @@ from lobotomy.modeling.nn.transformer import (
     AttentionResidualConfig,
     HyperConnectionConfig,
     MTPConfig,
+    PerLayerEmbeddingConfig,
 )
 from lobotomy.train.optim.scheduler import Scheduler
 from lobotomy.train.train_module import (
@@ -50,6 +51,7 @@ from .defaults import DEFAULT_OPTIMIZER, DEFAULT_SEQUENCE_LENGTH, DEFAULT_WARMUP
 from .engram import configure_engram, configure_engram_optimizer
 from .evaluation import build_trainer
 from .models import build_model, build_residual_gate
+from .optim import configure_ple_optimizer
 from .recipe import DistillRecipe, GemRecipe, LoopRecipe, Recipe
 from .reporting import RuntimeReportCallback
 from .runtime import build_train_module, precision_dtypes, validate_runtime
@@ -166,6 +168,7 @@ def _derive_from_merged_config(
     _apply_engram_defaults(config, overrides)
     configure_engram(recipe, config.model, config.dataset.tokenizer)
     configure_engram_optimizer(config)
+    configure_ple_optimizer(config)
     _apply_eval_callback_defaults(config, overrides, seq_len, work_dir)
     _apply_load_strategy(config, overrides, recipe)
     _configure_patch(config, overrides)
@@ -258,6 +261,8 @@ def _apply_optional_model_parts(config: FizzConfig, overrides: Overrides) -> Non
         config.model.attention_residual = AttentionResidualConfig()
     if config.model.mtp is None and overrides.under("model.mtp"):
         config.model.mtp = MTPConfig()
+    if config.model.ple is None and overrides.under("model.ple"):
+        config.model.ple = PerLayerEmbeddingConfig()
 
     gate_type = overrides.pop("model.loop.residual_gate.type")
     if gate_type is not None:

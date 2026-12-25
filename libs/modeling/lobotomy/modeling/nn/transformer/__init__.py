@@ -26,6 +26,7 @@ from .init import InitMethod
 from .looped import LoopedTransformer
 from .model import Transformer
 from .mtp import MTPModule
+from .ple import PerLayerEmbeddingConfig, PerLayerEmbeddingLayerPreset
 from .residual_gate import (
     DynamicSigmoidResidualGate,
     DynamicSigmoidResidualGateConfig,
@@ -56,6 +57,8 @@ __all__ = [
     "LoopedTransformer",
     "MTPConfig",
     "MTPModule",
+    "PerLayerEmbeddingConfig",
+    "PerLayerEmbeddingLayerPreset",
     "PeriNormTransformerBlock",
     "ReorderedNormTransformerBlock",
     "SigmoidResidualGate",

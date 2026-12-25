@@ -33,6 +33,7 @@ from ..layer_norm import LayerNormConfig, LayerNormType
 from ..lm_head import LMHeadConfig
 from ..rope import RoPEConfig, RoPEScalingConfig, RoPEType
 from .init import InitMethod
+from .ple import PerLayerEmbeddingConfig
 from .residual_gate import LoopResidualGateConfig
 
 if TYPE_CHECKING:
@@ -644,6 +645,8 @@ class TransformerConfig(ModelConfig):
     hyper_connection: HyperConnectionConfig | None = None
     attention_residual: AttentionResidualConfig | None = None
     """Optional Full/Block AttnRes for dense pre-norm or reordered-norm transformers."""
+    ple: PerLayerEmbeddingConfig | None = None
+    """Optional shared low-rank per-layer embeddings."""
     residual_dtype: DType | None = None
     """Optional residual activation dtype for standard transformers, independent of weights."""
     init_method: InitMethod = InitMethod.normal
@@ -703,6 +706,13 @@ class TransformerConfig(ModelConfig):
                 raise OLMoConfigurationError(
                     "Attention residuals require a standard transformer without Engram"
                 )
+            if self.ple is not None:
+                raise OLMoConfigurationError(
+                    "Per-layer embeddings are not supported with attention residuals"
+                )
+        if self.ple is not None:
+            self.ple.__post_init__()
+            _ = self.resolved_ple_layers
         if self.residual_dtype is not None and self.name not in (
             TransformerType.default,
             TransformerType.looped,
@@ -813,6 +823,7 @@ class TransformerConfig(ModelConfig):
                 tie_word_embeddings=self.tie_word_embeddings,
                 engram=self.engram,
                 mtp=self.mtp,
+                ple=self.ple,
             )
         elif self.name == TransformerType.looped:
             assert self.loop is not None
@@ -837,6 +848,7 @@ class TransformerConfig(ModelConfig):
                 tie_word_embeddings=self.tie_word_embeddings,
                 mtp=self.mtp,
                 hyper_connection=self.hyper_connection,
+                ple=self.ple,
             )
         else:
             raise NotImplementedError(self.name)
@@ -891,6 +903,29 @@ class TransformerConfig(ModelConfig):
         )
 
     @property
+    def resolved_ple_layers(self) -> tuple[int, ...]:
+        if self.ple is None:
+            return ()
+        return self.ple.resolve_layers(
+            n_layers=self.n_layers,
+            block_configs=self.resolved_block_configs,
+        )
+
+    @property
+    def ple_num_params(self) -> int:
+        if self.ple is None:
+            return 0
+        return self.ple.num_params(
+            self.d_model,
+            self.vocab_size,
+            len(self.resolved_ple_layers),
+        )
+
+    @property
+    def num_ple_embedding_params(self) -> int:
+        return 0 if self.ple is None else self.ple.rank * self.vocab_size
+
+    @property
     def num_mtp_params(self) -> int:
         """The additional MTP parameters, excluding shared embeddings and the LM head."""
         if self.mtp is None:
@@ -935,6 +970,7 @@ class TransformerConfig(ModelConfig):
             num_params -= (len(memory.layers) - 1) * memory.factor_num_params(self.vocab_size)
         if self.attention_residual is not None:
             num_params += (2 * self.n_layers + 1) * 2 * self.d_model
+        num_params += self.ple_num_params
         num_params += self.num_mtp_params
         if self.loop is not None and self.loop.residual_gate is not None:
             num_params += self.loop.residual_gate.num_params(self.d_model)
@@ -1013,6 +1049,7 @@ class TransformerConfig(ModelConfig):
             num_active_params -= (len(memory.layers) - 1) * shared_active
         if self.attention_residual is not None:
             num_active_params += (2 * self.n_layers + 1) * 2 * self.d_model
+        num_active_params += self.ple_num_params
         if self.mtp is not None:
             block = self.mtp.block or self.resolved_block_configs[-1]
             num_active_params += self.mtp.num_layers * (
@@ -1066,7 +1103,12 @@ class TransformerConfig(ModelConfig):
         """
         The number of parameters excluding embedding parameters.
         """
-        return self.num_params - self.d_model * self.vocab_size - self.num_stem_embedding_params
+        return (
+            self.num_params
+            - self.d_model * self.vocab_size
+            - self.num_stem_embedding_params
+            - self.num_ple_embedding_params
+        )
 
     @property
     def num_active_non_embedding_params(self) -> int:
@@ -1074,7 +1116,10 @@ class TransformerConfig(ModelConfig):
         The number of active parameters excluding embedding parameters.
         """
         return (
-            self.num_active_params - self.d_model * self.vocab_size - self.num_stem_embedding_params
+            self.num_active_params
+            - self.d_model * self.vocab_size
+            - self.num_stem_embedding_params
+            - self.num_ple_embedding_params
         )
 
     @classmethod

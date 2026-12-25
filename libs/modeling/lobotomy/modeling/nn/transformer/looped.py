@@ -13,6 +13,7 @@ from ..lm_head import LMHeadConfig
 from .config import LoopConfig, MTPConfig, TransformerBlockConfig
 from .init import InitMethod
 from .model import Transformer
+from .ple import PerLayerEmbeddingConfig
 
 if TYPE_CHECKING:
     from .residual_gate import LoopResidualGate
@@ -70,6 +71,7 @@ class LoopedTransformer(Transformer):
         residual_dtype: torch.dtype | None = None,
         mtp: MTPConfig | None = None,
         hyper_connection: HyperConnectionConfig | None = None,
+        ple: PerLayerEmbeddingConfig | None = None,
     ):
         loop.__post_init__()
         num_unique_blocks = loop.num_prelude_blocks + loop.num_loop_blocks + loop.num_coda_blocks
@@ -102,6 +104,7 @@ class LoopedTransformer(Transformer):
             residual_dtype=residual_dtype,
             mtp=mtp,
             hyper_connection=hyper_connection,
+            ple=ple,
         )
         self.loop = loop
         self.loop_residual_gate: LoopResidualGate | None = (

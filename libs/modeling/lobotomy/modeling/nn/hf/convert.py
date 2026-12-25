@@ -925,6 +925,11 @@ def convert_state_to_hf(
         :class:`DTensor` or :class:`ShardedTensor`
     """
 
+    if any(
+        key == "ple_embeddings.weight" or ".ple_proj." in key for key in olmo_core_state
+    ):
+        raise NotImplementedError("HF export does not support per-layer embeddings")
+
     converter = _get_converter_to_hf(config.model_type)
 
     converted_state = _convert_state(config, olmo_core_state, converter)
@@ -1007,6 +1012,11 @@ def convert_hybrid_state_to_hf(
     :param state_dict: An unsharded OLMo-core model state dict.
     :param layer_types: Per-layer type list (``"linear_attention"`` or ``"full_attention"``).
     """
+    if any(
+        key == "ple_embeddings.weight" or ".ple_proj." in key for key in state_dict
+    ):
+        raise NotImplementedError("HF export does not support per-layer embeddings")
+
     hf_state: dict[str, Any] = {}
 
     for olmo_key, value in state_dict.items():
