@@ -183,6 +183,18 @@ the launch path with a small float32 ACLNN addition example. See
 [Kernels](kernels.md#cppaclnn-extensions-csrcaclnn) for the source layout and runtime
 loader.
 
+Ascend C device kernels (`.asc` sources using `kernel_operator.h`) are built separately
+with `bisheng`:
+
+```bash
+python tools/build_ascendc.py
+```
+
+This writes `build/ascendc/_lobotomy_ascendc.so`;
+`libs/modeling/tests/kernels/npu/ascendc_test.py -m npu` builds it if needed and
+validates the device launch path. See
+[Kernels](kernels.md#ascend-c-device-kernels-csrcascendc) for the ABI and loader.
+
 See [Ascend accelerators](accelerators.md#ascend-npus) for attention backends,
 compilation, graph replay and performance tuning.
 

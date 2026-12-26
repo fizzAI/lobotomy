@@ -139,6 +139,30 @@ the helpers in `aclnn_common.h`, declare it in `aclnn_ops.h`, bind it in `bindin
 and rebuild with `python tools/build_aclnn.py`. The build script compiles every `*.cpp`
 file in that directory into the single extension module.
 
+### Ascend C device kernels (`csrc/ascendc`)
+
+Ascend C sources use the `.asc` extension and are compiled by `bisheng` on the Ascend
+host. They can define `__global__ __aicore__` kernels and expose plain C launch wrappers
+using the triple-chevron launch ABI. Build them with:
+
+```bash
+python tools/build_ascendc.py
+```
+
+The script discovers CANN and `bisheng` through the environment or standard
+`/usr/local/Ascend` locations, detects the target architecture (`dav-2201` for 910B/910C,
+`dav-3510` for 950) or accepts `--arch`, and writes
+`build/ascendc/_lobotomy_ascendc.so`. The Python loader in
+`lobotomy.modeling.kernels.npu.ascendc` loads it with `ctypes`; set
+`LOBOTOMY_ASCENDC_LIBRARY` to load a different build.
+
+Sources live in `libs/modeling/csrc/ascendc`. `add.asc` is a minimal Ascend C vector
+add kernel plus its `launch_ascendc_add` host entry point, used to validate compilation,
+device launch, and the current NPU stream. Add new kernels as `.asc` files in the same
+directory and expose a unique `extern "C"` launch function; the build script compiles
+every `*.asc` file into the shared library. The compiled library is not shipped in wheels
+because it is architecture and CANN-version specific.
+
 ## CUDA kernels (`lobotomy.modeling.kernels.cuda`)
 
 ### Fused identity-HC read path (`hyper_mix.py`)
