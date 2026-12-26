@@ -166,6 +166,23 @@ After switching, re-run the Triton target check above. It should print
 NPU tests still fall back to PyTorch, the compiler was not picked up: run
 `$CC --version` to confirm it resolves to the intended binary.
 
+#### Optional: C++/ACLNN extensions
+
+C++ kernels that call CANN ACLNN APIs are built on the Ascend host and loaded as an
+optional extension. The build needs a C++20 compiler, CANN headers and libraries, and
+the same `torch` and `torch-npu` installations used at runtime. With the CANN
+environment sourced:
+
+```bash
+python tools/build_aclnn.py
+```
+
+This writes `build/aclnn/_lobotomy_aclnn.so`; `python -m pytest
+libs/modeling/tests/kernels/npu/aclnn_test.py -m npu` builds it if needed and validates
+the launch path with a small float32 ACLNN addition example. See
+[Kernels](kernels.md#cppaclnn-extensions-csrcaclnn) for the source layout and runtime
+loader.
+
 See [Ascend accelerators](accelerators.md#ascend-npus) for attention backends,
 compilation, graph replay and performance tuning.
 

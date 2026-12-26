@@ -113,6 +113,32 @@ rotation. The matrix is padded to an even number of blocks with zero rows and co
 and the padded entries are dropped before sorting. Eigenvalues are returned in ascending
 order, matching `torch.linalg.eigh`.
 
+### C++/ACLNN extensions (`csrc/aclnn`)
+
+C++ kernels that call CANN ACLNN APIs are built as an optional PyTorch extension on the
+Ascend host. The build requires a C++20 compiler, CANN headers and libraries, and matching
+`torch` and `torch-npu` installations. Source your CANN environment first, then run:
+
+```bash
+python tools/build_aclnn.py
+```
+
+The script discovers CANN through `ASCEND_HOME_PATH`, `ASCEND_TOOLKIT_HOME`, or the standard
+`/usr/local/Ascend` locations, and writes `build/aclnn/_lobotomy_aclnn.so`. Pass `--check` to
+print the resolved compiler command, or set `LOBOTOMY_ACLNN_LIBRARY` at runtime to load an
+extension from another location.
+
+C++ sources live in `libs/modeling/csrc/aclnn`. `aclnn_common.h` holds the tensor descriptor,
+scalar, workspace, stream, and status helpers; `aclnn_add.cpp` is a minimal float32 add
+example used to validate the build and launch path; `bindings.cpp` exposes it through
+`lobotomy.modeling.kernels.npu.aclnn`. The extension is not shipped in wheels because
+CANN and torch-npu binaries are version and architecture specific.
+
+To add an ACLNN kernel, put its C++ implementation under `libs/modeling/csrc/aclnn`, use
+the helpers in `aclnn_common.h`, declare it in `aclnn_ops.h`, bind it in `bindings.cpp`,
+and rebuild with `python tools/build_aclnn.py`. The build script compiles every `*.cpp`
+file in that directory into the single extension module.
+
 ## CUDA kernels (`lobotomy.modeling.kernels.cuda`)
 
 ### Fused identity-HC read path (`hyper_mix.py`)
