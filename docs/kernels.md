@@ -96,6 +96,23 @@ per feed-forward layer, while preserving the BF16 rounding points between SiLU,
 the product, and the backward gradient. Falls back to PyTorch ops when
 higher-order gradients are requested (`torch.is_grad_enabled()` in backward).
 
+### Blocked Jacobi eigendecomposition (`eigh.py`)
+
+`blocked_jacobi_eigh` replaces `torch.linalg.eigh` for the symmetric FP32 covariance
+matrices that FOAM diagonalizes on Ascend. PyTorch has no NPU implementation of
+`eigh`, so the native path copies the matrix to the CPU, computes there, and copies the
+eigenvectors back on every refresh.
+
+The kernel splits the matrix into blocks (16x16 for moderate widths, 32x32 above
+704 columns) and runs block Jacobi sweeps with disjoint block pairs in parallel. Each
+pair diagonalizes its 32x32 or 64x64 submatrix with parallel cyclic Jacobi rotations,
+applying each rotation round by loading partner rows from a small per-pair scratch tile,
+then applies the block rotation to the full matrix and the accumulated eigenvectors
+through tiled matrix products. One Newton-Schulz step re-orthogonalizes each accumulated
+rotation. The matrix is padded to an even number of blocks with zero rows and columns,
+and the padded entries are dropped before sorting. Eigenvalues are returned in ascending
+order, matching `torch.linalg.eigh`.
+
 ## CUDA kernels (`lobotomy.modeling.kernels.cuda`)
 
 ### Fused identity-HC read path (`hyper_mix.py`)

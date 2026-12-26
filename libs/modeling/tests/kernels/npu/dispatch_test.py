@@ -12,7 +12,7 @@ pytestmark = pytest.mark.skipif(not has_npu_triton(), reason="Requires Ascend Tr
 
 @requires_npu
 def test_npu_kernel_schemas():
-    from lobotomy.modeling.kernels.npu import gate_norm, hyper_mix, rms_norm, rope
+    from lobotomy.modeling.kernels.npu import eigh, gate_norm, hyper_mix, rms_norm, rope
 
     def check(op, *args):
         torch.library.opcheck(op, args, test_utils=("test_schema", "test_faketensor"))
@@ -51,6 +51,8 @@ def test_npu_kernel_schemas():
     tables = torch.randn(2, 1, 64, 1, 128, device="npu")
     check(rope._rotate_heads, values(1, 64, 16, 128), tables[0], tables[1], False)
     check(hyper_mix._stream_update_backward, x, values(64, 4, 1), values(64, 4096), False)
+    covariance = values(32, 32)
+    check(eigh._blocked_jacobi_eigh_op, covariance + covariance.T)
 
 
 @requires_npu
