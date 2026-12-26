@@ -97,6 +97,23 @@ def init_foam_state(
     state[step_key] = 0
 
 
+def _npu_eigenbasis(covariance: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor] | None:
+    """Run the Ascend blocked Jacobi eigendecomposition when it is available."""
+    if covariance.device.type != "npu" or covariance.dtype != torch.float32:
+        return None
+    try:
+        from lobotomy.modeling.kernels._triton import npu_triton_ready
+    except ImportError:
+        return None
+    if not npu_triton_ready("the blocked Jacobi eigendecomposition"):
+        return None
+    try:
+        from lobotomy.modeling.kernels.npu.eigh import blocked_jacobi_eigh
+    except ImportError:
+        return None
+    return blocked_jacobi_eigh(covariance)
+
+
 def _foam_eigenbasis(covariance: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """Return eigenvalues and an eigenbasis for the symmetric input-side factor."""
     original_dtype = covariance.dtype
@@ -108,6 +125,10 @@ def _foam_eigenbasis(covariance: torch.Tensor) -> tuple[torch.Tensor, torch.Tens
         device=matrix.device,
         dtype=matrix.dtype,
     )
+    decomposed = _npu_eigenbasis(matrix)
+    if decomposed is not None:
+        eigenvalues, orthogonal = decomposed
+        return eigenvalues.to(dtype=original_dtype), orthogonal.to(dtype=original_dtype)
     try:
         eigenvalues, orthogonal = torch.linalg.eigh(matrix)
     except RuntimeError:
@@ -440,9 +461,7 @@ def foam_direction(
         squared = rotated_gradient.to(dtype=row_moment.dtype).square()
         row_moment.lerp_(squared.mean(dim=1), weight)
         reconstruct_columns = (
-            mode == "foam"
-            and refresh_column_moments
-            and refreshed_eigenvalues is not None
+            mode == "foam" and refresh_column_moments and refreshed_eigenvalues is not None
         )
         if reconstruct_columns:
             assert refreshed_eigenvalues is not None
