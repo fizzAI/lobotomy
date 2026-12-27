@@ -509,3 +509,211 @@ class _StreamUpdate(torch.autograd.Function):
 def stream_update(x, output, gate):
     """Add a branch output to four contiguous streams with per-token scalar gates."""
     return _StreamUpdate.apply(x, output, gate)
+
+
+# ---------------------------------------------------------------------------
+# Fully fused Ascend C identity-HC read path (MIX kernel, when available).
+# ---------------------------------------------------------------------------
+def ascendc_identity_ready(
+    residual: torch.Tensor,
+    weights: torch.Tensor,
+    read_base: torch.Tensor,
+    write_base: torch.Tensor,
+    read_scale: torch.Tensor,
+    write_scale: torch.Tensor,
+) -> bool:
+    """Whether the fused Ascend C identity-HC kernel supports these tensors."""
+    from . import ascendc
+
+    if residual.device.type != "npu" or not ascendc.has_ascendc_kernels():
+        return False
+    if residual.ndim < 2 or residual.dtype not in (torch.float32, torch.bfloat16):
+        return False
+    k = residual.shape[-1]
+    if k <= 0 or k > 4096 or k % 256:
+        return False
+    rows = residual.numel() // k
+    if rows < 16 or rows % 16:
+        return False
+    if weights.shape != (8, k) or weights.dtype != residual.dtype:
+        return False
+    tensors = (residual, weights, read_base, write_base, read_scale, write_scale)
+    if any(
+        t.device != residual.device or t.dtype != residual.dtype or not t.is_contiguous()
+        for t in tensors
+    ):
+        return False
+    return (
+        read_base.numel() == 4
+        and write_base.numel() == 4
+        and read_scale.numel() == 1
+        and write_scale.numel() == 1
+    )
+
+
+@npu_op("ascendc_ihc_mix")
+def _ascendc_ihc_mix_op(
+    residual: torch.Tensor,
+    weights: torch.Tensor,
+    read_base: torch.Tensor,
+    write_base: torch.Tensor,
+    read_scale: torch.Tensor,
+    write_scale: torch.Tensor,
+    eps: float,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    from . import ascendc
+
+    return ascendc.ascendc_ihc_forward(
+        residual, weights, read_base, write_base, read_scale, write_scale, eps
+    )
+
+
+@torch.library.register_fake(_ascendc_ihc_mix_op)
+def _(residual, weights, read_base, write_base, read_scale, write_scale, eps):
+    k = residual.shape[-1]
+    d = k // 4
+    rows = residual.numel() // k
+    return (
+        residual.new_empty((*residual.shape[:-1], d)),
+        residual.new_empty((*residual.shape[:-1], 4, 1)),
+        residual.new_empty((rows, 16)),
+        torch.empty((rows,), device=residual.device, dtype=torch.float32),
+    )
+
+
+@npu_op("ascendc_ihc_mix_backward")
+def _ascendc_ihc_mix_backward_op(
+    residual: torch.Tensor,
+    weights: torch.Tensor,
+    raw: torch.Tensor,
+    inv: torch.Tensor,
+    read_base: torch.Tensor,
+    write_base: torch.Tensor,
+    read_scale: torch.Tensor,
+    write_scale: torch.Tensor,
+    grad_mixed: torch.Tensor,
+    grad_write: torch.Tensor,
+) -> tuple[
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+]:
+    from . import ascendc
+
+    return ascendc.ascendc_ihc_backward(
+        residual,
+        weights,
+        raw,
+        inv,
+        read_base,
+        write_base,
+        read_scale,
+        write_scale,
+        grad_mixed,
+        grad_write,
+    )
+
+
+@torch.library.register_fake(_ascendc_ihc_mix_backward_op)
+def _(
+    residual,
+    weights,
+    raw,
+    inv,
+    read_base,
+    write_base,
+    read_scale,
+    write_scale,
+    grad_mixed,
+    grad_write,
+):
+    return (
+        torch.empty_like(residual),
+        torch.empty_like(weights),
+        torch.empty_like(read_base),
+        torch.empty_like(write_base),
+        torch.empty_like(read_scale),
+        torch.empty_like(write_scale),
+    )
+
+
+def _ihc_setup_context(ctx, inputs, output):
+    residual, weights, read_base, write_base, read_scale, write_scale, eps = inputs
+    _, _, raw, inv = output
+    ctx.save_for_backward(
+        residual, weights, raw, inv, read_base, write_base, read_scale, write_scale
+    )
+    ctx.eps = eps
+
+
+def _ihc_reference(residual, weights, read_base, write_base, read_scale, write_scale, eps):
+    import torch.nn.functional as F
+
+    n = read_base.numel()
+    width = residual.shape[-1]
+    d = width // n
+    normalized = F.rms_norm(residual.float(), (width,), eps=eps).to(weights.dtype)
+    projections = F.linear(normalized, weights)
+    read_proj, write_proj = projections.split(n, dim=-1)
+    gate = (read_proj.unflatten(-1, (n, 1)) * read_scale + read_base).sigmoid()
+    write = 2 * (write_proj.unflatten(-1, (n, 1)) * write_scale + write_base).sigmoid()
+    mixed = (residual.unflatten(-1, (n, d)) * gate).sum(-2)
+    return mixed, write
+
+
+def _ihc_backward(ctx, grad_mixed, grad_write, grad_raw, grad_inv):
+    del grad_raw, grad_inv
+    residual, weights, raw, inv, read_base, write_base, read_scale, write_scale = ctx.saved_tensors
+    n = read_base.numel()
+    d = residual.shape[-1] // n
+    if grad_mixed is None:
+        grad_mixed = residual.new_zeros((*residual.shape[:-1], d))
+    if grad_write is None:
+        grad_write = residual.new_zeros((*residual.shape[:-1], n, 1))
+    if torch.is_grad_enabled():
+        outputs = _ihc_reference(
+            residual, weights, read_base, write_base, read_scale, write_scale, ctx.eps
+        )
+        grads = torch.autograd.grad(
+            outputs,
+            (residual, weights, read_base, write_base, read_scale, write_scale),
+            (grad_mixed, grad_write),
+            create_graph=True,
+            allow_unused=True,
+        )
+        return (*grads, None)
+    grads = _ascendc_ihc_mix_backward_op(
+        residual,
+        weights,
+        raw,
+        inv,
+        read_base,
+        write_base,
+        read_scale,
+        write_scale,
+        grad_mixed.contiguous(),
+        grad_write.contiguous(),
+    )
+    return (*grads, None)
+
+
+torch.library.register_autograd(
+    _ascendc_ihc_mix_op, _ihc_backward, setup_context=_ihc_setup_context
+)
+
+
+def identity_mix_ascend(residual, weights, read_base, write_base, read_scale, write_scale, eps):
+    """Fused Ascend C identity-HC read; returns ``(mixed, write)``."""
+    mixed, write, _, _ = _ascendc_ihc_mix_op(
+        residual,
+        weights,
+        read_base,
+        write_base,
+        read_scale,
+        write_scale,
+        eps,
+    )
+    return mixed, write

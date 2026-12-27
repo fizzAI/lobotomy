@@ -193,7 +193,9 @@ python tools/build_ascendc.py
 This writes `build/ascendc/_lobotomy_ascendc.so`;
 `libs/modeling/tests/kernels/npu/ascendc_test.py -m npu` builds it if needed and
 validates the device launch path. When this library is present, `blocked_jacobi_eigh` uses
-its fused Ascend C MIX eigendecomposition kernel instead of the Triton implementation. See
+its fused Ascend C MIX eigendecomposition kernel instead of the Triton implementation,
+and the `identity_hc` hyperconnection read path uses the fully fused Ascend C MIX kernels
+when its shape and dtype preconditions hold. See
 [Kernels](kernels.md#ascend-c-device-kernels-csrcascendc) for the ABI and loader.
 
 See [Ascend accelerators](accelerators.md#ascend-npus) for attention backends,

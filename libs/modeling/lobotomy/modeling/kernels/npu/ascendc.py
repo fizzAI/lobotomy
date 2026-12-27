@@ -23,6 +23,8 @@ if TYPE_CHECKING:
 __all__ = [
     "ascendc_add_f32",
     "ascendc_eigh_fused",
+    "ascendc_ihc_backward",
+    "ascendc_ihc_forward",
     "ascendc_library_path",
     "has_ascendc_kernels",
     "load_ascendc_kernels",
@@ -58,6 +60,7 @@ def ascendc_library_path() -> Path | None:
     return None
 
 
+@torch.compiler.assume_constant_result
 def has_ascendc_kernels() -> bool:
     """Whether the compiled Ascend C kernel library is available."""
     return ascendc_library_path() is not None
@@ -359,3 +362,168 @@ def ascendc_eigh_fused(
         inner_sweeps,
         sweeps,
     )()
+
+
+@cache
+def _ihc_forward_launcher() -> Callable[..., None]:
+    function = _require_eigh_library_function("launch_ascendc_ihc_forward")
+    function.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_float,
+        ctypes.c_int32,
+        ctypes.c_void_p,
+    ]
+    function.restype = None
+    return function
+
+
+@cache
+def _ihc_backward_launcher() -> Callable[..., None]:
+    function = _require_eigh_library_function("launch_ascendc_ihc_backward")
+    function.argtypes = [ctypes.c_void_p] * 21 + [
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_float,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_void_p,
+    ]
+    function.restype = None
+    return function
+
+
+_IHC_DRAW_SLAB = 32768
+
+
+def ascendc_ihc_forward(
+    residual: torch.Tensor,
+    weights: torch.Tensor,
+    read_base: torch.Tensor,
+    write_base: torch.Tensor,
+    read_scale: torch.Tensor,
+    write_scale: torch.Tensor,
+    eps: float,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Run the fused Ascend C identity-HC read forward kernel."""
+    if residual.device.type != "npu":
+        raise ValueError("ascendc_ihc_forward expects NPU tensors")
+    if residual.dtype not in (torch.float32, torch.bfloat16):
+        raise ValueError("ascendc_ihc_forward expects float32 or bfloat16 tensors")
+    tensors = (residual, weights, read_base, write_base, read_scale, write_scale)
+    if any(t.device != residual.device or t.dtype != residual.dtype for t in tensors):
+        raise ValueError("ascendc_ihc_forward expects matching device and dtype tensors")
+    if any(not t.is_contiguous() for t in tensors):
+        raise ValueError("ascendc_ihc_forward expects contiguous tensors")
+    k = residual.shape[-1]
+    rows = residual.numel() // k
+    d = k // 4
+    device = residual.device
+    mixed = residual.new_empty((*residual.shape[:-1], d))
+    write = residual.new_empty((*residual.shape[:-1], 4, 1))
+    raw = torch.empty((rows, 16), device=device, dtype=residual.dtype)
+    inv = torch.empty((rows,), device=device, dtype=torch.float32)
+    launcher = _ihc_forward_launcher()
+    stream = _current_stream_ptr(device)
+    launcher(
+        residual.data_ptr(),
+        weights.data_ptr(),
+        read_base.data_ptr(),
+        write_base.data_ptr(),
+        read_scale.data_ptr(),
+        write_scale.data_ptr(),
+        mixed.data_ptr(),
+        write.data_ptr(),
+        raw.data_ptr(),
+        inv.data_ptr(),
+        rows,
+        k,
+        eps,
+        1 if residual.dtype == torch.bfloat16 else 0,
+        ctypes.c_void_p(stream),
+    )
+    return mixed, write, raw, inv
+
+
+def ascendc_ihc_backward(
+    residual: torch.Tensor,
+    weights: torch.Tensor,
+    raw: torch.Tensor,
+    inv: torch.Tensor,
+    read_base: torch.Tensor,
+    write_base: torch.Tensor,
+    read_scale: torch.Tensor,
+    write_scale: torch.Tensor,
+    grad_mixed: torch.Tensor,
+    grad_write: torch.Tensor,
+) -> tuple[torch.Tensor, ...]:
+    """Run the fused Ascend C identity-HC read backward kernel."""
+    if residual.device.type != "npu":
+        raise ValueError("ascendc_ihc_backward expects NPU tensors")
+    if residual.dtype not in (torch.float32, torch.bfloat16):
+        raise ValueError("ascendc_ihc_backward expects float32 or bfloat16 tensors")
+    k = residual.shape[-1]
+    rows = residual.numel() // k
+    device = residual.device
+    grad_residual = torch.empty_like(residual)
+    grad_weights = torch.empty_like(weights)
+    grad_read_base = torch.empty_like(read_base)
+    grad_write_base = torch.empty_like(write_base)
+    grad_read_scale = torch.empty_like(read_scale)
+    grad_write_scale = torch.empty_like(write_scale)
+    draw_stride = min(rows, _IHC_DRAW_SLAB)
+    nslabs = (rows + draw_stride - 1) // draw_stride
+    dP = torch.empty((rows, 16), device=device, dtype=residual.dtype)
+    draw_t = torch.empty((nslabs, 16, draw_stride), device=device, dtype=residual.dtype)
+    d_inv = torch.empty((rows,), device=device, dtype=torch.float32)
+    read_gate = torch.empty((rows, 4), device=device, dtype=residual.dtype)
+    partial = torch.empty((40, 128), device=device, dtype=torch.float32)
+    launcher = _ihc_backward_launcher()
+    stream = _current_stream_ptr(device)
+    launcher(
+        residual.data_ptr(),
+        weights.data_ptr(),
+        raw.data_ptr(),
+        inv.data_ptr(),
+        read_base.data_ptr(),
+        write_base.data_ptr(),
+        read_scale.data_ptr(),
+        write_scale.data_ptr(),
+        grad_mixed.data_ptr(),
+        grad_write.data_ptr(),
+        grad_residual.data_ptr(),
+        grad_weights.data_ptr(),
+        grad_read_base.data_ptr(),
+        grad_write_base.data_ptr(),
+        grad_read_scale.data_ptr(),
+        grad_write_scale.data_ptr(),
+        dP.data_ptr(),
+        draw_t.data_ptr(),
+        d_inv.data_ptr(),
+        read_gate.data_ptr(),
+        partial.data_ptr(),
+        rows,
+        k,
+        0.0,
+        draw_stride,
+        1 if residual.dtype == torch.bfloat16 else 0,
+        ctypes.c_void_p(stream),
+    )
+    return (
+        grad_residual,
+        grad_weights,
+        grad_read_base,
+        grad_write_base,
+        grad_read_scale,
+        grad_write_scale,
+    )

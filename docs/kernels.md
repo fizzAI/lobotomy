@@ -93,6 +93,22 @@ residuals with BF16 projections). The hyperconnection fusion layer selects this
 kernel after the combined projection on NPU, alongside the CUDA identity
 hyperconnection path.
 
+When the optional Ascend C library is built, the whole identity-HC read path is
+also available as a fully fused MIX kernel in
+`libs/modeling/csrc/ascendc/ihc_fused.asc`. The forward kernel computes the
+reciprocal RMS in AIV cores while AIC cores compute `X @ W^T` on the Cube unit,
+then AIV cores scale the projections, evaluate and write the gates, and reduce
+the read streams after one full MIX barrier. The backward kernel runs in AIV and
+AIC stages separated by full MIX barriers: AIV recomputes the gates, projection
+gradients, base/scale partials, and the `d_raw` matrix, AIC computes
+`dP @ W` and `d_raw^T @ X`, and AIV combines the projection/RMS and stream-read
+gradients. The Ascend C path supports four streams, matching FP32 or BF16
+residual/weight/gate dtypes, row counts that are multiples of 16, and padded
+widths up to 4096 that are multiples of 256. It is registered as custom
+operators with autograd and is selected by `fusion.run_identity_mix` ahead of
+the projection plus `identity_read` path; unsupported shapes, missing Ascend C
+builds, and CUDA keep their existing paths.
+
 The scalar read and stream-update kernels support row widths from 64 to 2048,
 including the non-multiple-of-128 widths used by the smaller model shapes.
 
@@ -188,7 +204,10 @@ add kernel plus its `launch_ascendc_add` host entry point, used to validate comp
 device launch, and the current NPU stream. `eigh_fused.asc` implements the full blocked
 Jacobi eigendecomposition as one MIX kernel (`ascendc_eigh_fused`): AIV cores solve the
 32x32 block-pair tiles and AIC cores orthonormalize and apply the rotations, with full
-MIX barriers between the AIV and AIC phases. The Python wrapper
+MIX barriers between the AIV and AIC phases. `ihc_fused.asc` implements the fully fused
+identity hyperconnection read forward and backward MIX kernels, combining full-state
+RMS normalization, the gate projection, gate evaluation, stream read, and their
+backward passes across AIV and AIC cores. The Python wrapper
 `lobotomy.modeling.kernels.npu.ascendc.make_ascendc_eigh_fused_solver` prepares the
 rotation schedule tables, orthonormalization constants, and launch closure once per
 call. Add new kernels as `.asc` files in the same directory and expose a unique

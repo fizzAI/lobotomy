@@ -108,8 +108,14 @@ def identity_ready(connection, residual) -> bool:
     read, write = connection.read_gate, connection.write_gate
     config = connection.config
     device_type = residual.device.type
+    ascendc_ready = False
+    if device_type == "npu":
+        from ...kernels.npu import ascendc
+
+        ascendc_ready = ascendc.has_ascendc_kernels()
     kernel_ready = residual.is_cuda or (
-        device_type == "npu" and npu_triton_ready("the fused identity hyperconnection read")
+        device_type == "npu"
+        and (ascendc_ready or npu_triton_ready("the fused identity hyperconnection read"))
     )
     return (
         combined_gate_ready(connection, residual)
@@ -136,21 +142,46 @@ def run_identity_mix(connection, residual):
     """Read, and return the write gate, in a single launch.
 
     Returns ``(mixed, write, passthrough)`` or ``None`` when the fused path does not
-    apply. ``passthrough`` is a zero-copy alias of ``residual``: the caller must pass it
-    as the residual of the stream update that writes ``mixed`` back, so that update's
-    residual gradient reaches the read backward and is folded into its ``DX`` write.
+    apply. On CUDA ``passthrough`` is a zero-copy alias of ``residual``: the caller must
+    pass it as the residual of the stream update that writes ``mixed`` back, so that
+    update's residual gradient reaches the read backward and is folded into its ``DX``
+    write. The Ascend C path does not fold that gradient, so it returns ``None`` there.
     """
-    if residual.device.type != "cuda" or not identity_ready(connection, residual):
+    if not identity_ready(connection, residual):
         return None
     read, write_gate = connection.read_gate, connection.write_gate
     read_projection = read.projection
     if residual.dtype != read_projection.weight.dtype:
         return None
+    weights = torch.cat((read_projection.weight, write_gate.projection.weight), dim=0)
+    if residual.device.type == "npu":
+        from ...kernels.npu import hyper_mix
+
+        if not hyper_mix.ascendc_identity_ready(
+            residual,
+            weights,
+            read.base,
+            write_gate.base,
+            read.scale,
+            write_gate.scale,
+        ):
+            return None
+        mixed, write = hyper_mix.identity_mix_ascend(
+            residual,
+            weights,
+            read.base,
+            write_gate.base,
+            read.scale,
+            write_gate.scale,
+            connection.config.eps,
+        )
+        return mixed, write, None
+    if residual.device.type != "cuda":
+        return None
     try:
         from ...kernels.cuda.hyper_mix import identity_mix
     except ImportError:
         return None
-    weights = torch.cat((read_projection.weight, write_gate.projection.weight), dim=0)
     return identity_mix(
         residual,
         weights,
@@ -180,6 +211,8 @@ def run_identity_read(connection, residual, projections):
     ):
         return None
     if residual.device.type == "npu":
+        if not npu_triton_ready("the fused identity hyperconnection read"):
+            return None
         streams = connection.read_gate.base.numel()
         width = residual.shape[-1] // streams
         if streams > 8 or width > 2048 or residual.numel() >= 2**31:

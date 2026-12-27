@@ -120,3 +120,203 @@ def test_ascendc_eigh_kernel_matches_torch():
     residual = matrix.cpu().double() @ vectors.cpu().double()
     residual -= vectors.cpu().double() * values.cpu().double()
     assert float(residual.abs().max().item()) < 2e-3
+
+
+def _assert_rms_close(actual, expected, *, rtol, atol):
+    error = (actual.float() - expected.float()).square().mean().sqrt().item()
+    scale = expected.float().square().mean().sqrt().item()
+    assert error <= rtol * scale + atol, f"rms error {error} exceeds {rtol} * {scale} + {atol}"
+
+
+@requires_npu
+def test_ascendc_ihc_forward_backward_matches_reference():
+    _ensure_kernels()
+    import torch.nn.functional as F
+
+    torch.manual_seed(11)
+    for dtype in (torch.bfloat16, torch.float32):
+        for rows, width in ((16, 192), (64, 448)):
+            k = 4 * width
+            x = torch.randn(rows, k, device="npu", dtype=dtype)
+            weights = torch.randn(8, k, device="npu", dtype=dtype) * 0.02
+            read_base = torch.randn(4, 1, device="npu", dtype=dtype) * 0.2
+            write_base = torch.randn(4, 1, device="npu", dtype=dtype) * 0.2
+            read_scale = torch.full((1,), 0.3, device="npu", dtype=dtype)
+            write_scale = torch.full((1,), 0.2, device="npu", dtype=dtype)
+            eps = 1e-6
+            mixed, write, raw, inv = ascendc.ascendc_ihc_forward(
+                x, weights, read_base, write_base, read_scale, write_scale, eps
+            )
+            reference_normalized = F.rms_norm(x.float(), (k,), eps=eps).to(dtype)
+            projections = F.linear(reference_normalized, weights)
+            read_proj, write_proj = projections.split(4, dim=-1)
+            gate = (read_proj.unflatten(-1, (4, 1)) * read_scale + read_base).sigmoid()
+            expected_write = (
+                2 * (write_proj.unflatten(-1, (4, 1)) * write_scale + write_base).sigmoid()
+            )
+            expected_mixed = (x.unflatten(-1, (4, width)) * gate).sum(-2)
+            fwd_tol = 4e-2 if dtype == torch.bfloat16 else 2e-5
+            torch.testing.assert_close(mixed, expected_mixed, atol=fwd_tol, rtol=fwd_tol)
+            torch.testing.assert_close(write, expected_write, atol=fwd_tol, rtol=fwd_tol)
+            assert raw.shape == (rows, 16)
+            assert inv.shape == (rows,)
+
+            grad_mixed = torch.randn_like(mixed)
+            grad_write = torch.randn_like(write)
+            actual_grads = ascendc.ascendc_ihc_backward(
+                x,
+                weights,
+                raw,
+                inv,
+                read_base,
+                write_base,
+                read_scale,
+                write_scale,
+                grad_mixed,
+                grad_write,
+            )
+            xr = x.detach().clone().requires_grad_()
+            wr = weights.detach().clone().requires_grad_()
+            rbr = read_base.detach().clone().requires_grad_()
+            wbr = write_base.detach().clone().requires_grad_()
+            rsr = read_scale.detach().clone().requires_grad_()
+            wsr = write_scale.detach().clone().requires_grad_()
+            normalized = F.rms_norm(xr.float(), (k,), eps=eps).to(dtype)
+            proj = F.linear(normalized, wr)
+            rp, wp = proj.split(4, dim=-1)
+            gate_r = (rp.unflatten(-1, (4, 1)) * rsr + rbr).sigmoid()
+            write_r = 2 * (wp.unflatten(-1, (4, 1)) * wsr + wbr).sigmoid()
+            mixed_r = (xr.unflatten(-1, (4, width)) * gate_r).sum(-2)
+            expected_grads = torch.autograd.grad(
+                (mixed_r, write_r),
+                (xr, wr, rbr, wbr, rsr, wsr),
+                (grad_mixed, grad_write),
+            )
+            for got, want in zip(actual_grads, expected_grads, strict=True):
+                if dtype == torch.bfloat16:
+                    _assert_rms_close(got, want, rtol=0.08, atol=2e-2)
+                else:
+                    _assert_rms_close(got, want, rtol=2e-4, atol=1e-4)
+
+
+@requires_npu
+@pytest.mark.parametrize(
+    ("dtype", "autocast"),
+    [(torch.bfloat16, False), (torch.float32, False), (torch.float32, True)],
+)
+def test_ascendc_identity_hyperconnection_uses_fused_kernel(monkeypatch, dtype, autocast):
+    import contextlib
+
+    _ensure_kernels()
+    from lobotomy.modeling.kernels.npu import hyper_mix
+    from lobotomy.modeling.nn.hyper_connection import (
+        HyperConnection,
+        HyperConnectionConfig,
+        fusion,
+    )
+
+    torch.manual_seed(21)
+    width = 192
+    config = HyperConnectionConfig.preset("identity_hc")
+    module = HyperConnection(width, config, index=0, init_device="npu", dtype=dtype)
+    with torch.no_grad():
+        module.read_gate.base.normal_(std=0.2)
+        module.write_gate.base.normal_(std=0.2)
+        module.read_gate.scale.fill_(0.2)
+        module.write_gate.scale.fill_(0.2)
+    reference = HyperConnection(width, config, index=0, init_device="npu", dtype=dtype)
+    reference.load_state_dict(module.state_dict())
+    residual = torch.randn(2, 8, 4 * width, device="npu", dtype=dtype, requires_grad=True)
+    output = torch.randn(2, 8, width, device="npu", dtype=dtype, requires_grad=True)
+    ref_residual = residual.detach().clone().requires_grad_()
+    ref_output = output.detach().clone().requires_grad_()
+    params = list(module.parameters())
+    ref_params = list(reference.parameters())
+    context = torch.autocast("npu", dtype=torch.bfloat16) if autocast else contextlib.nullcontext()
+    calls = []
+    kernel = hyper_mix.identity_mix_ascend
+
+    def record(*args):
+        calls.append(True)
+        return kernel(*args)
+
+    monkeypatch.setattr(hyper_mix, "identity_mix_ascend", record)
+    with context:
+        mixed, handle = module.read(residual)
+        updated = module.update(residual, output, handle)
+        grad_mixed, grad_updated = torch.randn_like(mixed), torch.randn_like(updated)
+        actual = torch.autograd.grad(
+            (mixed, updated),
+            (residual, output, *params),
+            (grad_mixed, grad_updated),
+            allow_unused=True,
+        )
+    assert calls == [True]
+    assert handle.residual is None
+    with monkeypatch.context() as patch:
+        patch.setattr(fusion, "run_identity_mix", lambda *args, **kwargs: None)
+        with context:
+            ref_mixed, ref_handle = reference.read(ref_residual)
+            ref_updated = reference.update(ref_residual, ref_output, ref_handle)
+            expected = torch.autograd.grad(
+                (ref_mixed, ref_updated),
+                (ref_residual, ref_output, *ref_params),
+                (grad_mixed, grad_updated),
+                allow_unused=True,
+            )
+    tolerance = 8e-2 if (dtype == torch.bfloat16 or autocast) else 1e-4
+    names = [
+        "mixed",
+        "updated",
+        "grad_residual",
+        "grad_output",
+        *(name for name, _ in module.named_parameters()),
+    ]
+    for name, got, want in zip(
+        names,
+        (mixed, updated, *actual),
+        (ref_mixed, ref_updated, *expected),
+        strict=True,
+    ):
+        if got is None or want is None:
+            assert got is None
+            assert want is None
+            continue
+        if name.endswith(("projection.weight", "base", "scale")):
+            _assert_rms_close(got, want, rtol=tolerance, atol=0.5 * tolerance)
+            continue
+        torch.testing.assert_close(got, want, atol=tolerance, rtol=tolerance)
+
+
+@requires_npu
+def test_ascendc_ihc_compiled_matches_eager():
+    _ensure_kernels()
+    from lobotomy.runtime.accelerator import resolve
+
+    torch.manual_seed(31)
+    width = 192
+    k = 4 * width
+    residual = torch.randn(2, 8, k, device="npu", dtype=torch.bfloat16)
+    weights = torch.randn(8, k, device="npu", dtype=torch.bfloat16) * 0.02
+    read_base = torch.randn(4, 1, device="npu", dtype=torch.bfloat16) * 0.2
+    write_base = torch.randn(4, 1, device="npu", dtype=torch.bfloat16) * 0.2
+    read_scale = torch.full((1,), 0.3, device="npu", dtype=torch.bfloat16)
+    write_scale = torch.full((1,), 0.2, device="npu", dtype=torch.bfloat16)
+    eps = 1e-6
+    resolve("npu").configure_compile()
+
+    def run(fn):
+        inputs = [
+            tensor.detach().clone().requires_grad_()
+            for tensor in (residual, weights, read_base, write_base, read_scale, write_scale)
+        ]
+        mixed, write = fn(*inputs, eps)
+        loss = mixed.float().square().sum() + write.float().square().sum()
+        return (mixed, write, *torch.autograd.grad(loss, inputs))
+
+    from lobotomy.modeling.kernels.npu.hyper_mix import identity_mix_ascend
+
+    eager = run(identity_mix_ascend)
+    compiled = run(torch.compile(identity_mix_ascend, fullgraph=False))
+    for got, want in zip(compiled, eager, strict=True):
+        torch.testing.assert_close(got, want, atol=4e-2, rtol=4e-2)

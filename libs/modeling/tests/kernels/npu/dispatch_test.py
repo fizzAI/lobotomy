@@ -78,6 +78,31 @@ def test_npu_kernel_schemas():
         values(64, 4, 1),
         True,
     )
+    ihc_residual = values(16, 4 * 128)
+    ihc_weights = values(8, 4 * 128)
+    check(
+        hyper_mix._ascendc_ihc_mix_op,
+        ihc_residual,
+        ihc_weights,
+        read_base,
+        write_base,
+        read_scale,
+        write_scale,
+        1e-6,
+    )
+    check(
+        hyper_mix._ascendc_ihc_mix_backward_op,
+        ihc_residual,
+        ihc_weights,
+        values(16, 16),
+        torch.empty(16, device="npu", dtype=torch.float32),
+        read_base,
+        write_base,
+        read_scale,
+        write_scale,
+        values(16, 128),
+        values(16, 4, 1),
+    )
     covariance = values(32, 32)
     check(eigh._blocked_jacobi_eigh_op, covariance + covariance.T)
 
