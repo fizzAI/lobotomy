@@ -320,3 +320,28 @@ def test_ascendc_ihc_compiled_matches_eager():
     compiled = run(torch.compile(identity_mix_ascend, fullgraph=False))
     for got, want in zip(compiled, eager, strict=True):
         torch.testing.assert_close(got, want, atol=4e-2, rtol=4e-2)
+
+
+@requires_npu
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_ascendc_relu2_matches_reference(dtype):
+    _ensure_kernels()
+    import torch.nn.functional as F
+
+    from lobotomy.modeling.kernels.npu.relu2 import relu2
+
+    torch.manual_seed(41)
+    x = torch.randn(8, 128, device="npu", dtype=dtype)
+    dy = torch.randn_like(x)
+    actual_input = x.detach().clone().requires_grad_()
+    reference_input = x.detach().clone().requires_grad_()
+    actual = relu2(actual_input)
+    expected = F.relu(reference_input).square()
+    actual_grad = torch.autograd.grad(actual, actual_input, dy)[0]
+    expected_grad = torch.autograd.grad(expected, reference_input, dy)[0]
+    if dtype == torch.float32:
+        torch.testing.assert_close(actual, expected.detach(), atol=1e-6, rtol=1e-6)
+        torch.testing.assert_close(actual_grad, expected_grad, atol=1e-5, rtol=1e-5)
+    else:
+        _assert_rms_close(actual, expected.detach(), rtol=2e-2, atol=1e-3)
+        _assert_rms_close(actual_grad, expected_grad, rtol=2e-2, atol=1e-3)

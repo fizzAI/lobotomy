@@ -119,6 +119,17 @@ Ascend attention heads (head dim 128), processing 4 query tokens or 8 KV tokens
 per program and reusing the same kernel with transposed rotation matrices for
 backward.
 
+### Fused ReLU^2 (`relu2.py`)
+
+`relu2` replaces `torch.nn.functional.relu(x).square()` with one Ascend C
+elementwise kernel when the optional Ascend C library is built. The backward
+kernel recomputes the activation from the saved input in the vector unit and
+produces `2 * relu(x) * dy`, avoiding the extra global-memory passes that the
+composite PyTorch expression emits. It supports contiguous FP32 and BF16 tensors
+and falls back to the PyTorch expression for other layouts or when the library
+is unavailable. Higher-order gradients (when autograd is enabled inside
+backward) also use the composite expression.
+
 ### BF16 SwiGLU (`swiglu.py`)
 
 Fused SwiGLU for contiguous BF16 gate and linear projections on Ascend.
@@ -145,7 +156,11 @@ ascending order, matching `torch.linalg.eigh`.
 
 When the optional Ascend C library is built (`python tools/build_ascendc.py`), the
 32x32 tile solve, Newton-Schulz orthonormalization, and global block applies run in one
-fused MIX kernel in `libs/modeling/csrc/ascendc/eigh_fused.asc`. The kernel runs at a
+fused MIX kernel in `libs/modeling/csrc/ascendc/eigh_fused.asc`. For approximate
+preconditioner bases, `blocked_jacobi_eigh(..., tolerance=...)` launches one sweep at a
+time and stops once the off-diagonal Frobenius ratio falls below the requested tolerance;
+FOAM passes its refresh tolerance through when it is nonzero, while a zero tolerance
+keeps the exact fixed-sweep path. The kernel runs at a
 1:2 AIC/AIV ratio: AIV cores keep the Jacobi schedule tables and 32x16 tiles in UB with
 static tensor programming, explicit UB byte offsets, 384-byte bank spacing, and
 FusedMulAdd row/column mixes, while AIC cores use explicit ND2NZ/LoadData/Mmad/Fixpipe
@@ -207,7 +222,12 @@ Jacobi eigendecomposition as one MIX kernel (`ascendc_eigh_fused`): AIV cores so
 MIX barriers between the AIV and AIC phases. `ihc_fused.asc` implements the fully fused
 identity hyperconnection read forward and backward MIX kernels, combining full-state
 RMS normalization, the gate projection, gate evaluation, stream read, and their
-backward passes across AIV and AIC cores. The Python wrapper
+backward passes across AIV and AIC cores. The AIV stages evaluate gates and stream
+math in row blocks with vectorized reductions, pipeline input chunks with the AIC
+projection, and overlap stage-2 DMA with the next projection chunk; the AIC stages
+tile the projection and weight-gradient GEMMs to the width and dtype.
+`relu2.asc` provides fused squared-ReLU forward and backward elementwise kernels for
+the ungated ReLU^2 MLP. The Python wrapper
 `lobotomy.modeling.kernels.npu.ascendc.make_ascendc_eigh_fused_solver` prepares the
 rotation schedule tables, orthonormalization constants, and launch closure once per
 call. Add new kernels as `.asc` files in the same directory and expose a unique

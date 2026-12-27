@@ -48,7 +48,7 @@ def _rotate_heads(
 ) -> torch.Tensor:
     batch, seq, heads, head_dim = x.shape
     # Tuned token blocks: 8 for 16 heads, 32 for 2 heads.
-    bt = 8 if heads == 16 else 32
+    bt = 8 if heads == 16 else (16 if heads == 8 else 32)
     y = torch.empty_like(x)
     _rotate[(batch * seq // bt,)](x, sin, cos, y, seq, heads, head_dim // 2, bt, transpose)
     return y
@@ -77,7 +77,7 @@ def try_fused_rope(x: torch.Tensor, sin: torch.Tensor, cos: torch.Tensor) -> tor
     if (
         x.device.type != "npu"
         or x.ndim != 4
-        or x.shape[2] not in (2, 16)
+        or x.shape[2] not in (2, 4, 8, 16)
         or x.shape[3] not in (64, 128)
         or not 0 < x.numel() < 2**31  # The kernel uses signed 32-bit offsets.
         or x.shape[1] % 8

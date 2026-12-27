@@ -26,6 +26,8 @@ __all__ = [
     "ascendc_ihc_backward",
     "ascendc_ihc_forward",
     "ascendc_library_path",
+    "ascendc_relu2_backward",
+    "ascendc_relu2_forward",
     "has_ascendc_kernels",
     "load_ascendc_kernels",
     "make_ascendc_eigh_fused_solver",
@@ -527,3 +529,73 @@ def ascendc_ihc_backward(
         grad_read_scale,
         grad_write_scale,
     )
+
+
+@cache
+def _relu2_forward_launcher() -> Callable[..., None]:
+    function = _require_eigh_library_function("launch_ascendc_relu2_forward")
+    function.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_int64,
+        ctypes.c_int32,
+        ctypes.c_void_p,
+    ]
+    function.restype = None
+    return function
+
+
+@cache
+def _relu2_backward_launcher() -> Callable[..., None]:
+    function = _require_eigh_library_function("launch_ascendc_relu2_backward")
+    function.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_int64,
+        ctypes.c_int32,
+        ctypes.c_void_p,
+    ]
+    function.restype = None
+    return function
+
+
+def ascendc_relu2_forward(x: torch.Tensor) -> torch.Tensor:
+    """Fused squared-ReLU activation on Ascend NPUs."""
+    if x.device.type != "npu":
+        raise ValueError("ascendc_relu2_forward expects NPU tensors")
+    if x.dtype not in (torch.float32, torch.bfloat16):
+        raise ValueError("ascendc_relu2_forward expects float32 or bfloat16 tensors")
+    if not x.is_contiguous():
+        raise ValueError("ascendc_relu2_forward expects contiguous tensors")
+    out = torch.empty_like(x)
+    stream = _current_stream_ptr(x.device)
+    _relu2_forward_launcher()(
+        x.data_ptr(),
+        out.data_ptr(),
+        x.numel(),
+        1 if x.dtype == torch.bfloat16 else 0,
+        ctypes.c_void_p(stream),
+    )
+    return out
+
+
+def ascendc_relu2_backward(x: torch.Tensor, dy: torch.Tensor) -> torch.Tensor:
+    """Fused squared-ReLU backward on Ascend NPUs."""
+    if x.device.type != "npu" or dy.device != x.device:
+        raise ValueError("ascendc_relu2_backward expects NPU tensors on the same device")
+    if x.dtype not in (torch.float32, torch.bfloat16) or dy.dtype != x.dtype:
+        raise ValueError("ascendc_relu2_backward expects matching float32 or bfloat16 tensors")
+    if not x.is_contiguous() or not dy.is_contiguous() or x.shape != dy.shape:
+        raise ValueError("ascendc_relu2_backward expects matching contiguous tensors")
+    out = torch.empty_like(x)
+    stream = _current_stream_ptr(x.device)
+    _relu2_backward_launcher()(
+        x.data_ptr(),
+        dy.data_ptr(),
+        out.data_ptr(),
+        x.numel(),
+        1 if x.dtype == torch.bfloat16 else 0,
+        ctypes.c_void_p(stream),
+    )
+    return out

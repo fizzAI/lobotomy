@@ -302,7 +302,9 @@ def _triton_eigh_impl(matrix: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]
     return eigenvalues, eigenvectors
 
 
-def _ascendc_eigh_impl(matrix: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+def _ascendc_eigh_impl(
+    matrix: torch.Tensor, tolerance: float | None = None
+) -> tuple[torch.Tensor, torch.Tensor]:
     n = matrix.shape[0]
     block = _ASCENDC_BLOCK
     blocks = (n + block - 1) // block
@@ -325,22 +327,51 @@ def _ascendc_eigh_impl(matrix: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor
     scratch_g = torch.empty_like(rotations)
     scratch_gn = torch.empty_like(rotations)
     tile = _cube_tile_size(nb)
-    sweeps = 6 if blocks <= 8 else 7 if blocks <= 16 else _SWEEPS
-    fused = ascendc.make_ascendc_eigh_fused_solver(
-        a,
-        vt,
-        rotations,
-        rotations_t,
-        scratch_g,
-        scratch_gn,
-        nb,
-        blocks,
-        tile,
-        tile,
-        _REFINE_SWEEPS,
-        sweeps,
-    )
-    fused()
+    max_sweeps = 6 if blocks <= 8 else 7 if blocks <= 16 else _SWEEPS
+    if tolerance is not None and tolerance > 0.0:
+        # Run one sweep per launch so the caller's off-diagonal tolerance can stop
+        # early. The solver keeps A and VT in the same buffers across launches.
+        fused = ascendc.make_ascendc_eigh_fused_solver(
+            a,
+            vt,
+            rotations,
+            rotations_t,
+            scratch_g,
+            scratch_gn,
+            nb,
+            blocks,
+            tile,
+            tile,
+            _REFINE_SWEEPS,
+            1,
+        )
+        sub = a[:n, :n]
+        for sweep in range(max_sweeps):
+            fused()
+            if sweep + 1 >= max_sweeps:
+                break
+            diag = torch.diagonal(sub)
+            norm_sq = (sub * sub).sum()
+            diag_sq = (diag * diag).sum()
+            ratio_sq = (norm_sq - diag_sq).clamp_min(0.0) / norm_sq.clamp_min(1e-30)
+            if float(ratio_sq.sqrt().item()) <= tolerance:
+                break
+    else:
+        fused = ascendc.make_ascendc_eigh_fused_solver(
+            a,
+            vt,
+            rotations,
+            rotations_t,
+            scratch_g,
+            scratch_gn,
+            nb,
+            blocks,
+            tile,
+            tile,
+            _REFINE_SWEEPS,
+            max_sweeps,
+        )
+        fused()
 
     eigenvalues = torch.diagonal(a)[:n]
     eigenvectors_t = vt[:n, :n]
@@ -370,11 +401,15 @@ def _(matrix):
     )
 
 
-def blocked_jacobi_eigh(matrix: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+def blocked_jacobi_eigh(
+    matrix: torch.Tensor, *, tolerance: float | None = None
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Symmetric eigendecomposition of an FP32 matrix on an Ascend NPU.
 
     Returns ascending eigenvalues and eigenvectors as columns, matching
-    ``torch.linalg.eigh``.
+    ``torch.linalg.eigh``. Positive ``tolerance`` permits early stopping once
+    the rotated matrix's off-diagonal Frobenius ratio falls below it; this is
+    intended for approximate preconditioner bases rather than exact output.
     """
     if matrix.ndim != 2 or matrix.shape[0] != matrix.shape[1]:
         raise ValueError(f"expected a square 2D matrix, got shape {tuple(matrix.shape)}")
@@ -384,4 +419,6 @@ def blocked_jacobi_eigh(matrix: torch.Tensor) -> tuple[torch.Tensor, torch.Tenso
         raise ValueError(f"expected an NPU matrix, got device {matrix.device}")
     if not matrix.is_contiguous():
         matrix = matrix.contiguous()
+    if tolerance is not None and tolerance > 0.0 and ascendc.has_ascendc_kernels():
+        return _ascendc_eigh_impl(matrix, tolerance=tolerance)
     return _blocked_jacobi_eigh_op(matrix)

@@ -97,7 +97,9 @@ def init_foam_state(
     state[step_key] = 0
 
 
-def _npu_eigenbasis(covariance: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor] | None:
+def _npu_eigenbasis(
+    covariance: torch.Tensor, *, tolerance: float | None = None
+) -> tuple[torch.Tensor, torch.Tensor] | None:
     """Run the Ascend blocked Jacobi eigendecomposition when it is available."""
     if covariance.device.type != "npu" or covariance.dtype != torch.float32:
         return None
@@ -111,10 +113,14 @@ def _npu_eigenbasis(covariance: torch.Tensor) -> tuple[torch.Tensor, torch.Tenso
         from lobotomy.modeling.kernels.npu.eigh import blocked_jacobi_eigh
     except ImportError:
         return None
+    if tolerance is not None and tolerance > 0.0:
+        return blocked_jacobi_eigh(covariance, tolerance=tolerance)
     return blocked_jacobi_eigh(covariance)
 
 
-def _foam_eigenbasis(covariance: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+def _foam_eigenbasis(
+    covariance: torch.Tensor, *, tolerance: float | None = None
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Return eigenvalues and an eigenbasis for the symmetric input-side factor."""
     original_dtype = covariance.dtype
     matrix = (
@@ -125,7 +131,7 @@ def _foam_eigenbasis(covariance: torch.Tensor) -> tuple[torch.Tensor, torch.Tens
         device=matrix.device,
         dtype=matrix.dtype,
     )
-    decomposed = _npu_eigenbasis(matrix)
+    decomposed = _npu_eigenbasis(matrix, tolerance=tolerance)
     if decomposed is not None:
         eigenvalues, orthogonal = decomposed
         return eigenvalues.to(dtype=original_dtype), orthogonal.to(dtype=original_dtype)
@@ -165,7 +171,7 @@ def _refresh_foam_basis(
     # A zero tolerance refreshes at every scheduled interval, even when the
     # current basis already diagonalizes the factor.
     if tolerance == 0.0 or foam_off_diagonal_ratio(covariance, orthogonal) > tolerance:
-        eigenvalues, orthogonal = _foam_eigenbasis(covariance)
+        eigenvalues, orthogonal = _foam_eigenbasis(covariance, tolerance=tolerance)
         state["foam_input_orthogonal"] = orthogonal
         return orthogonal, eigenvalues
     return orthogonal, None
@@ -490,7 +496,7 @@ def foam_direction(
         rotated_second_moment = corrected_rows.unsqueeze(1) * corrected_columns.unsqueeze(0)
     else:
         normalizer = corrected_rows.abs().sum() * corrected_columns.abs().sum()
-        safe_normalizer = torch.where(normalizer > 0, normalizer, torch.ones_like(normalizer))
+        safe_normalizer = normalizer.clamp_min(torch.finfo(normalizer.dtype).tiny)
         if mode == "partial_kl":
             if "foam_raw_trace" not in state:
                 state["foam_raw_trace"] = torch.zeros(
@@ -501,12 +507,15 @@ def foam_direction(
             trace = covariance.trace().to(dtype=compute_dtype)
         if correct_trace_bias:
             trace = trace / bias_correction2
-        scale = torch.where(normalizer > 0, trace / safe_normalizer, torch.zeros_like(trace))
+        scale = trace / safe_normalizer
         rotated_second_moment = scale * corrected_rows.unsqueeze(1) * corrected_columns.unsqueeze(0)
 
     denominator = rotated_second_moment.sqrt().add_(eps)
-    safe_denominator = torch.where(denominator > 0, denominator, torch.ones_like(denominator))
-    rotated_direction = corrected_moment.div(safe_denominator)
+    if eps > 0.0:
+        rotated_direction = corrected_moment.div(denominator)
+    else:
+        safe_denominator = torch.where(denominator > 0, denominator, torch.ones_like(denominator))
+        rotated_direction = corrected_moment.div(safe_denominator)
     direction = (rotated_direction @ orthogonal.T).to(dtype=moment1.dtype)
     return direction, denominator
 

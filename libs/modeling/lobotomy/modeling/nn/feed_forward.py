@@ -32,7 +32,9 @@ __all__ = [
 
 def _relu2(x: torch.Tensor) -> torch.Tensor:
     """Squared ReLU, the activation of a ReLU² MLP."""
-    return F.relu(x).square()
+    from ..kernels.npu.relu2 import relu2
+
+    return relu2(x)
 
 
 class ActivationFunction(StrEnum):
@@ -524,7 +526,21 @@ class _DenseFeedForward(nn.Module):
                 if projected is not None:
                     return projected
             hidden = self.film.modulate(hidden, token_embeddings)
-        return self.w2(hidden)
+        w2 = self.w2
+        if (
+            type(w2) is nn.Linear
+            and w2.bias is None
+            and hidden.device.type == "npu"
+            and hidden.dtype == torch.bfloat16
+            and w2.weight.dtype == torch.bfloat16
+            and w2.weight.is_contiguous()
+            and w2.weight.shape[0] * 2 <= w2.weight.shape[1]
+            and w2.weight.shape[1] >= 2048
+            and not torch.is_autocast_enabled("npu")
+            and not (w2._forward_hooks or w2._forward_pre_hooks)  # noqa: SLF001
+        ):
+            return torch.matmul(hidden, w2.weight.t().contiguous())
+        return w2(hidden)
 
     def num_flops_per_token(self, seq_len: int) -> int:
         del seq_len
