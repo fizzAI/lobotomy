@@ -37,7 +37,7 @@ def test_matches_rms_norm_then_linear(width):
 
     state_a = state.detach().requires_grad_()
     weights_a = weights.detach().requires_grad_()
-    actual = fused_rms_norm_linear(state_a, weights, eps)
+    actual = fused_rms_norm_linear(state_a, weights_a, eps)
     dstate_a, dweights_a = torch.autograd.grad(actual, (state_a, weights_a), grad)
 
     state_e = state.detach().requires_grad_()
