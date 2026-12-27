@@ -60,9 +60,11 @@ def test_ascendc_eigh_solve_blocks_validates_inputs():
     _ensure_kernels()
     matrix = torch.zeros((32, 32), device="npu", dtype=torch.float32)
     rotations = torch.empty((1, 32, 32), device="npu", dtype=torch.float32)
+    rotations_t = torch.empty((1, 32, 32), device="npu", dtype=torch.float32)
     with pytest.raises(ValueError, match="even"):
         ascendc.ascendc_eigh_solve_blocks(
             torch.zeros((16, 16), device="npu", dtype=torch.float32),
+            torch.empty((0, 32, 32), device="npu", dtype=torch.float32),
             torch.empty((0, 32, 32), device="npu", dtype=torch.float32),
             0,
             16,
@@ -73,13 +75,14 @@ def test_ascendc_eigh_solve_blocks_validates_inputs():
         ascendc.ascendc_eigh_solve_blocks(
             torch.zeros((16, 16), device="npu", dtype=torch.float32),
             rotations,
+            rotations_t,
             0,
             32,
             2,
             1,
         )
     with pytest.raises(ValueError, match="round_index"):
-        ascendc.ascendc_eigh_solve_blocks(matrix, rotations, 1, 32, 2, 1)
+        ascendc.ascendc_eigh_solve_blocks(matrix, rotations, rotations_t, 1, 32, 2, 1)
 
 
 @requires_npu
@@ -98,3 +101,32 @@ def test_ascendc_eigh_kernel_matches_torch():
     residual = matrix.cpu().double() @ vectors.cpu().double()
     residual -= vectors.cpu().double() * values.cpu().double()
     assert float(residual.abs().max().item()) < 2e-3
+
+
+@requires_npu
+def test_ascendc_eigh_cube_round_validates_inputs():
+    _ensure_kernels()
+    matrix = torch.zeros((32, 32), device="npu", dtype=torch.float32)
+    vt = torch.zeros_like(matrix)
+    rot = torch.empty((1, 32, 32), device="npu", dtype=torch.float32)
+    rot_t = torch.empty_like(rot)
+    scratch_g = torch.empty_like(rot)
+    scratch_gn = torch.empty_like(rot)
+    with pytest.raises(ValueError, match="tile"):
+        ascendc.ascendc_eigh_cube_round(
+            matrix, vt, rot, rot_t, scratch_g, scratch_gn, 0, 32, 2, 24, 32
+        )
+    with pytest.raises(ValueError, match="same shape"):
+        ascendc.ascendc_eigh_cube_round(
+            matrix,
+            torch.zeros((16, 16), device="npu"),
+            rot,
+            rot_t,
+            scratch_g,
+            scratch_gn,
+            0,
+            32,
+            2,
+            32,
+            32,
+        )

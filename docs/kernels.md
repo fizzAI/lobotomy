@@ -112,17 +112,18 @@ accumulated rotation. The matrix is padded to an even number of blocks with zero
 columns, and the padded entries are dropped before sorting. Eigenvalues are returned in
 ascending order, matching `torch.linalg.eigh`.
 
-When the optional Ascend C library is built (`python tools/build_ascendc.py`), the 32x32
-two-sided Jacobi tile solve runs in `libs/modeling/csrc/ascendc/eigh_solve.asc` on the
-device with 16-wide blocks, keeping the full schedule tables and tiles in UB. It uses
-static tensor programming with explicit UB byte offsets and 384-byte bank spacing,
-following the Ascend C bank-conflict guidance for 220x vector cores; the row and column
-mixes are fused with FusedMulAdd. The global block updates and Newton-Schulz
-re-orthogonalization stay in Triton, with cached compiled launches to keep per-round host
-overhead low. The block-apply tiles and sweep count adapt to the padded
-width: smaller matrices use fewer sweeps, while larger matrices use wider apply tiles to
-keep the vector cores busy. Without the library, `blocked_jacobi_eigh` uses the Triton
-implementation described above.
+When the optional Ascend C library is built (`python tools/build_ascendc.py`), the
+entire per-round device path is Ascend C. The 32x32 two-sided Jacobi tile solve runs on
+AIV cores in `libs/modeling/csrc/ascendc/eigh_solve.asc` with 16-wide blocks, keeping the
+schedule tables and tiles in UB with static tensor programming, explicit UB byte offsets,
+384-byte bank spacing, and FusedMulAdd row/column mixes. The 32x32 Newton-Schulz
+re-orthogonalization and the global block apply run on AIC Cube cores in
+`libs/modeling/csrc/ascendc/eigh_cube.asc`: a single Cube round kernel fuses
+orthonormalization, right apply, and left apply with a cross-core barrier between the
+right and left phases, using explicit ND2NZ/LoadData/Mmad/Fixpipe tiling and transposed
+loads for the left apply. `eigh_solve.asc` writes both the rotation and its transpose for
+the Cube phases. The block-apply tiles and sweep count adapt to the padded width. Without
+the library, `blocked_jacobi_eigh` uses the Triton implementation described above.
 
 ### C++/ACLNN extensions (`csrc/aclnn`)
 
@@ -170,7 +171,8 @@ The script discovers CANN and `bisheng` through the environment or standard
 Sources live in `libs/modeling/csrc/ascendc`. `add.asc` is a minimal Ascend C vector
 add kernel plus its `launch_ascendc_add` host entry point, used to validate compilation,
 device launch, and the current NPU stream. `eigh_solve.asc` implements the 32x32
-two-sided Jacobi tile solve used by `blocked_jacobi_eigh`; the Python wrapper
+two-sided Jacobi tile solve used by `blocked_jacobi_eigh`, and `eigh_cube.asc` implements
+the fused AIC orthonormalization and block-apply round; the Python wrapper
 `lobotomy.modeling.kernels.npu.ascendc.ascendc_eigh_solve_blocks` handles its rotation
 schedule tables and launch. Add new kernels as `.asc` files in the same directory and
 expose a unique `extern "C"` launch function; the build script compiles every `*.asc`

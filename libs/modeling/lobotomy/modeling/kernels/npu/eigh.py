@@ -22,16 +22,14 @@ once, in ``p - 1`` rounds of disjoint block pairs for ``p`` blocks:
 * A single Newton-Schulz step keeps each accumulated block rotation orthogonal.
 
 When the optional Ascend C library is built (``python tools/build_ascendc.py``), the
-32x32 tile solve runs in ``eigh_solve.asc`` on the device; the global block updates and
-re-orthogonalization stay in Triton. The Triton solver above remains the fallback when
-the library is absent.
+32x32 tile solve runs in ``eigh_solve.asc`` and the orthonormalization and global block
+updates run in the Cube kernels in ``eigh_cube.asc``. The Triton solver above remains
+the fallback when the library is absent.
 
 The matrix is padded to a multiple of ``2B`` with zero rows and columns. The extra
 eigenvalues are dropped before sorting, so padded coordinates never enter the result.
 Eigenvalues are returned in ascending order, matching ``torch.linalg.eigh``.
 """
-
-from functools import cache
 
 import torch
 import triton
@@ -153,17 +151,6 @@ def _solve_blocks(
     tl.store(ROT + offset + idx[:, None] * M + idx[None, :], basis)
 
 
-@triton.jit
-def _orthonormalize_rotations(ROT, M: tl.constexpr):
-    pair = tl.program_id(0)
-    idx = tl.arange(0, M)
-    base = ROT + pair * M * M
-    rotation = tl.load(base + idx[:, None] * M + idx[None, :])
-    gram = tl.dot(tl.trans(rotation), rotation)
-    rotation = 1.5 * rotation - 0.5 * tl.dot(rotation, gram)
-    tl.store(base + idx[:, None] * M + idx[None, :], rotation)
-
-
 @triton.jit(do_not_specialize=["round_index"])
 def _apply_right(
     A,
@@ -251,53 +238,15 @@ def _apply_left(
     tl.store(VT + r1[:, None] * nb + cols[None, :], out_v1, mask=col_mask)
 
 
-_COMPILED_KERNELS: dict[tuple[object, ...], object] = {}
-
-
-@cache
-def _raw_stream_getter():
-    try:
-        from torch_npu._C import _npu_getCurrentRawStreamNoWait
-    except ImportError:
-        return triton.runtime.driver.active.get_current_stream
-    return _npu_getCurrentRawStreamNoWait
-
-
-def _raw_stream(device_index: int) -> int:
-    return int(_raw_stream_getter()(device_index))
-
-
-def _cached_triton_launch(kernel, grid, args, key, device_index: int) -> None:
-    compiled = _COMPILED_KERNELS.get(key)
-    if compiled is None:
-        _COMPILED_KERNELS[key] = kernel[grid](*args)
-        return
-    stream = _raw_stream(device_index)
-    grid0 = grid[0]
-    grid1 = grid[1] if len(grid) > 1 else 1
-    grid2 = grid[2] if len(grid) > 2 else 1
-    compiled.run.launch(
-        grid0,
-        grid1,
-        grid2,
-        stream,
-        compiled.function,
-        compiled.packed_metadata,
-        None,
-        None,
-        None,
-        *args,
-    )
-
-
 def _tile_size(nb: int) -> int:
     return min(_TILE, triton.next_power_of_2(nb))
 
 
-def _apply_tile_size(nb: int) -> int:
-    target = max(1, nb // 4)
-    tile = 1 << (target.bit_length() - 1)
-    return max(16, min(256, tile))
+def _cube_tile_size(nb: int, pairs: int) -> int:
+    for tile in (512, 256, 128, 64, 32):
+        if nb % tile == 0 and pairs * (nb // tile) >= 20:
+            return tile
+    return 32
 
 
 def _triton_eigh_impl(matrix: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -372,38 +321,19 @@ def _ascendc_eigh_impl(matrix: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor
 
     pairs = blocks // 2
     rotations = torch.empty((pairs, m, m), device=device, dtype=torch.float32)
-    tile = _apply_tile_size(nb)
-    tiles = triton.cdiv(nb, tile)
+    rotations_t = torch.empty_like(rotations)
+    scratch_g = torch.empty_like(rotations)
+    scratch_gn = torch.empty_like(rotations)
+    tile = _cube_tile_size(nb, pairs)
     sweeps = 6 if blocks <= 8 else 7 if blocks <= 16 else _SWEEPS
-    solve = ascendc.make_ascendc_eigh_solver(a, rotations, nb, blocks, _REFINE_SWEEPS)
-    device_index = device.index if device.index is not None else 0
-    orth_key = (_orthonormalize_rotations, device_index, pairs, m)
-    right_key = (_apply_right, device_index, pairs, tiles, blocks, block, m, tile, nb)
-    left_key = (_apply_left, device_index, pairs, tiles, blocks, block, m, tile, nb)
+    solve = ascendc.make_ascendc_eigh_solver(a, rotations, rotations_t, nb, blocks, _REFINE_SWEEPS)
+    cube_round = ascendc.make_ascendc_eigh_cube_round_solver(
+        a, vt, rotations, rotations_t, scratch_g, scratch_gn, nb, blocks, tile, tile
+    )
     for _ in range(sweeps):
         for round_index in range(blocks - 1):
             solve(round_index)
-            _cached_triton_launch(
-                _orthonormalize_rotations,
-                (pairs,),
-                (rotations, m),
-                orth_key,
-                device_index,
-            )
-            _cached_triton_launch(
-                _apply_right,
-                (pairs, tiles),
-                (a, rotations, round_index, nb, blocks, block, m, tile),
-                right_key,
-                device_index,
-            )
-            _cached_triton_launch(
-                _apply_left,
-                (pairs, tiles),
-                (a, vt, rotations, round_index, nb, blocks, block, m, tile),
-                left_key,
-                device_index,
-            )
+            cube_round(round_index)
 
     eigenvalues = torch.diagonal(a)[:n]
     eigenvectors_t = vt[:n, :n]
