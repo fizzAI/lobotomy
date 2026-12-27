@@ -31,14 +31,17 @@ __all__ = [
 
 
 class _NPUBatchedKLinear(torch.autograd.Function):
-    """BF16 linear on Ascend using 8-way batched-K ``bmm`` for large-K ``dw``."""
+    """BF16 linear on Ascend using batched-K ``bmm`` for large-K ``dw``."""
 
     @staticmethod
-    def forward(ctx, x: torch.Tensor, weight: torch.Tensor, contig_rhs: bool) -> torch.Tensor:
+    def forward(
+        ctx, x: torch.Tensor, weight: torch.Tensor, contig_rhs: bool, splits: int
+    ) -> torch.Tensor:
         orig_shape = x.shape
         x_2d = x.reshape(-1, orig_shape[-1])
         ctx.save_for_backward(x_2d, weight)
         ctx.orig_shape = orig_shape
+        ctx.splits = splits
         rhs = weight.t().contiguous() if contig_rhs else weight.t()
         return torch.mm(x_2d, rhs).reshape(*orig_shape[:-1], weight.shape[0])
 
@@ -47,19 +50,20 @@ class _NPUBatchedKLinear(torch.autograd.Function):
         x_2d, weight = ctx.saved_tensors
         dy_2d = grad_output.reshape(-1, weight.shape[0]).contiguous()
         rows = dy_2d.shape[0]
+        splits = ctx.splits
         dx = None
         dw = None
         if ctx.needs_input_grad[0]:
             dx = torch.mm(dy_2d, weight).reshape(ctx.orig_shape)
         if ctx.needs_input_grad[1]:
-            if rows >= 16384 and rows % 8 == 0:
-                chunk = rows // 8
-                dy_b = dy_2d.view(8, chunk, weight.shape[0]).transpose(1, 2)
-                x_b = x_2d.contiguous().view(8, chunk, x_2d.shape[1])
+            if rows >= 16384 and rows % splits == 0:
+                chunk = rows // splits
+                dy_b = dy_2d.view(splits, chunk, weight.shape[0]).transpose(1, 2)
+                x_b = x_2d.contiguous().view(splits, chunk, x_2d.shape[1])
                 dw = torch.bmm(dy_b, x_b).sum(dim=0)
             else:
                 dw = torch.mm(dy_2d.t(), x_2d)
-        return dx, dw, None
+        return dx, dw, None, None
 
 
 def _has_module_hooks(module: nn.Module) -> bool:
@@ -76,7 +80,8 @@ def _has_module_hooks(module: nn.Module) -> bool:
     )
 
 
-def _npu_bf16_linear(layer: nn.Module, x: torch.Tensor) -> torch.Tensor:
+def npu_bf16_linear(layer: nn.Module, x: torch.Tensor) -> torch.Tensor:
+    """Run BF16 ``nn.Linear`` with batched-K ``dw`` and contiguous large RHS on Ascend."""
     if (
         type(layer) is nn.Linear
         and layer.bias is None
@@ -91,12 +96,12 @@ def _npu_bf16_linear(layer: nn.Module, x: torch.Tensor) -> torch.Tensor:
         and not torch.is_autocast_enabled("npu")
         and not _has_module_hooks(layer)
     ):
-        # Materialize the contiguous transpose on wide-K projections (like w2)
+        max_dim = max(layer.weight.shape[0], layer.weight.shape[1])
+        # Materialize the contiguous transpose for large FFN weights (w1 and w2)
         # to avoid slower non-contiguous RHS handling in F.linear on Ascend.
-        contig_rhs = (
-            layer.weight.shape[0] * 2 <= layer.weight.shape[1] and layer.weight.shape[1] >= 2048
-        )
-        return _NPUBatchedKLinear.apply(x, layer.weight, contig_rhs)
+        contig_rhs = max_dim >= 2048
+        splits = 4 if max_dim <= 1024 else 8
+        return _NPUBatchedKLinear.apply(x, layer.weight, contig_rhs, splits)
     return layer(x)
 
 
@@ -596,7 +601,7 @@ class _DenseFeedForward(nn.Module):
                 if projected is not None:
                     return projected
             hidden = self.film.modulate(hidden, token_embeddings)
-        return _npu_bf16_linear(self.w2, hidden)
+        return npu_bf16_linear(self.w2, hidden)
 
     def num_flops_per_token(self, seq_len: int) -> int:
         del seq_len
@@ -728,7 +733,7 @@ class UngatedFeedForward(_DenseFeedForward):
         self, x: torch.Tensor, *, input_ids: torch.Tensor | None = None
     ) -> torch.Tensor:
         del input_ids
-        return self.activation_fn(_npu_bf16_linear(self.w1, x))
+        return self.activation_fn(npu_bf16_linear(self.w1, x))
 
 
 @dataclass

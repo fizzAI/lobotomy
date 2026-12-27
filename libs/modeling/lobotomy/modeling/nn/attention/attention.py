@@ -12,6 +12,7 @@ from lobotomy.config.exceptions import OLMoConfigurationError
 from lobotomy.runtime.accelerator import resolve
 
 from ..buffer_cache import BufferCache
+from ..feed_forward import npu_bf16_linear
 from ..layer_norm import LayerNorm, LayerNormConfig
 from ..param import mark_hyperball_exempt
 from ..rope import (
@@ -381,7 +382,7 @@ class Attention(SequenceMixer):
         q = self._premix_fused_queries(x, B, T)
         k, v = self._project_kv(x)
         if q is None:
-            q = self.w_q(x)
+            q = npu_bf16_linear(self.w_q, x)
             if self.clip_qkv is not None:
                 q.clamp_(min=-self.clip_qkv, max=self.clip_qkv)
                 k.clamp_(min=-self.clip_qkv, max=self.clip_qkv)
@@ -464,7 +465,7 @@ class Attention(SequenceMixer):
 
         # Fold the heads back into the model width, giving (batch_size, seq_len, d_model).
         att = att.view(batch_size, seq_len, -1)
-        return self.w_out(att)
+        return npu_bf16_linear(self.w_out, att)
 
     def _expand_queries(self, q: torch.Tensor, batch_size: int, seq_len: int) -> torch.Tensor:
         del batch_size, seq_len
