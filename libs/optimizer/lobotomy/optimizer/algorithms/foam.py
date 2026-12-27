@@ -104,15 +104,17 @@ def _npu_eigenbasis(
     if covariance.device.type != "npu" or covariance.dtype != torch.float32:
         return None
     try:
-        from lobotomy.modeling.kernels._triton import npu_triton_ready
-    except ImportError:
-        return None
-    if not npu_triton_ready("the blocked Jacobi eigendecomposition"):
-        return None
-    try:
+        from lobotomy.modeling.kernels.npu import ascendc
         from lobotomy.modeling.kernels.npu.eigh import blocked_jacobi_eigh
     except ImportError:
         return None
+    if not ascendc.has_ascendc_kernels():
+        try:
+            from lobotomy.modeling.kernels._triton import npu_triton_ready
+        except ImportError:
+            return None
+        if not npu_triton_ready("the blocked Jacobi eigendecomposition"):
+            return None
     if tolerance is not None and tolerance > 0.0:
         return blocked_jacobi_eigh(covariance, tolerance=tolerance)
     return blocked_jacobi_eigh(covariance)
@@ -496,7 +498,7 @@ def foam_direction(
         rotated_second_moment = corrected_rows.unsqueeze(1) * corrected_columns.unsqueeze(0)
     else:
         normalizer = corrected_rows.abs().sum() * corrected_columns.abs().sum()
-        safe_normalizer = normalizer.clamp_min(torch.finfo(normalizer.dtype).tiny)
+        safe_normalizer = torch.where(normalizer > 0, normalizer, torch.ones_like(normalizer))
         if mode == "partial_kl":
             if "foam_raw_trace" not in state:
                 state["foam_raw_trace"] = torch.zeros(
@@ -507,7 +509,7 @@ def foam_direction(
             trace = covariance.trace().to(dtype=compute_dtype)
         if correct_trace_bias:
             trace = trace / bias_correction2
-        scale = trace / safe_normalizer
+        scale = torch.where(normalizer > 0, trace / safe_normalizer, torch.zeros_like(trace))
         rotated_second_moment = scale * corrected_rows.unsqueeze(1) * corrected_columns.unsqueeze(0)
 
     denominator = rotated_second_moment.sqrt().add_(eps)

@@ -153,19 +153,20 @@ def run_identity_mix(connection, residual):
     read_projection = read.projection
     if residual.dtype != read_projection.weight.dtype:
         return None
-    weights = torch.cat((read_projection.weight, write_gate.projection.weight), dim=0)
     if residual.device.type == "npu":
         from ...kernels.npu import hyper_mix
 
         if not hyper_mix.ascendc_identity_ready(
             residual,
-            weights,
+            read_projection.weight,
+            write_gate.projection.weight,
             read.base,
             write_gate.base,
             read.scale,
             write_gate.scale,
         ):
             return None
+        weights = torch.cat((read_projection.weight, write_gate.projection.weight), dim=0)
         mixed, write = hyper_mix.identity_mix_ascend(
             residual,
             weights,
@@ -178,6 +179,7 @@ def run_identity_mix(connection, residual):
         return mixed, write, None
     if residual.device.type != "cuda":
         return None
+    weights = torch.cat((read_projection.weight, write_gate.projection.weight), dim=0)
     try:
         from ...kernels.cuda.hyper_mix import identity_mix
     except ImportError:

@@ -527,6 +527,17 @@ class _DenseFeedForward(nn.Module):
                     return projected
             hidden = self.film.modulate(hidden, token_embeddings)
         w2 = self.w2
+        module_ns = nn.modules.module
+        has_hooks = bool(
+            w2._forward_hooks  # noqa: SLF001
+            or w2._forward_pre_hooks  # noqa: SLF001
+            or w2._backward_hooks  # noqa: SLF001
+            or w2._backward_pre_hooks  # noqa: SLF001
+            or module_ns._global_forward_hooks  # noqa: SLF001
+            or module_ns._global_forward_pre_hooks  # noqa: SLF001
+            or module_ns._global_backward_hooks  # noqa: SLF001
+            or module_ns._global_backward_pre_hooks  # noqa: SLF001
+        )
         if (
             type(w2) is nn.Linear
             and w2.bias is None
@@ -537,8 +548,10 @@ class _DenseFeedForward(nn.Module):
             and w2.weight.shape[0] * 2 <= w2.weight.shape[1]
             and w2.weight.shape[1] >= 2048
             and not torch.is_autocast_enabled("npu")
-            and not (w2._forward_hooks or w2._forward_pre_hooks)  # noqa: SLF001
+            and not has_hooks
         ):
+            # Materializing the contiguous transpose avoids slower non-contiguous
+            # RHS handling inside F.linear on wide BF16 Ascend matrices.
             return torch.matmul(hidden, w2.weight.t().contiguous())
         return w2(hidden)
 

@@ -513,3 +513,28 @@ def test_foam_hyperball_projects_matrix_to_initial_norm() -> None:
         parameter.grad = torch.randn_like(parameter)
         optimizer.step()
     torch.testing.assert_close(parameter.norm(), initial_norm)
+
+
+def test_foam_zero_normalizer_with_nonzero_trace_stays_finite() -> None:
+    from lobotomy.optimizer.algorithms.foam import foam_direction
+
+    state: dict[str, object] = {
+        "foam_input_covariance": torch.eye(6, dtype=torch.float32),
+        "foam_input_orthogonal": torch.eye(6, dtype=torch.float32),
+        "moment1_ema": torch.ones(4, 6, dtype=torch.float32),
+        "foam_row_second_moment": torch.zeros(4, dtype=torch.float32),
+        "foam_column_second_moment": torch.zeros(6, dtype=torch.float32),
+    }
+    direction, denominator = foam_direction(
+        torch.zeros(4, 6, dtype=torch.float32),
+        state,
+        betas=(0.9, 0.99),
+        step=2,
+        eps=1e-8,
+        precondition_frequency=10,
+        tolerance=0.0,
+        mode="foam",
+        correct_trace_bias=False,
+    )
+    assert torch.isfinite(direction).all()
+    assert torch.isfinite(denominator).all()

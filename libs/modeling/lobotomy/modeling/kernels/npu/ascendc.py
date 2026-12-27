@@ -118,6 +118,18 @@ def _current_stream_ptr(device: torch.device) -> int:
 
 
 @cache
+def _device_core_counts(device: torch.device) -> tuple[int, int]:
+    """Return ``(cube_core_num, vector_core_num)`` for ``device``."""
+    npu = resolve("npu").module
+    props = npu.get_device_properties(device)
+    cube = int(props.cube_core_num)
+    vector = int(props.vector_core_num)
+    if cube < 1 or vector < 1:
+        raise RuntimeError(f"Invalid NPU core counts for {device}: cube={cube}, vector={vector}")
+    return cube, vector
+
+
+@cache
 def _add_launcher() -> Callable[..., None]:
     library = load_ascendc_kernels()
     function = library.launch_ascendc_add
@@ -177,7 +189,7 @@ def _eigh_tables(device: torch.device) -> tuple[torch.Tensor, ...]:
 
     row_base = (idx * m * 4).to(torch.int32)
     row_select = (idx[:, None].expand(m, m) * 4).to(torch.int32)
-    col_base = ((torch.zeros(m, dtype=torch.int64)[:, None] + idx[None, :]) * 4).to(torch.int32)
+    col_base = (idx[None, :].expand(m, m) * 4).to(torch.int32)
     diag_off = ((idx * m + idx) * 4).to(torch.int32)
     tensors = (
         torch.stack(partner_bases),
@@ -193,13 +205,13 @@ def _eigh_tables(device: torch.device) -> tuple[torch.Tensor, ...]:
 
 @cache
 def _eigh_launcher() -> Callable[..., None]:
-    function = _require_eigh_library_function("launch_ascendc_eigh_fused")
-    function.argtypes = [ctypes.c_void_p] * 15 + [ctypes.c_int32] * 8 + [ctypes.c_void_p]
+    function = _require_library_function("launch_ascendc_eigh_fused")
+    function.argtypes = [ctypes.c_void_p] * 15 + [ctypes.c_int32] * 9 + [ctypes.c_void_p]
     function.restype = None
     return function
 
 
-def _require_eigh_library_function(name: str):
+def _require_library_function(name: str):
     library = load_ascendc_kernels()
     function = getattr(library, name, None)
     if function is None:
@@ -316,6 +328,7 @@ def make_ascendc_eigh_fused_solver(
     )
     row_tiles = nb // row_tile
     col_tiles = nb // col_tile
+    cube_cores, _ = _device_core_counts(device)
 
     def run() -> None:
         stream = _current_stream_ptr(device)
@@ -329,6 +342,7 @@ def make_ascendc_eigh_fused_solver(
             row_tiles,
             col_tile,
             col_tiles,
+            cube_cores,
             ctypes.c_void_p(stream),
         )
 
@@ -368,7 +382,7 @@ def ascendc_eigh_fused(
 
 @cache
 def _ihc_forward_launcher() -> Callable[..., None]:
-    function = _require_eigh_library_function("launch_ascendc_ihc_forward")
+    function = _require_library_function("launch_ascendc_ihc_forward")
     function.argtypes = [
         ctypes.c_void_p,
         ctypes.c_void_p,
@@ -384,6 +398,7 @@ def _ihc_forward_launcher() -> Callable[..., None]:
         ctypes.c_int32,
         ctypes.c_float,
         ctypes.c_int32,
+        ctypes.c_int32,
         ctypes.c_void_p,
     ]
     function.restype = None
@@ -392,11 +407,11 @@ def _ihc_forward_launcher() -> Callable[..., None]:
 
 @cache
 def _ihc_backward_launcher() -> Callable[..., None]:
-    function = _require_eigh_library_function("launch_ascendc_ihc_backward")
+    function = _require_library_function("launch_ascendc_ihc_backward")
     function.argtypes = [ctypes.c_void_p] * 21 + [
         ctypes.c_int32,
         ctypes.c_int32,
-        ctypes.c_float,
+        ctypes.c_int32,
         ctypes.c_int32,
         ctypes.c_int32,
         ctypes.c_void_p,
@@ -406,6 +421,48 @@ def _ihc_backward_launcher() -> Callable[..., None]:
 
 
 _IHC_DRAW_SLAB = 32768
+_IHC_MAX_K = 4096
+_IHC_ROW_BLOCK = 16
+
+
+def _validate_ihc_common(
+    name: str,
+    residual: torch.Tensor,
+    weights: torch.Tensor,
+    read_base: torch.Tensor,
+    write_base: torch.Tensor,
+    read_scale: torch.Tensor,
+    write_scale: torch.Tensor,
+) -> tuple[int, int, int]:
+    if residual.device.type != "npu":
+        raise ValueError(f"{name} expects NPU tensors")
+    if residual.dtype not in (torch.float32, torch.bfloat16):
+        raise ValueError(f"{name} expects float32 or bfloat16 tensors")
+    if residual.ndim < 2:
+        raise ValueError(f"{name} expects residual with at least 2 dimensions")
+    tensors = (residual, weights, read_base, write_base, read_scale, write_scale)
+    if any(t.device != residual.device or t.dtype != residual.dtype for t in tensors):
+        raise ValueError(f"{name} expects matching device and dtype tensors")
+    if any(not t.is_contiguous() for t in tensors):
+        raise ValueError(f"{name} expects contiguous tensors")
+    k = residual.shape[-1]
+    if k <= 0 or k > _IHC_MAX_K or k % 256:
+        raise ValueError(
+            f"{name} expects residual width to be a positive multiple of 256 up to {_IHC_MAX_K}"
+        )
+    rows = residual.numel() // k
+    if rows < _IHC_ROW_BLOCK or rows % _IHC_ROW_BLOCK:
+        raise ValueError(f"{name} expects row count to be a positive multiple of {_IHC_ROW_BLOCK}")
+    if weights.shape != (8, k):
+        raise ValueError(f"{name} expects weights with shape (8, {k}), got {tuple(weights.shape)}")
+    if (
+        read_base.numel() != 4
+        or write_base.numel() != 4
+        or read_scale.numel() != 1
+        or write_scale.numel() != 1
+    ):
+        raise ValueError(f"{name} expects 4-element bases and 1-element scales")
+    return rows, k, k // 4
 
 
 def ascendc_ihc_forward(
@@ -418,19 +475,17 @@ def ascendc_ihc_forward(
     eps: float,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Run the fused Ascend C identity-HC read forward kernel."""
-    if residual.device.type != "npu":
-        raise ValueError("ascendc_ihc_forward expects NPU tensors")
-    if residual.dtype not in (torch.float32, torch.bfloat16):
-        raise ValueError("ascendc_ihc_forward expects float32 or bfloat16 tensors")
-    tensors = (residual, weights, read_base, write_base, read_scale, write_scale)
-    if any(t.device != residual.device or t.dtype != residual.dtype for t in tensors):
-        raise ValueError("ascendc_ihc_forward expects matching device and dtype tensors")
-    if any(not t.is_contiguous() for t in tensors):
-        raise ValueError("ascendc_ihc_forward expects contiguous tensors")
-    k = residual.shape[-1]
-    rows = residual.numel() // k
-    d = k // 4
+    rows, k, d = _validate_ihc_common(
+        "ascendc_ihc_forward",
+        residual,
+        weights,
+        read_base,
+        write_base,
+        read_scale,
+        write_scale,
+    )
     device = residual.device
+    cube_cores, _ = _device_core_counts(device)
     mixed = residual.new_empty((*residual.shape[:-1], d))
     write = residual.new_empty((*residual.shape[:-1], 4, 1))
     raw = torch.empty((rows, 16), device=device, dtype=residual.dtype)
@@ -452,6 +507,7 @@ def ascendc_ihc_forward(
         k,
         eps,
         1 if residual.dtype == torch.bfloat16 else 0,
+        cube_cores,
         ctypes.c_void_p(stream),
     )
     return mixed, write, raw, inv
@@ -470,13 +526,49 @@ def ascendc_ihc_backward(
     grad_write: torch.Tensor,
 ) -> tuple[torch.Tensor, ...]:
     """Run the fused Ascend C identity-HC read backward kernel."""
-    if residual.device.type != "npu":
-        raise ValueError("ascendc_ihc_backward expects NPU tensors")
-    if residual.dtype not in (torch.float32, torch.bfloat16):
-        raise ValueError("ascendc_ihc_backward expects float32 or bfloat16 tensors")
-    k = residual.shape[-1]
-    rows = residual.numel() // k
+    rows, k, d = _validate_ihc_common(
+        "ascendc_ihc_backward",
+        residual,
+        weights,
+        read_base,
+        write_base,
+        read_scale,
+        write_scale,
+    )
     device = residual.device
+    dtype = residual.dtype
+    for tensor, expected_dtype, label in (
+        (raw, dtype, "raw"),
+        (inv, torch.float32, "inv"),
+        (grad_mixed, dtype, "grad_mixed"),
+        (grad_write, dtype, "grad_write"),
+    ):
+        if tensor.device != device or tensor.dtype != expected_dtype or not tensor.is_contiguous():
+            raise ValueError(
+                f"ascendc_ihc_backward expects contiguous {expected_dtype} {label} on {device}"
+            )
+    if raw.shape != (rows, 16):
+        raise ValueError(
+            f"ascendc_ihc_backward expects raw with shape ({rows}, 16), got {tuple(raw.shape)}"
+        )
+    if inv.shape != (rows,):
+        raise ValueError(
+            f"ascendc_ihc_backward expects inv with shape ({rows},), got {tuple(inv.shape)}"
+        )
+    expected_mixed_shape = (*residual.shape[:-1], d)
+    if grad_mixed.shape != expected_mixed_shape:
+        raise ValueError(
+            f"ascendc_ihc_backward expects grad_mixed with shape {expected_mixed_shape}, "
+            f"got {tuple(grad_mixed.shape)}"
+        )
+    expected_write_shape = (*residual.shape[:-1], 4, 1)
+    if grad_write.shape != expected_write_shape:
+        raise ValueError(
+            f"ascendc_ihc_backward expects grad_write with shape {expected_write_shape}, "
+            f"got {tuple(grad_write.shape)}"
+        )
+    cube_cores, _ = _device_core_counts(device)
+    grid = max(1, min(rows // _IHC_ROW_BLOCK, cube_cores))
     grad_residual = torch.empty_like(residual)
     grad_weights = torch.empty_like(weights)
     grad_read_base = torch.empty_like(read_base)
@@ -485,11 +577,11 @@ def ascendc_ihc_backward(
     grad_write_scale = torch.empty_like(write_scale)
     draw_stride = min(rows, _IHC_DRAW_SLAB)
     nslabs = (rows + draw_stride - 1) // draw_stride
-    dP = torch.empty((rows, 16), device=device, dtype=residual.dtype)
-    draw_t = torch.empty((nslabs, 16, draw_stride), device=device, dtype=residual.dtype)
+    dP = torch.empty((rows, 16), device=device, dtype=dtype)
+    draw_t = torch.empty((nslabs, 16, draw_stride), device=device, dtype=dtype)
     d_inv = torch.empty((rows,), device=device, dtype=torch.float32)
-    read_gate = torch.empty((rows, 4), device=device, dtype=residual.dtype)
-    partial = torch.empty((40, 128), device=device, dtype=torch.float32)
+    read_gate = torch.empty((rows, 4), device=device, dtype=dtype)
+    partial = torch.empty((grid * 2, 128), device=device, dtype=torch.float32)
     launcher = _ihc_backward_launcher()
     stream = _current_stream_ptr(device)
     launcher(
@@ -516,9 +608,9 @@ def ascendc_ihc_backward(
         partial.data_ptr(),
         rows,
         k,
-        0.0,
         draw_stride,
-        1 if residual.dtype == torch.bfloat16 else 0,
+        1 if dtype == torch.bfloat16 else 0,
+        cube_cores,
         ctypes.c_void_p(stream),
     )
     return (
@@ -533,11 +625,12 @@ def ascendc_ihc_backward(
 
 @cache
 def _relu2_forward_launcher() -> Callable[..., None]:
-    function = _require_eigh_library_function("launch_ascendc_relu2_forward")
+    function = _require_library_function("launch_ascendc_relu2_forward")
     function.argtypes = [
         ctypes.c_void_p,
         ctypes.c_void_p,
         ctypes.c_int64,
+        ctypes.c_int32,
         ctypes.c_int32,
         ctypes.c_void_p,
     ]
@@ -547,12 +640,13 @@ def _relu2_forward_launcher() -> Callable[..., None]:
 
 @cache
 def _relu2_backward_launcher() -> Callable[..., None]:
-    function = _require_eigh_library_function("launch_ascendc_relu2_backward")
+    function = _require_library_function("launch_ascendc_relu2_backward")
     function.argtypes = [
         ctypes.c_void_p,
         ctypes.c_void_p,
         ctypes.c_void_p,
         ctypes.c_int64,
+        ctypes.c_int32,
         ctypes.c_int32,
         ctypes.c_void_p,
     ]
@@ -568,6 +662,9 @@ def ascendc_relu2_forward(x: torch.Tensor) -> torch.Tensor:
         raise ValueError("ascendc_relu2_forward expects float32 or bfloat16 tensors")
     if not x.is_contiguous():
         raise ValueError("ascendc_relu2_forward expects contiguous tensors")
+    if x.numel() <= 0 or x.numel() % 16:
+        raise ValueError("ascendc_relu2_forward expects a positive multiple of 16 elements")
+    _, vector_cores = _device_core_counts(x.device)
     out = torch.empty_like(x)
     stream = _current_stream_ptr(x.device)
     _relu2_forward_launcher()(
@@ -575,6 +672,7 @@ def ascendc_relu2_forward(x: torch.Tensor) -> torch.Tensor:
         out.data_ptr(),
         x.numel(),
         1 if x.dtype == torch.bfloat16 else 0,
+        vector_cores,
         ctypes.c_void_p(stream),
     )
     return out
@@ -588,6 +686,9 @@ def ascendc_relu2_backward(x: torch.Tensor, dy: torch.Tensor) -> torch.Tensor:
         raise ValueError("ascendc_relu2_backward expects matching float32 or bfloat16 tensors")
     if not x.is_contiguous() or not dy.is_contiguous() or x.shape != dy.shape:
         raise ValueError("ascendc_relu2_backward expects matching contiguous tensors")
+    if x.numel() <= 0 or x.numel() % 16:
+        raise ValueError("ascendc_relu2_backward expects a positive multiple of 16 elements")
+    _, vector_cores = _device_core_counts(x.device)
     out = torch.empty_like(x)
     stream = _current_stream_ptr(x.device)
     _relu2_backward_launcher()(
@@ -596,6 +697,7 @@ def ascendc_relu2_backward(x: torch.Tensor, dy: torch.Tensor) -> torch.Tensor:
         out.data_ptr(),
         x.numel(),
         1 if x.dtype == torch.bfloat16 else 0,
+        vector_cores,
         ctypes.c_void_p(stream),
     )
     return out

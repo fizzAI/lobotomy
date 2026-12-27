@@ -315,11 +315,12 @@ def _ascendc_eigh_impl(
     m = _ASCENDC_M
 
     device = matrix.device
-    a = torch.empty((nb, nb), device=device, dtype=torch.float32)
-    vt = torch.empty((nb, nb), device=device, dtype=torch.float32)
-    init_tile = _tile_size(nb)
-    init_tiles = triton.cdiv(nb, init_tile)
-    _init_padded[(init_tiles, init_tiles)](matrix, a, vt, n, nb, init_tile, init_tile)
+    if n == nb:
+        a = matrix.clone()
+    else:
+        a = torch.zeros((nb, nb), device=device, dtype=torch.float32)
+        a[:n, :n].copy_(matrix)
+    vt = torch.eye(nb, device=device, dtype=torch.float32)
 
     pairs = blocks // 2
     rotations = torch.empty((pairs, m, m), device=device, dtype=torch.float32)
@@ -408,7 +409,8 @@ def blocked_jacobi_eigh(
 
     Returns ascending eigenvalues and eigenvectors as columns, matching
     ``torch.linalg.eigh``. Positive ``tolerance`` permits early stopping once
-    the rotated matrix's off-diagonal Frobenius ratio falls below it; this is
+    the rotated matrix's off-diagonal Frobenius ratio falls below it on the
+    Ascend C path (the Triton fallback always runs fixed sweeps); this is
     intended for approximate preconditioner bases rather than exact output.
     """
     if matrix.ndim != 2 or matrix.shape[0] != matrix.shape[1]:

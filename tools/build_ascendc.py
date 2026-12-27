@@ -138,7 +138,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     cann_base = _cann_base()
-    compiler = args.compiler or _find_bisheng(cann_base)
+    if args.compiler is not None:
+        compiler = shutil.which(args.compiler)
+        if compiler is None:
+            raise SystemExit(f"Ascend C compiler {args.compiler!r} was not found in PATH.")
+    else:
+        compiler = _find_bisheng(cann_base)
     arch = args.arch or _default_arch()
     output = args.output if args.output.is_absolute() else Path.cwd() / args.output
     command = build_command(

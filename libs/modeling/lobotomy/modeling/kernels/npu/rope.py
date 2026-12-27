@@ -47,7 +47,7 @@ def _rotate_heads(
     x: torch.Tensor, sin: torch.Tensor, cos: torch.Tensor, transpose: bool
 ) -> torch.Tensor:
     batch, seq, heads, head_dim = x.shape
-    # Tuned token blocks: 8 for 16 heads, 32 for 2 heads.
+    # Tuned token blocks: 8 for 16 heads, 16 for 8 heads, 32 for 2 or 4 heads.
     bt = 8 if heads == 16 else (16 if heads == 8 else 32)
     y = torch.empty_like(x)
     _rotate[(batch * seq // bt,)](x, sin, cos, y, seq, heads, head_dim // 2, bt, transpose)
@@ -84,6 +84,9 @@ def try_fused_rope(x: torch.Tensor, sin: torch.Tensor, cos: torch.Tensor) -> tor
         or not x.is_contiguous()
         or x.dtype != torch.bfloat16
     ):
+        return None
+    bt = 8 if x.shape[2] == 16 else (16 if x.shape[2] == 8 else 32)
+    if (x.shape[0] * x.shape[1]) % bt:
         return None
     for table in (sin, cos):
         if (

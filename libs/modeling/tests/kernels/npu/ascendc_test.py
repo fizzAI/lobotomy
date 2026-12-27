@@ -107,7 +107,6 @@ def test_ascendc_eigh_fused_solver_validates_inputs():
 @requires_npu
 def test_ascendc_eigh_kernel_matches_torch():
     _ensure_kernels()
-    pytest.importorskip("triton")
     from lobotomy.modeling.kernels.npu.eigh import blocked_jacobi_eigh
 
     torch.manual_seed(0)
@@ -116,10 +115,15 @@ def test_ascendc_eigh_kernel_matches_torch():
     matrix = g @ g.T / n + 1e-3 * torch.eye(n, device="npu", dtype=torch.float32)
     values, vectors = blocked_jacobi_eigh(matrix)
     expected = torch.linalg.eigh(matrix.cpu().double())[0]
-    torch.testing.assert_close(values.cpu().double(), expected, atol=2e-3, rtol=2e-3)
-    residual = matrix.cpu().double() @ vectors.cpu().double()
-    residual -= vectors.cpu().double() * values.cpu().double()
+    values_cpu = values.cpu().double()
+    vectors_cpu = vectors.cpu().double()
+    matrix_cpu = matrix.cpu().double()
+    torch.testing.assert_close(values_cpu, expected, atol=2e-3, rtol=2e-3)
+    assert float(torch.diff(values_cpu).min().item()) >= 0.0
+    residual = matrix_cpu @ vectors_cpu - vectors_cpu * values_cpu
     assert float(residual.abs().max().item()) < 2e-3
+    orthogonality = vectors_cpu.T @ vectors_cpu - torch.eye(n, dtype=torch.float64)
+    assert float(orthogonality.abs().max().item()) < 2e-3
 
 
 def _assert_rms_close(actual, expected, *, rtol, atol):
@@ -251,7 +255,7 @@ def test_ascendc_identity_hyperconnection_uses_fused_kernel(monkeypatch, dtype, 
             (grad_mixed, grad_updated),
             allow_unused=True,
         )
-    assert calls == [True]
+    assert calls == ([] if autocast else [True])
     assert handle.residual is None
     with monkeypatch.context() as patch:
         patch.setattr(fusion, "run_identity_mix", lambda *args, **kwargs: None)
@@ -345,3 +349,79 @@ def test_ascendc_relu2_matches_reference(dtype):
     else:
         _assert_rms_close(actual, expected.detach(), rtol=2e-2, atol=1e-3)
         _assert_rms_close(actual_grad, expected_grad, rtol=2e-2, atol=1e-3)
+
+
+@requires_npu
+def test_ascendc_ihc_and_relu2_validate_inputs():
+    _ensure_kernels()
+    x = torch.randn(16, 256, device="npu", dtype=torch.bfloat16)
+    w = torch.randn(8, 256, device="npu", dtype=torch.bfloat16)
+    rb = torch.zeros(4, 1, device="npu", dtype=torch.bfloat16)
+    wb = torch.zeros(4, 1, device="npu", dtype=torch.bfloat16)
+    rs = torch.zeros(1, device="npu", dtype=torch.bfloat16)
+    ws = torch.zeros(1, device="npu", dtype=torch.bfloat16)
+    with pytest.raises(ValueError, match="multiple of 256"):
+        ascendc.ascendc_ihc_forward(
+            torch.randn(16, 128, device="npu", dtype=torch.bfloat16),
+            torch.randn(8, 128, device="npu", dtype=torch.bfloat16),
+            rb,
+            wb,
+            rs,
+            ws,
+            1e-6,
+        )
+    with pytest.raises(ValueError, match="multiple of 16"):
+        ascendc.ascendc_ihc_forward(
+            torch.randn(10, 256, device="npu", dtype=torch.bfloat16), w, rb, wb, rs, ws, 1e-6
+        )
+    with pytest.raises(ValueError, match="weights with shape"):
+        ascendc.ascendc_ihc_forward(
+            x, torch.randn(4, 256, device="npu", dtype=torch.bfloat16), rb, wb, rs, ws, 1e-6
+        )
+    with pytest.raises(ValueError, match="raw with shape"):
+        ascendc.ascendc_ihc_backward(
+            x,
+            w,
+            torch.empty(16, 8, device="npu", dtype=torch.bfloat16),
+            torch.empty(16, device="npu", dtype=torch.float32),
+            rb,
+            wb,
+            rs,
+            ws,
+            torch.empty(16, 64, device="npu", dtype=torch.bfloat16),
+            torch.empty(16, 4, 1, device="npu", dtype=torch.bfloat16),
+        )
+    with pytest.raises(ValueError, match="multiple of 16"):
+        ascendc.ascendc_relu2_forward(torch.randn(10, device="npu", dtype=torch.bfloat16))
+    with pytest.raises(ValueError, match="multiple of 16"):
+        ascendc.ascendc_relu2_backward(
+            torch.randn(10, device="npu", dtype=torch.bfloat16),
+            torch.randn(10, device="npu", dtype=torch.bfloat16),
+        )
+
+
+@requires_npu
+def test_relu2_fallbacks_and_mixed_grad_dtype():
+    _ensure_kernels()
+    import torch.nn.functional as F
+
+    from lobotomy.modeling.kernels.npu.relu2 import relu2
+
+    # Non-multiple-of-16, empty, and non-contiguous inputs fall back cleanly.
+    for tensor in (
+        torch.randn(10, device="npu", dtype=torch.float32),
+        torch.empty(0, device="npu", dtype=torch.bfloat16),
+        torch.randn(8, 16, device="npu", dtype=torch.float32).t(),
+    ):
+        got = relu2(tensor)
+        torch.testing.assert_close(got, F.relu(tensor).square())
+
+    # Mixed upstream gradient dtype casts to input dtype in backward.
+    x = torch.randn(4, 32, device="npu", dtype=torch.bfloat16, requires_grad=True)
+    y = relu2(x)
+    dy = torch.randn_like(y, dtype=torch.float32)
+    (grad,) = torch.autograd.grad(y, x, dy)
+    assert grad.dtype == x.dtype
+    ref_x = x.detach().clone().requires_grad_()
+    (ref_grad,) = torch.autograd.grad(F.relu(ref_x).square(), ref_x, dy.to(x.dtype))
+    _assert_rms_close(grad, ref_grad, rtol=2e-2, atol=1e-3)

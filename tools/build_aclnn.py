@@ -108,8 +108,9 @@ def build_command(
     command.extend(f"-I{include_dir}" for include_dir in include_dirs if include_dir.is_dir())
     command.extend(str(source) for source in sources)
     for library_dir in library_dirs:
-        command.append(f"-L{library_dir}")
-        command.append(f"-Wl,-rpath,{library_dir}")
+        if library_dir.is_dir():
+            command.append(f"-L{library_dir}")
+            command.append(f"-Wl,-rpath,{library_dir}")
     command.extend(
         [
             "-ltorch",

@@ -7,7 +7,6 @@
 #include <aclnn/acl_meta.h>
 
 #include <cstdint>
-#include <vector>
 
 namespace lobotomy::aclnn {
 
@@ -23,8 +22,8 @@ inline void check_npu_f32_contiguous(const at::Tensor& tensor, const char* name)
 
 inline aclTensor* create_tensor(const at::Tensor& tensor) {
   check_npu_f32_contiguous(tensor, "tensor");
-  const auto sizes = tensor.sizes().vec();
-  const auto strides = tensor.strides().vec();
+  const auto sizes = tensor.sizes();
+  const auto strides = tensor.strides();
   aclTensor* descriptor = aclCreateTensor(
       sizes.data(),
       static_cast<uint64_t>(sizes.size()),
@@ -75,7 +74,9 @@ class ScalarHandle {
 };
 
 inline aclrtStream current_stream(const at::Tensor& tensor) {
-  return c10_npu::getCurrentNPUStream(tensor.device().index()).stream(false);
+  // Drain the torch-npu task queue before returning the raw stream so direct
+  // ACLNN launches stay ordered after earlier queued PyTorch and Triton ops.
+  return c10_npu::getCurrentNPUStream(tensor.device().index()).stream(true);
 }
 
 class Workspace {

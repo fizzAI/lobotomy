@@ -54,7 +54,7 @@ def _relu2_backward(ctx, dy):
         return (None,)
     if torch.is_grad_enabled():
         return (2.0 * F.relu(x) * dy.to(dtype=x.dtype),)
-    return (_relu2_backward_op(x, dy.contiguous()),)
+    return (_relu2_backward_op(x, dy.to(dtype=x.dtype).contiguous()),)
 
 
 torch.library.register_autograd(

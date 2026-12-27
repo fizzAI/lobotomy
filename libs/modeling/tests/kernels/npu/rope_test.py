@@ -59,3 +59,20 @@ def test_fused_rope_declines_unsupported_layouts_and_trainable_tables():
     assert try_fused_rope(x, sin[..., :64], cos[..., :64]) is None
     assert try_fused_rope(x, sin.expand(2, -1, -1, -1), cos) is None
     assert try_fused_rope(x, sin.requires_grad_(), cos) is None
+    # Batch*seq must be divisible by the per-head-count token block size (16 for 8 heads, 32 for 4).
+    assert (
+        try_fused_rope(
+            torch.randn(1, 8, 8, 128, device="npu", dtype=torch.bfloat16),
+            torch.randn(1, 8, 1, 128, device="npu"),
+            torch.randn(1, 8, 1, 128, device="npu"),
+        )
+        is None
+    )
+    assert (
+        try_fused_rope(
+            torch.randn(1, 16, 4, 128, device="npu", dtype=torch.bfloat16),
+            torch.randn(1, 16, 1, 128, device="npu"),
+            torch.randn(1, 16, 1, 128, device="npu"),
+        )
+        is None
+    )

@@ -516,7 +516,8 @@ def stream_update(x, output, gate):
 # ---------------------------------------------------------------------------
 def ascendc_identity_ready(
     residual: torch.Tensor,
-    weights: torch.Tensor,
+    read_weight: torch.Tensor,
+    write_weight: torch.Tensor,
     read_base: torch.Tensor,
     write_base: torch.Tensor,
     read_scale: torch.Tensor,
@@ -527,6 +528,8 @@ def ascendc_identity_ready(
 
     if residual.device.type != "npu" or not ascendc.has_ascendc_kernels():
         return False
+    if torch.is_autocast_enabled("npu"):
+        return False
     if residual.ndim < 2 or residual.dtype not in (torch.float32, torch.bfloat16):
         return False
     k = residual.shape[-1]
@@ -535,9 +538,17 @@ def ascendc_identity_ready(
     rows = residual.numel() // k
     if rows < 16 or rows % 16:
         return False
-    if weights.shape != (8, k) or weights.dtype != residual.dtype:
+    if read_weight.shape != (4, k) or write_weight.shape != (4, k):
         return False
-    tensors = (residual, weights, read_base, write_base, read_scale, write_scale)
+    tensors = (
+        residual,
+        read_weight,
+        write_weight,
+        read_base,
+        write_base,
+        read_scale,
+        write_scale,
+    )
     if any(
         t.device != residual.device or t.dtype != residual.dtype or not t.is_contiguous()
         for t in tensors
