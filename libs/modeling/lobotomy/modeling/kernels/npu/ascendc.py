@@ -22,12 +22,15 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ascendc_add_f32",
+    "ascendc_eigh_solve_blocks",
     "ascendc_library_path",
     "has_ascendc_kernels",
     "load_ascendc_kernels",
 ]
 
 _LIBRARY_FILENAME = "_lobotomy_ascendc.so"
+_EIGH_BLOCK = 32
+_EIGH_M = 64
 
 
 def _repository_root() -> Path | None:
@@ -70,6 +73,25 @@ def load_ascendc_kernels() -> ctypes.CDLL:
     return ctypes.CDLL(str(path))
 
 
+def _current_stream_ptr(device: torch.device) -> int:
+    """Return the raw current NPU stream after flushing pending task-queue work.
+
+    torch-npu queues launches from PyTorch and Triton through a host task queue, while
+    ctypes Ascend C launches go directly to the stream. Reading the raw stream through
+    ``_npu_getCurrentRawStream`` flushes that queue first so the direct launch observes
+    all previously queued work in order.
+    """
+    import importlib
+
+    module = resolve("npu").module
+    torch_npu = importlib.import_module("torch_npu")
+    get_raw = getattr(torch_npu._C, "_npu_getCurrentRawStream", None)  # noqa: SLF001
+    if get_raw is not None:
+        index = device.index if device.index is not None else module.current_device()
+        return int(get_raw(index))
+    return int(module.current_stream(device).npu_stream)
+
+
 @cache
 def _add_launcher() -> Callable[..., None]:
     library = load_ascendc_kernels()
@@ -99,7 +121,7 @@ def ascendc_add_f32(self: torch.Tensor, other: torch.Tensor) -> torch.Tensor:
     if not self.is_contiguous() or not other.is_contiguous():
         raise ValueError("ascendc_add_f32 expects contiguous tensors")
     out = torch.empty_like(self)
-    stream = int(resolve("npu").module.current_stream(self.device).npu_stream)
+    stream = _current_stream_ptr(self.device)
     _add_launcher()(
         self.data_ptr(),
         other.data_ptr(),
@@ -109,3 +131,101 @@ def ascendc_add_f32(self: torch.Tensor, other: torch.Tensor) -> torch.Tensor:
         ctypes.c_void_p(stream),
     )
     return out
+
+
+@cache
+def _eigh_tables(device: torch.device) -> tuple[torch.Tensor, ...]:
+    """Precompute the 64x64 Jacobi round schedule and gather offsets on ``device``."""
+    m = _EIGH_M
+    idx = torch.arange(m, dtype=torch.int64)
+    n = m - 1
+    partner_bases: list[torch.Tensor] = []
+    partner_bytes: list[torch.Tensor] = []
+    orientations: list[torch.Tensor] = []
+    for r in range(n):
+        partner = (2 * r - idx + 2 * n) % n
+        partner = torch.where(idx == r, torch.full_like(partner, m - 1), partner)
+        partner = torch.where(idx == m - 1, torch.full_like(partner, r), partner)
+        partner_bases.append((partner * m * 4).to(torch.int32))
+        partner_bytes.append((partner * 4).to(torch.int32))
+        orientations.append(torch.where(idx < partner, 1.0, -1.0).to(torch.float32))
+
+    row_base = (idx * m * 4).to(torch.int32)
+    col_base = ((torch.zeros(m, dtype=torch.int64)[:, None] + idx[None, :]) * 4).to(torch.int32)
+    diag_off = ((idx * m + idx) * 4).to(torch.int32)
+    tensors = (
+        torch.stack(partner_bases),
+        torch.stack(partner_bytes),
+        torch.stack(orientations),
+        row_base,
+        col_base,
+        diag_off,
+    )
+    return tuple(tensor.contiguous().to(device=device) for tensor in tensors)
+
+
+@cache
+def _eigh_launcher() -> Callable[..., None]:
+    library = load_ascendc_kernels()
+    function = getattr(library, "launch_ascendc_eigh_solve_blocks", None)
+    if function is None:
+        raise ImportError(
+            "The Ascend C kernel library does not contain the eigensolver kernel. "
+            "Rebuild it with `python tools/build_ascendc.py`."
+        )
+    function.argtypes = [ctypes.c_void_p] * 8 + [ctypes.c_int32] * 5 + [ctypes.c_void_p]
+    function.restype = None
+    return function
+
+
+def ascendc_eigh_solve_blocks(
+    matrix: torch.Tensor,
+    rotations: torch.Tensor,
+    round_index: int,
+    nb: int,
+    p_blocks: int,
+    inner_sweeps: int,
+) -> None:
+    """Diagonalize the block pairs selected by ``round_index`` into ``rotations``.
+
+    ``matrix`` is the padded ``nb x nb`` symmetric matrix, split into ``p_blocks``
+    blocks of 32 rows. ``rotations`` holds one ``64x64`` ``U = X^T`` per pair, with
+    ``U^T A U`` and ``U^T VT`` matching the Triton apply kernels.
+    """
+    if matrix.device.type != "npu" or rotations.device.type != "npu":
+        raise ValueError("ascendc_eigh_solve_blocks expects NPU tensors")
+    if matrix.device != rotations.device:
+        raise ValueError("ascendc_eigh_solve_blocks expects tensors on the same NPU")
+    if matrix.dtype != torch.float32 or rotations.dtype != torch.float32:
+        raise ValueError("ascendc_eigh_solve_blocks expects float32 tensors")
+    if not matrix.is_contiguous() or not rotations.is_contiguous():
+        raise ValueError("ascendc_eigh_solve_blocks expects contiguous tensors")
+    if nb != p_blocks * _EIGH_BLOCK:
+        raise ValueError("nb must equal p_blocks * 32")
+    if p_blocks < 2 or p_blocks % 2:
+        raise ValueError("p_blocks must be an even integer of at least 2")
+    if matrix.shape != (nb, nb):
+        raise ValueError(f"matrix must have shape ({nb}, {nb}), got {tuple(matrix.shape)}")
+    expected_rotations = (p_blocks // 2, _EIGH_M, _EIGH_M)
+    if tuple(rotations.shape) != expected_rotations:
+        raise ValueError(
+            f"rotations must have shape {expected_rotations}, got {tuple(rotations.shape)}"
+        )
+    if not 0 <= round_index < p_blocks - 1:
+        raise ValueError("round_index is out of range")
+    if inner_sweeps < 1:
+        raise ValueError("inner_sweeps must be positive")
+
+    tables = _eigh_tables(matrix.device)
+    stream = _current_stream_ptr(matrix.device)
+    _eigh_launcher()(
+        matrix.data_ptr(),
+        rotations.data_ptr(),
+        *(table.data_ptr() for table in tables),
+        round_index,
+        nb,
+        p_blocks,
+        inner_sweeps,
+        p_blocks // 2,
+        ctypes.c_void_p(stream),
+    )

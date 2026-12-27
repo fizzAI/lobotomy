@@ -21,6 +21,11 @@ once, in ``p - 1`` rounds of disjoint block pairs for ``p`` blocks:
   matters on Ascend (an index vector in the minor axis defeats coalescing).
 * A single Newton-Schulz step keeps each accumulated block rotation orthogonal.
 
+When the optional Ascend C library is built (``python tools/build_ascendc.py``), the
+64x64 tile solve runs in ``eigh_solve.asc`` on the device; the global block updates and
+re-orthogonalization stay in Triton. The Triton solver above remains the fallback when
+the library is absent.
+
 The matrix is padded to a multiple of ``2B`` with zero rows and columns. The extra
 eigenvalues are dropped before sorting, so padded coordinates never enter the result.
 Eigenvalues are returned in ascending order, matching ``torch.linalg.eigh``.
@@ -30,6 +35,7 @@ import torch
 import triton
 import triton.language as tl
 
+from . import ascendc
 from ._dispatch import npu_op
 
 __all__ = ["blocked_jacobi_eigh"]
@@ -41,6 +47,8 @@ _TILE = 64
 _SWEEPS = 8
 _REFINE_SWEEPS = 1
 _SMALL_INNER_SWEEPS = 6
+_ASCENDC_BLOCK = 32
+_ASCENDC_M = 64
 
 
 @triton.jit
@@ -144,6 +152,17 @@ def _solve_blocks(
 
 
 @triton.jit
+def _orthonormalize_rotations(ROT, M: tl.constexpr):
+    pair = tl.program_id(0)
+    idx = tl.arange(0, M)
+    base = ROT + pair * M * M
+    rotation = tl.load(base + idx[:, None] * M + idx[None, :])
+    gram = tl.dot(tl.trans(rotation), rotation)
+    rotation = 1.5 * rotation - 0.5 * tl.dot(rotation, gram)
+    tl.store(base + idx[:, None] * M + idx[None, :], rotation)
+
+
+@triton.jit
 def _apply_right(
     A,
     ROT,
@@ -221,7 +240,7 @@ def _tile_size(nb: int) -> int:
     return min(_TILE, triton.next_power_of_2(nb))
 
 
-def _blocked_jacobi_eigh_impl(matrix: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+def _triton_eigh_impl(matrix: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     n = matrix.shape[0]
     # A 32-wide block halves the number of global round trips at large sizes, while
     # 16-wide blocks expose more parallel block pairs at moderate widths.
@@ -272,6 +291,46 @@ def _blocked_jacobi_eigh_impl(matrix: torch.Tensor) -> tuple[torch.Tensor, torch
     eigenvalues = eigenvalues[order]
     eigenvectors = torch.index_select(eigenvectors_t, 0, order).T.contiguous()
     return eigenvalues, eigenvectors
+
+
+def _ascendc_eigh_impl(matrix: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    n = matrix.shape[0]
+    block = _ASCENDC_BLOCK
+    blocks = (n + block - 1) // block
+    if blocks % 2:
+        blocks += 1
+    blocks = max(blocks, 2)
+    nb = blocks * block
+    m = _ASCENDC_M
+
+    device = matrix.device
+    a = torch.empty((nb, nb), device=device, dtype=torch.float32)
+    vt = torch.empty((nb, nb), device=device, dtype=torch.float32)
+    tile = _tile_size(nb)
+    tiles = triton.cdiv(nb, tile)
+    _init_padded[(tiles, tiles)](matrix, a, vt, n, nb, tile, tile)
+
+    pairs = blocks // 2
+    rotations = torch.empty((pairs, m, m), device=device, dtype=torch.float32)
+    for _ in range(_SWEEPS):
+        for round_index in range(blocks - 1):
+            ascendc.ascendc_eigh_solve_blocks(a, rotations, round_index, nb, blocks, _REFINE_SWEEPS)
+            _orthonormalize_rotations[(pairs,)](rotations, m)
+            _apply_right[(pairs, tiles)](a, rotations, round_index, nb, blocks, block, m, tile)
+            _apply_left[(pairs, tiles)](a, vt, rotations, round_index, nb, blocks, block, m, tile)
+
+    eigenvalues = torch.diagonal(a)[:n]
+    eigenvectors_t = vt[:n, :n]
+    order = torch.argsort(eigenvalues)
+    eigenvalues = eigenvalues[order]
+    eigenvectors = torch.index_select(eigenvectors_t, 0, order).T.contiguous()
+    return eigenvalues, eigenvectors
+
+
+def _blocked_jacobi_eigh_impl(matrix: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    if ascendc.has_ascendc_kernels():
+        return _ascendc_eigh_impl(matrix)
+    return _triton_eigh_impl(matrix)
 
 
 @npu_op("blocked_jacobi_eigh")

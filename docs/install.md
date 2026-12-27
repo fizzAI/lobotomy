@@ -192,7 +192,8 @@ python tools/build_ascendc.py
 
 This writes `build/ascendc/_lobotomy_ascendc.so`;
 `libs/modeling/tests/kernels/npu/ascendc_test.py -m npu` builds it if needed and
-validates the device launch path. See
+validates the device launch path. When this library is present, `blocked_jacobi_eigh` uses
+its Ascend C 64x64 Jacobi tile solver instead of the Triton tile solver. See
 [Kernels](kernels.md#ascend-c-device-kernels-csrcascendc) for the ABI and loader.
 
 See [Ascend accelerators](accelerators.md#ascend-npus) for attention backends,

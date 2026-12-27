@@ -104,14 +104,19 @@ matrices that FOAM diagonalizes on Ascend. PyTorch has no NPU implementation of
 eigenvectors back on every refresh.
 
 The kernel splits the matrix into blocks (16x16 for moderate widths, 32x32 above
-704 columns) and runs block Jacobi sweeps with disjoint block pairs in parallel. Each
-pair diagonalizes its 32x32 or 64x64 submatrix with parallel cyclic Jacobi rotations,
-applying each rotation round by loading partner rows from a small per-pair scratch tile,
-then applies the block rotation to the full matrix and the accumulated eigenvectors
-through tiled matrix products. One Newton-Schulz step re-orthogonalizes each accumulated
-rotation. The matrix is padded to an even number of blocks with zero rows and columns,
-and the padded entries are dropped before sorting. Eigenvalues are returned in ascending
-order, matching `torch.linalg.eigh`.
+704 columns in the Triton path) and runs block Jacobi sweeps with disjoint block pairs in
+parallel. Each pair diagonalizes its 64x64 submatrix with parallel cyclic Jacobi
+rotations, then applies the block rotation to the full matrix and the accumulated
+eigenvectors through tiled matrix products. One Newton-Schulz step re-orthogonalizes each
+accumulated rotation. The matrix is padded to an even number of blocks with zero rows and
+columns, and the padded entries are dropped before sorting. Eigenvalues are returned in
+ascending order, matching `torch.linalg.eigh`.
+
+When the optional Ascend C library is built (`python tools/build_ascendc.py`), the 64x64
+two-sided Jacobi tile solve runs in `libs/modeling/csrc/ascendc/eigh_solve.asc` on the
+device; the global block updates and Newton-Schulz re-orthogonalization stay in Triton.
+Without the library, `blocked_jacobi_eigh` uses the Triton implementation described
+above.
 
 ### C++/ACLNN extensions (`csrc/aclnn`)
 
@@ -158,10 +163,21 @@ The script discovers CANN and `bisheng` through the environment or standard
 
 Sources live in `libs/modeling/csrc/ascendc`. `add.asc` is a minimal Ascend C vector
 add kernel plus its `launch_ascendc_add` host entry point, used to validate compilation,
-device launch, and the current NPU stream. Add new kernels as `.asc` files in the same
-directory and expose a unique `extern "C"` launch function; the build script compiles
-every `*.asc` file into the shared library. The compiled library is not shipped in wheels
-because it is architecture and CANN-version specific.
+device launch, and the current NPU stream. `eigh_solve.asc` implements the 64x64
+two-sided Jacobi tile solve used by `blocked_jacobi_eigh`; the Python wrapper
+`lobotomy.modeling.kernels.npu.ascendc.ascendc_eigh_solve_blocks` handles its rotation
+schedule tables and launch. Add new kernels as `.asc` files in the same directory and
+expose a unique `extern "C"` launch function; the build script compiles every `*.asc`
+file into the shared library.
+
+Ascend C launch wrappers invoked through `ctypes` must fetch the current stream after
+flushing pending torch-npu task-queue work (the loader's `_current_stream_ptr` helper does
+this). Triton and PyTorch launches are queued asynchronously by torch-npu, so a raw
+`aclrtLaunchKernel` issued before the queue drains can execute out of order with the
+preceding Triton kernel.
+
+The compiled library is not shipped in wheels because it is architecture and
+CANN-version specific.
 
 ## CUDA kernels (`lobotomy.modeling.kernels.cuda`)
 

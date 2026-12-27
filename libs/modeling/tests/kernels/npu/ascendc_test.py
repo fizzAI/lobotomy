@@ -53,3 +53,48 @@ def test_ascendc_kernel_validates_inputs():
         ascendc.ascendc_add_f32(self, torch.randn(4, 4, device="npu", dtype=torch.float32))
     with pytest.raises(ValueError, match="float32"):
         ascendc.ascendc_add_f32(self, self.to(torch.float16))
+
+
+@requires_npu
+def test_ascendc_eigh_solve_blocks_validates_inputs():
+    _ensure_kernels()
+    matrix = torch.zeros((64, 64), device="npu", dtype=torch.float32)
+    rotations = torch.empty((1, 64, 64), device="npu", dtype=torch.float32)
+    with pytest.raises(ValueError, match="even"):
+        ascendc.ascendc_eigh_solve_blocks(
+            torch.zeros((32, 32), device="npu", dtype=torch.float32),
+            torch.empty((0, 64, 64), device="npu", dtype=torch.float32),
+            0,
+            32,
+            1,
+            1,
+        )
+    with pytest.raises(ValueError, match="shape"):
+        ascendc.ascendc_eigh_solve_blocks(
+            torch.zeros((32, 32), device="npu", dtype=torch.float32),
+            rotations,
+            0,
+            64,
+            2,
+            1,
+        )
+    with pytest.raises(ValueError, match="round_index"):
+        ascendc.ascendc_eigh_solve_blocks(matrix, rotations, 1, 64, 2, 1)
+
+
+@requires_npu
+def test_ascendc_eigh_kernel_matches_torch():
+    _ensure_kernels()
+    pytest.importorskip("triton")
+    from lobotomy.modeling.kernels.npu.eigh import blocked_jacobi_eigh
+
+    torch.manual_seed(0)
+    n = 128
+    g = torch.randn(n, n, device="npu", dtype=torch.float32)
+    matrix = g @ g.T / n + 1e-3 * torch.eye(n, device="npu", dtype=torch.float32)
+    values, vectors = blocked_jacobi_eigh(matrix)
+    expected = torch.linalg.eigh(matrix.cpu().double())[0]
+    torch.testing.assert_close(values.cpu().double(), expected, atol=2e-3, rtol=2e-3)
+    residual = matrix.cpu().double() @ vectors.cpu().double()
+    residual -= vectors.cpu().double() * values.cpu().double()
+    assert float(residual.abs().max().item()) < 2e-3
