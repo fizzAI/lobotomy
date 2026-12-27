@@ -538,3 +538,62 @@ def test_foam_zero_normalizer_with_nonzero_trace_stays_finite() -> None:
     )
     assert torch.isfinite(direction).all()
     assert torch.isfinite(denominator).all()
+
+
+@pytest.mark.parametrize("weight_decay_mode", ["adamw", "none"])
+@pytest.mark.parametrize("correct_trace_bias", [True, False])
+def test_foam_batched_step_matches_sequential(
+    weight_decay_mode: str, correct_trace_bias: bool
+) -> None:
+    from lobotomy.optimizer.algorithms.foam import foam_step, foam_step_batched, init_foam_state
+
+    torch.manual_seed(7)
+    params_b = [torch.nn.Parameter(torch.randn(8, 12)) for _ in range(4)]
+    params_s = [torch.nn.Parameter(p.detach().clone()) for p in params_b]
+    states_b: list[dict[str, object]] = [{} for _ in params_b]
+    states_s: list[dict[str, object]] = [{} for _ in params_s]
+    for p, s in zip(params_b, states_b, strict=True):
+        init_foam_state(s, p, dtype=torch.float32, preconditioner_dtype=torch.float32, mode="foam")
+    for p, s in zip(params_s, states_s, strict=True):
+        init_foam_state(s, p, dtype=torch.float32, preconditioner_dtype=torch.float32, mode="foam")
+    with torch.no_grad():
+        for _ in range(3):
+            grads = [torch.randn_like(p) for p in params_b]
+            foam_step_batched(
+                params_b,
+                grads,
+                states_b,
+                lr=0.01,
+                betas=(0.9, 0.95),
+                eps=1e-8,
+                weight_decay=0.1,
+                weight_decay_mode=weight_decay_mode,  # type: ignore[arg-type]
+                step_factor=1.0,
+                correct_trace_bias=correct_trace_bias,
+            )
+            for p, g, s in zip(params_s, grads, states_s, strict=True):
+                foam_step(
+                    p,
+                    g,
+                    s,
+                    lr=0.01,
+                    betas=(0.9, 0.95),
+                    eps=1e-8,
+                    weight_decay=0.1,
+                    precondition_frequency=10,
+                    tolerance=0.0,
+                    weight_decay_mode=weight_decay_mode,  # type: ignore[arg-type]
+                    step_factor=1.0,
+                    mode="foam",
+                    correct_trace_bias=correct_trace_bias,
+                )
+    for pb, ps, sb, ss in zip(params_b, params_s, states_b, states_s, strict=True):
+        torch.testing.assert_close(pb, ps, atol=1e-6, rtol=1e-5)
+        assert sb["_foam_step"] == ss["_foam_step"]
+        for key in (
+            "foam_input_covariance",
+            "moment1_ema",
+            "foam_row_second_moment",
+            "foam_column_second_moment",
+        ):
+            torch.testing.assert_close(sb[key], ss[key], atol=1e-6, rtol=1e-5)

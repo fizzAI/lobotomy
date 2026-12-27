@@ -12,6 +12,7 @@ from torch.optim.optimizer import Optimizer
 from ..algorithms.foam import (
     FoamMode,
     foam_step,
+    foam_step_batched,
     init_foam_state,
     normalize_foam_mode,
 )
@@ -195,6 +196,26 @@ def _run_foam_optimizer_step(optimizer, *, step_factor: StepFactor = 1.0) -> Non
     for group in optimizer.param_groups:
         if group.get("algorithm", "foam") != "foam":
             continue
+        batchable = (
+            group["mode"] == "foam"
+            and group["weight_decay_mode"] in ("none", "adamw")
+            and isinstance(step_factor, (int, float))
+            and step_factor != 0.0
+        )
+        buckets: dict[
+            tuple[
+                tuple[int, ...],
+                torch.dtype,
+                torch.device,
+                torch.dtype,
+                torch.dtype,
+                torch.dtype,
+                torch.dtype,
+                int,
+            ],
+            tuple[list[torch.Tensor], list[torch.Tensor], list[dict[str, Any]]],
+        ] = {}
+        freq = group["precondition_frequency"]
         for p in group["params"]:
             if p.grad is None:
                 continue
@@ -210,6 +231,26 @@ def _run_foam_optimizer_step(optimizer, *, step_factor: StepFactor = 1.0) -> Non
                     step_key="_foam_step",
                     mode=group["mode"],
                 )
+            current_step = state.get("_foam_step", 0)
+            if batchable and (current_step + 1) % freq != 0:
+                key = (
+                    tuple(local_p.shape),
+                    local_p.dtype,
+                    local_p.device,
+                    state["moment1_ema"].dtype,
+                    state["foam_input_covariance"].dtype,
+                    state["foam_input_orthogonal"].dtype,
+                    state["foam_row_second_moment"].dtype,
+                    current_step,
+                )
+                entry = buckets.get(key)
+                if entry is None:
+                    entry = ([], [], [])
+                    buckets[key] = entry
+                entry[0].append(local_p)
+                entry[1].append(grad)
+                entry[2].append(state)
+                continue
             foam_step(
                 local_p,
                 grad,
@@ -218,7 +259,7 @@ def _run_foam_optimizer_step(optimizer, *, step_factor: StepFactor = 1.0) -> Non
                 betas=group["betas"],
                 eps=group["eps"],
                 weight_decay=group["weight_decay"],
-                precondition_frequency=group["precondition_frequency"],
+                precondition_frequency=freq,
                 tolerance=group["tolerance"],
                 weight_decay_mode=group["weight_decay_mode"],
                 step_factor=step_factor,
@@ -226,6 +267,37 @@ def _run_foam_optimizer_step(optimizer, *, step_factor: StepFactor = 1.0) -> Non
                 correct_trace_bias=group["correct_trace_bias"],
                 refresh_column_moments=group["refresh_column_moments"],
             )
+        for b_params, b_grads, b_states in buckets.values():
+            if len(b_params) >= 2:
+                foam_step_batched(
+                    b_params,
+                    b_grads,
+                    b_states,
+                    lr=group["lr"],
+                    betas=group["betas"],
+                    eps=group["eps"],
+                    weight_decay=group["weight_decay"],
+                    weight_decay_mode=group["weight_decay_mode"],
+                    step_factor=float(step_factor),
+                    correct_trace_bias=group["correct_trace_bias"],
+                )
+            else:
+                foam_step(
+                    b_params[0],
+                    b_grads[0],
+                    b_states[0],
+                    lr=group["lr"],
+                    betas=group["betas"],
+                    eps=group["eps"],
+                    weight_decay=group["weight_decay"],
+                    precondition_frequency=freq,
+                    tolerance=group["tolerance"],
+                    weight_decay_mode=group["weight_decay_mode"],
+                    step_factor=step_factor,
+                    mode=group["mode"],
+                    correct_trace_bias=group["correct_trace_bias"],
+                    refresh_column_moments=group["refresh_column_moments"],
+                )
 
     adam_groups = [group for group in optimizer.param_groups if group.get("algorithm") == "adamw"]
     if adam_groups:

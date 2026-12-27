@@ -582,11 +582,100 @@ def foam_step(
     return True
 
 
+def foam_step_batched(
+    params: list[torch.Tensor],
+    grads: list[torch.Tensor],
+    states: list[MutableMapping[str, object]],
+    *,
+    lr: float,
+    betas: tuple[float, float],
+    eps: float,
+    weight_decay: float,
+    weight_decay_mode: WeightDecayMode,
+    step_factor: float,
+    correct_trace_bias: bool,
+) -> None:
+    """Apply non-refresh standard FOAM updates to a homogeneous batch of 2D parameters.
+
+    Every entry must share the same shape, parameter/state dtypes, device, and
+    ``_foam_step`` value, use ``mode='foam'``, use ``weight_decay_mode`` in
+    ``('none', 'adamw')``, and not be on a basis-refresh step.
+    """
+    if step_factor == 0.0 or not params:
+        return
+    beta1, beta2 = betas
+    current_step = cast("int", states[0]["_foam_step"])
+    parameter_step = current_step + 1
+    bias_correction1, bias_correction2 = adam_bias_corrections(betas, parameter_step)
+
+    covariances = [_state_tensor(s, "foam_input_covariance") for s in states]
+    orthogonals = [_state_tensor(s, "foam_input_orthogonal") for s in states]
+    moments = [_state_tensor(s, "moment1_ema") for s in states]
+    row_moments = [_state_tensor(s, "foam_row_second_moment") for s in states]
+    col_moments = [_state_tensor(s, "foam_column_second_moment") for s in states]
+
+    covariance_b = torch.stack(covariances)
+    orthogonal_b = torch.stack(orthogonals)
+    moment_b = torch.stack(moments)
+    row_b = torch.stack(row_moments)
+    col_b = torch.stack(col_moments)
+    grad_b = torch.stack(grads)
+
+    compute_dtype = covariance_b.dtype
+    g_compute = grad_b.to(dtype=compute_dtype)
+    w1 = step_factor * (1.0 - beta1)
+    w2 = step_factor * (1.0 - beta2)
+
+    covariance_b.lerp_(torch.bmm(g_compute.transpose(-1, -2), g_compute), w2)
+    moment_b.lerp_(grad_b.to(dtype=moment_b.dtype), w1)
+
+    rotated_grad = torch.bmm(g_compute, orthogonal_b)
+    squared = rotated_grad.to(dtype=row_b.dtype).square()
+    row_b.lerp_(squared.mean(dim=2), w2)
+    col_b.lerp_(squared.mean(dim=1), w2)
+
+    orth_dtype = orthogonal_b.dtype
+    corrected_rows = row_b.to(dtype=orth_dtype) / bias_correction2
+    corrected_cols = col_b.to(dtype=orth_dtype) / bias_correction2
+    corrected_moment = torch.bmm(moment_b.to(dtype=orth_dtype), orthogonal_b) / bias_correction1
+
+    normalizer = corrected_rows.abs().sum(dim=1) * corrected_cols.abs().sum(dim=1)
+    safe_normalizer = torch.where(normalizer > 0, normalizer, torch.ones_like(normalizer))
+    trace = covariance_b.diagonal(dim1=-2, dim2=-1).sum(dim=-1).to(dtype=orth_dtype)
+    if correct_trace_bias:
+        trace = trace / bias_correction2
+    scale = torch.where(normalizer > 0, trace / safe_normalizer, torch.zeros_like(trace))
+    rotated_second_moment = (
+        scale[:, None, None] * corrected_rows.unsqueeze(2) * corrected_cols.unsqueeze(1)
+    )
+    denominator = rotated_second_moment.sqrt().add_(eps)
+    if eps > 0.0:
+        rotated_direction = corrected_moment.div(denominator)
+    else:
+        safe_denominator = torch.where(denominator > 0, denominator, torch.ones_like(denominator))
+        rotated_direction = corrected_moment.div(safe_denominator)
+    direction_b = torch.bmm(rotated_direction, orthogonal_b.transpose(-1, -2)).to(
+        dtype=moment_b.dtype
+    )
+
+    torch._foreach_copy_(covariances, list(covariance_b.unbind(0)))
+    torch._foreach_copy_(moments, list(moment_b.unbind(0)))
+    torch._foreach_copy_(row_moments, list(row_b.unbind(0)))
+    torch._foreach_copy_(col_moments, list(col_b.unbind(0)))
+
+    if weight_decay_mode == "adamw" and weight_decay != 0.0:
+        torch._foreach_mul_(params, 1.0 - step_factor * (lr * weight_decay))
+    torch._foreach_add_(params, list(direction_b.unbind(0)), alpha=-lr * step_factor)
+    for s in states:
+        s["_foam_step"] = parameter_step
+
+
 __all__ = [
     "FoamMode",
     "foam_direction",
     "foam_off_diagonal_ratio",
     "foam_step",
+    "foam_step_batched",
     "init_foam_state",
     "normalize_foam_mode",
     "update_foam_factor",
