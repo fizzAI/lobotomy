@@ -80,7 +80,10 @@ class NPUBlockGraph:
                 self._te_shape = token_embeddings.shape
                 executor = _Blocks(self.blocks)
                 self._replay = resolve(h.device).module.make_graphed_callables(
-                    executor, (sample, sample_te), num_warmup_iters=2
+                    executor,
+                    (sample, sample_te),
+                    num_warmup_iters=2,
+                    allow_unused_input=True,
                 )
             else:
                 self._te_shape = None
