@@ -113,17 +113,17 @@ columns, and the padded entries are dropped before sorting. Eigenvalues are retu
 ascending order, matching `torch.linalg.eigh`.
 
 When the optional Ascend C library is built (`python tools/build_ascendc.py`), the
-entire per-round device path is Ascend C. The 32x32 two-sided Jacobi tile solve runs on
-AIV cores in `libs/modeling/csrc/ascendc/eigh_solve.asc` with 16-wide blocks, keeping the
-schedule tables and tiles in UB with static tensor programming, explicit UB byte offsets,
-384-byte bank spacing, and FusedMulAdd row/column mixes. The 32x32 Newton-Schulz
-re-orthogonalization and the global block apply run on AIC Cube cores in
-`libs/modeling/csrc/ascendc/eigh_cube.asc`: a single Cube round kernel fuses
-orthonormalization, right apply, and left apply with a cross-core barrier between the
-right and left phases, using explicit ND2NZ/LoadData/Mmad/Fixpipe tiling and transposed
-loads for the left apply. `eigh_solve.asc` writes both the rotation and its transpose for
-the Cube phases. The block-apply tiles and sweep count adapt to the padded width. Without
-the library, `blocked_jacobi_eigh` uses the Triton implementation described above.
+32x32 tile solve, Newton-Schulz orthonormalization, and global block applies run in one
+fused MIX kernel in `libs/modeling/csrc/ascendc/eigh_fused.asc`. The kernel runs at a
+1:2 AIC/AIV ratio: AIV cores keep the Jacobi schedule tables and 32x16 tiles in UB with
+static tensor programming, explicit UB byte offsets, 384-byte bank spacing, and
+FusedMulAdd row/column mixes, while AIC cores use explicit ND2NZ/LoadData/Mmad/Fixpipe
+tiling and transposed loads for the left apply. AIV and AIC iterate over every sweep and
+round inside the same launch, synchronized by full MIX barriers (`SyncAll<false>()`); the
+AIV schedule tables are loaded once per launch instead of once per round. The tile solve
+writes both each rotation and its transpose for the Cube phases. The block-apply tiles
+and sweep count adapt to the padded width. Without the library, `blocked_jacobi_eigh`
+uses the Triton implementation described above.
 
 ### C++/ACLNN extensions (`csrc/aclnn`)
 
@@ -170,13 +170,15 @@ The script discovers CANN and `bisheng` through the environment or standard
 
 Sources live in `libs/modeling/csrc/ascendc`. `add.asc` is a minimal Ascend C vector
 add kernel plus its `launch_ascendc_add` host entry point, used to validate compilation,
-device launch, and the current NPU stream. `eigh_solve.asc` implements the 32x32
-two-sided Jacobi tile solve used by `blocked_jacobi_eigh`, and `eigh_cube.asc` implements
-the fused AIC orthonormalization and block-apply round; the Python wrapper
-`lobotomy.modeling.kernels.npu.ascendc.ascendc_eigh_solve_blocks` handles its rotation
-schedule tables and launch. Add new kernels as `.asc` files in the same directory and
-expose a unique `extern "C"` launch function; the build script compiles every `*.asc`
-file into the shared library.
+device launch, and the current NPU stream. `eigh_fused.asc` implements the full blocked
+Jacobi eigendecomposition as one MIX kernel (`ascendc_eigh_fused`): AIV cores solve the
+32x32 block-pair tiles and AIC cores orthonormalize and apply the rotations, with full
+MIX barriers between the AIV and AIC phases. The Python wrapper
+`lobotomy.modeling.kernels.npu.ascendc.make_ascendc_eigh_fused_solver` prepares the
+rotation schedule tables, orthonormalization constants, and launch closure once per
+call. Add new kernels as `.asc` files in the same directory and expose a unique
+`extern "C"` launch function; the build script compiles every `*.asc` file into the
+shared library.
 
 Ascend C launch wrappers invoked through `ctypes` must fetch the current stream after
 flushing pending torch-npu task-queue work (the loader's `_current_stream_ptr` helper does

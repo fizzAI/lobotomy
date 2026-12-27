@@ -22,9 +22,9 @@ once, in ``p - 1`` rounds of disjoint block pairs for ``p`` blocks:
 * A single Newton-Schulz step keeps each accumulated block rotation orthogonal.
 
 When the optional Ascend C library is built (``python tools/build_ascendc.py``), the
-32x32 tile solve runs in ``eigh_solve.asc`` and the orthonormalization and global block
-updates run in the Cube kernels in ``eigh_cube.asc``. The Triton solver above remains
-the fallback when the library is absent.
+32x32 tile solve and the orthonormalization and global block updates run in one fused
+MIX kernel in ``eigh_fused.asc``. The Triton solver above remains the fallback when the
+library is absent.
 
 The matrix is padded to a multiple of ``2B`` with zero rows and columns. The extra
 eigenvalues are dropped before sorting, so padded coordinates never enter the result.
@@ -242,9 +242,9 @@ def _tile_size(nb: int) -> int:
     return min(_TILE, triton.next_power_of_2(nb))
 
 
-def _cube_tile_size(nb: int, pairs: int) -> int:
-    for tile in (512, 256, 128, 64, 32):
-        if nb % tile == 0 and pairs * (nb // tile) >= 20:
+def _cube_tile_size(nb: int) -> int:
+    for tile in range(512, 15, -16):
+        if nb % tile == 0:
             return tile
     return 32
 
@@ -324,16 +324,23 @@ def _ascendc_eigh_impl(matrix: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor
     rotations_t = torch.empty_like(rotations)
     scratch_g = torch.empty_like(rotations)
     scratch_gn = torch.empty_like(rotations)
-    tile = _cube_tile_size(nb, pairs)
+    tile = _cube_tile_size(nb)
     sweeps = 6 if blocks <= 8 else 7 if blocks <= 16 else _SWEEPS
-    solve = ascendc.make_ascendc_eigh_solver(a, rotations, rotations_t, nb, blocks, _REFINE_SWEEPS)
-    cube_round = ascendc.make_ascendc_eigh_cube_round_solver(
-        a, vt, rotations, rotations_t, scratch_g, scratch_gn, nb, blocks, tile, tile
+    fused = ascendc.make_ascendc_eigh_fused_solver(
+        a,
+        vt,
+        rotations,
+        rotations_t,
+        scratch_g,
+        scratch_gn,
+        nb,
+        blocks,
+        tile,
+        tile,
+        _REFINE_SWEEPS,
+        sweeps,
     )
-    for _ in range(sweeps):
-        for round_index in range(blocks - 1):
-            solve(round_index)
-            cube_round(round_index)
+    fused()
 
     eigenvalues = torch.diagonal(a)[:n]
     eigenvectors_t = vt[:n, :n]

@@ -22,13 +22,11 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ascendc_add_f32",
-    "ascendc_eigh_cube_round",
-    "ascendc_eigh_solve_blocks",
+    "ascendc_eigh_fused",
     "ascendc_library_path",
     "has_ascendc_kernels",
     "load_ascendc_kernels",
-    "make_ascendc_eigh_cube_round_solver",
-    "make_ascendc_eigh_solver",
+    "make_ascendc_eigh_fused_solver",
 ]
 
 _LIBRARY_FILENAME = "_lobotomy_ascendc.so"
@@ -190,14 +188,8 @@ def _eigh_tables(device: torch.device) -> tuple[torch.Tensor, ...]:
 
 @cache
 def _eigh_launcher() -> Callable[..., None]:
-    library = load_ascendc_kernels()
-    function = getattr(library, "launch_ascendc_eigh_solve_blocks", None)
-    if function is None:
-        raise ImportError(
-            "The Ascend C kernel library does not contain the eigensolver kernel. "
-            "Rebuild it with `python tools/build_ascendc.py`."
-        )
-    function.argtypes = [ctypes.c_void_p] * 10 + [ctypes.c_int32] * 5 + [ctypes.c_void_p]
+    function = _require_eigh_library_function("launch_ascendc_eigh_fused")
+    function.argtypes = [ctypes.c_void_p] * 15 + [ctypes.c_int32] * 8 + [ctypes.c_void_p]
     function.restype = None
     return function
 
@@ -213,125 +205,11 @@ def _require_eigh_library_function(name: str):
     return function
 
 
-def _validate_eigh_inputs(
-    matrix: torch.Tensor,
-    rotations: torch.Tensor,
-    rotations_t: torch.Tensor,
-    nb: int,
-    p_blocks: int,
-    inner_sweeps: int,
-) -> None:
-    if matrix.device.type != "npu" or rotations.device.type != "npu":
-        raise ValueError("ascendc_eigh_solve_blocks expects NPU tensors")
-    if matrix.device != rotations.device or rotations.device != rotations_t.device:
-        raise ValueError("ascendc_eigh_solve_blocks expects tensors on the same NPU")
-    if (
-        matrix.dtype != torch.float32
-        or rotations.dtype != torch.float32
-        or rotations_t.dtype != torch.float32
-    ):
-        raise ValueError("ascendc_eigh_solve_blocks expects float32 tensors")
-    if (
-        not matrix.is_contiguous()
-        or not rotations.is_contiguous()
-        or not rotations_t.is_contiguous()
-    ):
-        raise ValueError("ascendc_eigh_solve_blocks expects contiguous tensors")
-    if nb != p_blocks * _EIGH_BLOCK:
-        raise ValueError(f"nb must equal p_blocks * {_EIGH_BLOCK}")
-    if p_blocks < 2 or p_blocks % 2:
-        raise ValueError("p_blocks must be an even integer of at least 2")
-    if matrix.shape != (nb, nb):
-        raise ValueError(f"matrix must have shape ({nb}, {nb}), got {tuple(matrix.shape)}")
-    expected_rotations = (p_blocks // 2, _EIGH_M, _EIGH_M)
-    if tuple(rotations.shape) != expected_rotations:
-        raise ValueError(
-            f"rotations must have shape {expected_rotations}, got {tuple(rotations.shape)}"
-        )
-    if tuple(rotations_t.shape) != expected_rotations:
-        raise ValueError(
-            f"rotations_t must have shape {expected_rotations}, got {tuple(rotations_t.shape)}"
-        )
-    if inner_sweeps < 1:
-        raise ValueError("inner_sweeps must be positive")
-
-
-def make_ascendc_eigh_solver(
-    matrix: torch.Tensor,
-    rotations: torch.Tensor,
-    rotations_t: torch.Tensor,
-    nb: int,
-    p_blocks: int,
-    inner_sweeps: int = 1,
-):
-    """Prepare a callable that launches one round of the blocked Jacobi tile solver.
-
-    The tensor pointers, schedule tables, and ctypes signature are resolved once so the
-    caller's per-round loop only pays for the stream fetch and kernel launch.
-    """
-    _validate_eigh_inputs(matrix, rotations, rotations_t, nb, p_blocks, inner_sweeps)
-    device = matrix.device
-    tables = _eigh_tables(device)
-    matrix_ptr = matrix.data_ptr()
-    rotations_ptr = rotations.data_ptr()
-    rotations_t_ptr = rotations_t.data_ptr()
-    table_ptrs = tuple(table.data_ptr() for table in tables)
-    launcher = _eigh_launcher()
-    pairs = p_blocks // 2
-    rounds = p_blocks - 1
-
-    def solve(round_index: int) -> None:
-        if not 0 <= round_index < rounds:
-            raise ValueError("round_index is out of range")
-        stream = _current_stream_ptr(device)
-        launcher(
-            matrix_ptr,
-            rotations_ptr,
-            rotations_t_ptr,
-            *table_ptrs,
-            round_index,
-            nb,
-            p_blocks,
-            inner_sweeps,
-            pairs,
-            ctypes.c_void_p(stream),
-        )
-
-    return solve
-
-
-def ascendc_eigh_solve_blocks(
-    matrix: torch.Tensor,
-    rotations: torch.Tensor,
-    rotations_t: torch.Tensor,
-    round_index: int,
-    nb: int,
-    p_blocks: int,
-    inner_sweeps: int,
-) -> None:
-    """Diagonalize the block pairs selected by ``round_index`` into ``rotations``.
-
-    ``matrix`` is the padded ``nb x nb`` symmetric matrix, split into ``p_blocks``
-    blocks of 16 rows. ``rotations`` and ``rotations_t`` hold a 32x32 rotation and its
-    transpose per pair.
-    """
-    solve = make_ascendc_eigh_solver(matrix, rotations, rotations_t, nb, p_blocks, inner_sweeps)
-    solve(round_index)
-
-
 @cache
 def _eigh_orth_constants(device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
     eye = torch.eye(_EIGH_M, dtype=torch.float32) * 1.5
     neg = torch.eye(_EIGH_M, dtype=torch.float32) * -0.5
     return eye.contiguous().to(device), neg.contiguous().to(device)
-
-
-@cache
-def _eigh_cube_launcher() -> Callable[..., None]:
-    function = _require_eigh_library_function("launch_ascendc_eigh_cube_round")
-    function.argtypes = [ctypes.c_void_p] * 8 + [ctypes.c_int32] * 7 + [ctypes.c_void_p]
-    function.restype = None
-    return function
 
 
 def _validate_eigh_tile(nb: int, tile: int) -> None:
@@ -341,7 +219,7 @@ def _validate_eigh_tile(nb: int, tile: int) -> None:
         raise ValueError("tile must divide the padded matrix width")
 
 
-def make_ascendc_eigh_cube_round_solver(
+def _validate_eigh_fused_inputs(
     matrix: torch.Tensor,
     vt: torch.Tensor,
     rotations: torch.Tensor,
@@ -352,82 +230,57 @@ def make_ascendc_eigh_cube_round_solver(
     p_blocks: int,
     row_tile: int,
     col_tile: int,
-):
-    """Prepare the fused Cube round kernel for orthonormalize/right/left phases."""
-    if any(
-        t.device.type != "npu" for t in (matrix, vt, rotations, rotations_t, scratch_g, scratch_gn)
-    ):
+    inner_sweeps: int,
+    sweeps: int,
+) -> None:
+    tensors = (matrix, vt, rotations, rotations_t, scratch_g, scratch_gn)
+    if any(t.device.type != "npu" for t in tensors):
         raise ValueError("Ascend C eigensolver kernels expect NPU tensors")
     if any(
         t.device != matrix.device or t.dtype != torch.float32 or not t.is_contiguous()
-        for t in (vt, rotations, rotations_t, scratch_g, scratch_gn)
+        for t in tensors
     ):
         raise ValueError("Ascend C eigensolver kernels expect matching contiguous float32 tensors")
-    if vt.shape != matrix.shape:
-        raise ValueError("vt must have the same shape as matrix")
     if nb != p_blocks * _EIGH_BLOCK:
         raise ValueError(f"nb must equal p_blocks * {_EIGH_BLOCK}")
     if p_blocks < 2 or p_blocks % 2:
         raise ValueError("p_blocks must be an even integer of at least 2")
     if matrix.shape != (nb, nb):
         raise ValueError(f"matrix must have shape ({nb}, {nb}), got {tuple(matrix.shape)}")
+    if vt.shape != matrix.shape:
+        raise ValueError("vt must have the same shape as matrix")
     pairs = p_blocks // 2
     expected = (pairs, _EIGH_M, _EIGH_M)
     if any(tuple(t.shape) != expected for t in (rotations, rotations_t, scratch_g, scratch_gn)):
         raise ValueError(f"rotation tensors must have shape {expected}")
     _validate_eigh_tile(nb, row_tile)
     _validate_eigh_tile(nb, col_tile)
-    device = matrix.device
-    i15, ineg05 = _eigh_orth_constants(device)
-    launcher = _eigh_cube_launcher()
-    pointers = (
-        matrix.data_ptr(),
-        vt.data_ptr(),
-        rotations.data_ptr(),
-        rotations_t.data_ptr(),
-        scratch_g.data_ptr(),
-        scratch_gn.data_ptr(),
-        i15.data_ptr(),
-        ineg05.data_ptr(),
-    )
-    row_tiles = nb // row_tile
-    col_tiles = nb // col_tile
-    rounds = p_blocks - 1
-
-    def cube_round(round_index: int) -> None:
-        if not 0 <= round_index < rounds:
-            raise ValueError("round_index is out of range")
-        stream = _current_stream_ptr(device)
-        launcher(
-            *pointers,
-            round_index,
-            nb,
-            p_blocks,
-            row_tile,
-            row_tiles,
-            col_tile,
-            col_tiles,
-            ctypes.c_void_p(stream),
-        )
-
-    return cube_round
+    if inner_sweeps < 1:
+        raise ValueError("inner_sweeps must be positive")
+    if sweeps < 1:
+        raise ValueError("sweeps must be positive")
 
 
-def ascendc_eigh_cube_round(
+def make_ascendc_eigh_fused_solver(
     matrix: torch.Tensor,
     vt: torch.Tensor,
     rotations: torch.Tensor,
     rotations_t: torch.Tensor,
     scratch_g: torch.Tensor,
     scratch_gn: torch.Tensor,
-    round_index: int,
     nb: int,
     p_blocks: int,
     row_tile: int,
     col_tile: int,
-) -> None:
-    """Run the fused orthonormalize/right-apply/left-apply Cube round."""
-    make_ascendc_eigh_cube_round_solver(
+    inner_sweeps: int,
+    sweeps: int,
+):
+    """Prepare a callable that runs the full fused MIX eigendecomposition kernel.
+
+    All sweeps and block-pair rounds execute inside one MIX kernel launch. The tensor
+    pointers, schedule tables, and ctypes signature are resolved once here.
+    """
+    _validate_eigh_fused_inputs(
         matrix,
         vt,
         rotations,
@@ -438,4 +291,71 @@ def ascendc_eigh_cube_round(
         p_blocks,
         row_tile,
         col_tile,
-    )(round_index)
+        inner_sweeps,
+        sweeps,
+    )
+    device = matrix.device
+    tables = _eigh_tables(device)
+    i15, ineg05 = _eigh_orth_constants(device)
+    launcher = _eigh_launcher()
+    pointers = (
+        matrix.data_ptr(),
+        vt.data_ptr(),
+        rotations.data_ptr(),
+        rotations_t.data_ptr(),
+        scratch_g.data_ptr(),
+        scratch_gn.data_ptr(),
+        i15.data_ptr(),
+        ineg05.data_ptr(),
+        *(table.data_ptr() for table in tables),
+    )
+    row_tiles = nb // row_tile
+    col_tiles = nb // col_tile
+
+    def run() -> None:
+        stream = _current_stream_ptr(device)
+        launcher(
+            *pointers,
+            nb,
+            p_blocks,
+            inner_sweeps,
+            sweeps,
+            row_tile,
+            row_tiles,
+            col_tile,
+            col_tiles,
+            ctypes.c_void_p(stream),
+        )
+
+    return run
+
+
+def ascendc_eigh_fused(
+    matrix: torch.Tensor,
+    vt: torch.Tensor,
+    rotations: torch.Tensor,
+    rotations_t: torch.Tensor,
+    scratch_g: torch.Tensor,
+    scratch_gn: torch.Tensor,
+    nb: int,
+    p_blocks: int,
+    row_tile: int,
+    col_tile: int,
+    inner_sweeps: int,
+    sweeps: int,
+) -> None:
+    """Run the full fused MIX eigendecomposition kernel."""
+    make_ascendc_eigh_fused_solver(
+        matrix,
+        vt,
+        rotations,
+        rotations_t,
+        scratch_g,
+        scratch_gn,
+        nb,
+        p_blocks,
+        row_tile,
+        col_tile,
+        inner_sweeps,
+        sweeps,
+    )()
