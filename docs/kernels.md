@@ -81,6 +81,21 @@ and writes on Ascend. Each program processes a block of tokens across all four
 streams, and both backward kernels reduce gate gradients over channels without
 materializing a state-sized FP32 product in device memory.
 
+`identity_read` is the fused read path for the `identity_hc` preset. It computes
+the scalar read and write gates from precomputed gate projections, applies the
+read gate to every stream, and returns the mixed residual and write gate in one
+forward kernel. Its backward kernel recomputes the gates, writes the residual
+and projection gradients directly, and accumulates the base and scale gradients
+in a per-token partial reduced on the host. Both directions are registered as
+custom operators with fake tensors and autograd, so they run under eager
+execution and `torch.compile` for FP32 and BF16 tensors (including mixed FP32
+residuals with BF16 projections). The hyperconnection fusion layer selects this
+kernel after the combined projection on NPU, alongside the CUDA identity
+hyperconnection path.
+
+The scalar read and stream-update kernels support row widths from 64 to 2048,
+including the non-multiple-of-128 widths used by the smaller model shapes.
+
 ### Full-precision split-half RoPE (`rope.py`)
 
 `_rotate_heads` applies split-half rotary embeddings in FP32 on contiguous BF16

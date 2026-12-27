@@ -205,6 +205,10 @@ class HyperConnection(ResidualConnection):
 
         projections = fusion.run_gate_projection(self, state)
         if projections is not None:
+            fused = fusion.run_identity_read(self, residual, projections)
+            if fused is not None:
+                mixed, write = fused
+                return mixed, HyperWrite(write, None)
             read_projection = self.read_gate.projection
             write_projection = self.write_gate.projection
             assert read_projection is not None

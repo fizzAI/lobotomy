@@ -92,7 +92,338 @@ def _update_backward(
 def _tile_sizes(width):
     channels = triton.next_power_of_2(width)
     # A tile spans four streams. Bound the FP32 tile to fit Ascend's unified buffer.
-    return 8192 // (4 * channels), channels
+    return max(1, min(64, 8192 // (4 * channels))), channels
+
+
+@triton.jit
+def _identity_read_forward(
+    X,
+    P,
+    RB,
+    WB,
+    RS,
+    WS,
+    Y,
+    W,
+    ROWS,
+    D: tl.constexpr,
+    N: tl.constexpr,
+    BT: tl.constexpr,
+    BC: tl.constexpr,
+    BN: tl.constexpr,
+    LOW_PRECISION: tl.constexpr,
+):
+    token = tl.program_id(0) * BT + tl.arange(0, BT)
+    s = tl.arange(0, BN)
+    c = tl.arange(0, BC)
+    token_mask = token[:, None] < ROWS
+    stream_mask = s[None, :] < N
+    gate_mask = token_mask & stream_mask
+    p_read = tl.load(P + token[:, None] * (2 * N) + s[None, :], gate_mask, 0).to(tl.float32)
+    p_write = tl.load(P + token[:, None] * (2 * N) + N + s[None, :], gate_mask, 0).to(tl.float32)
+    read_scale = tl.load(RS).to(tl.float32)
+    write_scale = tl.load(WS).to(tl.float32)
+    read_base = tl.load(RB + s, s < N, 0).to(tl.float32)
+    write_base = tl.load(WB + s, s < N, 0).to(tl.float32)
+    read_logits = p_read * read_scale
+    write_logits = p_write * write_scale
+    if LOW_PRECISION:
+        read_logits = read_logits.to(X.dtype.element_ty).to(tl.float32)
+        write_logits = write_logits.to(X.dtype.element_ty).to(tl.float32)
+    read_logits += read_base[None, :]
+    write_logits += write_base[None, :]
+    if LOW_PRECISION:
+        read_logits = read_logits.to(X.dtype.element_ty).to(tl.float32)
+        write_logits = write_logits.to(X.dtype.element_ty).to(tl.float32)
+    read_gate = tl.sigmoid(read_logits).to(X.dtype.element_ty).to(tl.float32)
+    write_gate = tl.sigmoid(write_logits).to(X.dtype.element_ty).to(tl.float32)
+    tl.store(W + token[:, None] * N + s[None, :], write_gate * 2.0, gate_mask)
+    state = (token[:, None] * N + s[None, :])[:, :, None] * D + c[None, None, :]
+    state_mask = gate_mask[:, :, None] & (c[None, None, :] < D)
+    x = tl.load(X + state, state_mask, 0).to(tl.float32)
+    product = (x * read_gate[:, :, None]).to(X.dtype.element_ty).to(tl.float32)
+    mixed = tl.sum(product, 1)
+    out_mask = token[:, None] < ROWS
+    out_mask = out_mask & (c[None, :] < D)
+    tl.store(Y + token[:, None] * D + c[None, :], mixed, out_mask)
+
+
+@triton.jit
+def _identity_read_backward(
+    X,
+    P,
+    RB,
+    WB,
+    RS,
+    WS,
+    DY,
+    DW,
+    DX,
+    DP,
+    PARTIAL,
+    ROWS,
+    D: tl.constexpr,
+    N: tl.constexpr,
+    BT: tl.constexpr,
+    BC: tl.constexpr,
+    BN: tl.constexpr,
+    LOW_PRECISION: tl.constexpr,
+):
+    token = tl.program_id(0) * BT + tl.arange(0, BT)
+    s = tl.arange(0, BN)
+    c = tl.arange(0, BC)
+    token_mask = token[:, None] < ROWS
+    stream_mask = s[None, :] < N
+    gate_mask = token_mask & stream_mask
+    p_read = tl.load(P + token[:, None] * (2 * N) + s[None, :], gate_mask, 0).to(tl.float32)
+    p_write = tl.load(P + token[:, None] * (2 * N) + N + s[None, :], gate_mask, 0).to(tl.float32)
+    read_scale = tl.load(RS).to(tl.float32)
+    write_scale = tl.load(WS).to(tl.float32)
+    read_base = tl.load(RB + s, s < N, 0).to(tl.float32)
+    write_base = tl.load(WB + s, s < N, 0).to(tl.float32)
+    read_logits = p_read * read_scale
+    write_logits = p_write * write_scale
+    if LOW_PRECISION:
+        read_logits = read_logits.to(X.dtype.element_ty).to(tl.float32)
+        write_logits = write_logits.to(X.dtype.element_ty).to(tl.float32)
+    read_logits += read_base[None, :]
+    write_logits += write_base[None, :]
+    if LOW_PRECISION:
+        read_logits = read_logits.to(X.dtype.element_ty).to(tl.float32)
+        write_logits = write_logits.to(X.dtype.element_ty).to(tl.float32)
+    read_gate = tl.sigmoid(read_logits).to(X.dtype.element_ty).to(tl.float32)
+    write_gate = tl.sigmoid(write_logits).to(X.dtype.element_ty).to(tl.float32)
+
+    out_mask = (token[:, None] < ROWS) & (c[None, :] < D)
+    dy = tl.load(DY + token[:, None] * D + c[None, :], out_mask, 0).to(tl.float32)
+    state = (token[:, None] * N + s[None, :])[:, :, None] * D + c[None, None, :]
+    state_mask = gate_mask[:, :, None] & (c[None, None, :] < D)
+    x = tl.load(X + state, state_mask, 0).to(tl.float32)
+    dx = dy[:, None, :] * read_gate[:, :, None]
+    tl.store(DX + state, dx, state_mask)
+    product = dy[:, None, :] * x
+    if LOW_PRECISION:
+        product = product.to(X.dtype.element_ty).to(tl.float32)
+    dr = tl.sum(product, 2)
+    dw = tl.load(DW + token[:, None] * N + s[None, :], gate_mask, 0).to(tl.float32) * 2.0
+    if LOW_PRECISION:
+        dr = dr.to(X.dtype.element_ty).to(tl.float32)
+        dw = dw.to(X.dtype.element_ty).to(tl.float32)
+        dr_complement = (1.0 - read_gate).to(X.dtype.element_ty).to(tl.float32)
+        dw_complement = (1.0 - write_gate).to(X.dtype.element_ty).to(tl.float32)
+        dr = (dr * dr_complement).to(X.dtype.element_ty).to(tl.float32)
+        dw = (dw * dw_complement).to(X.dtype.element_ty).to(tl.float32)
+        dr = (dr * read_gate).to(X.dtype.element_ty).to(tl.float32)
+        dw = (dw * write_gate).to(X.dtype.element_ty).to(tl.float32)
+    else:
+        dr = dr * (1.0 - read_gate)
+        dw = dw * (1.0 - write_gate)
+        dr = dr * read_gate
+        dw = dw * write_gate
+    tl.store(DP + token[:, None] * (2 * N) + s[None, :], dr * read_scale, gate_mask)
+    tl.store(DP + token[:, None] * (2 * N) + N + s[None, :], dw * write_scale, gate_mask)
+    tl.store(PARTIAL + token[:, None] * (2 * N + 2) + s[None, :], dr, gate_mask)
+    tl.store(PARTIAL + token[:, None] * (2 * N + 2) + N + s[None, :], dw, gate_mask)
+    rscale = dr * p_read
+    wscale = dw * p_write
+    if LOW_PRECISION:
+        rscale = rscale.to(X.dtype.element_ty).to(tl.float32)
+        wscale = wscale.to(X.dtype.element_ty).to(tl.float32)
+    drs = tl.sum(rscale, 1)
+    dws = tl.sum(wscale, 1)
+    row_mask = token < ROWS
+    tl.store(PARTIAL + token * (2 * N + 2) + 2 * N, drs, row_mask)
+    tl.store(PARTIAL + token * (2 * N + 2) + 2 * N + 1, dws, row_mask)
+
+
+def _identity_tile_sizes(width, streams):
+    channels = triton.next_power_of_2(width)
+    streams = max(4, triton.next_power_of_2(streams))
+    return max(1, min(64, 8192 // (streams * channels))), channels
+
+
+@npu_op("identity_read")
+def _identity_read_op(
+    residual: torch.Tensor,
+    projections: torch.Tensor,
+    read_base: torch.Tensor,
+    write_base: torch.Tensor,
+    read_scale: torch.Tensor,
+    write_scale: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    n = read_base.numel()
+    d = residual.shape[-1] // n
+    rows = residual.numel() // (n * d)
+    output = residual.new_empty((*residual.shape[:-1], d))
+    write = residual.new_empty((*residual.shape[:-1], n, 1))
+    bt, bc = _identity_tile_sizes(d, n)
+    low_precision = residual.dtype == projections.dtype == torch.bfloat16
+    _identity_read_forward[(triton.cdiv(rows, bt),)](
+        residual,
+        projections,
+        read_base,
+        write_base,
+        read_scale,
+        write_scale,
+        output,
+        write,
+        rows,
+        d,
+        n,
+        bt,
+        bc,
+        triton.next_power_of_2(n),
+        low_precision,
+        enable_fp_fusion=False,
+    )
+    return output, write
+
+
+@torch.library.register_fake(_identity_read_op)
+def _(residual, projections, read_base, write_base, read_scale, write_scale):
+    n = read_base.numel()
+    d = residual.shape[-1] // n
+    return (
+        residual.new_empty((*residual.shape[:-1], d)),
+        residual.new_empty((*residual.shape[:-1], n, 1)),
+    )
+
+
+@npu_op("identity_read_backward")
+def _identity_read_backward_op(
+    residual: torch.Tensor,
+    projections: torch.Tensor,
+    read_base: torch.Tensor,
+    write_base: torch.Tensor,
+    read_scale: torch.Tensor,
+    write_scale: torch.Tensor,
+    grad_output: torch.Tensor,
+    grad_write: torch.Tensor,
+    low_precision: bool,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    n = read_base.numel()
+    d = residual.shape[-1] // n
+    rows = residual.numel() // (n * d)
+    grad_residual = torch.empty_like(residual)
+    grad_projections = torch.empty_like(projections)
+    partial = torch.empty((rows, 2 * n + 2), dtype=torch.float32, device=residual.device)
+    bt, bc = _identity_tile_sizes(d, n)
+    _identity_read_backward[(triton.cdiv(rows, bt),)](
+        residual,
+        projections,
+        read_base,
+        write_base,
+        read_scale,
+        write_scale,
+        grad_output.contiguous(),
+        grad_write.contiguous(),
+        grad_residual,
+        grad_projections,
+        partial,
+        rows,
+        d,
+        n,
+        bt,
+        bc,
+        triton.next_power_of_2(n),
+        low_precision,
+        enable_fp_fusion=False,
+    )
+    return grad_residual, grad_projections, partial
+
+
+@torch.library.register_fake(_identity_read_backward_op)
+def _(
+    residual,
+    projections,
+    read_base,
+    write_base,
+    read_scale,
+    write_scale,
+    grad_output,
+    grad_write,
+    low_precision,
+):
+    n = read_base.numel()
+    d = residual.shape[-1] // n
+    rows = residual.numel() // (n * d)
+    return (
+        torch.empty_like(residual),
+        torch.empty_like(projections),
+        torch.empty((rows, 2 * n + 2), dtype=torch.float32, device=residual.device),
+    )
+
+
+def _identity_setup_context(ctx, inputs, output):
+    residual, projections, read_base, write_base, read_scale, write_scale = inputs
+    ctx.save_for_backward(residual, projections, read_base, write_base, read_scale, write_scale)
+    ctx.low_precision = residual.dtype == projections.dtype == torch.bfloat16
+
+
+def _identity_read_reference(x, projections, read_base, write_base, read_scale, write_scale):
+    n = read_base.numel()
+    read_proj, write_proj = projections.split(n, -1)
+    gate = (read_proj.unflatten(-1, (n, 1)) * read_scale + read_base).sigmoid()
+    write = 2 * (write_proj.unflatten(-1, (n, 1)) * write_scale + write_base).sigmoid()
+    mixed = (x.unflatten(-1, (n, x.shape[-1] // n)) * gate).sum(-2)
+    return mixed, write
+
+
+def _identity_backward(ctx, grad_output, grad_write):
+    residual, projections, read_base, write_base, read_scale, write_scale = ctx.saved_tensors
+    n = read_base.numel()
+    if grad_output is None:
+        grad_output = residual.new_zeros((*residual.shape[:-1], residual.shape[-1] // n))
+    if grad_write is None:
+        grad_write = residual.new_zeros((*residual.shape[:-1], n, 1))
+    if torch.is_grad_enabled():
+        outputs = _identity_read_reference(
+            residual, projections, read_base, write_base, read_scale, write_scale
+        )
+        required = (
+            residual,
+            projections,
+            read_base,
+            write_base,
+            read_scale,
+            write_scale,
+        )
+        return torch.autograd.grad(
+            outputs,
+            required,
+            (grad_output, grad_write),
+            create_graph=True,
+            allow_unused=True,
+        )
+    grad_residual, grad_projections, partial = _identity_read_backward_op(
+        residual,
+        projections,
+        read_base,
+        write_base,
+        read_scale,
+        write_scale,
+        grad_output,
+        grad_write,
+        ctx.low_precision,
+    )
+    reduced = partial.sum(0).to(read_base.dtype)
+    return (
+        grad_residual,
+        grad_projections,
+        reduced[:n].reshape_as(read_base),
+        reduced[n : 2 * n].reshape_as(write_base),
+        reduced[2 * n : 2 * n + 1].reshape_as(read_scale),
+        reduced[2 * n + 1 : 2 * n + 2].reshape_as(write_scale),
+    )
+
+
+torch.library.register_autograd(
+    _identity_read_op, _identity_backward, setup_context=_identity_setup_context
+)
+
+
+def identity_read(residual, projections, read_base, write_base, read_scale, write_scale):
+    return _identity_read_op(residual, projections, read_base, write_base, read_scale, write_scale)
 
 
 class _ScalarRead(torch.autograd.Function):

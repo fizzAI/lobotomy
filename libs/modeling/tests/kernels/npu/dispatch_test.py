@@ -51,6 +51,33 @@ def test_npu_kernel_schemas():
     tables = torch.randn(2, 1, 64, 1, 128, device="npu")
     check(rope._rotate_heads, values(1, 64, 16, 128), tables[0], tables[1], False)
     check(hyper_mix._stream_update_backward, x, values(64, 4, 1), values(64, 4096), False)
+    residual = values(64, 4 * 512)
+    projections = values(64, 8)
+    read_base = values(4, 1)
+    write_base = values(4, 1)
+    read_scale = values(1)
+    write_scale = values(1)
+    check(
+        hyper_mix._identity_read_op,
+        residual,
+        projections,
+        read_base,
+        write_base,
+        read_scale,
+        write_scale,
+    )
+    check(
+        hyper_mix._identity_read_backward_op,
+        residual,
+        projections,
+        read_base,
+        write_base,
+        read_scale,
+        write_scale,
+        values(64, 512),
+        values(64, 4, 1),
+        True,
+    )
     covariance = values(32, 32)
     check(eigh._blocked_jacobi_eigh_op, covariance + covariance.T)
 

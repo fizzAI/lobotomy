@@ -107,11 +107,13 @@ def identity_ready(connection, residual) -> bool:
     """Whether the module reduces to the plain identity hyperconnection."""
     read, write = connection.read_gate, connection.write_gate
     config = connection.config
+    device_type = residual.device.type
+    kernel_ready = residual.is_cuda or (
+        device_type == "npu" and npu_triton_ready("the fused identity hyperconnection read")
+    )
     return (
         combined_gate_ready(connection, residual)
-        # The identity kernels in :mod:`...kernels.cuda.hyper_mix` are tuned for CUDA; other
-        # devices keep the combined-projection torch path until they have their own.
-        and residual.is_cuda
+        and kernel_ready
         and config.kernel_backend == "auto"
         and type(read) is HyperGate
         and type(write) is HyperGate
@@ -138,7 +140,7 @@ def run_identity_mix(connection, residual):
     as the residual of the stream update that writes ``mixed`` back, so that update's
     residual gradient reaches the read backward and is folded into its ``DX`` write.
     """
-    if not identity_ready(connection, residual):
+    if residual.device.type != "cuda" or not identity_ready(connection, residual):
         return None
     read, write_gate = connection.read_gate, connection.write_gate
     read_projection = read.projection
@@ -168,15 +170,25 @@ def run_identity_read(connection, residual, projections):
     """
     if not identity_ready(connection, residual):
         return None
-    if torch.compiler.is_compiling() or not projections.is_contiguous():
+    if not projections.is_contiguous():
+        return None
+    if residual.is_cuda and torch.compiler.is_compiling():
         return None
     if not (
         projections.dtype == residual.dtype
         or (residual.dtype == torch.float32 and projections.dtype == torch.bfloat16)
     ):
         return None
+    if residual.device.type == "npu":
+        streams = connection.read_gate.base.numel()
+        width = residual.shape[-1] // streams
+        if streams > 8 or width > 2048 or residual.numel() >= 2**31:
+            return None
     try:
-        from ...kernels.cuda.hyper_mix import identity_read
+        if residual.is_cuda:
+            from ...kernels.cuda.hyper_mix import identity_read
+        else:
+            from ...kernels.npu.hyper_mix import identity_read
     except ImportError:
         return None
     read, write_gate = connection.read_gate, connection.write_gate
@@ -228,8 +240,7 @@ def _ascend_scalar_mix_ready(values, gate):
     width = values.shape[-1]
     return (
         values.shape[-2] == 4
-        and 128 <= width <= 2048
-        and width % 128 == 0
+        and 64 <= width <= 2048
         and 0 < values.numel() < 2**31
         and values.dtype in (torch.float32, torch.bfloat16)
         and (gate.dtype == torch.float32 or values.dtype == gate.dtype == torch.bfloat16)
