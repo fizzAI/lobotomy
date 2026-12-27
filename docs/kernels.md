@@ -114,11 +114,12 @@ ascending order, matching `torch.linalg.eigh`.
 
 When the optional Ascend C library is built (`python tools/build_ascendc.py`), the 32x32
 two-sided Jacobi tile solve runs in `libs/modeling/csrc/ascendc/eigh_solve.asc` on the
-device with 16-wide blocks, keeping the full schedule tables and tiles in UB. The UB
-buffers are padded by 256 bytes to stagger their bank-group placement, following the Ascend
-C bank-conflict guidance for 220x vector cores. The global block updates and
-Newton-Schulz re-orthogonalization stay in Triton, with cached compiled launches to keep
-per-round host overhead low. The block-apply tiles and sweep count adapt to the padded
+device with 16-wide blocks, keeping the full schedule tables and tiles in UB. It uses
+static tensor programming with explicit UB byte offsets and 384-byte bank spacing,
+following the Ascend C bank-conflict guidance for 220x vector cores; the row and column
+mixes are fused with FusedMulAdd. The global block updates and Newton-Schulz
+re-orthogonalization stay in Triton, with cached compiled launches to keep per-round host
+overhead low. The block-apply tiles and sweep count adapt to the padded
 width: smaller matrices use fewer sweeps, while larger matrices use wider apply tiles to
 keep the vector cores busy. Without the library, `blocked_jacobi_eigh` uses the Triton
 implementation described above.
