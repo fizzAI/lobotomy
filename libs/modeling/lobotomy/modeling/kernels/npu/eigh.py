@@ -22,7 +22,7 @@ once, in ``p - 1`` rounds of disjoint block pairs for ``p`` blocks:
 * A single Newton-Schulz step keeps each accumulated block rotation orthogonal.
 
 When the optional Ascend C library is built (``python tools/build_ascendc.py``), the
-64x64 tile solve runs in ``eigh_solve.asc`` on the device; the global block updates and
+32x32 tile solve runs in ``eigh_solve.asc`` on the device; the global block updates and
 re-orthogonalization stay in Triton. The Triton solver above remains the fallback when
 the library is absent.
 
@@ -30,6 +30,8 @@ The matrix is padded to a multiple of ``2B`` with zero rows and columns. The ext
 eigenvalues are dropped before sorting, so padded coordinates never enter the result.
 Eigenvalues are returned in ascending order, matching ``torch.linalg.eigh``.
 """
+
+from functools import cache
 
 import torch
 import triton
@@ -47,8 +49,8 @@ _TILE = 64
 _SWEEPS = 8
 _REFINE_SWEEPS = 1
 _SMALL_INNER_SWEEPS = 6
-_ASCENDC_BLOCK = 32
-_ASCENDC_M = 64
+_ASCENDC_BLOCK = 16
+_ASCENDC_M = 32
 
 
 @triton.jit
@@ -162,7 +164,7 @@ def _orthonormalize_rotations(ROT, M: tl.constexpr):
     tl.store(base + idx[:, None] * M + idx[None, :], rotation)
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["round_index"])
 def _apply_right(
     A,
     ROT,
@@ -200,7 +202,7 @@ def _apply_right(
     tl.store(A + rows[:, None] * nb + cols_j[None, :], out_j, mask=row_mask)
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["round_index"])
 def _apply_left(
     A,
     VT,
@@ -220,24 +222,82 @@ def _apply_left(
     bi = tl.where(is_fixed, P_BLOCKS - 1, (round_index + d) % N)
     bj = tl.where(is_fixed, round_index, (round_index - d + 2 * N) % N)
 
-    idx = tl.arange(0, M)
-    rows = tl.where(idx < B, bi * B + idx, bj * B + (idx - B))
+    b = tl.arange(0, B)
     base = ROT + pair * M * M
-    rotation = tl.load(base + idx[:, None] * M + idx[None, :])
-    rotation_t = tl.trans(rotation)
+    u00 = tl.load(base + b[:, None] * M + b[None, :])
+    u01 = tl.load(base + b[:, None] * M + (B + b)[None, :])
+    u10 = tl.load(base + (B + b)[:, None] * M + b[None, :])
+    u11 = tl.load(base + (B + b)[:, None] * M + (B + b)[None, :])
 
+    # Split the pair's two B-row blocks so every load and store has contiguous rows
+    # and columns. Indexing both pair blocks through a where() vector defeats
+    # coalescing on Ascend and made this kernel about 5x slower than the split version.
     cols = col_block * BC + tl.arange(0, BC)
     col_mask = cols[None, :] < nb
-    tile_a = tl.load(A + rows[:, None] * nb + cols[None, :], mask=col_mask, other=0.0)
-    tile_v = tl.load(VT + rows[:, None] * nb + cols[None, :], mask=col_mask, other=0.0)
-    out_a = tl.dot(rotation_t, tile_a)
-    out_v = tl.dot(rotation_t, tile_v)
-    tl.store(A + rows[:, None] * nb + cols[None, :], out_a, mask=col_mask)
-    tl.store(VT + rows[:, None] * nb + cols[None, :], out_v, mask=col_mask)
+    r0 = bi * B + b
+    r1 = bj * B + b
+    tile_a0 = tl.load(A + r0[:, None] * nb + cols[None, :], mask=col_mask, other=0.0)
+    tile_a1 = tl.load(A + r1[:, None] * nb + cols[None, :], mask=col_mask, other=0.0)
+    out_a0 = tl.dot(tl.trans(u00), tile_a0) + tl.dot(tl.trans(u10), tile_a1)
+    out_a1 = tl.dot(tl.trans(u01), tile_a0) + tl.dot(tl.trans(u11), tile_a1)
+    tl.store(A + r0[:, None] * nb + cols[None, :], out_a0, mask=col_mask)
+    tl.store(A + r1[:, None] * nb + cols[None, :], out_a1, mask=col_mask)
+
+    tile_v0 = tl.load(VT + r0[:, None] * nb + cols[None, :], mask=col_mask, other=0.0)
+    tile_v1 = tl.load(VT + r1[:, None] * nb + cols[None, :], mask=col_mask, other=0.0)
+    out_v0 = tl.dot(tl.trans(u00), tile_v0) + tl.dot(tl.trans(u10), tile_v1)
+    out_v1 = tl.dot(tl.trans(u01), tile_v0) + tl.dot(tl.trans(u11), tile_v1)
+    tl.store(VT + r0[:, None] * nb + cols[None, :], out_v0, mask=col_mask)
+    tl.store(VT + r1[:, None] * nb + cols[None, :], out_v1, mask=col_mask)
+
+
+_COMPILED_KERNELS: dict[tuple[object, ...], object] = {}
+
+
+@cache
+def _raw_stream_getter():
+    try:
+        from torch_npu._C import _npu_getCurrentRawStreamNoWait
+    except ImportError:
+        return triton.runtime.driver.active.get_current_stream
+    return _npu_getCurrentRawStreamNoWait
+
+
+def _raw_stream(device_index: int) -> int:
+    return int(_raw_stream_getter()(device_index))
+
+
+def _cached_triton_launch(kernel, grid, args, key, device_index: int) -> None:
+    compiled = _COMPILED_KERNELS.get(key)
+    if compiled is None:
+        _COMPILED_KERNELS[key] = kernel[grid](*args)
+        return
+    stream = _raw_stream(device_index)
+    grid0 = grid[0]
+    grid1 = grid[1] if len(grid) > 1 else 1
+    grid2 = grid[2] if len(grid) > 2 else 1
+    compiled.run.launch(
+        grid0,
+        grid1,
+        grid2,
+        stream,
+        compiled.function,
+        compiled.packed_metadata,
+        None,
+        None,
+        None,
+        *args,
+    )
 
 
 def _tile_size(nb: int) -> int:
     return min(_TILE, triton.next_power_of_2(nb))
+
+
+def _apply_tile_size(nb: int) -> int:
+    target = max(1, nb // 4)
+    tile = 1 << (target.bit_length() - 1)
+    return max(16, min(256, tile))
 
 
 def _triton_eigh_impl(matrix: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -306,18 +366,44 @@ def _ascendc_eigh_impl(matrix: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor
     device = matrix.device
     a = torch.empty((nb, nb), device=device, dtype=torch.float32)
     vt = torch.empty((nb, nb), device=device, dtype=torch.float32)
-    tile = _tile_size(nb)
-    tiles = triton.cdiv(nb, tile)
-    _init_padded[(tiles, tiles)](matrix, a, vt, n, nb, tile, tile)
+    init_tile = _tile_size(nb)
+    init_tiles = triton.cdiv(nb, init_tile)
+    _init_padded[(init_tiles, init_tiles)](matrix, a, vt, n, nb, init_tile, init_tile)
 
     pairs = blocks // 2
     rotations = torch.empty((pairs, m, m), device=device, dtype=torch.float32)
-    for _ in range(_SWEEPS):
+    tile = _apply_tile_size(nb)
+    tiles = triton.cdiv(nb, tile)
+    sweeps = 6 if blocks <= 8 else 7 if blocks <= 16 else _SWEEPS
+    solve = ascendc.make_ascendc_eigh_solver(a, rotations, nb, blocks, _REFINE_SWEEPS)
+    device_index = device.index if device.index is not None else 0
+    orth_key = (_orthonormalize_rotations, device_index, pairs, m)
+    right_key = (_apply_right, device_index, pairs, tiles, blocks, block, m, tile, nb)
+    left_key = (_apply_left, device_index, pairs, tiles, blocks, block, m, tile, nb)
+    for _ in range(sweeps):
         for round_index in range(blocks - 1):
-            ascendc.ascendc_eigh_solve_blocks(a, rotations, round_index, nb, blocks, _REFINE_SWEEPS)
-            _orthonormalize_rotations[(pairs,)](rotations, m)
-            _apply_right[(pairs, tiles)](a, rotations, round_index, nb, blocks, block, m, tile)
-            _apply_left[(pairs, tiles)](a, vt, rotations, round_index, nb, blocks, block, m, tile)
+            solve(round_index)
+            _cached_triton_launch(
+                _orthonormalize_rotations,
+                (pairs,),
+                (rotations, m),
+                orth_key,
+                device_index,
+            )
+            _cached_triton_launch(
+                _apply_right,
+                (pairs, tiles),
+                (a, rotations, round_index, nb, blocks, block, m, tile),
+                right_key,
+                device_index,
+            )
+            _cached_triton_launch(
+                _apply_left,
+                (pairs, tiles),
+                (a, vt, rotations, round_index, nb, blocks, block, m, tile),
+                left_key,
+                device_index,
+            )
 
     eigenvalues = torch.diagonal(a)[:n]
     eigenvectors_t = vt[:n, :n]

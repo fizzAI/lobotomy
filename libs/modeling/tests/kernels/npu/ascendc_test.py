@@ -58,28 +58,28 @@ def test_ascendc_kernel_validates_inputs():
 @requires_npu
 def test_ascendc_eigh_solve_blocks_validates_inputs():
     _ensure_kernels()
-    matrix = torch.zeros((64, 64), device="npu", dtype=torch.float32)
-    rotations = torch.empty((1, 64, 64), device="npu", dtype=torch.float32)
+    matrix = torch.zeros((32, 32), device="npu", dtype=torch.float32)
+    rotations = torch.empty((1, 32, 32), device="npu", dtype=torch.float32)
     with pytest.raises(ValueError, match="even"):
         ascendc.ascendc_eigh_solve_blocks(
-            torch.zeros((32, 32), device="npu", dtype=torch.float32),
-            torch.empty((0, 64, 64), device="npu", dtype=torch.float32),
+            torch.zeros((16, 16), device="npu", dtype=torch.float32),
+            torch.empty((0, 32, 32), device="npu", dtype=torch.float32),
             0,
-            32,
+            16,
             1,
             1,
         )
     with pytest.raises(ValueError, match="shape"):
         ascendc.ascendc_eigh_solve_blocks(
-            torch.zeros((32, 32), device="npu", dtype=torch.float32),
+            torch.zeros((16, 16), device="npu", dtype=torch.float32),
             rotations,
             0,
-            64,
+            32,
             2,
             1,
         )
     with pytest.raises(ValueError, match="round_index"):
-        ascendc.ascendc_eigh_solve_blocks(matrix, rotations, 1, 64, 2, 1)
+        ascendc.ascendc_eigh_solve_blocks(matrix, rotations, 1, 32, 2, 1)
 
 
 @requires_npu

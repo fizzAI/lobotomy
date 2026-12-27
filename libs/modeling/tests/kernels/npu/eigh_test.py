@@ -30,7 +30,7 @@ def test_rejects_non_npu_input():
 
 @requires_npu
 @requires_npu_triton
-@pytest.mark.parametrize("n", [1, 3, 8, 16, 17, 32, 64, 768])
+@pytest.mark.parametrize("n", [1, 3, 8, 16, 17, 32, 64, 128, 256, 512, 768, 1024])
 def test_matches_torch_eigh_on_covariance_matrices(n):
     torch.manual_seed(0)
     g = torch.randn(n, n, device="npu", dtype=torch.float32)
