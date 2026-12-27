@@ -142,10 +142,10 @@ def run_identity_mix(connection, residual):
     """Read, and return the write gate, in a single launch.
 
     Returns ``(mixed, write, passthrough)`` or ``None`` when the fused path does not
-    apply. On CUDA ``passthrough`` is a zero-copy alias of ``residual``: the caller must
+    apply. ``passthrough`` is a zero-copy alias of ``residual``: the caller must
     pass it as the residual of the stream update that writes ``mixed`` back, so that
     update's residual gradient reaches the read backward and is folded into its ``DX``
-    write. The Ascend C path does not fold that gradient, so it returns ``None`` there.
+    write.
     """
     if not identity_ready(connection, residual):
         return None
@@ -167,7 +167,7 @@ def run_identity_mix(connection, residual):
         ):
             return None
         weights = torch.cat((read_projection.weight, write_gate.projection.weight), dim=0)
-        mixed, write = hyper_mix.identity_mix_ascend(
+        return hyper_mix.identity_mix_ascend(
             residual,
             weights,
             read.base,
@@ -175,8 +175,8 @@ def run_identity_mix(connection, residual):
             read.scale,
             write_gate.scale,
             connection.config.eps,
+            passthrough=True,
         )
-        return mixed, write, None
     if residual.device.type != "cuda":
         return None
     weights = torch.cat((read_projection.weight, write_gate.projection.weight), dim=0)
@@ -311,7 +311,7 @@ def update_streams(residual, output, write, matrix, *, streams, kernel_backend):
         and (
             not torch.compiler.is_compiling()
             or (
-                state.shape[-1] == 1024
+                (state.shape[-1] == 1024 or (state.shape[-1] == 768 and _ascendc_available()))
                 and residual.dtype == output.dtype == write.dtype == torch.bfloat16
                 and not torch.is_autocast_enabled("npu")
             )
@@ -335,6 +335,12 @@ def update_streams(residual, output, write, matrix, *, streams, kernel_backend):
     if matrix is not None:
         state = torch.matmul(matrix.transpose(-1, -2).to(state.dtype), state).to(residual.dtype)
     return (state + (write * output.unsqueeze(-2)).to(state.dtype)).flatten(-2)
+
+
+def _ascendc_available() -> bool:
+    from ...kernels.npu import ascendc
+
+    return ascendc.has_ascendc_kernels()
 
 
 def _any_local_hooks(*modules) -> bool:

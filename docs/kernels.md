@@ -114,13 +114,24 @@ reading `grad_x` twice through global memory. For FP32, AIV and AIC keep two
 MIX-barrier-separated stages so AIC computes both `dP @ W` and `d_raw^T @ X`. The Ascend C path supports four streams, matching FP32 or BF16
 residual/weight/gate dtypes, row counts that are multiples of 16, and flattened
 4-stream widths (`residual.shape[-1]`) up to 4096 that are multiples of 256. It
-is disabled while NPU autocast is enabled. It is registered as custom operators
-with autograd and is selected by `fusion.run_identity_mix` ahead of the
-projection plus `identity_read` path; unsupported shapes, autocast, missing
-Ascend C builds, and CUDA keep their existing paths.
+is disabled while NPU autocast is enabled. It returns a zero-copy
+`passthrough` alias of `residual` so `HyperConnection.update` folds its
+residual gradient directly into `ihc_backward` (eliminating the separate
+residual-gradient add kernel). It is registered with autograd and is selected
+by `fusion.run_identity_mix` ahead of the projection plus `identity_read` path;
+unsupported shapes, autocast, missing Ascend C builds, and CUDA keep their
+existing paths.
 
 The scalar read and stream-update kernels support row widths from 64 to 2048,
 including the non-multiple-of-128 widths used by the smaller model shapes.
+
+When the optional Ascend C library is built, the `stream_update` backward
+reduction for contiguous BF16 4-stream tensors (width a multiple of 16 up to
+2048, row count a multiple of 16) runs in
+`libs/modeling/csrc/ascendc/stream_update.asc`. It reads `dy` and `output` once
+to produce both `d_output` and `d_gate` (using a strided `Add` fold and one
+`WholeReduceSum` at width 768) and is enabled under `torch.compile` for widths
+768 and 1024.
 
 ### Full-precision split-half RoPE (`rope.py`)
 
@@ -242,6 +253,9 @@ kernel runs AIV and AIC stages separated by full MIX barriers, tiling the
 weight-gradient GEMM (and FP32 projection GEMM) to the width and dtype.
 `rms_norm.asc` provides fused BF16 RMSNorm forward and backward kernels with
 on-device deterministic weight-gradient reduction.
+`stream_update.asc` provides a fused BF16 4-stream update backward kernel that
+reads `dy` and `output` once instead of splitting the two reductions across two
+DVM kernels.
 `relu2.asc` provides fused squared-ReLU forward and backward elementwise kernels for
 the ungated ReLU^2 MLP. The Python wrapper
 `lobotomy.modeling.kernels.npu.ascendc.make_ascendc_eigh_fused_solver` prepares the

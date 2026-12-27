@@ -459,10 +459,33 @@ def scalar_read(x, gate):
     return _ScalarRead.apply(x, gate)
 
 
+def _ascendc_stream_update_ready(output: torch.Tensor, gate: torch.Tensor) -> bool:
+    from . import ascendc
+
+    if (
+        output.device.type != "npu"
+        or output.dtype != torch.bfloat16
+        or gate.dtype != torch.bfloat16
+        or not output.is_contiguous()
+        or not gate.is_contiguous()
+        or not ascendc.has_ascendc_kernels()
+    ):
+        return False
+    width = output.shape[-1]
+    if width <= 0 or width > 2048 or width % 16:
+        return False
+    rows = output.numel() // width
+    return rows >= 16 and rows % 16 == 0 and gate.numel() == rows * 4
+
+
 @npu_op("stream_update_backward")
 def _stream_update_backward(
     output: torch.Tensor, gate: torch.Tensor, dy: torch.Tensor, round_products: bool
 ) -> tuple[torch.Tensor, torch.Tensor]:
+    if _ascendc_stream_update_ready(output, gate) and dy.dtype == torch.bfloat16:
+        from . import ascendc
+
+        return ascendc.ascendc_stream_update_backward(output, gate, dy.contiguous())
     width = output.shape[-1]
     rows = output.numel() // width
     bt, bc = _tile_sizes(width)
@@ -604,6 +627,7 @@ def _ascendc_ihc_mix_backward_op(
     write_scale: torch.Tensor,
     grad_mixed: torch.Tensor,
     grad_write: torch.Tensor,
+    grad_skip: torch.Tensor | None = None,
 ) -> tuple[
     torch.Tensor,
     torch.Tensor,
@@ -625,6 +649,7 @@ def _ascendc_ihc_mix_backward_op(
         write_scale,
         grad_mixed,
         grad_write,
+        grad_skip,
     )
 
 
@@ -640,6 +665,7 @@ def _(
     write_scale,
     grad_mixed,
     grad_write,
+    grad_skip=None,
 ):
     return (
         torch.empty_like(residual),
@@ -716,9 +742,10 @@ torch.library.register_autograd(
 )
 
 
-def identity_mix_ascend(residual, weights, read_base, write_base, read_scale, write_scale, eps):
-    """Fused Ascend C identity-HC read; returns ``(mixed, write)``."""
-    mixed, write, _, _ = _ascendc_ihc_mix_op(
+class _AscendIhcMix(torch.autograd.Function):
+    @staticmethod
+    def forward(
+        ctx,
         residual,
         weights,
         read_base,
@@ -726,5 +753,97 @@ def identity_mix_ascend(residual, weights, read_base, write_base, read_scale, wr
         read_scale,
         write_scale,
         eps,
+        passthrough=False,
+    ):
+        mixed, write, raw, inv = _ascendc_ihc_mix_op(
+            residual,
+            weights,
+            read_base,
+            write_base,
+            read_scale,
+            write_scale,
+            eps,
+        )
+        ctx.save_for_backward(
+            residual, weights, raw, inv, read_base, write_base, read_scale, write_scale
+        )
+        ctx.eps = eps
+        ctx.passthrough = passthrough
+        if passthrough:
+            # Zero-copy alias so HyperConnection.update routes its residual
+            # gradient back into this backward and folds the add into ihc_backward.
+            return mixed, write, residual.view(residual.shape)
+        return mixed, write
+
+    @staticmethod
+    def backward(ctx, *grad_outputs):
+        grad_mixed, grad_write = grad_outputs[0], grad_outputs[1]
+        grad_skip = grad_outputs[2] if ctx.passthrough else None
+        residual, weights, raw, inv, read_base, write_base, read_scale, write_scale = (
+            ctx.saved_tensors
+        )
+        n = read_base.numel()
+        d = residual.shape[-1] // n
+        if grad_mixed is None:
+            grad_mixed = residual.new_zeros((*residual.shape[:-1], d))
+        if grad_write is None:
+            grad_write = residual.new_zeros((*residual.shape[:-1], n, 1))
+        if torch.is_grad_enabled():
+            with torch.enable_grad():
+                outputs = _ihc_reference(
+                    residual, weights, read_base, write_base, read_scale, write_scale, ctx.eps
+                )
+                grads = torch.autograd.grad(
+                    outputs,
+                    (residual, weights, read_base, write_base, read_scale, write_scale),
+                    (grad_mixed, grad_write),
+                    create_graph=True,
+                    allow_unused=True,
+                )
+            grad_residual = grads[0]
+            if grad_skip is not None:
+                grad_residual = grad_skip if grad_residual is None else grad_residual + grad_skip
+            return (grad_residual, *grads[1:], None, None)
+        grads = _ascendc_ihc_mix_backward_op(
+            residual,
+            weights,
+            raw,
+            inv,
+            read_base,
+            write_base,
+            read_scale,
+            write_scale,
+            grad_mixed.contiguous(),
+            grad_write.contiguous(),
+            grad_skip.contiguous() if grad_skip is not None else None,
+        )
+        return (*grads, None, None)
+
+
+def identity_mix_ascend(
+    residual,
+    weights,
+    read_base,
+    write_base,
+    read_scale,
+    write_scale,
+    eps,
+    *,
+    passthrough=False,
+):
+    """Fused Ascend C identity-HC read.
+
+    Returns ``(mixed, write)``, or ``(mixed, write, passthrough)`` when
+    ``passthrough=True`` so ``HyperConnection.update`` can fold its residual
+    gradient directly into ``ihc_backward``.
+    """
+    return _AscendIhcMix.apply(
+        residual,
+        weights,
+        read_base,
+        write_base,
+        read_scale,
+        write_scale,
+        eps,
+        passthrough,
     )
-    return mixed, write

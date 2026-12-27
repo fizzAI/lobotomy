@@ -30,6 +30,7 @@ __all__ = [
     "ascendc_relu2_forward",
     "ascendc_rms_norm_backward",
     "ascendc_rms_norm_forward",
+    "ascendc_stream_update_backward",
     "has_ascendc_kernels",
     "load_ascendc_kernels",
     "make_ascendc_eigh_fused_solver",
@@ -410,7 +411,8 @@ def _ihc_forward_launcher() -> Callable[..., None]:
 @cache
 def _ihc_backward_launcher() -> Callable[..., None]:
     function = _require_library_function("launch_ascendc_ihc_backward")
-    function.argtypes = [ctypes.c_void_p] * 21 + [
+    function.argtypes = [ctypes.c_void_p] * 22 + [
+        ctypes.c_int32,
         ctypes.c_int32,
         ctypes.c_int32,
         ctypes.c_int32,
@@ -526,6 +528,7 @@ def ascendc_ihc_backward(
     write_scale: torch.Tensor,
     grad_mixed: torch.Tensor,
     grad_write: torch.Tensor,
+    grad_skip: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, ...]:
     """Run the fused Ascend C identity-HC read backward kernel."""
     rows, k, d = _validate_ihc_common(
@@ -569,6 +572,18 @@ def ascendc_ihc_backward(
             f"ascendc_ihc_backward expects grad_write with shape {expected_write_shape}, "
             f"got {tuple(grad_write.shape)}"
         )
+    has_skip = grad_skip is not None
+    if grad_skip is not None and (
+        grad_skip.device != device
+        or grad_skip.dtype != dtype
+        or not grad_skip.is_contiguous()
+        or grad_skip.shape != residual.shape
+    ):
+        raise ValueError(
+            f"ascendc_ihc_backward expects contiguous {dtype} grad_skip with shape "
+            f"{tuple(residual.shape)} on {device}"
+        )
+    fold_skip = has_skip and dtype == torch.bfloat16
     cube_cores, _ = _device_core_counts(device)
     grid = max(1, min(rows // _IHC_ROW_BLOCK, cube_cores))
     grad_residual = torch.empty_like(residual)
@@ -597,6 +612,7 @@ def ascendc_ihc_backward(
         write_scale.data_ptr(),
         grad_mixed.data_ptr(),
         grad_write.data_ptr(),
+        grad_skip.data_ptr() if fold_skip and grad_skip is not None else 0,
         grad_residual.data_ptr(),
         grad_weights.data_ptr(),
         grad_read_base.data_ptr(),
@@ -612,9 +628,12 @@ def ascendc_ihc_backward(
         k,
         draw_stride,
         1 if dtype == torch.bfloat16 else 0,
+        1 if fold_skip else 0,
         cube_cores,
         ctypes.c_void_p(stream),
     )
+    if has_skip and not fold_skip and grad_skip is not None:
+        grad_residual = grad_residual + grad_skip
     return (
         grad_residual,
         grad_weights,
@@ -840,3 +859,63 @@ def ascendc_rms_norm_backward(
         ctypes.c_void_p(stream),
     )
     return dx, dw
+
+
+@cache
+def _stream_update_backward_launcher() -> Callable[..., None]:
+    function = _require_library_function("launch_ascendc_stream_update_backward")
+    function.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_void_p,
+    ]
+    function.restype = None
+    return function
+
+
+def ascendc_stream_update_backward(
+    output: torch.Tensor, gate: torch.Tensor, dy: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Fused BF16 4-stream scalar update backward on Ascend NPUs."""
+    if (
+        output.device.type != "npu"
+        or gate.device != output.device
+        or dy.device != output.device
+        or output.dtype != torch.bfloat16
+        or gate.dtype != torch.bfloat16
+        or dy.dtype != torch.bfloat16
+        or not output.is_contiguous()
+        or not gate.is_contiguous()
+        or not dy.is_contiguous()
+    ):
+        raise ValueError("ascendc_stream_update_backward expects contiguous BF16 NPU tensors")
+    width = output.shape[-1]
+    if width <= 0 or width > 2048 or width % 16:
+        raise ValueError("ascendc_stream_update_backward expects width multiple of 16 up to 2048")
+    rows = output.numel() // width
+    if rows < 16 or rows % 16:
+        raise ValueError("ascendc_stream_update_backward expects row count multiple of 16")
+    if gate.numel() != rows * 4 or dy.numel() != rows * 4 * width:
+        raise ValueError("ascendc_stream_update_backward expects matching 4-stream shapes")
+    _, vector_cores = _device_core_counts(output.device)
+    doutput = torch.empty_like(output)
+    dgate = torch.empty_like(gate)
+    stream = _current_stream_ptr(output.device)
+    _stream_update_backward_launcher()(
+        output.data_ptr(),
+        gate.data_ptr(),
+        dy.data_ptr(),
+        doutput.data_ptr(),
+        dgate.data_ptr(),
+        rows,
+        width,
+        vector_cores,
+        ctypes.c_void_p(stream),
+    )
+    return doutput, dgate

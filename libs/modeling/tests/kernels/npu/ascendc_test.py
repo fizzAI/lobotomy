@@ -240,9 +240,9 @@ def test_ascendc_identity_hyperconnection_uses_fused_kernel(monkeypatch, dtype, 
     calls = []
     kernel = hyper_mix.identity_mix_ascend
 
-    def record(*args):
+    def record(*args, **kwargs):
         calls.append(True)
-        return kernel(*args)
+        return kernel(*args, **kwargs)
 
     monkeypatch.setattr(hyper_mix, "identity_mix_ascend", record)
     with context:
@@ -256,7 +256,7 @@ def test_ascendc_identity_hyperconnection_uses_fused_kernel(monkeypatch, dtype, 
             allow_unused=True,
         )
     assert calls == ([] if autocast else [True])
-    assert handle.residual is None
+    assert (handle.residual is None) if autocast else (handle.residual is not None)
     with monkeypatch.context() as patch:
         patch.setattr(fusion, "run_identity_mix", lambda *args, **kwargs: None)
         with context:
