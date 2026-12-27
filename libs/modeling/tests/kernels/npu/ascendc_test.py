@@ -425,3 +425,31 @@ def test_relu2_fallbacks_and_mixed_grad_dtype():
     ref_x = x.detach().clone().requires_grad_()
     (ref_grad,) = torch.autograd.grad(F.relu(ref_x).square(), ref_x, dy.to(x.dtype))
     _assert_rms_close(grad, ref_grad, rtol=2e-2, atol=1e-3)
+
+
+@requires_npu
+@pytest.mark.parametrize("has_weight", [True, False])
+def test_ascendc_rms_norm_matches_reference(has_weight):
+    _ensure_kernels()
+    import torch.nn.functional as F
+
+    torch.manual_seed(51)
+    x = torch.randn(64, 768, device="npu", dtype=torch.bfloat16)
+    w = torch.randn(768, device="npu", dtype=torch.bfloat16) if has_weight else None
+    dy = torch.randn_like(x)
+    y, inv = ascendc.ascendc_rms_norm_forward(x, 768, 1e-6, w)
+    dx, dw = ascendc.ascendc_rms_norm_backward(x, w, dy, inv, 768)
+    xr = x.detach().clone().requires_grad_()
+    wr = w.detach().clone().requires_grad_() if w is not None else None
+    y_ref = F.rms_norm(xr.float(), (768,), wr.float() if wr is not None else None, 1e-6).to(
+        torch.bfloat16
+    )
+    if wr is not None:
+        dx_ref, dw_ref = torch.autograd.grad(y_ref, (xr, wr), dy)
+        assert dw is not None
+        _assert_rms_close(dw, dw_ref, rtol=2e-2, atol=1e-3)
+    else:
+        (dx_ref,) = torch.autograd.grad(y_ref, (xr,), dy)
+        assert dw is None
+    _assert_rms_close(y, y_ref, rtol=2e-2, atol=1e-3)
+    _assert_rms_close(dx, dx_ref, rtol=2e-2, atol=1e-3)

@@ -28,6 +28,8 @@ __all__ = [
     "ascendc_library_path",
     "ascendc_relu2_backward",
     "ascendc_relu2_forward",
+    "ascendc_rms_norm_backward",
+    "ascendc_rms_norm_forward",
     "has_ascendc_kernels",
     "load_ascendc_kernels",
     "make_ascendc_eigh_fused_solver",
@@ -701,3 +703,140 @@ def ascendc_relu2_backward(x: torch.Tensor, dy: torch.Tensor) -> torch.Tensor:
         ctypes.c_void_p(stream),
     )
     return out
+
+
+@cache
+def _rms_norm_forward_launcher() -> Callable[..., None]:
+    function = _require_library_function("launch_ascendc_rms_norm_forward")
+    function.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_float,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_void_p,
+    ]
+    function.restype = None
+    return function
+
+
+@cache
+def _rms_norm_backward_launcher() -> Callable[..., None]:
+    function = _require_library_function("launch_ascendc_rms_norm_backward")
+    function.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_int32,
+        ctypes.c_void_p,
+    ]
+    function.restype = None
+    return function
+
+
+def ascendc_rms_norm_forward(
+    x: torch.Tensor, width: int, eps: float, weight: torch.Tensor | None
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Fused BF16 RMSNorm forward on Ascend NPUs."""
+    if x.device.type != "npu" or x.dtype != torch.bfloat16 or not x.is_contiguous():
+        raise ValueError("ascendc_rms_norm_forward expects contiguous BF16 NPU tensors")
+    if width <= 0 or width > 2048 or width % 16:
+        raise ValueError("ascendc_rms_norm_forward expects width multiple of 16 up to 2048")
+    rows = x.numel() // width
+    if rows < 16 or rows % 16:
+        raise ValueError("ascendc_rms_norm_forward expects row count multiple of 16")
+    if weight is not None and (
+        weight.device != x.device
+        or weight.dtype != torch.bfloat16
+        or not weight.is_contiguous()
+        or weight.numel() != width
+    ):
+        raise ValueError("ascendc_rms_norm_forward expects matching contiguous BF16 weight")
+    _, vector_cores = _device_core_counts(x.device)
+    y = torch.empty_like(x)
+    inv = torch.empty((rows,), device=x.device, dtype=torch.float32)
+    stream = _current_stream_ptr(x.device)
+    _rms_norm_forward_launcher()(
+        x.data_ptr(),
+        weight.data_ptr() if weight is not None else 0,
+        y.data_ptr(),
+        inv.data_ptr(),
+        rows,
+        width,
+        eps,
+        1 if weight is not None else 0,
+        vector_cores,
+        ctypes.c_void_p(stream),
+    )
+    return y, inv
+
+
+def ascendc_rms_norm_backward(
+    x: torch.Tensor,
+    weight: torch.Tensor | None,
+    dy: torch.Tensor,
+    inv: torch.Tensor,
+    width: int,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Fused BF16 RMSNorm backward on Ascend NPUs."""
+    if (
+        x.device.type != "npu"
+        or dy.device != x.device
+        or x.dtype != torch.bfloat16
+        or dy.dtype != torch.bfloat16
+        or not x.is_contiguous()
+        or not dy.is_contiguous()
+        or x.shape != dy.shape
+    ):
+        raise ValueError("ascendc_rms_norm_backward expects matching contiguous BF16 NPU tensors")
+    if width <= 0 or width > 2048 or width % 16:
+        raise ValueError("ascendc_rms_norm_backward expects width multiple of 16 up to 2048")
+    rows = x.numel() // width
+    if rows < 16 or rows % 16:
+        raise ValueError("ascendc_rms_norm_backward expects row count multiple of 16")
+    if inv.device != x.device or inv.dtype != torch.float32 or not inv.is_contiguous():
+        raise ValueError("ascendc_rms_norm_backward expects contiguous float32 inv")
+    if inv.shape != (rows,):
+        raise ValueError(f"ascendc_rms_norm_backward expects inv shape ({rows},)")
+    has_weight = weight is not None
+    if has_weight and (
+        weight.device != x.device
+        or weight.dtype != torch.bfloat16
+        or not weight.is_contiguous()
+        or weight.numel() != width
+    ):
+        raise ValueError("ascendc_rms_norm_backward expects matching contiguous BF16 weight")
+    _, vector_cores = _device_core_counts(x.device)
+    grid = max(1, min(rows // 16, vector_cores))
+    dx = torch.empty_like(x)
+    dw = torch.empty((width,), device=x.device, dtype=torch.bfloat16) if has_weight else None
+    partial = (
+        torch.empty((grid, width), device=x.device, dtype=torch.float32) if has_weight else None
+    )
+    stream = _current_stream_ptr(x.device)
+    _rms_norm_backward_launcher()(
+        x.data_ptr(),
+        weight.data_ptr() if weight is not None else 0,
+        dy.data_ptr(),
+        inv.data_ptr(),
+        dx.data_ptr(),
+        dw.data_ptr() if dw is not None else 0,
+        partial.data_ptr() if partial is not None else 0,
+        rows,
+        width,
+        1 if has_weight else 0,
+        vector_cores,
+        ctypes.c_void_p(stream),
+    )
+    return dx, dw

@@ -32,6 +32,7 @@ import torch
 import triton
 import triton.language as tl
 
+from . import ascendc
 from ._dispatch import npu_op
 
 __all__ = ["fused_rms_norm"]
@@ -120,8 +121,36 @@ def _block_sizes(width: int) -> tuple[int, int]:
     return forward, backward
 
 
+def _ascendc_rms_norm_ready(x: torch.Tensor, weight: torch.Tensor | None, width: int) -> bool:
+    if (
+        x.device.type != "npu"
+        or x.dtype != torch.bfloat16
+        or not x.is_contiguous()
+        or not ascendc.has_ascendc_kernels()
+    ):
+        return False
+    if width <= 0 or width > 2048 or width % 16:
+        return False
+    rows = x.numel() // width
+    if rows < 16 or rows % 16:
+        return False
+    return weight is None or (
+        weight.device == x.device and weight.dtype == torch.bfloat16 and weight.is_contiguous()
+    )
+
+
 def _rms_norm_forward_impl(x, weight, eps, width):
     rows = x.numel() // width
+    if _ascendc_rms_norm_ready(x, weight, width):
+        if weight is not None:
+            op = getattr(getattr(torch.ops, "npu", None), "npu_rms_norm", None)
+            if op is not None:
+                try:
+                    y, rstd = op(x, weight, eps)
+                    return y, rstd.reshape(rows)
+                except (NotImplementedError, RuntimeError):
+                    pass
+        return ascendc.ascendc_rms_norm_forward(x, width, eps, weight)
     y = torch.empty_like(x)
     inv = torch.empty((rows,), device=x.device, dtype=torch.float32)
     save_inv = width >= 1024
@@ -150,6 +179,10 @@ def _rms_norm_forward_impl(x, weight, eps, width):
 
 
 def _rms_norm_backward_impl(x, weight, dy, eps, width, inv, use_inv):
+    if use_inv and _ascendc_rms_norm_ready(x, weight, width):
+        return ascendc.ascendc_rms_norm_backward(
+            x, weight, dy.contiguous(), inv.contiguous(), width
+        )
     rows = x.numel() // width
     _, bt = _block_sizes(width)
     # The backward block size differs from the forward one, so it needs its own grid
@@ -230,7 +263,7 @@ def _setup_context(ctx, inputs, output):
     ctx.save_for_backward(x, weight, output[1])
     ctx.width = width
     ctx.eps = eps
-    ctx.use_inv = width >= 1024
+    ctx.use_inv = width >= 1024 or _ascendc_rms_norm_ready(x, weight, width)
 
 
 def _backward(ctx, grad, grad_inv):

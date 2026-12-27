@@ -47,8 +47,14 @@ reduction runs at a small fraction of memory bandwidth and fuses poorly under
   torch-npu's fused `npu_rms_norm` when available: its forward and backward are
   faster than the Triton block kernel there, while wider rows keep the Triton
   reduction.
+- When the optional Ascend C library is built, contiguous BF16 rows above width
+  512 up to 2048 (with width and row count multiples of 16) pair `npu_rms_norm`
+  forward (or `ascendc_rms_norm_forward` without a weight) with
+  `ascendc_rms_norm_backward` (`libs/modeling/csrc/ascendc/rms_norm.asc`),
+  which uses the saved FP32 reciprocal RMS and reduces weight-gradient partials
+  deterministically on core 0 after `SyncAll<true>()`.
 - Computes affine weight gradients via deterministic per-block partials reduced
-  on the host (avoiding non-deterministic atomics).
+  on the host in the Triton fallback (avoiding non-deterministic atomics).
 
 ### Fused gate normalization and projection (`gate_norm.py`)
 
@@ -99,10 +105,13 @@ also available as a fully fused MIX kernel in
 reciprocal RMS in AIV cores while AIC cores compute `X @ W^T` on the Cube unit,
 then AIV cores scale the projections, evaluate and write the gates, and reduce
 the read streams after one full MIX barrier. The backward kernel runs in AIV and
-AIC stages separated by full MIX barriers: AIV recomputes the gates, projection
-gradients, base/scale partials, and the `d_raw` matrix, AIC computes
-`dP @ W` and `d_raw^T @ X`, and AIV combines the projection/RMS and stream-read
-gradients. The Ascend C path supports four streams, matching FP32 or BF16
+AIC stages: for BF16, stage 1 computes the gates, projection gradients,
+base/scale partials, and `d_raw`, then after one full MIX barrier AIV computes
+`dP @ W` directly via normalized FP16 `Axpy` (scaling `W` and per-row `dP` into
+`[-1, 1]` before accumulation) in parallel with AIC computing `d_raw^T @ X`,
+combining the projection/RMS and stream-read gradients without writing or
+reading `grad_x` twice through global memory. For FP32, AIV and AIC keep two
+MIX-barrier-separated stages so AIC computes both `dP @ W` and `d_raw^T @ X`. The Ascend C path supports four streams, matching FP32 or BF16
 residual/weight/gate dtypes, row counts that are multiples of 16, and flattened
 4-stream widths (`residual.shape[-1]`) up to 4096 that are multiples of 256. It
 is disabled while NPU autocast is enabled. It is registered as custom operators
@@ -116,9 +125,9 @@ including the non-multiple-of-128 widths used by the smaller model shapes.
 ### Full-precision split-half RoPE (`rope.py`)
 
 `_rotate_heads` applies split-half rotary embeddings in FP32 on contiguous BF16
-Ascend attention heads (head dim 128), processing 4 query tokens or 8 KV tokens
-per program and reusing the same kernel with transposed rotation matrices for
-backward.
+Ascend attention heads (head dim 64 or 128), using token blocks of 8 for 8 or
+16 heads and 32 for 2 or 4 heads, and reusing the same kernel with transposed
+rotation matrices for backward.
 
 ### Fused ReLU^2 (`relu2.py`)
 
@@ -225,11 +234,14 @@ MIX barriers between the AIV and AIC phases. `ihc_fused.asc` implements the full
 identity hyperconnection read forward and backward MIX kernels, combining full-state
 RMS normalization, the gate projection, gate evaluation, stream read, and their
 backward passes across AIV and AIC cores. In forward stage 1, AIV computes reciprocal
-RMS while AIC runs the gate projection; after a full MIX barrier completes the
-projection, stage 2 evaluates gates and stream math in row blocks while prefetching
-the next input chunk to overlap DMA with vector math. The backward kernel runs AIV
-and AIC stages separated by full MIX barriers, tiling the projection and
-weight-gradient GEMMs to the width and dtype.
+RMS with overlapped input prefetch while AIC runs the gate projection; after a
+full MIX barrier completes the projection, stage 2 evaluates gates and stream
+math in row blocks (accumulating the four streams with `Axpy` in FP32) while
+prefetching the next input chunk to overlap DMA with vector math. The backward
+kernel runs AIV and AIC stages separated by full MIX barriers, tiling the
+weight-gradient GEMM (and FP32 projection GEMM) to the width and dtype.
+`rms_norm.asc` provides fused BF16 RMSNorm forward and backward kernels with
+on-device deterministic weight-gradient reduction.
 `relu2.asc` provides fused squared-ReLU forward and backward elementwise kernels for
 the ungated ReLU^2 MLP. The Python wrapper
 `lobotomy.modeling.kernels.npu.ascendc.make_ascendc_eigh_fused_solver` prepares the
