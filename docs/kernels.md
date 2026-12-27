@@ -248,14 +248,18 @@ backward passes across AIV and AIC cores. In forward stage 1, AIV computes recip
 RMS with overlapped input prefetch while AIC runs the gate projection; after a
 full MIX barrier completes the projection, stage 2 evaluates gates and stream
 math in row blocks (accumulating the four streams with `Axpy` in FP32) while
-prefetching the next input chunk to overlap DMA with vector math. The backward
+prefetching the next input chunk to overlap DMA with vector math. In backward
+stage 1 at `D == 768`, stream dot products use a strided `Add` fold and one
+`WholeReduceSum` without an intermediate BF16 round-trip. The backward
 kernel runs AIV and AIC stages separated by full MIX barriers, tiling the
 weight-gradient GEMM (and FP32 projection GEMM) to the width and dtype.
 `rms_norm.asc` provides fused BF16 RMSNorm forward and backward kernels with
 on-device deterministic weight-gradient reduction.
 `stream_update.asc` provides a fused BF16 4-stream update backward kernel that
-reads `dy` and `output` once instead of splitting the two reductions across two
-DVM kernels.
+evenly partitions 16-row blocks across cores, batches `gate`/`d_gate` DMA in
+128-row segments with continuous `dy`/`output`/`d_output` double-buffering,
+and reads `dy` and `output` once instead of splitting the two reductions across
+two DVM kernels.
 `relu2.asc` provides fused squared-ReLU forward and backward elementwise kernels for
 the ungated ReLU^2 MLP. The Python wrapper
 `lobotomy.modeling.kernels.npu.ascendc.make_ascendc_eigh_fused_solver` prepares the
