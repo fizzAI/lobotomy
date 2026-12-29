@@ -122,6 +122,56 @@ containers have empty value spans, and scalars use their text values (`true`,
   position for the first 10 failures and every 1,000th failure per worker, and
   the final summary reports `skipped_invalid`.
 
+## Image tokenization
+
+Set `--tokenize.image_field` to a column containing an HF image object, image
+bytes, a local image path, or an image URL. The fields in `--tokenize.text_fields`
+provide the caption/prompt, joined with `--tokenize.join_fields_with` as usual.
+Each document is encoded as:
+
+```text
+[caption tokens][padding token][image tokens][eos token]
+```
+
+The image field is tokenized with
+[`TencentARC/Open-MAGVIT2-Tokenizer-16384-Pretrain`](https://huggingface.co/TencentARC/Open-MAGVIT2-Tokenizer-16384-Pretrain).
+Images are converted to RGB, resized so the short side is 256, center-cropped to
+256x256, and encoded into a 16x16 grid (256 tokens) of Open-MAGVIT2 codebook
+indices. Code `i` is written as the text tokenizer's `<|image_iiiii|>` token
+(for example, `glossia/Rambley-Image-LM-Tokenizer-v1-32k` uses
+`<|image_00000|>`..`<|image_16383|>` at IDs 16384..32767). The separator uses
+the tokenizer's padding token ID.
+
+The image column may be an HF image column (`struct<bytes, path>`) or a URL
+string:
+
+```bash
+uv run lobotomy-fizz-tokenize \
+  --tokenize.dataset=Spawning/PD12M \
+  '--tokenize.text_fields=[caption]' \
+  --tokenize.image_field=url \
+  --tokenize.tokenizer=glossia/Rambley-Image-LM-Tokenizer-v1-32k \
+  --tokenize.dest=./tokenized \
+  --tokenize.label=pd12m --tokenize.max_examples=100
+
+uv run lobotomy-fizz-tokenize \
+  --tokenize.dataset=LucasFang/FLUX-Reason-6M \
+  '--tokenize.text_fields=[caption_detail]' \
+  --tokenize.image_field=image \
+  --tokenize.tokenizer=glossia/Rambley-Image-LM-Tokenizer-v1-32k \
+  --tokenize.dest=./tokenized \
+  --tokenize.label=flux-reason-6m --tokenize.max_examples=100
+```
+
+Images that cannot be downloaded or decoded are skipped and counted in
+`skipped_invalid`; the rest of the run continues. `--tokenize.image_batch_size`
+controls how many images are encoded together (default 16),
+`--tokenize.image_fetch_workers` controls concurrent URL fetches (default 8),
+and `--tokenize.image_device` selects the torch device (default `auto`). Use
+`--tokenize.image_tokenizer` to point at a local checkpoint file or directory
+instead of downloading from Hugging Face. Image tokenization requires plain text
+mode, not chat templating.
+
 ## Output format and training
 
 Each input row becomes one document. Length limits include chat control tokens,

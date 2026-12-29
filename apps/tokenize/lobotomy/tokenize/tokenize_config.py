@@ -18,6 +18,15 @@ class TokenizeConfig(Config):
     split: str = "train"
     text_fields: list[str] = field(default_factory=lambda: ["text"])
     join_fields_with: str = "\n"
+    image_field: str | None = None
+    """Column containing an HF image object, image bytes, path, or image URL."""
+
+    image_tokenizer: str = "TencentARC/Open-MAGVIT2-Tokenizer-16384-Pretrain"
+    """Open-MAGVIT2 checkpoint repository identifier or local checkpoint path."""
+
+    image_device: str = "auto"
+    image_batch_size: int = 16
+    image_fetch_workers: int = 8
     trust_remote_code: bool = False
     tokenizer: str = "allenai/dolma2-tokenizer"
     tokenizer_backend: Literal["tokenizers", "tiktoken", "bytes"] = "tokenizers"
@@ -58,6 +67,21 @@ def parse_config(args: CliArgs) -> TokenizeConfig:
         raise ValueError("Set --tokenize.dataset=NAME and --tokenize.dest=PATH")
     if not config.text_fields or any(not name for name in config.text_fields):
         raise ValueError("tokenize.text_fields must contain at least one field name")
+    if config.image_field == "":
+        raise ValueError("tokenize.image_field must not be empty")
+    if config.image_field is not None:
+        if config.templating.format != "text":
+            raise ValueError(
+                "tokenize.image_field can only be used with tokenize.templating.format=text"
+            )
+        if config.tokenizer_backend == "bytes":
+            raise ValueError("tokenize.image_field requires a tokenizer with image tokens")
+        if not config.image_tokenizer:
+            raise ValueError("tokenize.image_tokenizer must not be empty")
+    if config.image_batch_size < 1:
+        raise ValueError("tokenize.image_batch_size must be at least 1")
+    if config.image_fetch_workers < 1:
+        raise ValueError("tokenize.image_fetch_workers must be at least 1")
     if not config.templating.messages_field:
         raise ValueError("tokenize.templating.messages_field must not be empty")
     if config.templating.reasoning_field == "":

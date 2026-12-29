@@ -6,6 +6,7 @@ The output format is the one described in ``docs/source/guides/data_loading.rst`
 
 - each shard is a 1D array of token IDs written **raw, with no ``.npy`` header**;
 - text mode appends EOS; chat mode ends messages with im_end and uses CSV conversation offsets;
+- image mode emits caption tokens, a padding token, Open-MAGVIT2 image tokens, then EOS;
 - a sibling ``.csv.gz`` holds ``start,end`` token offsets for every document (required for
   document-aware sources when the data lives on a remote filesystem);
 - a sibling ``.json`` marker (counts plus a run fingerprint) is uploaded last, so a shard never
@@ -473,11 +474,15 @@ def source_columns(opts: TokenizeConfig) -> list[str]:
 
     :param opts: Parsed command line options.
 
-    :returns: The messages column for chat data, otherwise the text fields without repeats.
+    :returns: The messages column for chat data, otherwise the text fields (and image field)
+        without repeats.
     """
     if opts.templating.format == "chat":
         return [opts.templating.messages_field]
-    return list(dict.fromkeys(opts.text_fields))
+    columns = list(dict.fromkeys(opts.text_fields))
+    if opts.image_field is not None and opts.image_field not in columns:
+        columns.append(opts.image_field)
+    return columns
 
 
 def open_source(
@@ -588,6 +593,22 @@ def report_source_memory(
             suggested,
         )
     return per_worker
+
+
+def _read_images(values: Sequence[Any], workers: int) -> list[tuple[Any, Exception | None]]:
+    """Read image values, optionally fetching/decoding several concurrently in order."""
+    from lobotomy.tokenize.image_tokenizer import read_image
+
+    def read(value: Any) -> tuple[Any, Exception | None]:
+        try:
+            return read_image(value), None
+        except Exception as exc:  # noqa: BLE001 - one bad image should skip that row
+            return None, exc
+
+    if workers <= 1 or len(values) <= 1:
+        return [read(value) for value in values]
+    with cf.ThreadPoolExecutor(max_workers=min(workers, len(values))) as pool:
+        return list(pool.map(read, values))
 
 
 def _row_text(row: dict, fields: Sequence[str], separator: str) -> str | None:
@@ -925,7 +946,13 @@ def _list_shard_dir(dest: str, prefix: str) -> list[str]:
 
 
 def build_run_identity(
-    opts: TokenizeConfig, tokenizer: TokenizerConfig, dtype: Any, num_workers: int
+    opts: TokenizeConfig,
+    tokenizer: TokenizerConfig,
+    dtype: Any,
+    num_workers: int,
+    *,
+    image_tokenizer_fingerprint: str | None = None,
+    image_token_offset: int | None = None,
 ) -> dict:
     """
     Build the fingerprint stored in every shard marker for this run.
@@ -937,10 +964,12 @@ def build_run_identity(
     :param tokenizer: The resolved tokenizer config.
     :param dtype: The dtype tokens are written with.
     :param num_workers: Number of worker processes.
+    :param image_tokenizer_fingerprint: Hash of the image encoder checkpoint, if enabled.
+    :param image_token_offset: First image token ID, if image mode is enabled.
 
     :returns: A JSON-serializable dict.
     """
-    return {
+    identity = {
         "dataset": opts.dataset,
         "dataset_config": opts.dataset_config,
         "split": opts.split,
@@ -964,6 +993,16 @@ def build_run_identity(
         "num_workers": num_workers,
         "shard_mode": opts.shard_mode,
     }
+    if opts.image_field is not None:
+        identity.update(
+            {
+                "image_field": opts.image_field,
+                "image_tokenizer": opts.image_tokenizer,
+                "image_tokenizer_fingerprint": image_tokenizer_fingerprint,
+                "image_token_offset": image_token_offset,
+            }
+        )
+    return identity
 
 
 def load_resume_state(
@@ -1125,7 +1164,27 @@ def run_worker(
     )
     dtype = resolve_dtype(tokenizer, opts.dtype)
     eos_id = int(tokenizer.eos_token_id)
-    run_identity = build_run_identity(opts, tokenizer, dtype, num_workers)
+    image_tokenizer = None
+    image_token_offset: int | None = None
+    if opts.image_field is not None:
+        from lobotomy.tokenize.image_tokenizer import (
+            OpenMAGVIT2Tokenizer,
+            resolve_image_token_offset,
+        )
+
+        image_token_offset = resolve_image_token_offset(adapter)
+        log.info("[rank %d] loading image tokenizer '%s'", rank, opts.image_tokenizer)
+        image_tokenizer = OpenMAGVIT2Tokenizer(opts.image_tokenizer, device=opts.image_device)
+    run_identity = build_run_identity(
+        opts,
+        tokenizer,
+        dtype,
+        num_workers,
+        image_tokenizer_fingerprint=(
+            image_tokenizer.fingerprint if image_tokenizer is not None else None
+        ),
+        image_token_offset=image_token_offset,
+    )
     run_identity["tokenizer_fingerprint"] = adapter.fingerprint
     template = ChatTemplate(adapter, opts.templating) if opts.templating.format == "chat" else None
     if template is not None:
@@ -1171,11 +1230,22 @@ def run_worker(
         else f"at file #{start_cursor.file_index} row {start_cursor.row_offset}",
     )
 
+    if image_tokenizer is not None and template is not None:
+        raise ValueError("Image tokenization cannot be combined with chat templating")
     builder = ShardBuilder(opts.shard_tokens, dtype)
     pending: list[str] = []
+    pending_images: list[Any] = []
     pending_cursors: list[Cursor] = []
     rows_processed: Cursor | None = start_cursor
     last_cursor: Cursor | None = start_cursor
+    if image_tokenizer is not None:
+        log.info(
+            "[rank %d] image mode: field=%s, device=%s, tokens_per_image=%d",
+            rank,
+            opts.image_field,
+            image_tokenizer.device,
+            image_tokenizer.tokens_per_image,
+        )
     log.info(
         "[rank %d] starting iteration (encode_batch_size=%d, shard_tokens=%d, min_doc=%d, "
         "max_doc=%d, peak_rss=%.0f MiB)",
@@ -1253,30 +1323,89 @@ def run_worker(
         )
         part_index += 1
 
+    def record_invalid(cursor: Cursor, exc: Exception, kind: str) -> None:
+        counters["skipped_invalid"] += 1
+        if counters["skipped_invalid"] <= 10 or counters["skipped_invalid"] % 1000 == 0:
+            log.warning(
+                "[rank %d] skipping invalid %s at source row %d (%d invalid so far): %s",
+                rank,
+                kind,
+                cursor.stream_row,
+                counters["skipped_invalid"],
+                exc,
+            )
+
     def encode_pending() -> None:
         """Encode the buffered rows, stopping as soon as ``--tokenize.max_examples`` is reached."""
         nonlocal rows_processed
-        batches = (
-            template.encode_batch(pending, opts.encode_batch_bytes)
-            if template is not None
-            else adapter.encode_batch(pending, opts.encode_batch_bytes)
-        )
-        for source_cursor, ids in zip(pending_cursors, batches, strict=True):
-            rows_processed = source_cursor
-            if len(ids) < opts.min_doc_tokens:
-                counters["skipped_short"] += 1
-            elif len(ids) > opts.max_doc_tokens:
-                counters["skipped_long"] += 1
-            else:
-                builder.add(ids if template is not None else [*ids, eos_id])
-                counters["docs_written"] += 1
-                if builder.full():
-                    flush()
-                if done():
-                    pending.clear()
-                    pending_cursors.clear()
-                    return
+        if image_tokenizer is None:
+            batches = (
+                template.encode_batch(pending, opts.encode_batch_bytes)
+                if template is not None
+                else adapter.encode_batch(pending, opts.encode_batch_bytes)
+            )
+            for source_cursor, ids in zip(pending_cursors, batches, strict=True):
+                rows_processed = source_cursor
+                if len(ids) < opts.min_doc_tokens:
+                    counters["skipped_short"] += 1
+                elif len(ids) > opts.max_doc_tokens:
+                    counters["skipped_long"] += 1
+                else:
+                    builder.add(ids if template is not None else [*ids, eos_id])
+                    counters["docs_written"] += 1
+                    if builder.full():
+                        flush()
+                    if done():
+                        break
+            pending.clear()
+            pending_images.clear()
+            pending_cursors.clear()
+            return
+
+        if image_token_offset is None:
+            raise RuntimeError("image tokenizer is loaded without a token offset")
+        results = _read_images(pending_images, opts.image_fetch_workers)
+        valid_indices: list[int] = []
+        valid_images = []
+        for index, (image, error) in enumerate(results):
+            if error is not None:
+                record_invalid(pending_cursors[index], error, "image")
+                continue
+            valid_indices.append(index)
+            valid_images.append(image)
+        if valid_indices:
+            captions = [pending[index] for index in valid_indices]
+            caption_batches = adapter.encode_batch(captions, opts.encode_batch_bytes)
+            code_batches = image_tokenizer.encode_images(valid_images)
+            pad_id = int(tokenizer.pad_token_id)
+            for index, caption_ids, codes in zip(
+                valid_indices, caption_batches, code_batches, strict=True
+            ):
+                if len(codes) != image_tokenizer.tokens_per_image:
+                    raise RuntimeError(
+                        f"image encoder returned {len(codes)} tokens, expected "
+                        f"{image_tokenizer.tokens_per_image}"
+                    )
+                rows_processed = pending_cursors[index]
+                ids = [
+                    *caption_ids,
+                    pad_id,
+                    *(image_token_offset + int(code) for code in codes),
+                    eos_id,
+                ]
+                if len(ids) < opts.min_doc_tokens:
+                    counters["skipped_short"] += 1
+                elif len(ids) > opts.max_doc_tokens:
+                    counters["skipped_long"] += 1
+                else:
+                    builder.add(ids)
+                    counters["docs_written"] += 1
+                    if builder.full():
+                        flush()
+                    if done():
+                        break
         pending.clear()
+        pending_images.clear()
         pending_cursors.clear()
 
     def done() -> bool:
@@ -1300,23 +1429,18 @@ def run_worker(
         except MissingTemplateTokenError:
             raise
         except (TypeError, ValueError) as exc:
-            counters["skipped_invalid"] += 1
-            if counters["skipped_invalid"] <= 10 or counters["skipped_invalid"] % 1000 == 0:
-                log.warning(
-                    "[rank %d] skipping invalid conversation at source row %d "
-                    "(%d invalid so far): %s",
-                    rank,
-                    cursor.stream_row,
-                    counters["skipped_invalid"],
-                    exc,
-                )
+            record_invalid(cursor, exc, "conversation" if template is not None else "document")
             continue
         if text is None:
             counters["skipped_empty"] += 1
             continue
         pending.append(text)
+        pending_images.append(row.get(opts.image_field) if opts.image_field is not None else None)
         pending_cursors.append(cursor)
-        if len(pending) >= opts.encode_batch_size:
+        batch_limit = (
+            opts.image_batch_size if image_tokenizer is not None else opts.encode_batch_size
+        )
+        if len(pending) >= batch_limit:
             encode_pending()
             if done():
                 break
@@ -1401,6 +1525,14 @@ def finalize_opts(opts: TokenizeConfig) -> TokenizeConfig:
         raise SystemExit("--tokenize.encode_batch_bytes must be at least 1")
     if opts.encode_batch_size < 1:
         raise SystemExit("--tokenize.encode_batch_size must be at least 1")
+    if opts.image_batch_size < 1:
+        raise SystemExit("--tokenize.image_batch_size must be at least 1")
+    if opts.image_fetch_workers < 1:
+        raise SystemExit("--tokenize.image_fetch_workers must be at least 1")
+    if opts.image_field is not None and opts.templating.format != "text":
+        raise SystemExit(
+            "--tokenize.image_field can only be used with tokenize.templating.format=text"
+        )
     if opts.max_examples is not None and opts.max_examples < 1:
         raise SystemExit("--tokenize.max_examples must be at least 1")
 

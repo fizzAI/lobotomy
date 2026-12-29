@@ -16,6 +16,8 @@ dependencies = [
     "datasets>=5.1.0",
     "tokenizers>=0.23.3",
     "tiktoken>=0.12",
+    "torch>=2.6.0",
+    "pillow>=11.0.0",
 ]
 requires-python = ">=3.12"
 
