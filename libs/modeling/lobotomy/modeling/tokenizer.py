@@ -51,6 +51,11 @@ class TokenizerName(StrEnum):
     The 8k Rambley Tokenizer v1.
     """
 
+    rambley_image_lm_v1_32k = "glossia/Rambley-Image-LM-Tokenizer-v1-32k"
+    """
+    The 32k Rambley Image LM Tokenizer v1.
+    """
+
 
 @dataclass
 class TokenizerConfig(Config):
@@ -203,6 +208,21 @@ class TokenizerConfig(Config):
         )
 
     @classmethod
+    def rambley_image_lm_v1_32k(cls) -> "TokenizerConfig":
+        """
+        Get a :data:`~TokenizerName.rambley_image_lm_v1_32k` tokenizer config.
+
+        Documents use an EOS separator without a BOS prefix, matching the streaming tokenizer.
+        """
+        return cls(
+            vocab_size=32768,
+            eos_token_id=16001,
+            pad_token_id=16002,
+            bos_token_id=None,
+            identifier=TokenizerName.rambley_image_lm_v1_32k,
+        )
+
+    @classmethod
     def from_hf(cls, identifier: str) -> "TokenizerConfig":
         """
         Initialize a tokenizer config from a model or tokenizer on HuggingFace.
@@ -213,6 +233,8 @@ class TokenizerConfig(Config):
             return cls.rambley_v1_16k()
         if identifier == TokenizerName.rambley_v1_8k:
             return cls.rambley_v1_8k()
+        if identifier == TokenizerName.rambley_image_lm_v1_32k:
+            return cls.rambley_image_lm_v1_32k()
 
         import json
 

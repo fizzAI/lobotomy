@@ -97,6 +97,7 @@ def _get_tokenizer_config(tokenizer_id: str) -> TokenizerConfig:
         "gpt2": TokenizerConfig.gpt2,
         "rambley_v1_16k": TokenizerConfig.rambley_v1_16k,
         "rambley_v1_8k": TokenizerConfig.rambley_v1_8k,
+        "rambley_image_lm_v1_32k": TokenizerConfig.rambley_image_lm_v1_32k,
     }
 
     return tokenizer_configs[tokenizer_id.lower()]()
