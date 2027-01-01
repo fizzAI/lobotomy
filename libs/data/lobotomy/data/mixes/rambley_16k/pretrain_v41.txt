@@ -1,0 +1,228 @@
+# pretrain_v41
+#
+# v4 proportions at ~5B tokens, with txt360-v2-qa, youtube, books3,
+# wikiteam and public_domain_review doubled relative to dclm-edu:
+# 200 shards of ~25M tokens each. Sources with unused shards in the
+# bucket (dclm-edu, txt360-v2-qa, climbmix clusters 2/3/6/12,
+# ultradata-math-l2, ultradata-code-py/go) draw freshly selected shards
+# evenly spaced from the unused pool; the rest repeat evenly spaced
+# shards already used by v4.
+#
+# label, tokens, share
+# dclm-edu, 1.75B, 35.0%
+# txt360-v2-qa, 1.15B, 23.0%
+# climbmix-cluster-2, 0.23B, 4.5%
+# climbmix-cluster-3, 0.23B, 4.5%
+# climbmix-cluster-6, 0.18B, 3.5%
+# climbmix-cluster-12, 0.15B, 3.0%
+# climbmix-cluster-15, 0.05B, 1.0%
+# ultradata-math-l2, 0.30B, 6.0%
+# ultradata-code-py, 0.23B, 4.5%
+# ultradata-code-go, 0.08B, 1.5%
+# youtube, 0.15B, 3.0%
+# books3, 0.10B, 2.0%
+# wikiteam, 0.35B, 7.0%
+# libretexts, 0.03B, 0.5%
+# public_domain_review, 0.05B, 1.0%
+# total, 5.00B over 200 shard lines
+
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00001.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00055.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00110.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00164.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00218.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00273.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00327.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00380.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00436.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00490.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00543.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00599.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00653.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00708.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00762.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00816.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00871.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00925.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00036.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00092.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00146.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00199.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00255.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00309.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00362.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00418.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00472.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00525.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00581.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00634.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00688.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00744.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00797.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00851.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00907.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00024.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00080.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00134.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00187.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00243.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00297.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00350.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00406.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00459.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00513.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00569.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00622.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00676.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00732.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00785.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00839.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00895.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00013.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00067.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00122.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00176.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00230.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00285.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00339.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00395.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00448.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00502.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00558.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00611.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00665.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00720.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00774.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00828.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00883.npy
+dclm-edu,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/dclm-edu/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00937.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00002.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00011.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00021.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00034.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00043.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00053.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00063.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00072.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00082.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00095.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00104.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00114.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00006.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00015.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00025.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00038.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00048.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00057.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00067.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00077.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00089.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00099.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00109.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00118.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00128.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00009.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00021.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00031.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00041.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00050.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00060.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00073.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00083.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00092.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00009.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00019.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00028.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00041.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00051.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00060.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00070.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00080.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00089.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00102.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00112.npy
+txt360-v2-qa,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/txt360-v2-qa/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00121.npy
+climbmix-cluster-2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00002.npy
+climbmix-cluster-2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00021.npy
+climbmix-cluster-2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00004.npy
+climbmix-cluster-2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00023.npy
+climbmix-cluster-2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00002.npy
+climbmix-cluster-2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00016.npy
+climbmix-cluster-2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00035.npy
+climbmix-cluster-2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00018.npy
+climbmix-cluster-2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00037.npy
+climbmix-cluster-3,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-3/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00001.npy
+climbmix-cluster-3,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-3/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00023.npy
+climbmix-cluster-3,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-3/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00002.npy
+climbmix-cluster-3,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-3/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00024.npy
+climbmix-cluster-3,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-3/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00003.npy
+climbmix-cluster-3,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-3/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00025.npy
+climbmix-cluster-3,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-3/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00001.npy
+climbmix-cluster-3,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-3/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00026.npy
+climbmix-cluster-3,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-3/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00048.npy
+climbmix-cluster-6,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/climbmix-cluster-6/v1-tiktoken_128_2048/Rambley-Tokenizer-v1-16k/part-00-00001.npy
+climbmix-cluster-6,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/climbmix-cluster-6/v1-tiktoken_128_2048/Rambley-Tokenizer-v1-16k/part-00-00025.npy
+climbmix-cluster-6,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/climbmix-cluster-6/v1-tiktoken_128_2048/Rambley-Tokenizer-v1-16k/part-01-00013.npy
+climbmix-cluster-6,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/climbmix-cluster-6/v1-tiktoken_128_2048/Rambley-Tokenizer-v1-16k/part-01-00034.npy
+climbmix-cluster-6,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/climbmix-cluster-6/v1-tiktoken_128_2048/Rambley-Tokenizer-v1-16k/part-02-00022.npy
+climbmix-cluster-6,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/climbmix-cluster-6/v1-tiktoken_128_2048/Rambley-Tokenizer-v1-16k/part-03-00010.npy
+climbmix-cluster-6,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/climbmix-cluster-6/v1-tiktoken_128_2048/Rambley-Tokenizer-v1-16k/part-03-00034.npy
+climbmix-cluster-12,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/climbmix-cluster-12/v1-tiktoken_128_2048/Rambley-Tokenizer-v1-16k/part-00-00001.npy
+climbmix-cluster-12,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/climbmix-cluster-12/v1-tiktoken_128_2048/Rambley-Tokenizer-v1-16k/part-00-00028.npy
+climbmix-cluster-12,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/climbmix-cluster-12/v1-tiktoken_128_2048/Rambley-Tokenizer-v1-16k/part-01-00020.npy
+climbmix-cluster-12,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/climbmix-cluster-12/v1-tiktoken_128_2048/Rambley-Tokenizer-v1-16k/part-02-00013.npy
+climbmix-cluster-12,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/climbmix-cluster-12/v1-tiktoken_128_2048/Rambley-Tokenizer-v1-16k/part-03-00005.npy
+climbmix-cluster-12,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/climbmix-cluster-12/v1-tiktoken_128_2048/Rambley-Tokenizer-v1-16k/part-03-00032.npy
+climbmix-cluster-15,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-15/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00000.npy
+climbmix-cluster-15,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/climbmix-cluster-15/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00006.npy
+ultradata-math-l2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-math-l2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00001.npy
+ultradata-math-l2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-math-l2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00030.npy
+ultradata-math-l2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-math-l2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00059.npy
+ultradata-math-l2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-math-l2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00001.npy
+ultradata-math-l2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-math-l2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00030.npy
+ultradata-math-l2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-math-l2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00059.npy
+ultradata-math-l2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-math-l2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00000.npy
+ultradata-math-l2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-math-l2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00029.npy
+ultradata-math-l2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-math-l2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00058.npy
+ultradata-math-l2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-math-l2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00013.npy
+ultradata-math-l2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-math-l2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00042.npy
+ultradata-math-l2,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-math-l2/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00071.npy
+ultradata-code-py,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-code-py/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00001.npy
+ultradata-code-py,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-code-py/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00040.npy
+ultradata-code-py,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-code-py/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00079.npy
+ultradata-code-py,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-code-py/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00023.npy
+ultradata-code-py,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-code-py/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00062.npy
+ultradata-code-py,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-code-py/v1_128_2048/Rambley-Tokenizer-v1-16k/part-02-00007.npy
+ultradata-code-py,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-code-py/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00014.npy
+ultradata-code-py,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-code-py/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00053.npy
+ultradata-code-py,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-code-py/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00092.npy
+ultradata-code-go,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-code-go/v1_128_2048/Rambley-Tokenizer-v1-16k/part-00-00001.npy
+ultradata-code-go,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-code-go/v1_128_2048/Rambley-Tokenizer-v1-16k/part-01-00013.npy
+ultradata-code-go,hf://buckets/glossia/pretokenized-datasets-2/pretrain/train,preprocessed/ultradata-code-go/v1_128_2048/Rambley-Tokenizer-v1-16k/part-03-00011.npy
+youtube,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/youtube/v2_128_2048/Rambley-Tokenizer-v1-16k/part-00-00000.npy
+youtube,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/youtube/v2_128_2048/Rambley-Tokenizer-v1-16k/part-02-00000.npy
+youtube,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/youtube/v2_2048_8192/Rambley-Tokenizer-v1-16k/part-00-00002.npy
+youtube,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/youtube/v2_2048_8192/Rambley-Tokenizer-v1-16k/part-01-00004.npy
+youtube,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/youtube/v2_2048_8192/Rambley-Tokenizer-v1-16k/part-02-00005.npy
+youtube,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/youtube/v2_2048_8192/Rambley-Tokenizer-v1-16k/part-03-00007.npy
+books3,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/books3/v2_128_plus/Rambley-Tokenizer-v1-16k/part-00-00000.npy
+books3,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/books3/v2_128_plus/Rambley-Tokenizer-v1-16k/part-01-00003.npy
+books3,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/books3/v2_128_plus/Rambley-Tokenizer-v1-16k/part-02-00006.npy
+books3,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/books3/v2_128_plus/Rambley-Tokenizer-v1-16k/part-03-00007.npy
+wikiteam,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/wikiteam/v4_128_2048/Rambley-Tokenizer-v1-16k/part-00-00000.npy
+wikiteam,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/wikiteam/v4_128_2048/Rambley-Tokenizer-v1-16k/part-00-00007.npy
+wikiteam,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/wikiteam/v4_128_2048/Rambley-Tokenizer-v1-16k/part-00-00015.npy
+wikiteam,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/wikiteam/v4_128_2048/Rambley-Tokenizer-v1-16k/part-00-00022.npy
+wikiteam,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/wikiteam/v4_128_2048/Rambley-Tokenizer-v1-16k/part-01-00004.npy
+wikiteam,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/wikiteam/v4_128_2048/Rambley-Tokenizer-v1-16k/part-01-00012.npy
+wikiteam,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/wikiteam/v4_128_2048/Rambley-Tokenizer-v1-16k/part-01-00019.npy
+wikiteam,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/wikiteam/v4_128_2048/Rambley-Tokenizer-v1-16k/part-02-00002.npy
+wikiteam,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/wikiteam/v4_128_2048/Rambley-Tokenizer-v1-16k/part-02-00009.npy
+wikiteam,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/wikiteam/v4_128_2048/Rambley-Tokenizer-v1-16k/part-02-00017.npy
+wikiteam,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/wikiteam/v4_128_2048/Rambley-Tokenizer-v1-16k/part-03-00003.npy
+wikiteam,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/wikiteam/v4_128_2048/Rambley-Tokenizer-v1-16k/part-03-00010.npy
+wikiteam,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/wikiteam/v4_128_2048/Rambley-Tokenizer-v1-16k/part-03-00018.npy
+wikiteam,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/wikiteam/v4_128_2048/Rambley-Tokenizer-v1-16k/part-03-00025.npy
+libretexts,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/libretexts/v2_128_2048/Rambley-Tokenizer-v1-16k/part-00-00000.npy
+public_domain_review,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/public_domain_review/v2_128_2048/Rambley-Tokenizer-v1-16k/part-00-00000.npy
+public_domain_review,hf://buckets/glossia/pretokenized-datasets/train,preprocessed/public_domain_review/v2_128_2048/Rambley-Tokenizer-v1-16k/part-03-00000.npy
