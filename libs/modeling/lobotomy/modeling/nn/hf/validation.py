@@ -105,6 +105,11 @@ def run_validation_forwards(
         .eval()
     )
     hf_config = hf_model.config
+    native_loop_kwargs = {}
+    if getattr(model, "loop", None) is not None:
+        default_loop_count = getattr(hf_config, "default_loop_count", None)
+        if default_loop_count is not None:
+            native_loop_kwargs["num_loops"] = default_loop_count
     if reference_fp32:
         hf_model.float()
     olmo_core_state, hf_state, handles = {}, {}, []
@@ -128,7 +133,7 @@ def run_validation_forwards(
             model.residual_dtype = None
         model = model.to(device=device).eval()
         with torch.no_grad():
-            logits = model(input_ids=input_ids)
+            logits = model(input_ids=input_ids, **native_loop_kwargs)
     finally:
         model.residual_dtype = residual_dtype
         for handle in handles:

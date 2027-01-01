@@ -12,6 +12,9 @@ class RambleyV2Config(PretrainedConfig):
     supply a complete configuration for every layer, including heterogeneous
     attention heads, positional encodings, gates, sinks, and sliding windows.
     ``mtp_configs`` describe auxiliary blocks retained in causal LM checkpoints.
+    ``num_prelude_blocks``, ``num_loop_blocks``, and ``num_coda_blocks`` partition
+    ``block_configs`` into a prelude, a looped body, and a coda; the body runs
+    ``default_loop_count`` times.
     """
 
     model_type = "rambley_v2"
@@ -38,6 +41,10 @@ class RambleyV2Config(PretrainedConfig):
         rms_norm_eps=1e-6,
         initializer_range=0.02,
         use_cache=True,
+        num_prelude_blocks=0,
+        num_loop_blocks=None,
+        num_coda_blocks=0,
+        default_loop_count=1,
         **kwargs,
     ):
         if (
@@ -47,9 +54,31 @@ class RambleyV2Config(PretrainedConfig):
             <= 0
         ):
             raise ValueError("Model dimensions and attention head counts must be positive")
+        for name, value in (
+            ("num_prelude_blocks", num_prelude_blocks),
+            ("num_coda_blocks", num_coda_blocks),
+            ("default_loop_count", default_loop_count),
+        ):
+            if type(value) is not int or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        if default_loop_count < 1:
+            raise ValueError("default_loop_count must be a positive integer")
+        if num_loop_blocks is None:
+            num_loop_blocks = num_hidden_layers - num_prelude_blocks - num_coda_blocks
+        if type(num_loop_blocks) is not int or num_loop_blocks < 1:
+            raise ValueError("num_loop_blocks must be a positive integer")
+        if num_prelude_blocks + num_loop_blocks + num_coda_blocks != num_hidden_layers:
+            raise ValueError(
+                "num_prelude_blocks + num_loop_blocks + num_coda_blocks must equal "
+                "num_hidden_layers"
+            )
         self.vocab_size = vocab_size
         self.hidden_size = hidden_size
         self.num_hidden_layers = num_hidden_layers
+        self.num_prelude_blocks = num_prelude_blocks
+        self.num_loop_blocks = num_loop_blocks
+        self.num_coda_blocks = num_coda_blocks
+        self.default_loop_count = default_loop_count
         self.num_attention_heads = num_attention_heads
         self.num_key_value_heads = num_key_value_heads
         self.head_dim = head_dim if head_dim is not None else hidden_size // num_attention_heads
@@ -185,6 +214,15 @@ class RambleyV2Config(PretrainedConfig):
             "AutoModel": "modeling_rambley_v2.RambleyV2Model",
             "AutoModelForCausalLM": "modeling_rambley_v2.RambleyV2ForCausalLM",
         }
+
+    @property
+    def unrolled_num_layers(self):
+        """Number of layer executions per forward after unrolling the loop body."""
+        return (
+            self.num_prelude_blocks
+            + self.num_loop_blocks * self.default_loop_count
+            + self.num_coda_blocks
+        )
 
 
 AutoConfig.register(RambleyV2Config.model_type, RambleyV2Config, exist_ok=True)

@@ -290,7 +290,14 @@ class RambleyV2Attention(nn.Module):
         )
 
     def forward(
-        self, x, position_embeddings, attention_mask, is_causal, cache, output_attentions=False
+        self,
+        x,
+        position_embeddings,
+        attention_mask,
+        is_causal,
+        cache,
+        output_attentions=False,
+        cache_layer_idx=None,
     ):
         """Apply attention and append compact, unreplicated K/V tensors to the cache."""
         cfg = self.cfg
@@ -315,7 +322,8 @@ class RambleyV2Attention(nn.Module):
             q, k = _apply_rotary_pos_emb(q, k, position_embeddings)
         q, k, v = q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
         if cache is not None:
-            k, v = cache.update(k, v, self.layer_idx)
+            cache_idx = self.layer_idx if cache_layer_idx is None else cache_layer_idx
+            k, v = cache.update(k, v, cache_idx)
         repeats = cfg["n_heads"] // cfg["n_kv_heads"]
         weights = None
         if _attn_implementation(self.config) == "flex_attention" and not output_attentions:
@@ -917,11 +925,18 @@ class RambleyV2DecoderLayer(nn.Module):
         cache,
         output_attentions=False,
         token_embeddings=None,
+        cache_layer_idx=None,
     ):
         """Apply attention and MLP branches and update the depth residual sources."""
         if self.post_norm:
             branch, weights = self.self_attn(
-                x, position_embeddings, attention_mask, is_causal, cache, output_attentions
+                x,
+                position_embeddings,
+                attention_mask,
+                is_causal,
+                cache,
+                output_attentions,
+                cache_layer_idx=cache_layer_idx,
             )
             x = x + self.post_attention_layernorm(branch)
             x = x + self.post_feedforward_layernorm(self.mlp(x, token_embeddings))
@@ -935,6 +950,7 @@ class RambleyV2DecoderLayer(nn.Module):
                 is_causal,
                 cache,
                 output_attentions,
+                cache_layer_idx=cache_layer_idx,
             )
             x = self.attention_hc.update(x, branch * self.cfg["alphas"][0], injection, matrix)
             mixed, injection, matrix = self.feed_forward_hc(x)
@@ -955,6 +971,7 @@ class RambleyV2DecoderLayer(nn.Module):
             is_causal,
             cache,
             output_attentions,
+            cache_layer_idx=cache_layer_idx,
         )
         x, sources = self._add_residual(x, sources, branch, 0)
         if sources is not None:
@@ -1071,6 +1088,21 @@ class RambleyV2Model(RambleyV2PreTrainedModel):
         self.layers = nn.ModuleList(
             RambleyV2DecoderLayer(config, cfg, i) for i, cfg in enumerate(config.block_configs)
         )
+        loop_start = config.num_prelude_blocks
+        loop_end = loop_start + config.num_loop_blocks
+        schedule = []
+        cache_idx = 0
+        for layer_idx in range(loop_start):
+            schedule.append((layer_idx, cache_idx))
+            cache_idx += 1
+        for _ in range(config.default_loop_count):
+            for layer_idx in range(loop_start, loop_end):
+                schedule.append((layer_idx, cache_idx))
+                cache_idx += 1
+        for layer_idx in range(loop_end, config.num_hidden_layers):
+            schedule.append((layer_idx, cache_idx))
+            cache_idx += 1
+        self._layer_schedule = schedule
         self.final_attention_residual = (
             RambleyV2AttentionResidual(config.hidden_size, config.attention_residual_eps)
             if config.attention_residual_eps is not None
@@ -1199,16 +1231,16 @@ class RambleyV2Model(RambleyV2PreTrainedModel):
         token_embeddings = x
         if self.config.gated_residual is not None:
             if self.config.residual_dtype is not None:
-                token_embeddings = token_embeddings.to(
-                    getattr(torch, self.config.residual_dtype)
-                )
+                token_embeddings = token_embeddings.to(getattr(torch, self.config.residual_dtype))
             x = token_embeddings.repeat(1, 1, self.config.gated_residual["num_streams"])
         else:
             x = token_embeddings
         sources = x.unsqueeze(0) if self.final_attention_residual is not None else None
         all_hidden_states: tuple[torch.Tensor, ...] | None = () if output_hidden_states else None
         all_attentions: tuple[torch.Tensor, ...] | None = () if output_attentions else None
-        for layer, key in zip(self.layers, self._rotary_keys, strict=False):
+        for layer_idx, cache_idx in self._layer_schedule:
+            layer = self.layers[layer_idx]
+            key = self._rotary_keys[layer_idx]
             if all_hidden_states is not None:
                 all_hidden_states += (x,)
             mask, is_causal = masks[layer.cfg["window"]]
@@ -1221,6 +1253,7 @@ class RambleyV2Model(RambleyV2PreTrainedModel):
                 cache,
                 output_attentions,
                 token_embeddings=token_embeddings,
+                cache_layer_idx=cache_idx,
             )
             if all_attentions is not None:
                 all_attentions += (weights,)
@@ -1256,7 +1289,7 @@ class RambleyV2ForCausalLM(RambleyV2PreTrainedModel, GenerationMixin):
         self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
         self.mtp_modules = nn.ModuleDict(
             {
-                str(i): RambleyV2MTPModule(config, cfg, config.num_hidden_layers + i)
+                str(i): RambleyV2MTPModule(config, cfg, config.unrolled_num_layers + i)
                 for i, cfg in enumerate(config.mtp_configs)
             }
         )
@@ -1285,6 +1318,24 @@ class RambleyV2ForCausalLM(RambleyV2PreTrainedModel, GenerationMixin):
         if not explicit_positions:
             inputs.pop("position_ids", None)
         return inputs
+
+    def _prepare_cache_for_generation(
+        self, generation_config, model_kwargs, generation_mode, batch_size, max_cache_length
+    ):
+        # A cache initialized from the config has one entry per unique block, while a
+        # looped forward needs one entry per loop iteration. Start with a lazy cache so
+        # it grows to the unrolled depth.
+        if (
+            self.config.unrolled_num_layers != self.config.num_hidden_layers
+            and model_kwargs.get("past_key_values") is None
+            and generation_config.use_cache is not False
+            and generation_config.cache_implementation in (None, "dynamic")
+        ):
+            model_kwargs["past_key_values"] = DynamicCache()
+            return
+        super()._prepare_cache_for_generation(
+            generation_config, model_kwargs, generation_mode, batch_size, max_cache_length
+        )
 
     def forward(
         self,

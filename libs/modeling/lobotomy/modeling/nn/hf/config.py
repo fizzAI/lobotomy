@@ -220,6 +220,17 @@ def _get_rambley_v2_hf_config(
         )
     blocks = [block_config(block) for block in model.blocks.values()]
     first_block = blocks[0]
+    loop_kwargs = {}
+    loop = getattr(model, "loop", None)
+    if loop is not None:
+        if getattr(model, "loop_residual_gate", None) is not None:
+            raise NotImplementedError("HF rambley_v2 export does not support loop residual gates")
+        loop_kwargs = {
+            "num_prelude_blocks": loop.num_prelude_blocks,
+            "num_loop_blocks": loop.num_loop_blocks,
+            "num_coda_blocks": loop.num_coda_blocks,
+            "default_loop_count": loop.loop_counts[0],
+        }
     return RambleyV2Config(
         vocab_size=model.vocab_size,
         hidden_size=model.d_model,
@@ -257,6 +268,7 @@ def _get_rambley_v2_hf_config(
         pad_token_id=None,
         bos_token_id=None,
         eos_token_id=None,
+        **loop_kwargs,
     )
 
 
@@ -282,6 +294,7 @@ def get_hf_config(model: Transformer, *, vha_export: str = "unfolded") -> Pretra
     first_block = blocks[0]
     if (
         type(first_block) is TransformerBlock
+        or getattr(model, "loop", None) is not None
         or model.final_attention_residual is not None
         or model.hyper_connection is not None
         or model.mtp_modules
@@ -539,6 +552,8 @@ def get_hybrid_hf_config(
     """
     if getattr(model, "ple_embeddings", None) is not None:
         raise NotImplementedError("HF export does not support per-layer embeddings")
+    if getattr(model, "loop", None) is not None:
+        raise NotImplementedError("HF hybrid export does not support looped transformers")
     blocks = list(model.blocks.values())
 
     attn_block: TransformerBlock | None = None

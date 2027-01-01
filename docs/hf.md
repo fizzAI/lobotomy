@@ -32,6 +32,10 @@ Export details:
 - Per-layer RoPE/HoPE, Q/K normalization, sliding windows, SwiGLU clamping,
   residual scales, learned depth queries, key scales, gates, sink biases, and
   tied embeddings are preserved.
+- Looped checkpoints retain their prelude/loop/coda partition; the exported
+  config sets `default_loop_count` to the first configured loop count, and each
+  loop iteration keeps independent KV state during generation. Loop residual
+  gates are not supported by export.
 - MTP checkpoints retain their auxiliary weights and block settings (ordinary
   inference does not run the MTP modules).
 - Context-extension settings (original HoPE cutoff, per-layer PI/YaRN
